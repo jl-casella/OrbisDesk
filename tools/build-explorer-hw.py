@@ -987,6 +987,17 @@ revise('desktop.c','''            if (launcher) ShellExecuteW( NULL, L"open", la
 revise('desktop.c','''            if (process_changes( desktop_folder, buf0 )) redraw = TRUE;''','''            redraw = TRUE;''','Notification on the user Desktop: reload (W290).')
 revise('desktop.c','''            if (process_changes( desktop_folder_public, buf1 )) redraw = TRUE;''','''            redraw = TRUE;''','Notification on the public Desktop: reload (W290).')
 revise('desktop.c','''        if (redraw) place_desktop_icons( hwnd );''','''        if (redraw) PostMessageW( hwnd, WM_ORBIS_DESKTOP_RESCAN, 0, 0 );''','The watcher posts the reload (W290).')
+# 04.82 (run-0151/0153 of 20261125T203855Z: GTA IV's second SocialClubHelper.exe, a separate process, ended and the
+# title quit 1 s later with status 0 from this thread): wineserver posts WM_CLOSE to the desktop window when the threads
+# left on the desktop are all the desktop owner's (server/winstation.c remove_desktop_user, close_desktop_timeout),
+# which in Wine means "only explorer is left". Here every program is a guest of this one process, so that count holds
+# whenever a separate process leaves. The title's own exit is ExitWindows (session end), not this message: ignored.
+revise('desktop.c','''    case WM_CLOSE:
+        PostQuitMessage(0);
+        return 0;''','''    case WM_CLOSE:
+        /* 04.82: the desktop lives as long as the title; the server's "no other user left" close is ignored */
+        ERR( "PWDESKTOP close ignored: the title's programs are guests of this process\\n" );
+        return 0;''','The desktop does not close when a separate process leaves (04.82).')
 revise('desktop.c','''static LRESULT WINAPI desktop_icons_wnd_proc( HWND hwnd, UINT message, WPARAM wp, LPARAM lp )
 {''','''/* W290: Desktop folder changes while OrbisDesk runs, and the right-click menu */
 enum { ORBIS_RESCAN_NOTIFY, ORBIS_RESCAN_POLL, ORBIS_RESCAN_MENU };
@@ -1631,14 +1642,30 @@ static BOOL orbis_native_call( const char *request, char *reply, size_t size )
     typedef LONG (WINAPI *dispatch_fn)( UINT64, unsigned int, void * );
     struct { USHORT Length, MaximumLength; WCHAR *Buffer; } name = { 18, 20, (WCHAR *)L"xinput1_3" };
     struct { char exe[260]; UINT32 load; } params;
-    HMODULE ntdll = GetModuleHandleW( L"ntdll.dll" );
-    query_fn query = ntdll ? (query_fn)GetProcAddress( ntdll, "NtQueryVirtualMemory" ) : NULL;
-    void **dispatcher = ntdll ? (void **)GetProcAddress( ntdll, "__wine_unix_call_dispatcher" ) : NULL;
-    UINT64 library[2] = {0};
+    /* 04.94: loaded once, as ps4_overlay_call and ps4_guest_pad_profile do. The overlay registry worker
+     * (04.58) calls this every 150 ms; loading by name each time preceded every THAW/CS abort (04.90-04.93). */
+    static void **dispatcher;
+    static UINT64 library[2];
+    static LONG state;  /* 0 not tried, 1 ready, 2 no library */
 
-    if (!query || !dispatcher || !*dispatcher) return FALSE;
-    if (query( GetCurrentProcess(), &name, 1002 /* MemoryWineLoadUnixLibByName */, library, sizeof(library), NULL ))
-        return FALSE;
+    if (!state)
+    {
+        HMODULE ntdll = GetModuleHandleW( L"ntdll.dll" );
+        query_fn query = ntdll ? (query_fn)GetProcAddress( ntdll, "NtQueryVirtualMemory" ) : NULL;
+        void **export = ntdll ? (void **)GetProcAddress( ntdll, "__wine_unix_call_dispatcher" ) : NULL;
+        UINT64 res[2] = {0};
+
+        if (query && export && *export &&
+            !query( GetCurrentProcess(), &name, 1002 /* MemoryWineLoadUnixLibByName */, res, sizeof(res), NULL ))
+        {
+            library[0] = res[0];
+            library[1] = res[1];
+            dispatcher = export;
+            InterlockedExchange( &state, 1 );
+        }
+        else InterlockedExchange( &state, 2 );
+    }
+    if (state != 1) return FALSE;
     ZeroMemory( &params, sizeof(params) );
     lstrcpynA( params.exe, request, sizeof(params.exe) );
     if (((dispatch_fn)*dispatcher)( library[1], 3, &params )) return FALSE;
@@ -2657,7 +2684,95 @@ revise('systray.c','''            if (!hung.hwnd) hung_since = hung_dumps = 0;''
             }
             if (!hung.hwnd) hung_since = hung_dumps = 0;''','Broadcast USB drive arrival and removal (phase 10 hot plug).')
 
+# Steam Big Picture (docs/STEAM_BIG_PICTURE.md): "Steam Big Picture" under "Open Steam Client". After a
+# confirmation it asks the native side for "<bigpicture>" (native/hw_pad.c), which relaunches the title into
+# Big Picture and answers only when that failed. Big Picture's desktop is not named "shell": no taskbar or
+# Start, and no Desktop icons either (the launchers' window is made only for the shell's desktop).
+revise('startmenu.c','#define MENU_ID_ROOT 4\n','#define MENU_ID_ROOT 4\n#define MENU_ID_BIGPICTURE 6\n','Steam Big Picture item id.')
+revise('startmenu.c','static void orbis_reset_mode( HWND hwnd )\n','''static void orbis_bigpicture( HWND hwnd )
+{
+    char reply[260] = "";
+    WCHAR text[400], detail[260];
+    LONG user, machine;
+
+    if (MessageBoxW( hwnd, L"The desktop closes and OrbisDesk restarts into Steam Big Picture.\\n\\n"
+                     L"Open programs will close; save your work first.",
+                     L"Steam Big Picture", MB_OKCANCEL | MB_ICONINFORMATION | MB_TOPMOST ) != IDOK)
+        return;
+    user = RegFlushKey( HKEY_CURRENT_USER );
+    machine = RegFlushKey( HKEY_LOCAL_MACHINE );
+    if (!orbis_native_call( "<bigpicture>", reply, sizeof(reply) ))
+        lstrcpynA( reply, "error: OrbisDesk's native side could not be reached", sizeof(reply) );
+    ERR( "PWBIGPICTURE explorer restart reply=%s flush_user=%ld flush_machine=%ld\\n", debugstr_a(reply), user, machine );
+    /* the request back unchanged: the installed OrbisDesk predates Big Picture (its runtime was uploaded, its
+     * package not installed: 04.69's first console run) */
+    if (!lstrcmpA( reply, "<bigpicture>" ))
+        lstrcpynA( reply, "The installed OrbisDesk package is older than its runtime and has no Steam Big Picture. "
+                   "Install the OrbisDesk package that came with this update, then try again.", sizeof(reply) );
+    if (!MultiByteToWideChar( CP_UTF8, 0, reply, -1, detail, ARRAY_SIZE(detail) )) detail[0] = 0;
+    lstrcpynW( text, L"OrbisDesk could not restart into Steam Big Picture.\\n\\n", ARRAY_SIZE(text) );
+    lstrcatW( text, detail );
+    MessageBoxW( hwnd, text, L"Steam Big Picture", MB_OK | MB_ICONERROR | MB_TOPMOST );
+}
+
+static void orbis_reset_mode( HWND hwnd )
+''','Steam Big Picture item: confirmation and relaunch request.')
+revise('startmenu.c','''    mii.wID = MENU_ID_STEAM;
+    InsertMenuItemW(root_menu.menuhandle, -1, TRUE, &mii);
+''','''    mii.wID = MENU_ID_STEAM;
+    InsertMenuItemW(root_menu.menuhandle, -1, TRUE, &mii);
+
+    mii.fMask = MIIM_STRING|MIIM_ID|MIIM_BITMAP;
+    mii.dwTypeData = (WCHAR *)L"Steam Big Picture";
+    mii.hbmpItem = HBMMENU_CALLBACK;
+    mii.wID = MENU_ID_BIGPICTURE;
+    InsertMenuItemW(root_menu.menuhandle, -1, TRUE, &mii);
+''','Steam Big Picture item under Open Steam Client.')
+revise('startmenu.c','''            else if (mii.wID == MENU_ID_ROOT)  /* W292 */''','''            else if (mii.wID == MENU_ID_BIGPICTURE)
+                orbis_bigpicture(hwnd);
+            else if (mii.wID == MENU_ID_ROOT)  /* W292 */''','Steam Big Picture item command.')
+revise('startmenu.c','''    else if (dis->itemID == MENU_ID_STEAM)
+    {
+        /* a blue disc with a white hub */''','''    else if (dis->itemID == MENU_ID_BIGPICTURE)
+    {
+        /* a rounded square in the logo's blues, light over dark */
+        HBRUSH old_brush;
+        HPEN old_pen = SelectObject( dis->hDC, GetStockObject( NULL_PEN ));
+        brush = CreateSolidBrush( RGB( 0x15, 0x5c, 0xb8 ));
+        old_brush = SelectObject( dis->hDC, brush );
+        RoundRect( dis->hDC, x + 1, y + 1, x + size - 1, y + size - 1, 6, 6 );
+        SelectObject( dis->hDC, old_brush );
+        DeleteObject( brush );
+        brush = CreateSolidBrush( RGB( 0x3a, 0x9c, 0xf0 ));
+        old_brush = SelectObject( dis->hDC, brush );
+        RoundRect( dis->hDC, x + 1, y + 1, x + size - 1, y + size / 2 + 2, 6, 6 );
+        SelectObject( dis->hDC, old_brush );
+        DeleteObject( brush );
+        brush = CreateSolidBrush( RGB( 0x8f, 0xe0, 0xff ));
+        SetRect( &r, x + 4, y + 4, x + size / 2, y + size / 2 - 1 );
+        FillRect( dis->hDC, &r, brush );
+        DeleteObject( brush );
+        SelectObject( dis->hDC, old_pen );
+    }
+    else if (dis->itemID == MENU_ID_STEAM)
+    {
+        /* a blue disc with a white hub */''','Steam Big Picture item glyph.')
+revise('desktop.c','''        if (!using_root && enable_launchers)
+        {
+            HWND panel = create_desktop_icons();''','''        if (!using_root && enable_launchers && enable_shell)  /* Steam Big Picture's desktop: no icons */
+        {
+            HWND panel = create_desktop_icons();''','Desktop icons only on the shell desktop (Steam Big Picture).')
+
 # The pinned build's own commands for the explorer objects and link, from make -n.
+registry_worker=ROOT/'platform/ps4/pw_overlay_registry_guest.inc.c'
+shutil.copyfile(registry_worker,overlay/registry_worker.name)
+revise('startmenu.c','static int orbis_root_mode(void)',
+       '#include "pw_overlay_registry_guest.inc.c"\n\nstatic int orbis_root_mode(void)',
+       '04.58: independent desktop registry worker; no first-guest requirement.')
+revise('desktop.c','    desktopshellbrowserwindow_init();\n    shellwindows_init();',
+       '    { extern void orbis_overlay_registry_start(void); orbis_overlay_registry_start(); }\n'
+       '    desktopshellbrowserwindow_init();\n    shellwindows_init();',
+       '04.58: renderer queries are available immediately after desktop startup.')
 subprocess.run(['python3',str(ROOT/'tools/patch-explorer-open.py'),str(overlay)],check=True)
 revisions.append({'path':'desktop.c','why':'W106: copy WFM file-open requests and resolve them on Explorer desktop thread.'})
 dry=subprocess.run(['make','-n']+[f'-W../../source/programs/explorer/{u}.c' for u in UNITS]+
@@ -2676,6 +2791,7 @@ for command in commands:
     if run.returncode:raise SystemExit(command[:300]+'\n'+run.stdout+run.stderr)
 target=out/'explorer.exe';shutil.copyfile(work/'explorer.exe',target)
 manifest={'schema_version':1,'wine_commit':commit,'explorer':{'path':'explorer.exe','sha256':sha(target)},
+          'registry_worker_source_sha256':sha(ROOT/'platform/ps4/pw_overlay_registry_guest.inc.c'),
           'revisions':revisions,'commands':commands,
           'overlay_sha256':{p.name:sha(p) for p in sorted(overlay.glob('*.c'))},
           'open_protocol_sha256':sha(ROOT/'platform/ps4/pw_shell_open.h'),

@@ -4,7 +4,13 @@
 #include <string.h>
 #include <stdio.h>
 #include <unistd.h>
+#include <errno.h>
+#include <time.h>
+#include <sys/stat.h>
+#include <sys/time.h>
 #include "pw_wine_context.h"
+#include "pw_native_fault_record.h"
+int pw_wine_fstat(int,struct stat *);  /* pw_wine_platform.c: the console's stat layout, decoded */
 typedef struct PwWireAction {void (*handler)(int,void *,void *);int flags;uint32_t mask[4];} PwWireAction;
 _Static_assert(offsetof(PwWireAction,mask)==12,"Orbis sigaction mask");
 /* The SDK takes signal numbers, SA_* flags and SIG_* operations from musl's
@@ -122,10 +128,102 @@ __attribute__((visibility("hidden"),no_stack_protector)) void pw_native_signal_l
     pw_native_syscall_at(pw_native_raw_syscall,4 /* SYS_write */,pw_native_log_fd,(long)text,(long)n);
 }
 static int raw_mode;
+/* 04.81 (W303 run-0125/0127/0128, 04.78: the title ended with no line soon after Half-Life ended): a fault that
+ * Wine's handler cannot take ends the title silently (the kernel ends it when the handler faults again). Two cases
+ * leave a line in the run log first, through the raw write as above, each once per thread and before Wine's handler
+ * runs: a fault on a thread that is not on its signal stack (a native thread of RADV, the audio mixer or the
+ * compositor; Wine's handler finds its thread data through that stack), and a fault while this thread is still in
+ * the handler of an earlier one. Nothing else changes: Wine's handler gets every signal as before. Faults of Wine
+ * threads on their signal stack (every PE exception) are not logged. */
+int pw_native_fault_diag;  /* 04.83: set by the title's main (native/wine_hardware.c) only */
+/* 04.84 (run-0180 of 20261125T232346Z: with 04.83's gate the separate-process child still stopped right after its
+ * drive mapping): no thread-local storage at all in this object, which pop-wine-child.prx shares; process-wide
+ * state instead, so "in a fault handler" means any thread's, and each line is logged once per process */
+static volatile int pw_fault_depth,pw_fault_reported;
+static volatile uint64_t pw_fault_first_rip,pw_fault_first_addr;
+static unsigned pw_native_fault_snapshots,pw_native_fault_off_stack,pw_native_fault_sequence;
+static void pw_native_fault_line(const char *head,long signal,const PwOrbisUcontext *context,uint64_t extra_rip,
+                                 uint64_t extra_addr)
+{
+    static const char digits[]="0123456789abcdef";
+    static const char *const names[7]={" signal="," rip="," rsp="," addr="," fsbase="," first_rip="," first_addr="};
+    char text[320];
+    const PwOrbisMcontext *mc=&context->uc_mcontext;
+    uint64_t values[7];
+    unsigned n=0,i,j,count=extra_rip||extra_addr?7u:5u;
+
+    if(pw_native_log_fd<0) return;
+    values[0]=(uint64_t)signal;values[1]=mc->mc_rip;values[2]=mc->mc_rsp;values[3]=mc->mc_addr;
+    values[4]=mc->mc_fsbase;values[5]=extra_rip;values[6]=extra_addr;
+    for(j=0;head[j]&&n<80;j++) text[n++]=head[j];
+    for(i=0;i<count;i++) {
+        for(j=0;names[i][j];j++) text[n++]=names[i][j];
+        text[n++]='0';text[n++]='x';
+        for(j=0;j<16;j++) text[n++]=digits[(values[i]>>(60-4*j))&15];
+    }
+    text[n++]='\n';
+    pw_native_syscall_at(pw_native_raw_syscall,4 /* SYS_write */,pw_native_log_fd,(long)text,(long)n);
+}
+static int pw_fault_signal(int signal) {return signal==4||signal==8||signal==10||signal==11;}  /* Orbis ILL FPE BUS SEGV */
+static int pw_on_signal_stack(const PwOrbisUcontext *context)
+{
+    uintptr_t sp=(uintptr_t)__builtin_frame_address(0),base=(uintptr_t)context->stack.ptr;
+    return !(context->stack.flags&4 /* SS_DISABLE */)&&base&&sp>=base&&sp-base<context->stack.size;
+}
+/* The TEB of a Wine thread on its signal stack: the first word of the 64 KiB block, as pw_native_signal_entry and
+ * Wine's get_current_thread_data read it. Only called on that stack. */
+__attribute__((noinline)) static const uint64_t *pw_native_signal_teb(void)
+{
+    uintptr_t block=(uintptr_t)__builtin_frame_address(0)&~(uintptr_t)0xffff;
+    uintptr_t teb=*(const uintptr_t *)block;
+    return teb>=0x10000 && teb<0x800000000000ull && !(teb&7)?(const uint64_t *)teb:NULL;
+}
+/* THAW 04.90: the 1 KiB record has its own frame. Inline, the dispatcher reserved it (sub $0x4c8,%rsp) for every
+ * signal, Wine's included, where 04.87 took it only for a snapshot. */
+__attribute__((noinline)) static void pw_native_fault_snapshot(int signal,const PwOrbisUcontext *uc)
+{
+    char record[PW_NATIVE_FAULT_RECORD_BYTES];
+    unsigned sequence=__atomic_add_fetch(&pw_native_fault_sequence,1,__ATOMIC_RELAXED);
+    unsigned bytes=pw_native_fault_record(record,sizeof(record),sequence,signal,&uc->uc_mcontext);
+    pw_native_syscall_at(pw_native_raw_syscall,4 /* SYS_write */,pw_native_log_fd,(long)record,(long)bytes);
+}
 __attribute__((visibility("hidden"))) void pw_native_signal_dispatch(int signal,void *info,void *context);
 void pw_native_signal_dispatch(int signal,void *info,void *context)
 {
+    const PwOrbisUcontext *uc=context;
+
+    /* 04.83 (run-0169 of 20261125T220642Z: 04.81's lines below made every separate-process child die right after
+     * its drive mapping, with no line: the child is a PRX, whose thread-local variables the handler cannot reach):
+     * the title's main sets this; the child never touches the thread-local state */
+    if(!pw_native_fault_diag || !pw_fault_signal(signal)) {trampoline(signal,info,context);return;}
+    /* Alice 04.87: Wine returns native pipeline faults as c0000005, bypassing
+     * PWFAULT. Preserve the first native register contexts even on Wine's signal
+     * stack. The PRX leaves diagnostics disabled; no new thread-local state. */
+    /* W303 run-0207/0208 (04.87, symbolized: wineserver get_next_timeout and malloc): the fatal faults were on the
+     * server thread, off Wine's signal stack, where Wine's handler faults again and the title ends. Those get
+     * their own budget of snapshots, so handled faults earlier in the session cannot use it up, and need not be
+     * in the title's code. The sequence number counts every snapshot. */
+    int off_stack=!pw_on_signal_stack(uc);
+    /* THAW 04.90: a stack overflow (stack pointer below the TEB's limit) in any code is fatal too: same budget */
+    int fatal=off_stack||pw_native_fault_below_stack(uc->uc_mcontext.mc_rsp,pw_native_signal_teb());
+    unsigned *budget=fatal?&pw_native_fault_off_stack:&pw_native_fault_snapshots;
+    unsigned limit=fatal?PW_NATIVE_FAULT_OFF_STACK_LIMIT:PW_NATIVE_FAULT_RECORD_LIMIT;
+    if(pw_native_log_fd>=0 &&
+       (fatal || pw_native_fault_in_title(uc->uc_mcontext.mc_rip,(uintptr_t)&pw_native_signal_dispatch)) &&
+       __atomic_load_n(budget,__ATOMIC_RELAXED)<limit && __atomic_add_fetch(budget,1,__ATOMIC_RELAXED)<=limit)
+        pw_native_fault_snapshot(signal,uc);
+    if(pw_fault_depth&&!(pw_fault_reported&2)) {
+        pw_fault_reported|=2;
+        pw_native_fault_line("PWNATIVE fault in a fault handler:",signal,uc,pw_fault_first_rip,pw_fault_first_addr);
+    }
+    if(!(pw_fault_reported&1)&&off_stack) {
+        pw_fault_reported|=1;
+        pw_native_fault_line("PWNATIVE fault off Wine's signal stack (a native thread?):",signal,uc,0,0);
+    }
+    pw_fault_first_rip=uc->uc_mcontext.mc_rip;pw_fault_first_addr=uc->uc_mcontext.mc_addr;
+    __atomic_add_fetch(&pw_fault_depth,1,__ATOMIC_RELAXED);
     trampoline(signal,info,context);
+    __atomic_sub_fetch(&pw_fault_depth,1,__ATOMIC_RELAXED);
 }
 /* rdi=signal, rsi=siginfo, rdx=ucontext, on the stack the kernel chose. Frame:
  * -8 signal, -16 info, -24 context, -32 FS base at entry, -40 host FS base (0: none),
@@ -171,6 +269,48 @@ static int kernel_sigaction(int orbis,const PwWireAction *action,PwWireAction *o
     typedef int (*Call)(int,const void *,void *);
     if(raw_mode) return (int)pw_native_syscall_at(pw_native_raw_syscall,PW_SYS_SIGACTION,orbis,(long)action,(long)old);
     return ((Call)(uintptr_t)&sigaction)(orbis,action,old);
+}
+/* 04.73 (run-0081 of 20261125T104317Z: vc_redist.x86's MSI extracted all eleven files from cab1.cab, then
+ * failed InstallFiles with 1603, "compressed file wasn't installed"): the SDK's futimens and utimensat are stubs
+ * that fail with ENOSYS, so every SetFileTime failed, and msi's cabinet_close_file_info returns before marking
+ * the file installed. The console kernel has FreeBSD's futimes (system call 206); this issues it through the
+ * same libkernel syscall instruction as sigaction above. Without that entry the call still fails with ENOSYS.
+ * It is named futimens so that ntdll's file.o (and musl's futimes) bind here, ahead of libc.a's stub. */
+int futimens(int fd,const struct timespec times[2])
+{
+    enum {PW_SYS_FUTIMES=206};
+    struct timeval tv[2];
+    struct stat st;
+    int have_stat=0;
+    if(!pw_native_raw_syscall) {fprintf(stderr,"PWFUTIMES fd=%d no_raw_syscall\n",fd);errno=ENOSYS;return -1;}
+    for(int i=0;i<2;i++) {
+        long nsec=times?times[i].tv_nsec:UTIME_NOW;
+        if(nsec==UTIME_NOW) {
+            struct timespec now;
+            if(clock_gettime(CLOCK_REALTIME,&now)) return -1;
+            tv[i].tv_sec=now.tv_sec;tv[i].tv_usec=now.tv_nsec/1000;
+        } else if(nsec==UTIME_OMIT) {
+            /* 04.75 (run-0100 of 20261125T134217Z: every omitted access time read 0 with garbage nanoseconds,
+             * EINVAL): libc's fstat does not decode the console's stat layout; pw_wine_fstat does */
+            if(!have_stat) {if(pw_wine_fstat(fd,&st)) return -1;have_stat=1;}
+            const struct timespec *kept=i?&st.st_mtim:&st.st_atim;
+            tv[i].tv_sec=kept->tv_sec;tv[i].tv_usec=kept->tv_nsec/1000;
+        } else {
+            if(nsec<0 || nsec>=1000000000L) {errno=EINVAL;return -1;}
+            tv[i].tv_sec=times[i].tv_sec;tv[i].tv_usec=nsec/1000;
+        }
+    }
+    int rc=(int)pw_native_syscall_at(pw_native_raw_syscall,PW_SYS_FUTIMES,fd,(long)tv,0);
+    /* 04.74 (run-0091 of 20261125T125644Z): a line per call showed the kernel call works with both times given;
+     * 04.75 keeps a line for the first 16 failures only */
+    static int logged;
+    if(rc && __atomic_fetch_add(&logged,1,__ATOMIC_RELAXED)<16) {
+        int saved=errno;
+        fprintf(stderr,"PWFUTIMES fd=%d rc=%d errno=%d atime=%lld mtime=%lld omit=%d/%d\n",fd,rc,rc?saved:0,
+                (long long)tv[0].tv_sec,(long long)tv[1].tv_sec,times && times[0].tv_nsec==UTIME_OMIT,times && times[1].tv_nsec==UTIME_OMIT);
+        errno=saved;
+    }
+    return rc;
 }
 static PwHandler registered_entry(void) {return raw_mode?(PwHandler)pw_native_signal_entry:trampoline;}
 static int is_entry(PwHandler handler) {return handler==trampoline || handler==(PwHandler)pw_native_signal_entry;}
@@ -295,6 +435,15 @@ int pw_wine_native_signals_enable(char *detail,size_t size)
     return 0;
 }
 int pw_wine_native_signals_active(void) {return raw_mode;}
+/* 04.52: never send a thread quit until Wine's actual raw SIGQUIT handler is
+ * installed. Reading the current action also excludes a later SIG_DFL/IGN. */
+int pw_wine_thread_quit_ready(void)
+{
+    struct sigaction action;PwHandler handler;
+    if(!raw_mode||pw_wine_sigaction(SIGQUIT,NULL,&action))return 0;
+    memcpy(&handler,&action.__sa_handler,sizeof(handler));
+    return !special(handler)&&handler==handlers[to_orbis_signal(SIGQUIT)];
+}
 /* W195: pw_wine_thread_kill (pw_wine_threads.c) sends the server's SDK-numbered signal */
 int pw_wine_orbis_signal(int signal) {return to_orbis_signal(signal);}
 /* W137: the proven ntdll object has no native WoW64 signal protocol: it reports none (0).

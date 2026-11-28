@@ -36,7 +36,7 @@
 /* the release name shown next to the version on the start screen; HW_BUILD stays the technical identity
  * (logs, state folder, update ledger) */
 #ifndef HW_RELEASE
-#define HW_RELEASE "ALPHA-2"
+#define HW_RELEASE "ALPHA-3"
 #endif
 #ifndef HW_VERSION
 #define HW_VERSION "04.02"
@@ -108,6 +108,8 @@ enum {WIDTH=1280,HEIGHT=720};
 
 static void record_exit(int status,const char *method)
 {
+    extern void pw_vk_perf_flush(const char *);
+    pw_vk_perf_flush("process-exit");
     char message[160];int n=snprintf(message,sizeof(message),HW_BUILD " process_exit method=%s status=0x%08x t_ms=%llu\n",method,(unsigned)status,
                                      (unsigned long long)(sceKernelGetProcessTime()/1000));
     if(log_fd>=0){write(log_fd,message,(size_t)n);fsync(log_fd);}
@@ -379,6 +381,84 @@ const char *pw_hw_reset_mode(int root)
     snprintf(reply,sizeof(reply),"error: the system did not close the title; close OrbisDesk and choose %s on its start screen",
              root?"ROOT":"NORMAL");
     return reply;
+}
+/* Steam Big Picture (docs/STEAM_BIG_PICTURE.md): which Explorer a start runs. HW_STARTUP's mode= (the Steam
+ * client's Settings; desktop when missing), or once HW_NEXT_MODE (the client's Exit to desktop, Start's "Steam
+ * Big Picture"). Big Picture is Explorer with a desktop not named "shell" (no taskbar, Start or icons) and the
+ * Steam client opened on the first frame (native/steam/steam_ui.c). Such a start leaves HW_BIGPICTURE_FAILED
+ * until the client's first frame is drawn (pw_hw_bigpicture_ready): still there at the next start, that start
+ * is the desktop's. A relaunch keeps the mode chosen at start (ROOT/NORMAL) as for every relaunch. */
+#define HW_STARTUP "/data/orbisdesk/startup.ini"
+#define HW_NEXT_MODE "/data/orbisdesk/next-mode"
+#define HW_BIGPICTURE_FAILED "/data/orbisdesk/bigpicture-failed"
+static int bigpicture_boot;
+int pw_hw_bigpicture_boot(void);
+int pw_hw_bigpicture_boot(void) {return bigpicture_boot;}
+void pw_hw_bigpicture_ready(void);
+void pw_hw_bigpicture_ready(void)
+{
+    if(!bigpicture_boot) return;
+    int removed=!unlink(HW_BIGPICTURE_FAILED);
+    note(HW_BUILD " PWBIGPICTURE ready marker_removed=%d\n",removed);
+}
+static int startup_bigpicture(void)
+{
+    char line[64];
+    int want=0;
+    const char *source="default";
+    struct stat st;
+    FILE *file=fopen(HW_NEXT_MODE,"r");
+    if(file) {
+        if(fgets(line,sizeof(line),file)) {want=!strncmp(line,"bigpicture",10);source="next-mode";}
+        fclose(file);
+        unlink(HW_NEXT_MODE);
+    } else if((file=fopen(HW_STARTUP,"r"))) {
+        while(fgets(line,sizeof(line),file))
+            if(!strncmp(line,"mode=",5)) {want=!strncmp(line+5,"bigpicture",10);source="startup.ini";}
+        fclose(file);
+    }
+    if(want && !stat(HW_BIGPICTURE_FAILED,&st)) {
+        unlink(HW_BIGPICTURE_FAILED);
+        note(HW_BUILD " PWBIGPICTURE mode=desktop source=%s fallback=previous_start_failed\n",source);
+        return 0;
+    }
+    if(want) {FILE *marker=fopen(HW_BIGPICTURE_FAILED,"w");if(marker) fclose(marker);}
+    note(HW_BUILD " PWBIGPICTURE mode=%s source=%s\n",want?"bigpicture":"desktop",source);
+    return want;
+}
+/* The Steam client's Exit to desktop and Start's "Steam Big Picture" (native/hw_pad.c "<bigpicture>"): the
+ * title relaunches into `mode` ("desktop" or "bigpicture") once. Returns only when that failed. */
+const char *pw_hw_restart_mode(const char *mode);
+const char *pw_hw_restart_mode(const char *mode)
+{
+    static char reply[128];
+    const int bigpicture=mode && !strcmp(mode,"bigpicture");
+    if(!mode || (!bigpicture && strcmp(mode,"desktop"))) return "error: unknown mode";
+    if(switched) return "error: not the desktop's run";
+    FILE *next=fopen(HW_NEXT_MODE,"w");
+    if(!next || fprintf(next,"%s\n",mode)<=0 || fclose(next)) {
+        snprintf(reply,sizeof(reply),"error: cannot write %s (errno %d)",HW_NEXT_MODE,errno);
+        unlink(HW_NEXT_MODE);
+        return reply;
+    }
+    if(!bigpicture) unlink(HW_BIGPICTURE_FAILED);
+    note(HW_BUILD " PWBIGPICTURE restart to=%s t_ms=%llu\n",mode,(unsigned long long)(sceKernelGetProcessTime()/1000));
+    pw_hw_unjailbreak("restart");
+    int rc=sceSystemServiceLoadExec(HW_SELF,NULL);
+    note(HW_BUILD " PWBIGPICTURE restart load_exec rc=0x%08x\n",(unsigned)rc);
+    if(!rc) wait_for_system_close("restart");
+    unlink(HW_NEXT_MODE);
+    if(boot_root) pw_hw_jailbreak();
+    snprintf(reply,sizeof(reply),rc?"error: the relaunch was refused (0x%08x)":"error: the system did not close the title",
+             (unsigned)rc);
+    return reply;
+}
+/* The Steam client's Close OrbisDesk: the title closes as when Wine exits. */
+void pw_hw_close_title(void);
+void pw_hw_close_title(void)
+{
+    note(HW_BUILD " PWBIGPICTURE close_title\n");
+    __wrap__exit(0);
 }
 int pw_hw_switch_program(const char *image,const char *command_line)
 {
@@ -663,8 +743,11 @@ static void crash_handler(int signal,siginfo_t *info,void *raw)
     if(!scanned++){
         char name[40]={0};scePthreadGetname(scePthreadSelf(),name);
         const uint64_t *sp=(const uint64_t *)(uintptr_t)mc->mc_rsp;
+        /* 04.85 (run-0187 of 20261126T003118Z: the scan read past the top of a short thread stack, at 0x7eecc4000,
+         * and that second fault cascaded): only the words up to the end of rsp's 16 KiB page, which is mapped */
+        const int words=(int)((((uintptr_t)sp|0x3fff)+1-(uintptr_t)sp)/8);
         n=snprintf(text,sizeof(text),HW_BUILD " crash_stack thread=%.32s",name);
-        for(int i=0,hits=0;i<512&&hits<16&&n<(int)sizeof(text)-24;i++)
+        for(int i=0,hits=0;i<512&&i<words&&hits<16&&n<(int)sizeof(text)-24;i++)
             if(sp[i]>=0x1100000000ull&&sp[i]<0x1110000000ull){n+=snprintf(text+n,sizeof(text)-n," %llx",(unsigned long long)sp[i]);hits++;}
         if(n<(int)sizeof(text)-1)text[n++]='\n';
         if(log_fd>=0){__real_write(log_fd,text,(size_t)n);fsync(log_fd);}
@@ -1055,6 +1138,10 @@ static void *log_sync(void *arg)
 }
 int main(void)
 {
+    /* 04.83: the native-fault lines of pw_wine_signals.c use thread-local storage, which the separate-process
+     * PRX (pop-wine-child.prx, same object, no main here) cannot reach: only the title turns them on */
+    extern int pw_native_fault_diag;
+    pw_native_fault_diag=1;
     pw_brand_prepare_state();
     mkdir("/data/orbisdesk",0755);mkdir(HW_DIR,0777);
     char path[160];
@@ -1067,10 +1154,31 @@ int main(void)
     fchmod(log_fd,0644);
     {extern int pw_native_log_fd;pw_native_log_fd=log_fd;}  /* W253: platform/ps4/pw_wine_signals.c's lost-signal line */
     note(HW_BUILD " entered_launcher log=%s\n",path);
+    note(HW_BUILD " app_version=" HW_VERSION " release=" HW_RELEASE "\n");
     redirect_stderr();
     {pthread_t sync_thread;int sync_rc=pthread_create(&sync_thread,NULL,log_sync,NULL);note(HW_BUILD " log_sync rc=%d\n",sync_rc);}
     install_crash_handler();
     trace_setup();
+    /* Deliberately independent of trace.txt: bounded performance summaries, no verbose Wine channels. */
+    {
+        extern int pw_perf_level;
+#if PW_PERF_DIAGNOSTICS
+        pw_perf_level=1;
+#endif
+        struct stat control;
+        int cpu=stat("/data/orbisdesk/perf-empty-submit-cpu.txt",&control)==0;
+        /* Experimental process-local alert path. Control is read only at boot. */
+        extern void pw_wine_thread_alert_configure(int,int);
+        int native_alerts=stat("/data/orbisdesk/perf-thread-alert-server.txt",&control)!=0;
+        pw_wine_thread_alert_configure(native_alerts,pw_perf_on());
+        if(!native_alerts||pw_perf_on()) note(HW_BUILD " PWALERT config backend=%s\n",native_alerts?"kernel-event":"server-control");
+        setenv("ORBISDESK_EMPTY_SUBMIT_CPU",cpu?"1":"0",1);
+        if(pw_perf_on()||cpu) note(HW_BUILD " PWPERF config summaries=%d empty_submit=%s\n",pw_perf_on(),cpu?"cpu-control":"async-gfx");
+        extern void pw_optrace_configure(uint64_t,int);
+        pw_optrace_configure(sceKernelGetTscFrequency(),pw_perf_on());
+        extern int pw_vk_perf_monitor_start(void);
+        if(pw_perf_level) note(HW_BUILD " PWPERF monitor rc=%d\n",pw_vk_perf_monitor_start());
+    }
     shader_cache_setup();
     loading(5,"PREPARING WINE");
     /* not in a relaunch that runs a program from the desktop (W043): a game's OPTIONS is not this menu's */
@@ -1131,7 +1239,7 @@ int main(void)
      * with controller input (native/hw_pad.c); explorer runs until the app closes. */
     enum {MAX_LAUNCH_ARGS=16};  /* W265 (W263: PoP, Worms 3D): was 6, as the switch's */
     static char exe_arg[300],wine_args[MAX_LAUNCH_ARGS][300];
-    char *args[24+MAX_LAUNCH_ARGS+MAX_SWITCH_ENV]={"wine-" HW_BUILD,"--prepared-prefix",exe_arg,"--env=WINE_PS5_DESKTOP=1280x720"};
+    char *args[29+MAX_LAUNCH_ARGS+MAX_SWITCH_ENV]={"wine-" HW_BUILD,"--prepared-prefix",exe_arg,"--env=WINE_PS5_DESKTOP=1280x720"};
     int argc=4;
     snprintf(exe_arg,sizeof(exe_arg),"--wine-exe=" HW_EXE);
     /* W043: a program started from the desktop (HW_NEXT) comes first, once */
@@ -1171,7 +1279,9 @@ int main(void)
         for(int i=0;i<context_envs;i++) args[argc++]=context_env[i];  /* W262 */
     } else {
         static char desktop[]="--wine-arg=/desktop=shell,1280x720";
-        args[argc++]=desktop;
+        static char bigpicture[]="--wine-arg=/desktop=bigpicture,1280x720";
+        bigpicture_boot=startup_bigpicture();
+        args[argc++]=bigpicture_boot?bigpicture:desktop;
     }
     /* W044: the console's local time for Wine's clock, as a POSIX TZ (west of UTC is
      * positive). W047: on hardware the C library's clock, which Wine reads, is not the
@@ -1225,7 +1335,13 @@ int main(void)
     /* alpha-1 (pw_trace.h): without traces, Wine's errors and warn+module (a DLL that fails to load or
      * initialise) only. Off: fixme (dozens of lines per program start), trace+seh (lines per exception,
      * on the faulting thread), trace+loaddll and debugstr (each OutputDebugString). */
-    static char release_log[]="--env=WINEDEBUG=fixme-all,warn+module";
+    /* 04.70 (GTA IV's launcher, run-0056 of 20261125T004143Z: vc_redist.x86's MSI stopped in InstallFiles, "compressed
+     * file wasn't installed", with no line saying why): warn+msi and warn+cabinet, which a working install never hits.
+     * 04.72 (run-0062 of 20261125T025118Z: FDICopy succeeded but extracted nothing, silently; the same MSI and cab install
+     * under the host's Wine, 32- and 64-bit): trace+msi and trace+cabinet, about 9000 lines per install, none otherwise.
+     * 04.73: the trace (run-0081 of 20261125T104317Z) showed every file extracted and SetFileTime failing (futimens was
+     * an SDK stub, now pw_wine_signals.c); back to warn+msi and warn+cabinet */
+    static char release_log[]="--env=WINEDEBUG=fixme-all,warn+module,warn+msi,warn+cabinet";
     int debug_arg=argc;
     args[argc++]=pw_trace_on()?mesa_log:release_log;
     static char trace_env[]="--env=PW_TRACE=0";
@@ -1236,8 +1352,14 @@ int main(void)
      * The 32-bit world sets its own per program (fixtures/win32/orbis32host.c, C:\orbis\dxvkdebug.txt). */
     static char dxvk_path[]="--env=DXVK_LOG_PATH=none";
     static char dxvk_warn[]="--env=DXVK_LOG_LEVEL=warn",dxvk_error[]="--env=DXVK_LOG_LEVEL=error";
+    static char dxvk_info[]="--env=DXVK_LOG_LEVEL=info",dxvk_workers[]="--env=PW_DXVK_WORKERS_TRACE=1";
+    int dxvk_worker_trace=0;
+#if PW_PERF_DIAGNOSTICS
+    dxvk_worker_trace=pw_perf_on();
+#endif
     args[argc++]=dxvk_path;
-    args[argc++]=pw_trace_on()?dxvk_warn:dxvk_error;
+    args[argc++]=dxvk_worker_trace?dxvk_info:pw_trace_on()?dxvk_warn:dxvk_error;
+    if(dxvk_worker_trace)args[argc++]=dxvk_workers;
     /* W086: the MangoHud Vulkan layer (implicit, registered in the prefix) is on for every
      * Vulkan and OpenGL (Zink) program */
     static char mangohud[]="--env=MANGOHUD=1";
@@ -1347,7 +1469,7 @@ int main(void)
             /* 04.35: batching is on by default in the world (04.33 run-0275: zink's calls -58%, no PW_VK_BATCH
              * fatal in Alan Wake or GTA SA); C:\orbis\vkbatch32.off turns it off. vkbatch32.txt is no longer needed. */
             const int world_batch=sceKernelStat("/data/wine-prefix/drive_c/orbis/vkbatch32.off",&world_marker)!=0;
-            const int world_prof=sceKernelStat("/data/wine-prefix/drive_c/orbis/nativeprofile.txt",&world_marker)==0;
+            const int world_prof=pw_perf_level>0 || sceKernelStat("/data/wine-prefix/drive_c/orbis/nativeprofile.txt",&world_marker)==0;
             if(world_batch) args[argc++]=world_vk_batch;
             if(world_prof) args[argc++]=world_profile;
             /* 04.30: without PW_QPC_TSC_HZ wow64native times its profile against a 20 ms measurement, which said
@@ -1412,10 +1534,30 @@ int main(void)
             note(HW_BUILD " PWGL opengl32 native (default; opengl32builtin.txt turns it off)\n");
         }
     }
+    if(pw_perf_level>0) {
+        static char batch_stats[]="--env=PW_VK_BATCH_STATS=1";
+        static char batch_fallback[]="--env=PW_VK_BATCH_FALLBACK_PROFILE=1";
+        args[argc++]=batch_stats;args[argc++]=batch_fallback;
+    }
+    {
+        struct stat control;
+        static char descriptor_on[]="--env=PW_VK_DESCRIPTOR_CACHE=1";
+        static char descriptor_off[]="--env=PW_VK_DESCRIPTOR_CACHE=0";
+        int use_cache=stat("/data/orbisdesk/perf-descriptor-cache.off",&control)!=0;
+        args[argc++]=use_cache?descriptor_on:descriptor_off;
+        if(!use_cache||pw_perf_on()) note(HW_BUILD " PW_DESCRIPTOR_CACHE requested=%d\n",use_cache);
+    }
     args[argc]=NULL;
     for(int i=2;i<argc;i++) note(HW_BUILD " launch_arg %s\n",args[i]);
     note(HW_BUILD " calling_wine_boot_main cpu=%s machine=0x%x t_ms=%llu\n",cpu,(unsigned)machine,(unsigned long long)(sceKernelGetProcessTime()/1000));
     loading(30,"STARTING WINE");
+    {
+        extern int pw_hw_framegen_prewarm(void);
+        struct stat control;
+        int prepare=stat("/data/orbisdesk/perf-fg-prewarm.off",&control)!=0;
+        int prewarm=prepare?pw_hw_framegen_prewarm():0;
+        if(prewarm<0||!prepare||pw_perf_on()) note(HW_BUILD " PWFG prewarm enabled=%d result=%d\n",prepare,prewarm);
+    }
     sceKernelUsleep(1000000);
     hw_manage_checkpoint("before_wine");
     manage_accepting=0;  /* from here the pad is Wine's (native/hw_pad.c) */

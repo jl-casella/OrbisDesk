@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: LGPL-2.1-or-later
 """W303 (W001 kept in reports/wine-hardware-w001/release-w001): real Wine boot objects, automatic PE32 launch, file logs and packaged host UI."""
-import argparse,hashlib,json,os,pathlib,shutil,struct,subprocess,tarfile
+import argparse,hashlib,json,os,pathlib,shutil,struct,subprocess,sys,tarfile
 from wine_prefix import validate_package
 from wine_fonts import stage_fonts
 from orbis_package import package_app
@@ -16,11 +16,24 @@ parser=argparse.ArgumentParser()
 parser.add_argument('--app-version',default='04.02',help='SFO and boot-selector version (NN.NN)')
 parser.add_argument('--runtime-outside-package',action='store_true',
                     help='development builds only: a package without the runtime (upload it with upload-hardware.py)')
+parser.add_argument('--reuse-built-host-tree',action='store_true',
+                    help='read-only worktree builds: require host targets already up to date instead of rebuilding them')
+parser.add_argument('--performance-diagnostics',action='store_true',
+                    help='enable bounded native performance summaries even when trace.txt is off')
 parser.add_argument('--allow-build-paths',action='store_true',
                     help='development builds only: ship even if binaries still hold the build PC\'s paths (recorded in the manifest)')
 parser.add_argument('--mangohud',choices=('enabled','disabled'),default='enabled',
                     help='load the MangoHud layer (default enabled; disabled is a diagnostic control)')
 args=parser.parse_args()
+for output in ('build/wine-hardware-w303','out/wine-hardware-w303','build/wine-optrace','build/pop-wine-child'):
+    if (ROOT/output).is_symlink():parser.error('Writable output must be private, not a symlink: '+output)
+
+def require_host_targets(targets):
+    command=['make','-q' if args.reuse_built_host_tree else '-j8',*targets]
+    result=subprocess.run(command,cwd=ROOT/'.deps/wine/runtime/build',capture_output=True,text=True)
+    if result.returncode:
+        raise SystemExit('Host targets are not ready for read-only reuse; rebuild them in an independent tree\n'+
+                         result.stdout+result.stderr if args.reuse_built_host_tree else result.stdout+result.stderr)
 if not __import__('re').fullmatch(r'[0-9]{2}\.[0-9]{2}',args.app_version):
     parser.error('app-version must be NN.NN')
 mangohud_enabled=args.mangohud=='enabled'
@@ -32,12 +45,22 @@ sha=lambda p:hashlib.sha256(p.read_bytes()).hexdigest()
 for name,digest in base['object_hashes'].items():
     if sha(ROOT/name)!=digest:raise SystemExit('Wine object differs from proven link: '+name)
 flags=base['helper_compile_flags']
+present_pixels=json.loads((ROOT/'build/win32u-ps4/report.json').read_text())['pixel_sources']
+for name,digest in present_pixels.items():
+    if sha(ROOT/name)!=digest:raise SystemExit('Packed pixel presentation input differs from build: '+name)
+if 'win32u_refresh' in base:
+    refresh=base['win32u_refresh']
+    if refresh['builder_sha256']!=sha(ROOT/'tools/relink-win32u-boot.py'):
+        raise SystemExit('win32u boot consumer differs from its relink producer')
+    if refresh['producer_report_sha256']!=sha(ROOT/'build/win32u-ps4/report.json'):
+        raise SystemExit('win32u objects changed after boot relink')
 def run(command):
     with (work/'build.log').open('a') as log:
         subprocess.run(list(map(str,command)),cwd=ROOT,stdout=log,stderr=subprocess.STDOUT,check=True)
 renamed=work/'wine_boot_entry.o'
 run([*flags,'-Dmain=pw_wine_boot_main','-c',ROOT/'native/wine_boot.c','-o',renamed])
 wrapper=work/'wine_hardware.o';run([*flags,'-DPW_MANGOHUD_LAYER_ENABLED='+str(int(mangohud_enabled)),
+    '-DPW_PERF_DIAGNOSTICS='+str(int(args.performance_diagnostics)),
     '-DHW_VERSION="'+args.app_version+'"',
     '-I'+str(ROOT/'native'),'-c',ROOT/'native/wine_hardware.c','-o',wrapper])
 heap=work/'native_heap.o';run([*flags,'-c',ROOT/'native/native_heap.c','-o',heap])
@@ -150,7 +173,9 @@ command=[str(signals_override) if arg==signals_original else arg for arg in comm
 virtual_original=str(ROOT/'build/wine-boot/virtual.o')
 if command.count(virtual_original)!=1:raise SystemExit('Expected one proven Wine virtual object in link')
 command=[str(ROOT/audio_build['objects']['virtual']['object']) if arg==virtual_original else arg for arg in command]
-heap_entries=('malloc','calloc','realloc','free','memalign','__memalign','aligned_alloc','posix_memalign')
+# Alice 04.91 (run-0243): musl's own mmap/munmap too (native/native_heap.c), so the native heap takes direct memory
+# when the flexible pool refuses a map (EINVAL); only malloc.lo, expand_heap.lo and libc's file maps reference them
+heap_entries=('malloc','calloc','realloc','free','memalign','__memalign','aligned_alloc','posix_memalign','__mmap','__munmap')
 command[1:1]=[str(heap),*('--wrap='+name for name in heap_entries)]
 # W188: socket options through platform/ps4/pw_wine_sockopt.c (this link only), which turns the SDK's Linux numbers
 # for the TCP, IP and IPv6 levels into the kernel's FreeBSD ones (TCP_KEEPIDLE was TCP_NOPUSH).
@@ -182,10 +207,32 @@ world_build=json.loads((ROOT/'build/wow64-world-ps4/report.json').read_text())
 if world_build['builder_sha256']!=sha(ROOT/'tools/build-wow64-world-ps4.py'):raise SystemExit('wow64 world objects differ from their builder')
 for source,digest in world_build['inputs'].items():
     if sha(ROOT/source)!=digest:raise SystemExit('wow64 world input changed; run tools/build-wow64-world-ps4.py: '+source)
+for source,digest in world_build['quiescence_sources'].items():
+    if sha(ROOT/source)!=digest:raise SystemExit('native quiescence input differs from build: '+source)
+for source,digest in world_build['fd_pressure_sources'].items():
+    if sha(ROOT/source)!=digest:raise SystemExit('descriptor pressure policy differs from build: '+source)
 for replaced,entry in world_build['replaces'].items():
     if sha(ROOT/entry['object'])!=entry['sha256']:raise SystemExit('wow64 world object changed after its build: '+entry['object'])
     if command.count(str(ROOT/replaced))!=1:raise SystemExit('Expected one '+replaced+' in the link')
     command=[str(ROOT/entry['object']) if arg==str(ROOT/replaced) else arg for arg in command]
+# Operation instrumentation uses the exact Unix ABI and leaves Nt* return values
+# and side effects intact. The sync replacement only drops unused rusage queries
+# from a nonzero NtDelayExecution; zero-yield status keeps the original path.
+subprocess.run([sys.executable,str(ROOT/'tools/build-wine-optrace.py')],cwd=ROOT,check=True)
+optrace=json.loads((ROOT/'build/wine-optrace/report.json').read_text())
+for name,digest in (optrace['inputs']|optrace['source_hashes']).items():
+    if sha(ROOT/name)!=digest:raise SystemExit('operation trace input changed: '+name)
+if sha(ROOT/optrace['replaces'])!=optrace['original_sync_object_sha256']:raise SystemExit('operation trace base sync object changed')
+for entry in optrace['objects'].values():
+    if sha(ROOT/entry['path'])!=entry['sha256']:raise SystemExit('operation trace object changed')
+original_sync=str(ROOT/optrace['replaces'])
+if command.count(original_sync)!=1:raise SystemExit('Expected one original sync object')
+command=[str(ROOT/optrace['objects']['sync']['path']) if x==original_sync else x for x in command]
+original_file=str(ROOT/optrace['replaces_file'])
+if sha(ROOT/optrace['replaces_file'])!=optrace['original_file_object_sha256']:raise SystemExit('operation trace base file object changed')
+if command.count(original_file)!=1:raise SystemExit('Expected one world file object')
+command=[str(ROOT/optrace['objects']['file']['path']) if x==original_file else x for x in command]
+command[1:1]=[str(ROOT/optrace['objects']['optrace']['path']),*('--wrap='+name for name in optrace['wraps'])]
 # Wine's client server.c uses writev for requests with data. Redirect just that object
 # so every Wine client uses bounded writes, including the title's HID thread (run-0147).
 request_client=ROOT/'build/wow64-world-ps4/server.o'
@@ -213,6 +260,8 @@ command[1:1]=[str(request_writer)]
 steam_build=json.loads((ROOT/'build/steam-hosted/manifest.json').read_text())
 steam_object=ROOT/steam_build['object']
 if sha(steam_object)!=steam_build['object_sha256']:raise SystemExit('Steam object differs from its build')
+for source,digest in steam_build['sources_sha256'].items():
+    if sha(ROOT/source)!=digest:raise SystemExit('Steam source differs from its producer: '+source)
 command[1:1]=[str(steam_object)]
 command[1:1]=['--wrap=exit','--wrap=_exit','--wrap=sceKernelDebugOutText','--wrap=write','--wrap=vfprintf','--wrap=fprintf','--wrap=fputs','--wrap=fwrite',str(wrapper),str(pad),str(overlay_obj)];command+=['-lSceSysmodule','-lSceSystemService','-lScePad','-lSceUserService','-lSceRtc','-lSceAudioOut','-lSceNet']
 run(command)
@@ -259,7 +308,7 @@ pop_spec=importlib.util.spec_from_file_location('pop_wine_child_builder',ROOT/'t
 pop_builder=importlib.util.module_from_spec(pop_spec);pop_spec.loader.exec_module(pop_builder)
 pop_builder.build_wine_prx(command,{'client_object':str(request_client_chunked.relative_to(ROOT)),
     'client_object_sha256':sha(request_client_chunked),'writer_object':str(request_writer.relative_to(ROOT)),
-    'writer_object_sha256':sha(request_writer)})
+    'writer_object_sha256':sha(request_writer)},performance_diagnostics=args.performance_diagnostics)
 (data/'orbisdesk').mkdir(exist_ok=True)
 shutil.copyfile(pop_builder.WORK/'pop-wine-child.prx',data/'orbisdesk/pop-wine-child.prx')
 prefix=data/'wine-prefix';prefix.mkdir(exist_ok=True)
@@ -378,6 +427,9 @@ for target in (data/'wine/lib/wine/i386-windows/ddraw.dll',prefix/'drive_c/windo
 # over the staged one; its Unix side is in the ELF from the same tree (tools/build-winevulkan-ps4.py).
 vk_batch=json.loads((ROOT/'out/winevulkan-batch/manifest.json').read_text())
 if vk_batch['builder_sha256']!=sha(ROOT/'tools/build-winevulkan-batch.py'):raise SystemExit('winevulkan batch differs from its builder')
+if vk_batch.get('hotpath_patch_sha256')!=sha(ROOT/'tools/wine_vk_batch_hotpath.py'):raise SystemExit('winevulkan hotpath patch differs from its build')
+for name in ('tools/wine_vk_descriptor_cache.py','platform/ps4/pw_vk_descriptor_cache.h','platform/ps4/pw_vk_descriptor_cache_pe.inc.c'):
+    if vk_batch.get('descriptor_sources',{}).get(name)!=sha(ROOT/name):raise SystemExit('winevulkan descriptor cache differs from its build: '+name)
 for target in (data/'wine/lib/wine/i386-windows/winevulkan.dll',prefix/'drive_c/windows/syswow64/winevulkan.dll'):
     copy_verified(ROOT/'out/winevulkan-batch'/vk_batch['winevulkan']['path'],target,vk_batch['winevulkan']['sha256'])
 # W160: the 32-bit wined3d with command stream timing (tools/build-wined3d-hw.py), over the staged one.
@@ -658,7 +710,10 @@ for arch,windows in (('x86_64-windows','system32'),('i386-windows','syswow64')):
 shutil.copyfile(prefix/'drive_c/windows/Fonts/tahoma.ttf',prefix/'drive_c/orbis/tahoma.ttf')
 # W044: the hardware explorer (tools/build-explorer-hw.py: Start glyph, Run/Exit glyphs,
 # clock) replaces the pinned one in every place Wine may load it from.
-explorer=json.loads((ROOT/'out/explorer-hw/manifest.json').read_text())['explorer']
+explorer_build=json.loads((ROOT/'out/explorer-hw/manifest.json').read_text())
+if explorer_build.get('registry_worker_source_sha256')!=sha(ROOT/'platform/ps4/pw_overlay_registry_guest.inc.c'):
+    raise SystemExit('Explorer registry worker source differs from its compiled proof')
+explorer=explorer_build['explorer']
 protocol_sha=sha(ROOT/'platform/ps4/pw_shell_open.h')
 for proof in ('out/explorer-hw/manifest.json','out/wfm/manifest.json'):
     if json.loads((ROOT/proof).read_text()).get('open_protocol_sha256')!=protocol_sha:
@@ -687,6 +742,14 @@ for name in games['system32']+games['notices']:
 # W052: ntdll and kernelbase that run 64-bit GUI programs as guests of this process
 # (tools/build-guest-hw.py), in the library directory and wherever the prefix has a copy.
 guest64=json.loads((ROOT/'out/guest-hw/manifest.json').read_text())
+for source,digest in guest64['startup_sources'].items():
+    if sha(ROOT/source)!=digest:raise SystemExit('PE64 startup input differs from build: '+source)
+for source,digest in guest64['quiescence_sources'].items():
+    if sha(ROOT/source)!=digest:raise SystemExit('guest quiescence input differs from build: '+source)
+for source,digest in guest64['compiler_sources'].items():
+    if sha(ROOT/source)!=digest:raise SystemExit('guest compiler policy input differs from build: '+source)
+for source,digest in guest64['fault_context_sources'].items():
+    if sha(ROOT/source)!=digest:raise SystemExit('guest fault context input differs from build: '+source)
 for source,digest in guest64.get('input_sha256',{}).items():
     if sha(ROOT/source)!=digest:raise SystemExit('guest DLL input changed: '+source)
 for name,e in guest64['modules'].items():
@@ -697,7 +760,13 @@ for name,e in guest64['modules'].items():
 # 32-bit world (tools/build-guest-hw.py), in wine/lib/wine/i386-guest only: ntdll Unix looks there first
 # in a 64-bit process (tools/build-wow64-world-ps4.py); a relaunched 32-bit program keeps the stock ones.
 guest32=json.loads((ROOT/'out/guest-hw-i386/manifest.json').read_text())
+for source,digest in guest32['startup_sources'].items():
+    if sha(ROOT/source)!=digest:raise SystemExit('i386 startup input differs from build: '+source)
 if guest32['builder_sha256']!=sha(ROOT/'tools/build-guest-hw.py'):raise SystemExit('i386 guest DLLs differ from their builder')
+for source,digest in guest32['compiler_sources'].items():
+    if sha(ROOT/source)!=digest:raise SystemExit('i386 guest compiler policy input differs from build: '+source)
+for source,digest in guest32['fault_context_sources'].items():
+    if sha(ROOT/source)!=digest:raise SystemExit('i386 guest fault context input differs from build: '+source)
 for source,digest in guest32.get('input_sha256',{}).items():
     if sha(ROOT/source)!=digest:raise SystemExit('i386 guest DLL input changed: '+source)
 (data/'wine/lib/wine/i386-guest').mkdir(parents=True,exist_ok=True)
@@ -712,7 +781,7 @@ for name,e in guest32['modules'].items():
 HOST_TREE_MODULES=[f'dlls/{stem}/x86_64-windows/{stem}.dll' for stem in
                    ('winevulkan','vulkan-1','winhttp','jsproxy','avrt','dxgi','d3dcompiler_47','dwmapi','wined3d')]
 HOST_TREE_MODULES+=[f'dlls/{stem}/i386-windows/{stem}.dll' for stem in ('d3dcompiler_47','dwmapi')]
-subprocess.run(['make','-j8',*HOST_TREE_MODULES],cwd=ROOT/'.deps/wine/runtime/build',capture_output=True,text=True,check=True)
+require_host_targets(HOST_TREE_MODULES)
 vulkan_files={}
 for stem in ('winevulkan','vulkan-1'):
     source=ROOT/'.deps/wine/runtime/build/dlls'/stem/'x86_64-windows'/(stem+'.dll')
@@ -974,6 +1043,12 @@ text+='\n[Software\\\\Wine\\\\AppDefaults\\\\explorer.exe\\\\DllOverrides] 17933
 # desktop exercises the PW_EXEC_SEPARATE path (tools/build-guest-hw.py), which spawns the separate-process
 # child that joins this wineserver. ps4_execution_mode reads AppDefaults\<base>\OrbisExecutionMode (HKCU).
 text+='\n[Software\\\\Wine\\\\AppDefaults\\\\separate_probe64.exe] 1793390636\n#time=1dd68a9cb52bf36\n"OrbisExecutionMode"="separate"\n'
+# 04.66 (GTA IV, run-0045 of 20261124T190700Z): Social Club's SocialClubHelper.exe (CEF) runs in a separate
+# process (04.65) and its chrome_elf.dll aborted at load: PartitionAlloc's GigaCage reserves 64 GiB of address
+# space at once, which the console refuses (PWVM reserve of 0x1000000000 bytes failed, ENOMEM). Chromium of that
+# era leaves GigaCage off below Windows 8.1 (IsWindows8Point1OrGreater), so the helper reports Windows 7.
+if '[Software\\\\Wine\\\\AppDefaults\\\\SocialClubHelper.exe]' in text:raise SystemExit('user.reg: unexpected SocialClubHelper.exe AppDefaults')
+text+='\n[Software\\\\Wine\\\\AppDefaults\\\\SocialClubHelper.exe] 1793390636\n#time=1dd68a9cb52bf36\n"Version"="win7"\n'
 # W045: a dark scheme through the system colours (the prefix's Colors key is empty, so Wine
 # used its classic grey). Light text on every dark face: buttons and taskbar, menus,
 # captions, windows, tooltips; blue selection with white text.
@@ -1174,6 +1249,16 @@ for item in sorted((windows/'system32').iterdir()):
     if item.suffix.lower()=='.nls' and not (windows/'syswow64'/item.name).exists():shutil.copyfile(item,windows/'syswow64'/item.name)
 if (windows/'system32/winmetadata').is_dir():
     shutil.copytree(windows/'system32/winmetadata',windows/'syswow64/winmetadata',dirs_exist_ok=True)
+# A real PE32 child uses stock ntdll rather than i386-guest. Its only added
+# behavior is the same explicit per-EXE startup helper, with no guest model.
+startup32=json.loads((ROOT/'out/steamstub-process32/manifest.json').read_text())
+if startup32['builder_sha256']!=sha(ROOT/'tools/build-guest-hw.py'):
+    raise SystemExit('process32 startup DLL differs from its builder')
+for source,digest in {**startup32['input_sha256'],**startup32['startup_sources']}.items():
+    if sha(ROOT/source)!=digest:raise SystemExit('process32 startup input differs from build: '+source)
+startup_ntdll=startup32['modules']['ntdll.dll']
+for target in (data/'wine/lib/wine/i386-windows/ntdll.dll',windows/'syswow64/ntdll.dll'):
+    copy_verified(ROOT/'out/steamstub-process32'/startup_ntdll['path'],target,startup_ntdll['sha256'])
 # W303: Control Panel applets a complete host tree adds that do not load here (CPlApplet not found: no Bluetooth or
 # infrared stack); the user's choice keeps appwiz, desk and inetcpl, which open
 REMOVED_APPLETS=('bthprops.cpl','irprops.cpl')
@@ -1225,8 +1310,7 @@ while pending:
     for name in pe_imports(system32[dll])-needed.keys():needed[name]=dll;pending.append(name)
 if missing:raise SystemExit('MangoJuice imports DLLs system32 lacks: '+', '.join(sorted(missing)))
 I386_PROGRAMS=('explorer','rundll32','svchost','winedevice')
-subprocess.run(['make','-j8',*[f'programs/{p}/i386-windows/{p}.exe' for p in I386_PROGRAMS]],
-               cwd=ROOT/'.deps/wine/runtime/build',capture_output=True,text=True,check=True)
+require_host_targets([f'programs/{p}/i386-windows/{p}.exe' for p in I386_PROGRAMS])
 for p in I386_PROGRAMS:
     target=windows/'syswow64'/(p+'.exe')
     if not target.exists():shutil.copyfile(ROOT/'.deps/wine/runtime/build/programs'/p/'i386-windows'/(p+'.exe'),target)
@@ -1351,6 +1435,31 @@ stale_removed=0
 for path in obsolete_files:
     if (data/path).is_file():(data/path).unlink();stale_removed+=1
 print(json.dumps({'stale_runtime_files_removed':stale_removed}))
+# 04.92 (docs/VCRUNTIME_FALLBACK.md): the Visual C++ 2010-2022 runtime DLLs of system32 and syswow64, which a
+# Microsoft redistributable a game installs can own on the console and delete again (its uninstall, or the rollback
+# of a failed install: Wine's MSI keeps no backup of the copies it replaced). Each must be Wine's here (an
+# OrbisDesk-shipped Microsoft copy would never be updated), and a second copy goes to wine/lib/wine/vcrt-fallback,
+# which no installer owns and Wine never loads from (its builtin search is lib/wine/<arch>-windows/<name> and
+# lib/wine/<name>). The launcher restores a missing prefix copy from there on every start, with or without
+# --runtime-outside-package (native/hw_install.h hw_install_vcrt_repair, list.txt as its contract).
+from console_state import is_vcrt_file,is_wine_builtin,VCRT_FALLBACK_DIR,VCRT_FALLBACK_LIST,vcrt_fallback_path
+fallback_root=data/VCRT_FALLBACK_DIR
+if fallback_root.exists():
+    for stale in sorted(fallback_root.rglob('*'),reverse=True):
+        stale.unlink() if stale.is_file() else stale.rmdir()
+vcrt_files=sorted(p.relative_to(data).as_posix() for folder in ('system32','syswow64')
+                  for p in (prefix/'drive_c/windows'/folder).iterdir() if p.is_file())
+vcrt_files=[path for path in vcrt_files if is_vcrt_file(path)]
+if not any(path.endswith('/syswow64/vcruntime140.dll') for path in vcrt_files):
+    raise SystemExit('VC++ runtime fallback: syswow64/vcruntime140.dll is not in the runtime')
+vcrt_list='ORBISDESK-VCRT 1\n'
+for path in vcrt_files:
+    body=(data/path).read_bytes()
+    if not is_wine_builtin(body[:0x50]):raise SystemExit('VC++ runtime file is not a Wine builtin: '+path)
+    copy=data/vcrt_fallback_path(path);copy.parent.mkdir(parents=True,exist_ok=True);copy.write_bytes(body)
+    vcrt_list+='%s %d %s\n'%(hashlib.sha256(body).hexdigest(),len(body),vcrt_fallback_path(path)[len(VCRT_FALLBACK_DIR):])
+(data/VCRT_FALLBACK_LIST).write_text(vcrt_list,encoding='utf-8',newline='\n')
+print(json.dumps({'vcrt_fallback_files':len(vcrt_files),'vcrt_fallback_mb':round(sum((data/p).stat().st_size for p in vcrt_files)/2**20,1)}))
 # The runtime's inventory (also the manifest's, below) and what the console must drop
 runtime_directories=[p.relative_to(data).as_posix() for p in sorted(data.rglob('*')) if p.is_dir()]
 runtime_files={p.relative_to(data).as_posix():{'sha256':sha(p),'bytes':p.stat().st_size} for p in sorted(data.rglob('*')) if p.is_file()}
@@ -1366,10 +1475,13 @@ user_reg_reset=[]   # CONSOLE_OWNED keys this build takes from its own user.reg 
 from console_state import CONSOLE_OWNED,CONSOLE_OWNED_FILES
 for path in CONSOLE_OWNED_FILES:
     if path not in runtime_files:raise SystemExit('console-owned file not in the runtime: '+path)
+for path in vcrt_files:   # the VC++ runtime DLLs and their fallback copies (above) are shipped
+    if path not in runtime_files or vcrt_fallback_path(path) not in runtime_files:raise SystemExit('VC++ runtime file not shipped: '+path)
 install={'schema_version':1,'build':HW_BUILD_ID,'app_version':args.app_version,'state_root':'/data/orbisdesk',
     'writable':['wine-prefix','wine-home'],'directories':runtime_directories,
     'files':[[path,e['sha256'],e['bytes']] for path,e in runtime_files.items()],
     'obsolete_files':obsolete_files,'console_owned':list(CONSOLE_OWNED),'console_owned_files':list(CONSOLE_OWNED_FILES),
+    'vcrt_files':vcrt_files,
     'user_reg_reset':user_reg_reset,
     'host_profile':host_profiles[0].name,'bytes':sum(e['bytes'] for e in runtime_files.values())}
 install_json=work/'install.json'
@@ -1382,6 +1494,7 @@ install_text='ORBISDESK-INSTALL 1\n'+install_line('B',HW_BUILD_ID)+install_line(
 install_text+=''.join(install_line('W',w) for w in install['writable'])
 install_text+=''.join(install_line('K',k) for k in CONSOLE_OWNED)+''.join(install_line('R',k) for k in user_reg_reset)
 install_text+=''.join(install_line('P',p) for p in CONSOLE_OWNED_FILES)
+install_text+=''.join(install_line('V',v) for v in vcrt_files)
 install_text+=''.join(install_line('D',d) for d in runtime_directories)
 install_text+=''.join(install_line('F','%s %d %s'%(e['sha256'],e['bytes'],path)) for path,e in runtime_files.items())
 install_text+=''.join(install_line('O',o) for o in obsolete_files)
@@ -1417,7 +1530,88 @@ manifest['build_identity']={'files_with_build_paths':len(identity_hits),'allowed
 manifest['runs_until_closed']=True
 manifest['obsolete_files']=obsolete_files
 manifest['user_reg_reset']=user_reg_reset
+manifest['vcrt_fallback']={'doc':'docs/VCRUNTIME_FALLBACK.md','files':vcrt_files,'copies':VCRT_FALLBACK_DIR,
+    'list':VCRT_FALLBACK_LIST,'list_sha256':runtime_files[VCRT_FALLBACK_LIST]['sha256'],
+    'rule':'a prefix copy that is not a Wine builtin is kept; a missing one is restored from the copies on every start'}
 manifest['runtime_embedded']={'embedded':not args.runtime_outside_package,'install_json':'runtime/install.json','install_json_sha256':sha(install_json),'files':len(runtime_files),'bytes':install['bytes']}
+manifest['performance_diagnostics']={'enabled':args.performance_diagnostics,
+    'empty_submit':'asynchronous GFX flush CS, original CPU fallback for other queues or explicit control',
+    'cpu_control_file':'/data/orbisdesk/perf-empty-submit-cpu.txt',
+    'summaries':['PWPERF','PWFPS','PWFG','PWQUEUE','PWVK present','PWTHREADPERF','PW_NATIVE_PROFILE'],
+    'queue_reports':'first use, 5-second timer including zeroes, program change and process exit; cumulative totals',
+    'thread_profile':'WoW64 per-thread TSC buckets plus RUSAGE_THREAD CPU, block I/O and scheduling counters',
+    'wow64native_builder_sha256':sha(ROOT/'tools/build-wow64native-ps4.py'),
+    'mesa_async_patch_sha256':sha(ROOT/'tools/vk-h0/patch-mesa-async-empty-submit.py')}
+manifest['source_hashes']['native/wine_vk_runtime.c']=sha(ROOT/'native/wine_vk_runtime.c')
+for source in ('platform/ps4/pw_overlay_profiles.h','native/hw_overlay_profiles.inc.c','native/hw_overlay_profiles_draw.inc.c','native/hw_pad_remap.h'):
+    manifest['source_hashes'][source]=sha(ROOT/source)
+manifest['overlay_profiles']={'selector':True,'offline_editing':True,'history_entries':128,
+    'saved_preference_slots':64,'internal_executables_filtered':True,'file_browser':False,
+    'renderer_application':'next executable start','runtime_settings':'apply only for current runtime owner',
+    'hardware_validation':'pending'}
+manifest['overlay_profiles']['input_options']={'swapsticks':'left/right axes and L3/R3',
+    'swapbuttons':'A/B and X/Y; cross/circle and square/triangle',
+    'default':'off; per executable','native_menu_controls':'physical, unchanged',
+    'application':'once before shared gamepad state and keyboard/mouse emulation'}
+manifest['overlay_profiles']['registry_worker']='Explorer startup; independent of first guest launch'
+manifest['overlay_profiles']['renderer_timeout']='all GET/SET requests bounded to 3s; failed reads expose retry'
+for source in ('platform/ps4/pw_overlay_registry_guest.inc.c','tools/build-explorer-hw.py'):
+    manifest['source_hashes'][source]=sha(ROOT/source)
+for source in ('platform/ps4/pw_present_trace.h','platform/ps4/pw_present_trace.inc.c'):
+    manifest['source_hashes'][source]=sha(ROOT/source)
+manifest['performance_diagnostics']['presentation_stages']='per-thread outside callback, frame metadata lock/work, preparation (including FG), limiter and tail; wall time includes waits; blit is non-additive'
+manifest['source_hashes']['platform/ps4/pw_trace.h']=sha(ROOT/'platform/ps4/pw_trace.h')
+manifest['source_hashes']['tools/wine_vk_batch_hotpath.py']=sha(ROOT/'tools/wine_vk_batch_hotpath.py')
+manifest['source_hashes']['tools/build-winevulkan-batch.py']=sha(ROOT/'tools/build-winevulkan-batch.py')
+for source,digest in vk_batch['descriptor_sources'].items():manifest['source_hashes'][source]=digest
+manifest['descriptor_cache']={'mode':'synchronous per-producer cache, masked writes and resource epoch invalidation',
+    'native_protocol':'private negotiated dual real-driver query; standard batch v1/v2 unchanged',
+    'control_file':'/data/orbisdesk/perf-descriptor-cache.off','hardware_validation':'pending',
+    'audits':'first 16 hits per producer, then every 4096; any mismatch disables cache'}
+manifest['guest_quiescence']={'signal':'thread-directed SIGQUIT, only after raw handler verification',
+    'acknowledgement':'private tagged ThreadTimes extension; native exit boundary and generation token',
+    'failure_policy':'retain guest code and resources if execution is active or unknown','hardware_validation':'pending'}
+manifest['compiler_policy']={'default':'DXVK defaults; explicit user configuration preserved', 'overlay_selector':False,
+    'migration':'ignore retired overlay.ini compiler.* keys; remove only marked generated DXVK_CONFIG suffix',
+    'activation':'restart OrbisDesk to discard retained DXVK instances',
+    'pipeline_library_override':False,'hardware_validation':'pending'}
+manifest['operation_trace']={'ops':optrace['wraps'],'clock':'kernel TSC frequency; serialized TSC reads',
+    'summaries':'top three per thread per five seconds','slow_events':'at most eight per operation per five seconds across the process; nonblocking budget',
+    'semantics':'original status and errno; outermost traced operation only; requested read bytes, not completed bytes',
+    'optimization':'nonzero timed sleeps keep sched_yield without unused rusage queries; zero yields unchanged'}
+manifest['operation_trace']['read_stages']='lookup, buffer, IO, completion; per-kind independent summaries; inline bytes only, unknown delegated bytes excluded'
+manifest['source_hashes'].update(optrace['source_hashes'])
+manifest['source_hashes'].update(present_pixels)
+manifest['source_hashes']['tools/relink-win32u-boot.py']=sha(ROOT/'tools/relink-win32u-boot.py')
+manifest['pixel_presentation']={'formats':'BGRA/RGBA 32-bit; packed 4444, 565 and 5551 converted to BGRA',
+    'ownership':'GPU-readable persistent window storage; released on swapchain forget and window destruction',
+    'validation':'format, dimensions and source stride checked before publication; 32-bit zero-copy preserved',
+    'framegen':'packed sources captured from the existing converted BGRA layer; same scheduler identity, no extra conversion',
+    'diagnostics':'PWPIXELS layer / PWPIXELS rejected / PWFG normalized_source','hardware_validation':'pending physical colour/fullscreen/close/packed-framegen tests'}
+manifest['source_hashes'].update(world_build['fd_pressure_sources'])
+manifest['guest_compatibility']={'version':'per-EXE Wine AppDefaults and guest manifest',
+    'fd_cache':'04.61: at most 64 retained regular-file/directory client copies; >=512 still uncached; no live-cache eviction',
+    'fd_resource_errors':'transient descriptor/memory failures are retried instead of cached; bounded PWFS fd_lookup_failed diagnostics',
+    'fd_pressure_measurement':'first EMFILE/ENFILE: adapter origins, atomic cache snapshot, read-only kernel control; original error preserved',
+    'dll_search':'default application directory is the calling guest EXE directory',
+    'installer':'guest WinMain arguments and real DuplicateHandle through registered guest process handles',
+    'hardware_validation':'pending; Half-Life g_pFileSystem and WiX Burn end-to-end require a new console run'}
+for source in ('platform/ps4/pw_compiler_policy.h','platform/ps4/pw_compiler_guest.inc.c','platform/ps4/pw_guest_fault_context.inc.c','native/pop_wine_child.c','native/hw_overlay.c'):
+    manifest['source_hashes'][source]=sha(ROOT/source)
+manifest['source_hashes']['fixtures/win32/orbis32host.c']=sha(ROOT/'fixtures/win32/orbis32host.c')
+manifest['source_hashes']['tools/build-pop-wine-child.py']=sha(ROOT/'tools/build-pop-wine-child.py')
+manifest['compiler_policy']['diagnostics']='DXVK INFO worker count announcements in performance builds; environment policy logs do not prove effective worker count'
+for source in ('tools/wine_guest_quiesce.py','platform/ps4/pw_thread_quiesce.h','platform/ps4/pw_guest_quiesce.inc.c','tools/build-wow64-world-ps4.py','platform/ps4/pw_wine_signals.c','platform/ps4/pw_native_fault_record.h','tools/build-wine-delete-server.py'):
+    manifest['source_hashes'][source]=sha(ROOT/source)
+manifest['performance_diagnostics']['batch_reports']='first present and every 300 presents; top unbatched functions, empty housekeeping skips'
+manifest['performance_diagnostics']['fg_reports']='periodic shown_rate; generated flips confirmed, source-real submissions; startup preparation timing'
+manifest['thread_alerts']={'backend':'kernel-event-with-per-entry-server-fallback',
+    'pending_fastpath':'process-local binary bit; kernel parking only when not ready; stale wakes rechecked',
+    'control_file':'/data/orbisdesk/perf-thread-alert-server.txt',
+    'scope':'NtAlertThreadByThreadId and NtWaitForAlertByThreadId; process-local only',
+    'hardware_validation':'pending'}
+for source in ('platform/ps4/pw_wine_thread_alert.inc.c','tools/wine_thread_alert.py','tools/prepare-wine-boot.py'):
+    manifest['source_hashes'][source]=sha(ROOT/source)
 manifest['result_name']='text-result.txt'
 manifest['expected_prefix']='passed=1;family_tahoma=1;'
 # W112 retains W103's private system.o override and rebuilds native telemetry.
@@ -1537,6 +1731,8 @@ for source in (ROOT/'platform/ps4/pw_dirent_record.h',ROOT/'native/wine_dirent_r
                ROOT/'platform/ps4/pw_fps_limit.h',ROOT/'platform/ps4/pw_framegen_sched.h'):
     manifest['source_hashes'][str(source.relative_to(ROOT))]=sha(source)
 manifest['dos_runtime']=dos
+manifest['steam_client']=steam_build
+manifest['source_hashes'].update(steam_build['sources_sha256'])
 for source in ('native/dos_audio.c','native/doshost_win32.c','platform/ps4/pw_dos_audio.h','tools/explorer-dos.h','tools/build-dos-runtime.py','dos.lock.json'):
     manifest['source_hashes'][source]=sha(ROOT/source)
 manifest['product']={'name':'OrbisDesk','slug':'orbisdesk','state_root':'/data/orbisdesk',
@@ -1548,6 +1744,9 @@ manifest['request_writer']={
     'writer_object_sha256':sha(request_writer)}
 manifest['source_hashes'][str(request_writer_source.relative_to(ROOT))]=sha(request_writer_source)
 for source in ('platform/ps4/pw_brand.h','tools/project_brand.py','tools/orbis_package.py'):
+    manifest['source_hashes'][source]=sha(ROOT/source)
+manifest['steamstub_process32']=startup32
+for source in ('platform/ps4/pw_guest_steamstub.inc.c','platform/ps4/pw_steamstub_profile.h','tools/wine_steamstub_startup.py'):
     manifest['source_hashes'][source]=sha(ROOT/source)
 (out/'manifest.json').write_text(json.dumps(manifest,indent=2)+'\n')
 print(json.dumps({'package':manifest['package'],'runtime_files':len(manifest['runtime_files']),
