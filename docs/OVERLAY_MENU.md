@@ -120,7 +120,7 @@ CONTROLS → KEY MAPPING gives each button and stick direction a keyboard key or
 - **The value at the right of a row** is one of:
   - its key, in the accent colour while it differs from the saved file;
   - `--`, for no key. It is in the accent colour when a saved key is being cleared;
-  - `AUTO: <arrow>`, dim, on a left stick direction without a key. Once a profile has keys, `hw_pad.c` gives the left stick the arrows;
+  - `AUTO: W`, `AUTO: S`, `AUTO: A` or `AUTO: D`, dim, on an unmapped left-stick direction. Once a profile has keys, `hw_pad.c` maps the left stick to WASD; explicit `stick_up/down/left/right` lines override those defaults;
   - `POINTER`, dim, on a stick that `stick = mouse` or `rstick = mouse` keeps as the pointer or mouse look;
   - `SYSTEM`, on SHARE. The system keeps that button: the SDK's pad state has no bit for it, so it cannot be mapped. X on it only shows a toast.
 - **The bottom band, as in the menu.** It holds the help and the buttons line:
@@ -163,7 +163,7 @@ L3+R3 closes everything from either place, and unsaved changes are dropped.
 - The right stick's directions do not apply with `rstick = mouse`. The screen drops that line, and likewise `stick = mouse`, once a direction of that stick gets a key.
 - The rules of W181 are unchanged:
   - once a profile has a key, buttons without one send nothing;
-  - the left stick sends the arrows unless named or `stick = mouse`;
+  - the left stick sends W/S/A/D unless named or `stick = mouse`;
   - keys do not go while a program reads the pad through XInput (game mode).
 - The screen's help says this.
 

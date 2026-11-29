@@ -362,13 +362,14 @@ void pw_hw_pad_profile(const char *exe)
         if(profile_sources[i].button==ORBIS_PAD_BUTTON_TOUCH_PAD) profile_touchpad=1;
     }
     fclose(ini);
-    /* the stick sends the arrows unless the profile names other keys for it or keeps it as pointer */
-    static const struct {uint32_t stick,vk;} arrows[]={{STICK_UP,VK_UP},{STICK_DOWN,VK_DOWN},{STICK_LEFT,VK_LEFT},{STICK_RIGHT,VK_RIGHT}};
+    /* the stick sends WASD unless the profile names other keys for it or keeps it as pointer */
+    static const struct {uint32_t stick,vk;} stick_defaults[]={
+        {STICK_UP,'W'},{STICK_DOWN,'S'},{STICK_LEFT,'A'},{STICK_RIGHT,'D'}};
     /* W248: only for a key profile: one with only rstick lines leaves the emulation as it is */
     for(unsigned a=0;!profile_stick_mouse && (profile_count || stick_set) && a<4 && profile_count<PROFILE_KEYS;a++) {
         unsigned i;
-        for(i=0;i<profile_count;i++) if(profile_keys[i].stick==arrows[a].stick) break;
-        if(i==profile_count) {profile_keys[profile_count].button=0;profile_keys[profile_count].stick=arrows[a].stick;profile_keys[profile_count++].vk=arrows[a].vk;}
+        for(i=0;i<profile_count;i++) if(profile_keys[i].stick==stick_defaults[a].stick) break;
+        if(i==profile_count) {profile_keys[profile_count].button=0;profile_keys[profile_count].stick=stick_defaults[a].stick;profile_keys[profile_count++].vk=stick_defaults[a].vk;}
     }
     profile_active=profile_count>0 || stick_set;
     if(profile_active || rstick_mouse) snprintf(profile_name,sizeof(profile_name),"%s",base);

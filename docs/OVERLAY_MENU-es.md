@@ -120,7 +120,7 @@ CONTROLES → MAPEO DE TECLAS le da a cada botón y dirección de stick una tecl
 - **El valor a la derecha de una fila** es uno de estos:
   - su tecla, en color de acento mientras difiere del archivo guardado;
   - `--`, si no tiene tecla. Va en color de acento cuando se está quitando una tecla guardada;
-  - `AUTO: <flecha>`, apagado, en una dirección del stick izquierdo sin tecla. Cuando un perfil tiene teclas, `hw_pad.c` le da al stick izquierdo las flechas;
+  - `AUTO: W`, `AUTO: S`, `AUTO: A` o `AUTO: D`, apagado, en una dirección del stick izquierdo sin asignación. Cuando un perfil tiene teclas, `hw_pad.c` asigna WASD al stick izquierdo; las líneas explícitas `stick_up/down/left/right` reemplazan esos valores predeterminados;
   - `PUNTERO`, apagado, en un stick que `stick = mouse` o `rstick = mouse` deja como puntero o como vista con el mouse;
   - `SISTEMA`, en SHARE. El sistema se queda con ese botón: el estado del mando del SDK no tiene un bit para él, así que no se puede mapear. X sobre él sólo muestra un aviso.
 - **La franja de abajo, como en el menú.** Lleva la ayuda y la línea de botones:
@@ -163,7 +163,7 @@ L3+R3 cierra todo desde cualquiera de los dos lugares, y se descartan los cambio
 - Las direcciones del stick derecho no valen con `rstick = mouse`. La pantalla quita esa línea, y lo mismo `stick = mouse`, cuando una dirección de ese stick recibe una tecla.
 - Las reglas de W181 no cambian:
   - cuando un perfil tiene una tecla, los botones sin tecla no mandan nada;
-  - el stick izquierdo manda las flechas salvo que se lo nombre o haya `stick = mouse`;
+  - el stick izquierdo manda W/S/A/D salvo que se lo nombre o haya `stick = mouse`;
   - las teclas no van mientras un programa lee el mando por XInput (modo juego).
 - La ayuda de la pantalla lo dice.
 

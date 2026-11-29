@@ -7,6 +7,9 @@ r=Path(__file__).resolve().parents[1]
 parser=argparse.ArgumentParser();parser.add_argument('--preview-dir',type=Path);args=parser.parse_args()
 source=r/'native/hw_overlay.c';text=source.read_text()
 pad=(r/'native/hw_pad.c').read_text()
+assert re.search(r"stick_defaults\[\]\s*=\s*\{\s*\{STICK_UP,'W'\},\s*\{STICK_DOWN,'S'\},\s*\{STICK_LEFT,'A'\},\s*\{STICK_RIGHT,'D'\}\s*\}",pad)
+smk=(r/'fixtures/padmaps/SuperMarioKart.exe.ini').read_text()
+assert all(f"stick_{direction} = {key}" in smk for direction,key in (("up","up"),("down","down"),("left","left"),("right","right")))
 poll=pad[pad.index('static int poll_controller('):pad.index('static int poll_mouse(')]
 assert poll.index('pw_hw_overlay_pad(&data)')<poll.index('pw_pad_remap(&data,')<poll.index('pad_last=data;')<poll.index('int dx=')
 assert pad.count('pw_pad_remap(')==1
