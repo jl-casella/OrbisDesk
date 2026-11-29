@@ -560,8 +560,18 @@ Library LoadLibrary(Context& context, const playden::StoredSession& session, con
     if (family_probe->library) {
       std::set<std::uint32_t> owned_apps = licenses.owned_apps;
       for (const auto app : raw->apps) owned_apps.insert(app);
+      std::size_t license_matches = 0, already_owned = 0, excluded = 0, non_game = 0;
+      for (const auto& app : family_probe->library->apps) {
+        license_matches += licenses.shared_apps.count(app.appid) != 0;
+        already_owned += owned_apps.count(app.appid) != 0;
+        excluded += app.exclude_reason != 0;
+        non_game += app.app_type != playden::steam::kFamilyAppTypeGame &&
+                    app.app_type != playden::steam::kFamilyAppTypeDemo;
+      }
       const auto family_apps = orbisdesk::FamilyGameApps(licenses.shared_apps, owned_apps, &*family_probe->library);
       raw->family_apps.assign(family_apps.begin(), family_apps.end());
+      note("PWSTEAM family filter license_matches=%zu already_owned=%zu excluded=%zu non_game=%zu",
+           license_matches, already_owned, excluded, non_game);
     }
     const char* family_status = family_probe->outcome == steam::FamilyProbe::Outcome::kGroup
                                     ? (family_probe->library ? "ok" : "failed")
