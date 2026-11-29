@@ -558,8 +558,7 @@ Library LoadLibrary(Context& context, const playden::StoredSession& session, con
     const steam::FamilyLog quiet_log = [](const std::string&) {};
     family_probe = steam::ProbeFamily(session, perform, quiet_log, cancel);
     if (family_probe->library) {
-      std::set<std::uint32_t> owned_apps = licenses.owned_apps;
-      for (const auto app : raw->apps) owned_apps.insert(app);
+      const auto owned_apps = orbisdesk::PersonallyOwnedApps(licenses.owned_apps, licenses.shared_apps, raw->apps);
       std::size_t license_matches = 0, already_owned = 0, excluded = 0, non_game = 0;
       for (const auto& app : family_probe->library->apps) {
         license_matches += licenses.shared_apps.count(app.appid) != 0;

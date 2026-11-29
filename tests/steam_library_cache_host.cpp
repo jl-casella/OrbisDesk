@@ -112,7 +112,11 @@ int main(int argc, char** argv) {
                  {503, {}, 1, "Excluded", playden::steam::kFamilyAppTypeGame, 4},
                  {504, {}, 0, "Not Licensed", playden::steam::kFamilyAppTypeGame, 5},
                  {10, {}, 0, "Already Owned", playden::steam::kFamilyAppTypeGame, 6}};
-  const auto family_apps = orbisdesk::FamilyGameApps({500, 501, 503}, {10}, &family);
+  // CM's license `owned_apps` includes family-shared apps; subtract `shared_apps` first or the family
+  // filter mistakes every borrowed game for a personally owned title.
+  const auto personally_owned = orbisdesk::PersonallyOwnedApps({10, 500, 501, 503, 504}, {500, 501, 503}, {10});
+  CHECK((personally_owned == std::set<std::uint32_t>{10, 504}));
+  const auto family_apps = orbisdesk::FamilyGameApps({500, 501, 503}, personally_owned, &family);
   CHECK((family_apps == std::vector<std::uint32_t>{500, 501}));
   CHECK(orbisdesk::FamilyGameApps({500}, {10}, nullptr).empty());
 

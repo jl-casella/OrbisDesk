@@ -10,6 +10,19 @@
 
 namespace orbisdesk {
 
+// CM's owned_apps is the union of personally owned and borrowed app licenses. shared_apps identifies
+// apps that are reachable only through family loans, so remove those before deciding which family-list
+// entries should remain labeled as personally owned. GetOwnedGames supplies another authoritative set
+// of personally owned game IDs.
+inline std::set<std::uint32_t> PersonallyOwnedApps(const std::set<std::uint32_t>& licensed_apps,
+                                                   const std::set<std::uint32_t>& shared_licenses,
+                                                   const std::vector<std::uint32_t>& owned_games) {
+  std::set<std::uint32_t> apps = licensed_apps;
+  for (const auto app : shared_licenses) apps.erase(app);
+  apps.insert(owned_games.begin(), owned_games.end());
+  return apps;
+}
+
 // Steam's family endpoint supplies names and types; the CM license list establishes which apps this
 // account can actually install. Keep the two sources intersected, and leave owned titles in the owned
 // list so they are not mislabeled as borrowed.
