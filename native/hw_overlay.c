@@ -226,7 +226,7 @@ static const char *const strings[LANGS][STRINGS]={
         [S_ITEM_KEYMAP]="MAPEO DE TECLAS",
         [S_HELP_KEYMAP]="UNA TECLA O UN CLIC DEL MOUSE PARA CADA BOTÓN Y DIRECCIÓN DE STICK DEL MANDO, POR PROGRAMA, PARA "
                         "JUEGOS QUE SOLO LEEN TECLADO Y MOUSE. SE GUARDA EN C:\\ORBIS\\PADMAPS.",
-        [S_KM_HELP]="CON UNA TECLA ASIGNADA, LOS BOTONES VACÍOS NO HACEN NADA Y EL STICK IZQUIERDO MANDA LAS FLECHAS (AUTO). "
+        [S_KM_HELP]="CON UNA TECLA ASIGNADA, LOS BOTONES VACÍOS NO HACEN NADA Y EL STICK IZQUIERDO MANDA WASD (AUTO). "
                     "UN PROGRAMA QUE LEE EL MANDO POR XINPUT RECIBE EL MANDO, NO LAS TECLAS.",
         [S_KM_PICK_HELP]="LA TECLA O EL BOTÓN DEL MOUSE QUEDA APRETADO MIENTRAS SE MANTIENE EL BOTÓN DEL MANDO; EL CLIC VA "
                          "DONDE ESTÁ LA FLECHA. LA RUEDA DA UN PASO POR PULSACIÓN. OPTIONS GUARDA.",
@@ -329,7 +329,7 @@ static const char *const strings[LANGS][STRINGS]={
         [S_ITEM_KEYMAP]="KEY MAPPING",
         [S_HELP_KEYMAP]="A KEY OR A MOUSE CLICK FOR EACH BUTTON AND STICK DIRECTION OF THE PAD, PER PROGRAM, FOR GAMES "
                         "THAT READ ONLY THE KEYBOARD AND MOUSE. SAVED IN C:\\ORBIS\\PADMAPS.",
-        [S_KM_HELP]="ONCE A KEY IS SET, EMPTY BUTTONS DO NOTHING AND THE LEFT STICK SENDS THE ARROWS (AUTO). A PROGRAM "
+        [S_KM_HELP]="ONCE A KEY IS SET, EMPTY BUTTONS DO NOTHING AND THE LEFT STICK SENDS WASD (AUTO). A PROGRAM "
                     "THAT READS THE PAD THROUGH XINPUT GETS THE PAD, NOT THE KEYS.",
         [S_KM_PICK_HELP]="THE KEY OR MOUSE BUTTON STAYS DOWN WHILE THE PAD BUTTON IS HELD; A CLICK LANDS WHERE THE POINTER "
                          "IS. THE WHEEL TURNS ONE NOTCH PER PRESS. OPTIONS SAVES.",
@@ -1378,7 +1378,7 @@ static int map_any(int first,int last)
     return 0;
 }
 /* lock held: what a row without a key does, as hw_pad.c would with the pending file: the left stick is the pointer with
- * "stick = mouse" (and no direction set), otherwise it sends the arrows once the profile has a key; the right stick is
+ * "stick = mouse" (and no direction set), otherwise it sends WASD once the profile has a key; the right stick is
  * mouse look with "rstick = mouse" (and no direction set) */
 static int map_left_mouse(void)
 {
@@ -1392,7 +1392,7 @@ static int map_right_mouse(void)
     map_base_value(map_base,"rstick",value,sizeof(value));
     return !strcmp(value,"mouse") && !map_any(MAP_RS_UP,MAP_RS_RIGHT);
 }
-static int map_auto_arrows(void)
+static int map_auto_wasd(void)
 {
     char value[16];
     map_base_value(map_base,"stick",value,sizeof(value));
@@ -2405,9 +2405,9 @@ static void draw_mapper(const struct surface *s)
         else if(map_key[i][0]) {value=pick_label(map_key[i],buffer,sizeof(buffer));colour=strcmp(map_key[i],map_saved[i])?C_EDGE:C_TEXT;}
         else if(map_saved[i][0]) {value="--";colour=C_EDGE;}
         else if(i>=MAP_LS_UP && i<=MAP_LS_RIGHT && map_left_mouse()) value=str(S_KM_MOUSE);
-        else if(i>=MAP_LS_UP && i<=MAP_LS_RIGHT && map_auto_arrows()) {
-            static const int arrows[4]={S_KEY_UP,S_KEY_DOWN,S_KEY_LEFT,S_KEY_RIGHT};
-            snprintf(line,sizeof(line),"%s: %s",str(S_KM_AUTO),str(arrows[i-MAP_LS_UP]));value=line;
+        else if(i>=MAP_LS_UP && i<=MAP_LS_RIGHT && map_auto_wasd()) {
+            static const char *keys[4]={"W","S","A","D"};
+            snprintf(line,sizeof(line),"%s: %s",str(S_KM_AUTO),keys[i-MAP_LS_UP]);value=line;
         } else if(i>=MAP_RS_UP && i<=MAP_RS_RIGHT && map_right_mouse()) value=str(S_KM_MOUSE);
         else value="--";
         text(s,right-text_width(value,2),y+4,value,colour,2);
