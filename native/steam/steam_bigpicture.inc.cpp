@@ -616,18 +616,20 @@ struct LaunchPlan {
   orbisdesk::LaunchEntry start;  // the program, its arguments and folder
   std::string ini;               // with full emulation: the loader's ini
   std::string message;           // when the game can't start from its shortcut
+  bool chosen = false;           // the executable chosen on the game's page (orbisdesk::LaunchOverride)
 };
 
 LaunchPlan PlanLaunch(std::uint32_t app, const orbisdesk::InstalledRecord& record, const std::string& root) {
   LaunchPlan plan;
   const auto cold = ReadColdClient(root);
   const bool full_emulation = cold.on;  // the game's launch mode (LaunchModeMenu), SteamStub or not
-  if (record.steamstub && !full_emulation) {
+  if (record.steamstub && !full_emulation && !orbisdesk::ReadLaunchOverride(root).set) {
     plan.message = "This game has SteamStub DRM. Choose a full emulation launch mode on its page in Steam Big Picture "
                    "(Triangle), then start it again.";
     return plan;
   }
   const auto entry = orbisdesk::ChooseLaunchEntry(record.launches, record.checks, root, record.language, full_emulation);
+  plan.chosen = entry.chosen;
   if (!entry.ok) {
     plan.message = "There is no Windows executable to start (" + entry.skipped + ").";
     return plan;
@@ -678,13 +680,14 @@ void RefreshLaunchPlan(std::uint32_t app) {
     const std::string command =
         "\"" + plan.start.image + "\"" + (plan.start.arguments.empty() ? "" : " " + plan.start.arguments);
     text = "state=ok\nimage=" + plan.start.image + "\ncommand=" + command + "\ndirectory=" + plan.start.directory +
-           "\nini=" + (ini ? "1" : "0") + "\n";
+           "\nini=" + (ini ? "1" : "0") + "\nchosen=" + (plan.chosen ? "1" : "0") + "\n";  // (steam-open reads by key)
   } else {
     text = "state=blocked\nmessage=" + (plan.ok ? std::string("The loader settings could not be saved.") : plan.message) + "\n";
   }
   if (same(base + ".plan", text)) return;
   const bool saved = WriteText(base + ".plan", text, 0644);
-  note("PWSTEAM launch_plan app=%u state=%s coldclient=%d saved=%d", app, plan.ok ? "ok" : "blocked", !plan.ini.empty(), saved);
+  note("PWSTEAM launch_plan app=%u state=%s coldclient=%d chosen=%d saved=%d", app, plan.ok ? "ok" : "blocked", !plan.ini.empty(),
+       plan.chosen, saved);
 }
 
 void RefreshAllLaunchPlans(const Library& library) {
@@ -869,7 +872,7 @@ void PlayGame(Shell& shell, const Game& game) {
   }
   RefreshLaunchPlan(game.app);  // its shortcut and steam://run start what this Play does
   const bool full_emulation = ReadColdClient(root).on;  // the game's launch mode
-  if (record.steamstub && !full_emulation) {
+  if (record.steamstub && !full_emulation && !orbisdesk::ReadLaunchOverride(root).set) {
     StorageMessage("PLAY\n" + game.name + "\n" WARN_LINE "STEAMSTUB DRM: TRIANGLE ON THE GAME'S PAGE CHOOSES A FULL "
                    "EMULATION LAUNCH MODE (EXPERIMENTAL).");
     return;
@@ -880,6 +883,9 @@ void PlayGame(Shell& shell, const Game& game) {
     StorageMessage("PLAY\n" + game.name + "\nTHERE IS NO WINDOWS EXECUTABLE TO START: " + Upper(entry.skipped) + ".");
     return;
   }
+  // whether Play starts the executable chosen on the page (EXECUTABLE) or Steam's entry
+  note("PWSTEAM play entry app=%u chosen=%d chosen_missing=%d coldclient=%d", game.app, entry.chosen, entry.chosen_missing,
+       full_emulation);
   if (!full_emulation) {
     if (!ColdClientCompatibilityProfile(entry, false)) {
       StorageMessage("PLAY\nTHE PREVIOUS STARTUP COMPATIBILITY PROFILE COULD NOT BE REMOVED.");
@@ -948,13 +954,18 @@ LaunchOutcome LaunchAndWait(Shell& shell, const Game& game, const orbisdesk::Lau
 
 // ---- the game page ----
 enum Action { kPlay, kResumeGame, kInstall, kVerify, kMove, kLanguage, kUninstall, kCheckDrives, kResumeMove,
-              kPauseDownload, kResumeDownload };
+              kPauseDownload, kResumeDownload, kExecutable };
 
-bool ExeRunning(const orbisdesk::InstalledRecord& record) {
+// Steam's entries' exes, and the one the user chose (LaunchOverride)
+bool ExeRunning(const orbisdesk::InstalledRecord& record, const std::string& root) {
   if (!pw_hw_steam_exe_running) return false;
-  for (const auto& launch : record.launches) {
-    const auto slash = launch.executable.find_last_of("/\\");
-    const auto name = launch.executable.substr(slash == std::string::npos ? 0 : slash + 1);
+  std::vector<std::string> programs;
+  for (const auto& launch : record.launches) programs.push_back(launch.executable);
+  const auto chosen = orbisdesk::ReadLaunchOverride(root);
+  if (chosen.set) programs.push_back(chosen.program);
+  for (const auto& program : programs) {
+    const auto slash = program.find_last_of("/\\");
+    const auto name = program.substr(slash == std::string::npos ? 0 : slash + 1);
     if (pw_hw_steam_exe_running(name.c_str())) return true;
   }
   return false;
@@ -1175,7 +1186,7 @@ bp::GameView GameViewFor(Shell& shell, const Game& game, std::vector<Action>* ac
                 ", so they work again once the drive is back.";
     view.note_warn = true;
   } else if (info.installed) {
-    const bool running = (shell.running_app == game.app) || (readable && ExeRunning(record));
+    const bool running = (shell.running_app == game.app) || (readable && ExeRunning(record, root));
     const bool stub = readable && HasSteamStub(record);
     const auto cold = readable ? ReadColdClient(root) : ColdClientState{};
     const auto entry = orbisdesk::ChooseLaunchEntry(record.launches, record.checks, root, record.language, cold.on);
@@ -1195,17 +1206,22 @@ bp::GameView GameViewFor(Shell& shell, const Game& game, std::vector<Action>* ac
       add("VERIFY & UPDATE", kVerify, other_download);
       add("MOVE", kMove);
       add("LANGUAGE", kLanguage, other_download);
+      if (readable && InOrbisDesk()) add("EXECUTABLE", kExecutable);
       add("UNINSTALL", kUninstall);
       if (cold.on) {
         view.status_chip = "COLDCLIENT \xc2\xb7 EXPERIMENTAL";
         view.note = "Play starts the game through gbe_fork's ColdClient loader with its own Steam client. "
                     "Experimental: it may not start, and other launchers this game needs are not provided.";
-      } else if (stub) {
+      } else if (entry.chosen_missing) {
+        view.note = "The program chosen with EXECUTABLE is not in the game's folder any more, so Play starts Steam's entry. "
+                    "EXECUTABLE chooses another one.";
+        view.note_warn = true;
+      } else if (stub && !(entry.ok && entry.chosen)) {
         view.note = "SteamStub DRM: this exe looks for a running Steam client, which OrbisDesk doesn't have. Triangle "
                     "chooses a full emulation launch mode, an experimental way that may let it start.";
         view.note_warn = true;
       } else if (entry.ok) {
-        view.note = "Play opens " + Basename(entry.image) +
+        view.note = "Play opens " + Basename(entry.image) + (entry.chosen ? " (chosen with EXECUTABLE)" : "") +
                     " through the desktop, the same as its Desktop shortcut. The game takes the screen; Big Picture "
                     "comes back when it closes.";
       } else {
@@ -1216,10 +1232,15 @@ bp::GameView GameViewFor(Shell& shell, const Game& game, std::vector<Action>* ac
     view.chip = info.drive_name.empty() ? "" : Upper(info.drive_name);
     view.facts.push_back({"SIZE", Size(readable ? record.bytes : info.bytes)});
     view.facts.push_back({"LOCATION", orbisdesk::StorageWindowsPath(root, "")});
-    if (readable && !record.executable.empty())
-      view.facts.push_back({"STARTS", Basename(entry.ok ? entry.image : record.executable) + " \xc2\xb7 " +
-                                          ArchName(entry.ok && entry.index < record.checks.size() ? record.checks[entry.index].arch : record.arch) +
+    if (readable && (!record.executable.empty() || entry.chosen)) {
+      // the arch of Steam's entry, or of the exe the user chose (read from it when Steam has no entry for it)
+      std::string arch = entry.ok && entry.index < record.checks.size() ? record.checks[entry.index].arch : record.arch;
+      if (entry.ok && entry.chosen && entry.index >= record.checks.size())
+        arch = orbisdesk::ReadExeInfo(root + "/" + orbisdesk::ReadLaunchOverride(root).program).arch;
+      view.facts.push_back({"STARTS", Basename(entry.ok ? entry.image : record.executable) + " \xc2\xb7 " + ArchName(arch) +
+                                          (entry.ok && entry.chosen ? " \xc2\xb7 your choice" : "") +
                                           (cold.on && entry.ok ? " \xc2\xb7 through the ColdClient loader" : "")});
+    }
     view.facts.push_back({"LANGUAGE", LanguageName(record.language.empty() ? "english" : record.language)});
     if (readable) {
       const int mode = CurrentLaunchMode(root), recommended = RecommendedLaunchMode(record);
@@ -1332,6 +1353,7 @@ void GameScreen(Shell& shell, const Game& game) {
         if (UninstallGame(game, record)) focus = 0;
         break;
       case kCheckDrives: break;
+      case kExecutable: SteamExecutableScreen(shell, game, record); break;
       case kPauseDownload:
         if (download) download->cancel = true;
         break;
