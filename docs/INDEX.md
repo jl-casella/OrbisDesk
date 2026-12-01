@@ -226,6 +226,7 @@ Regenerate both languages: `python3 tools/build-doc-index.py`.
 - [FPS_LIMIT.md](FPS_LIMIT.md) — FPS limit (per program)
 - [FRAME_GENERATION.md](FRAME_GENERATION.md) — Frame generation (experimental)
 - [GUEST_COMPATIBILITY.md](GUEST_COMPATIBILITY.md) — Guest launch compatibility: 04.59 candidate
+- [INPROC_SYNC.md](INPROC_SYNC.md) — In-process synchronization (events, semaphores, mutexes without the wineserver)
 - [MANAGE_INSTALLATION.md](MANAGE_INSTALLATION.md) — Manage installation
 - [MANGOJUICE.md](MANGOJUICE.md) — MangoJuice: the MangoHud settings program
 - [OVERLAY_MENU.md](OVERLAY_MENU.md) — The L3+R3 overlay menu (04.31)
