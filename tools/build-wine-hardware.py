@@ -192,6 +192,10 @@ command[1:1]=['--wrap=setsockopt','--wrap=getsockopt',str(sockopt)]
 # filled from pthread_create, this link only; tools/build-wine-delete-server.py revises server/ptrace.c).
 threads=work/'pw_wine_threads.o';run([*flags,'-c',ROOT/'platform/ps4/pw_wine_threads.c','-o',threads])
 command[1:1]=['--wrap=pthread_create',str(threads)]
+# 05.17: the stall sampler (platform/ps4/pw_stall_sample.c): SIGPROF to running Wine threads, only with
+# /data/orbisdesk/stallsample.on (native/wine_hardware.c sets PW_STALLSAMPLE)
+stall_sample=work/'pw_stall_sample.o';run([*flags,'-c',ROOT/'platform/ps4/pw_stall_sample.c','-o',stall_sample])
+command[1:1]=[str(stall_sample)]
 command[command.index('--script')+1]=str(link_script)
 first_lib=next(i for i,arg in enumerate(command) if arg.startswith('-L'))
 command[first_lib:first_lib]=[str(dl_override),str(vk_probe),str(vk_runtime),str(sink_gpu),'--whole-archive',*map(str,mesa_libs),'--no-whole-archive',
@@ -1747,6 +1751,7 @@ for key,e in vkd3d['files'].items():
     if sha(staged) not in accepted:
         raise SystemExit('system32 %s is not vkd3d-proton %s (something staged over it): %s'%(staged.name,vkd3d['version'],sha(staged)))
 manifest['source_hashes']['platform/ps4/pw_wine_threads.c']=sha(ROOT/'platform/ps4/pw_wine_threads.c')  # W195
+manifest['source_hashes']['platform/ps4/pw_stall_sample.c']=sha(ROOT/'platform/ps4/pw_stall_sample.c')  # 05.17
 manifest['source_hashes']['tools/build-nsi-hw.py']=sha(ROOT/'tools/build-nsi-hw.py')  # W174 (phase 8)
 manifest['source_hashes']['tools/stage-wine-mono.py']=sha(ROOT/'tools/stage-wine-mono.py')  # Wine Mono
 for source in ('tools/stage-wine-gecko.py','tools/stage-mshtml-hw.py','fixtures/win32/webview.c','fixtures/web/index.html',
