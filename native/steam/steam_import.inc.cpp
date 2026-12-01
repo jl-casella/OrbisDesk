@@ -47,6 +47,85 @@ bool ImportInfo(const std::string& path, ImportEntryInfo* info) {
   return ok;
 }
 
+#ifndef STEAM_HOST
+// PS4 titles cannot see /mnt from their normal sandbox. GoldHEN's ROOT transition makes USB mounts
+// visible; restore the title's original credentials after the import screen closes. This follows
+// the proven W228 transition in native/wine_hardware.c, but keeps the privileged window limited to
+// staged-folder discovery, scanning, copying and registration.
+struct ImportJailbreakBackup {
+  std::uint32_t cr_uid, cr_ruid, cr_rgid, cr_groups;
+  std::uint64_t cr_paid, cr_caps[2];
+  void* cr_prison;
+  void* fd_cdir;
+  void* fd_jdir;
+  void* fd_rdir;
+};
+
+long ImportGoldHENCommand(std::uint64_t command, void* data, int* error) {
+  struct sigaction ignore {}, previous {};
+  ignore.sa_handler = SIG_IGN;
+  sigemptyset(&ignore.sa_mask);
+  if (sigaction(SIGSYS, &ignore, &previous) != 0) {
+    *error = errno;
+    return -1;
+  }
+  long result;
+  unsigned char failed;
+  __asm__ volatile("syscall\n\tsetc %1"
+                   : "=a"(result), "=q"(failed)
+                   : "a"(0L), "D"(500L), "S"(command), "d"(data)
+                   : "rcx", "r8", "r9", "r10", "r11", "memory", "cc");
+  sigaction(SIGSYS, &previous, nullptr);
+  *error = failed ? static_cast<int>(result) : 0;
+  return failed ? -1 : result;
+}
+
+bool ImportUsbVisible() {
+  struct stat status {};
+  for (unsigned slot = 0; slot < 8; ++slot) {
+    const auto mount = "/mnt/usb" + std::to_string(slot);
+    if (stat(mount.c_str(), &status) == 0) return true;
+  }
+  return false;
+}
+
+class ImportUsbAccess {
+ public:
+  ImportUsbAccess() {
+    if (ImportUsbVisible()) return;
+    int error = 0;
+    const long result = ImportGoldHENCommand(2, &backup_, &error);
+    if (result != 0 || error != 0) {
+      note("PWSTEAM import usb_root=unavailable command=2 result=%ld error=%d uid=%d", result, error, getuid());
+      return;
+    }
+    active_ = true;
+    const int original_uid = static_cast<int>(backup_.cr_uid);
+    errno = 0;
+    const int setuid_result = setuid(static_cast<uid_t>(original_uid));
+    const int setuid_error = setuid_result ? errno : 0;
+    const bool visible = ImportUsbVisible();
+    note("PWSTEAM import usb_root=enabled setuid=%d setuid_error=%d uid=%d visible=%d", setuid_result,
+         setuid_error, getuid(), visible);
+    if (setuid_result != 0) Restore();
+  }
+
+  ~ImportUsbAccess() { Restore(); }
+
+ private:
+  void Restore() {
+    if (!active_) return;
+    int error = 0;
+    const long result = ImportGoldHENCommand(3, &backup_, &error);
+    note("PWSTEAM import usb_root=restored result=%ld error=%d uid=%d", result, error, getuid());
+    active_ = false;
+  }
+
+  ImportJailbreakBackup backup_{};
+  bool active_ = false;
+};
+#endif
+
 bool ScanImport(ImportFolder& game, const std::string& rel, unsigned depth) {
   if (depth > 32 || game.files.size() + game.dirs.size() > 100000) return false;
   const auto path = game.root + (rel.empty() ? "" : "/" + rel);
@@ -81,6 +160,9 @@ bool ScanImport(ImportFolder& game, const std::string& rel, unsigned depth) {
   closedir(dir); return ok;
 }
 void ImportGames(Shell& shell) {
+#ifndef STEAM_HOST
+  ImportUsbAccess usb_access;
+#endif
   std::vector<ImportFolder> games;
   std::vector<std::string> roots{orbisdesk::Roots().z + "/orbisdesk/import",
                                  orbisdesk::Roots().z + "/orbisdesk/Import"};

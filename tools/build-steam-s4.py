@@ -8,12 +8,13 @@ title's screen (native/steam/steam_ui.c, with Nayuki's qrcodegen 1.8.0 from .dep
 and its sealed session file (native/steam/steam_session.cpp).
     python3 tools/build-steam-s4.py --target host   build/steam-s4-host/steam_client (run it from there;
                                                     buttons from stdin: x, o, t, u, d)
-    python3 tools/build-steam-s4.py --target ps4    the title ORBS00001 version 01.17 in out/steam-s4
+    python3 tools/build-steam-s4.py --target ps4    the title ORBS00001 version 01.18 in out/steam-s4
                                                     (--check: stop after the import check)
 This builder never uploads and never signs in: the sign-in is the user's, on the console."""
 import argparse,hashlib,json,os,pathlib,shutil,subprocess
 ROOT=pathlib.Path(__file__).resolve().parents[1];SDK=ROOT/'.deps/sdk/OpenOrbis/PS4Toolchain'
 PLAYDEN=ROOT/'upstream/playden-ps5';REVISION='fb74dbfd6bb96fc19a96afc1f48a4e40a885216b'
+LLVM_NM=shutil.which('llvm-nm-14') or shutil.which('llvm-nm')
 STB=(ROOT/'.deps/steam/downloads/stb/stb_image.h','594c2fe35d49488b4382dbfaec8f98366defca819d916ac95becf3e75f4200b3')
 STBTT=(SDK/'include/stb/stb_truetype.h','97233cfddd15dc96ea28d73b10599887584c38e3166b4cd3ef62934cb79b20e6')
 CACERT=(ROOT/'.deps/steam/downloads/cacert-2026-09-25.pem','a41b5d356aea97a529fe27e0f7316d2f9d946d75927476cf9cf1b90637d00505')
@@ -25,7 +26,7 @@ GBE={'emu-win-release-vs22.7z':'300186c34f49a9ea75b33ce2af299267cc1dad0225cf45e8
 GBE_TAG='release-2026_09_27'
 QRCODEGEN={'qrcodegen.c':'300eff07ee25baaa7578f20284411638154716379437391e7e689c0e6ce81403',
            'qrcodegen.h':'e82df4bff37d18b5863b9e7486fe6bda1b6cda8c3b9ecebfec473907265cb589'}
-BUILD='S4';VERSION='01.17';TITLE_ID='ORBS00001';CONTENT='IV0000-ORBS00001_00-ORBISWINSTEAM001'
+BUILD='S4';VERSION='01.18';TITLE_ID='ORBS00001';CONTENT='IV0000-ORBS00001_00-ORBISWINSTEAM001'
 # what S4 links of Playden's src/steam/backend: S2's download path, and S3's sign-in and owned-games clients
 BACKEND=['proto_wire','auth_messages','cm_messages','json','token_claims','http_client','ws_client','native_network',
          'cm_client','app_info_http','binary_kv','vdf','app_info','content_language','cdn_client','depot_manifest',
@@ -126,7 +127,8 @@ if args.target=='host':
     print(binary.relative_to(ROOT));raise SystemExit(0)
 
 def imports(elf):
-    listing=subprocess.run(['llvm-nm-14','--undefined-only',str(elf)],capture_output=True,text=True,check=True).stdout
+    if not LLVM_NM:raise SystemExit('llvm-nm-14 or llvm-nm is required to validate the package imports')
+    listing=subprocess.run([LLVM_NM,'--undefined-only',str(elf)],capture_output=True,text=True,check=True).stdout
     return {line.split()[-1] for line in listing.splitlines() if line.strip()}
 wine_elves=sorted(ROOT.glob('build/wine-hardware-w*/wine.elf'),key=lambda p:p.stat().st_mtime)
 if not wine_elves:raise SystemExit('no build/wine-hardware-w*/wine.elf to take the proven imports from')
