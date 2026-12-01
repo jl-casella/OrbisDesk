@@ -1080,6 +1080,12 @@ text+='\n[Software\\\\Wine\\\\AppDefaults\\\\separate_probe64.exe] 1793390636\n#
 # era leaves GigaCage off below Windows 8.1 (IsWindows8Point1OrGreater), so the helper reports Windows 7.
 if '[Software\\\\Wine\\\\AppDefaults\\\\SocialClubHelper.exe]' in text:raise SystemExit('user.reg: unexpected SocialClubHelper.exe AppDefaults')
 text+='\n[Software\\\\Wine\\\\AppDefaults\\\\SocialClubHelper.exe] 1793390636\n#time=1dd68a9cb52bf36\n"Version"="win7"\n'
+# alpha-4: GTA IV's execution modes as validated on the console (05.17-05.19): GTAIV.exe runs as a guest of explorer
+# and its launcher gta4Browser.exe in a separate process. By name, so any install folder gets them; a choice made in
+# winecfg or the overlay (the per-path OrbisDesk\Execution keys) still wins, and upload-hardware.py keeps the user's.
+for exe,mode in (('GTAIV.exe','guest'),('gta4Browser.exe','separate')):
+    if '[Software\\\\Wine\\\\AppDefaults\\\\%s]'%exe in text:raise SystemExit('user.reg: unexpected %s AppDefaults'%exe)
+    text+='\n[Software\\\\Wine\\\\AppDefaults\\\\%s] 1793390636\n#time=1dd68a9cb52bf36\n"OrbisExecutionMode"="%s"\n'%(exe,mode)
 # W045: a dark scheme through the system colours (the prefix's Colors key is empty, so Wine
 # used its classic grey). Light text on every dark face: buttons and taskbar, menus,
 # captions, windows, tooltips; blue selection with white text.
