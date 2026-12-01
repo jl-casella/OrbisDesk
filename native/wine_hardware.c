@@ -38,7 +38,7 @@
 /* the release name shown next to the version on the start screen; HW_BUILD stays the technical identity
  * (logs, state folder, update ledger) */
 #ifndef HW_RELEASE
-#define HW_RELEASE "ALPHA-3"
+#define HW_RELEASE "ALPHA-4"
 #endif
 #ifndef HW_VERSION
 #define HW_VERSION "04.02"
@@ -1192,6 +1192,16 @@ int main(void)
     {extern int pw_native_log_fd;pw_native_log_fd=log_fd;}  /* W253: platform/ps4/pw_wine_signals.c's lost-signal line */
     note(HW_BUILD " entered_launcher log=%s\n",path);
     note(HW_BUILD " app_version=" HW_VERSION " release=" HW_RELEASE "\n");
+    /* 05.17: the stall sampler (platform/ps4/pw_stall_sample.c) runs only with its marker, next to this run's log */
+    {
+        struct stat marker;
+        if(!stat("/data/orbisdesk/stallsample.on",&marker)) {
+            char sample[192];
+            snprintf(sample,sizeof(sample),"%.*s-sample.txt",(int)(strlen(path)-4),path);
+            setenv("PW_STALLSAMPLE",sample,1);
+            note(HW_BUILD " PWSAMPLE marker output=%s\n",sample);
+        }
+    }
     redirect_stderr();
 #if PW_IMAGE_VIEW_FD_RELEASE
     {
