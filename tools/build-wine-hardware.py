@@ -20,6 +20,8 @@ parser.add_argument('--reuse-built-host-tree',action='store_true',
                     help='read-only worktree builds: require host targets already up to date instead of rebuilding them')
 parser.add_argument('--performance-diagnostics',action='store_true',
                     help='enable bounded native performance summaries even when trace.txt is off')
+parser.add_argument('--image-view-fd-release',action=argparse.BooleanOptionalAction,default=True,
+                    help='release completed image backing descriptors in the server (#65, GTA IV EMFILE; on by default since 05.19, /data/orbisdesk/image-view-fd-release.off turns it off on the console)')
 parser.add_argument('--allow-build-paths',action='store_true',
                     help='development builds only: ship even if binaries still hold the build PC\'s paths (recorded in the manifest)')
 parser.add_argument('--mangohud',choices=('enabled','disabled'),default='enabled',
@@ -45,6 +47,7 @@ sha=lambda p:hashlib.sha256(p.read_bytes()).hexdigest()
 for name,digest in base['object_hashes'].items():
     if sha(ROOT/name)!=digest:raise SystemExit('Wine object differs from proven link: '+name)
 flags=base['helper_compile_flags']
+flags=[*flags,'-DPW_IMAGE_VIEW_FD_RELEASE='+str(int(args.image_view_fd_release))]
 present_pixels=json.loads((ROOT/'build/win32u-ps4/report.json').read_text())['pixel_sources']
 for name,digest in present_pixels.items():
     if sha(ROOT/name)!=digest:raise SystemExit('Packed pixel presentation input differs from build: '+name)
@@ -1688,6 +1691,12 @@ manifest['experiment']={'kind':'DOSBox Pure interpreted PE64 guest with GDI and 
     'not_a_validated_fix':True}
 for source in (ROOT/'tools/build-explorer-hw.py',ROOT/'tools/build-guest-hw.py'):
     manifest['source_hashes'][str(source.relative_to(ROOT))]=sha(source)
+manifest['image_view_fd_release']={'enabled':args.image_view_fd_release,
+    'disable_marker':'/data/orbisdesk/image-view-fd-release.off (read at next title start)',
+    'policy':'completed unshared non-debugged image views only; live mappings and dependencies retained',
+    'patch_sha256':sha(ROOT/'patches/wine/0004-ps4-image-view-fds.patch'),
+    'validation':'host checks and native compile; PS4 acceptance pending'}
+manifest['source_hashes']['patches/wine/0004-ps4-image-view-fds.patch']=sha(ROOT/'patches/wine/0004-ps4-image-view-fds.patch')
 manifest['native_telemetry']={'abi_version':1,'framegen_abi_version':2,'query_class':'0x50573454','cpu':'getrusage SELF user + kernel / wall / initial affinity capacity',
     'gpu':'union of title GFX submission timestamps in Crema queue order','build':telemetry_build,
     'physical_validation':'pending','standard_windows_cpu_classes_modified':['SystemProcessorPerformanceInformation','SystemPerformanceInformation.IdleTime']}
