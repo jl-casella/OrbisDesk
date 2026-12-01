@@ -916,6 +916,19 @@ static void pad_wait(const char *program,int want)
             program,type_words[want],ready,(unsigned long long)(waited/1000),ready?PAD_SETTLE_US/1000:0,state&1,
             state>>1&1,state>>4);
 }
+/* ALPHA-4 04.44 (GTA III run-0004/0005): changing CONTROL replaces the pad device, winebus restarts and the service
+ * manager starts services.exe as a guest. As "the last program opened" it took over: the overlay applied its empty
+ * profile (CONTROL generic again, frame generation off, stretch off: the square picture), and every later change for
+ * the game was saved with live=0 (stretch, swap sticks: the stick cursor stayed on the left). Wine's own service and
+ * device hosts never have a window in front, so their start and exit leave the program in front, its profile and the
+ * pad type as they are (no "app starting" pointer, no pad wait either). */
+static int program_background(const char *base)
+{
+    static const char *const hosts[]={"services.exe","winedevice.exe","plugplay.exe","rpcss.exe","svchost.exe",
+                                      "wineboot.exe","winemenubuilder.exe","conhost.exe"};
+    for(unsigned i=0;i<sizeof(hosts)/sizeof(hosts[0]);i++) if(!strcasecmp(base,hosts[i])) return 1;
+    return 0;
+}
 void pw_hw_overlay_program(const char *exe,int load);
 void pw_hw_overlay_program(const char *exe,int load)
 {
@@ -923,6 +936,10 @@ void pw_hw_overlay_program(const char *exe,int load)
     int changed,want;
     for(const char *at=exe;at && *at;at++) if(*at=='\\' || *at=='/') base=at+1;
     if(!base || !base[0]) return;
+    if(program_background(base)) {
+        if(pw_trace_on()) fprintf(stderr,"PWOVERLAY program %s %s: background host, profile kept\n",base,load?"start":"exit");
+        return;
+    }
     pthread_once(&once,init);
     pthread_mutex_lock(&lock);
     for(int i=0;i<program_count;i++)

@@ -134,6 +134,23 @@ static void tests(void){
  assert(!strcmp(profile_history.rows[0].name,"crashes.exe") && cursor_slot("crashes.exe",0)<0);
  desktop_front=1;view=VIEW_PANEL;profile_editor_begin();assert(!strcmp(edit_program,"crashes.exe"));reply_get();
  expect_file(CONFIG_FILE,"profile.crashes.exe=0");
+ /* ALPHA-4 04.44 (GTA III run-0004/0005): CONTROL's device change starts services.exe; a background host must not
+  * take the live profile (stretch off, CONTROL generic) nor turn the game's later changes into live=0 saves. */
+ desktop_front=0;view=VIEW_PANEL;
+ pw_hw_overlay_program("C:\\Games\\gta3.exe",1);profile_editor_begin();assert(!strcmp(edit_program,"gta3.exe"));reply_get();
+ stretch_toggle();type_choice=TYPE_X360;pad_choose();assert(stretch_on && pad_type==TYPE_X360 && profile_live());
+ unsigned gta_serial=program_serial;
+ const char *hosts[]={"C:\\windows\\system32\\services.exe","winedevice.exe","PLUGPLAY.EXE","svchost.exe","conhost.exe"};
+ for(unsigned i=0;i<sizeof(hosts)/sizeof(hosts[0]);i++) {
+  pw_hw_overlay_program(hosts[i],1);
+  assert(stretch_on && pad_type==TYPE_X360 && !strcmp(cursor_program,"gta3.exe") && !strcmp(programs[program_count-1],"gta3.exe"));
+  assert(program_serial==gta_serial && profile_live() && strcasecmp(profile_history.rows[0].name,"services.exe"));
+ }
+ /* the swap sticks toggle (the stick cursor on the right stick) still applies at once to the game */
+ profile_store(IT_SWAPSTICKS,1);assert(pw_hw_overlay_input_options()&PW_PAD_SWAP_STICKS);
+ stretch_toggle();assert(!stretch_on);stretch_toggle();assert(stretch_on);
+ pw_hw_overlay_program("services.exe",0);assert(stretch_on && !strcmp(cursor_program,"gta3.exe"));
+ pw_hw_overlay_program("C:\\Games\\gta3.exe",0);assert(!stretch_on && strcmp(cursor_program,"gta3.exe"));
  puts("PASS: real overlay profile isolation, failure rollback, offline renderer RPC, crash history, architecture, internal filtering, navigation, local OSK and keymap isolation");
 }
 static void ppm(const char *path,const struct surface *s){FILE *f=fopen(path,"wb");assert(f);fprintf(f,"P6\n%d %d\n255\n",s->width,s->height);for(int y=0;y<s->height;y++)for(int x=0;x<s->width;x++){uint32_t c=s->pixels[y*s->pitch+x];unsigned char rgb[]={c>>16,c>>8,c};fwrite(rgb,1,3,f);}fclose(f);}
