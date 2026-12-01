@@ -23,6 +23,11 @@ OUTSIDE_MATRIX = (
     'tools/console_state.py', 'tools/ask-server.js',
     # product package builders
     'tools/build-wine-hardware.py', 'tools/build-pop-wine-child.py',
+    # Steam client, its separate product builders, and focused host tests; the platform matrix does not read them
+    'native/steam/*', 'tools/build-steam-hosted.py', 'tools/build-steam-s4.py',
+    'tests/steam_import*', 'tests/test_steam_import*',
+    # the PR workflow's host/metadata jobs cover these changes; they do not affect matrix inputs
+    '.github/workflows/ci-pr.yml', 'tools/ci/pr_scope.py', 'tools/ci/test_pr_scope.py',
 )
 
 

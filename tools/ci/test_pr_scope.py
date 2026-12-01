@@ -16,10 +16,19 @@ class PrScopeTests(unittest.TestCase):
         self.assertFalse(self.needed('native/hw_install.h', 'tools/upload-hardware.py',
                                      'docs/POP_SEPARATE_PROCESS.md', 'docs/POP_SEPARATE_PROCESS-es.md'))
 
+    def test_steam_client_and_focused_tests_skip(self):
+        self.assertFalse(self.needed('native/steam/steam_client.cpp',
+                                     'native/steam/steam_import_copy.cpp',
+                                     'tools/build-steam-hosted.py', 'tools/build-steam-s4.py',
+                                     'tests/steam_import_ui_host.cpp',
+                                     'tests/test_steam_import_copy_host.py',
+                                     '.github/workflows/ci-pr.yml', 'tools/ci/pr_scope.py',
+                                     'tools/ci/test_pr_scope.py'))
+
     def test_matrix_inputs_run(self):
         for path in ('native/probe.c', 'platform/ps4/pw_wine_platform.c', 'fixtures/win32/files.c',
                      'patches/shadPS4/0001-x.patch', 'tools/build.py', 'tools/ci/run-matrix.py',
-                     '.github/workflows/ci-pr.yml', 'dependencies.lock.json', 'native/hw_text.h'):
+                     'dependencies.lock.json', 'native/hw_text.h'):
             with self.subTest(path=path):
                 self.assertTrue(self.needed('native/hw_install.h', path))
 
