@@ -30,7 +30,7 @@ BUILD='S4';VERSION='01.14';TITLE_ID='ORBS00001';CONTENT='IV0000-ORBS00001_00-ORB
 BACKEND=['proto_wire','auth_messages','cm_messages','json','token_claims','http_client','ws_client','native_network',
          'cm_client','app_info_http','binary_kv','vdf','app_info','content_language','cdn_client','depot_manifest',
          'depot_chunk','gzip','game_path',
-         'auth_client','password_crypto','library_client']
+         'auth_client','password_crypto','library_client','family_groups']
 # Imports no running eboot had before the Steam title; S2's are proven by its console run (01.06)
 NEW_IMPORTS={
     'sceNetRecv':'libSceNet; Playden native_network.cpp, the SO_NBIO preflight (proven by S2 01.06)',
@@ -114,7 +114,9 @@ shutil.copyfile(work/'gbe-unpack/gbe_fork-release-2026_09_27/LICENSE',gbe/'gbe-L
 # alpha-1: the trace switch's level (platform/ps4/pw_trace.h) is defined here, not imported (no eboot of this
 # title provides it); only this source includes pw_trace.h
 compile([*cxx,'-DPW_TRACE_DEFINE_LEVEL'],ROOT/'native/steam/steam_client.cpp',strict=True)
-if args.target=='ps4':compile(cc,ROOT/'native/steam/orbis/orbis_clock.c',strict=True)
+if args.target=='ps4':
+    compile(cxx,ROOT/'native/steam/orbis/standalone_host_stubs.cpp',strict=True)
+    compile(cc,ROOT/'native/steam/orbis/orbis_clock.c',strict=True)
 
 if args.target=='host':
     binary=work/'steam_client'
@@ -158,7 +160,8 @@ title='OrbisDesk Steam'
 pkg=package_app(ROOT,app,out,title,TITLE_ID,CONTENT,version=VERSION,filename='OrbisDesk-Steam-S4-%s.pkg'%VERSION)
 sources=['native/steam/steam_client.cpp','native/steam/steam_storage_ui.inc.cpp','native/steam/steam_bigpicture.inc.cpp',
          'native/steam/steam_bigpicture_state.inc.cpp','native/steam/steam_library_cache.inc.cpp','native/steam/steam_bp.cpp','native/steam/steam_covers.cpp','native/steam/steam_nonsteam.cpp','native/steam/steam_nonsteam.h','native/steam/steam_nonsteam_ui.inc.cpp','native/steam/steam_import.inc.cpp','native/steam/steam_import_copy.cpp','native/steam/steam_import_copy.h','native/steam/steam_draw.c','native/steam/steam_install.cpp','native/steam/steam_install.h','native/steam/steam_storage.cpp','native/steam/steam_storage.h','native/steam/steam_shortcut.cpp','native/steam/steam_shortcut.h','native/steam/steam_emu.cpp','native/steam/steam_session.cpp','native/steam/steam_ui.c','native/steam/steam_tls.c',
-         'native/steam/mbedtls_user_config.h','native/steam/orbis/curl_config.h','native/steam/orbis/orbis_net_fix.h']
+         'native/steam/mbedtls_user_config.h','native/steam/orbis/curl_config.h','native/steam/orbis/orbis_net_fix.h',
+         'native/steam/orbis/standalone_host_stubs.cpp']
 manifest={'build':BUILD,'title':title,'title_id':TITLE_ID,'app_version':VERSION,
     'package':str(pkg.relative_to(ROOT)),'package_sha256':sha(pkg),'eboot_sha256':sha(app/'eboot.bin'),
     'playden_revision':REVISION,'patches':{p.name:sha(p) for p in sorted((ROOT/'native/steam/patches').glob('*.patch'))},

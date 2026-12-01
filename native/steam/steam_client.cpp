@@ -1228,7 +1228,10 @@ void NetGuardHandler(int sig, siginfo_t* info, void* context) {
     if (kGuardedSignals[i] != sig) continue;
     const struct sigaction& previous = net_guard_previous[i];
     if (previous.sa_flags & SA_SIGINFO) {
-      if (previous.sa_sigaction) previous.sa_sigaction(sig, info, context);
+      // OpenOrbis' signal.h names this union member __sa_sigaction, while its
+      // sa_sigaction macro expands to the nonexistent sa_sigaction member.
+      if (previous.__sa_handler.__sa_sigaction)
+        previous.__sa_handler.__sa_sigaction(sig, info, context);
       return;
     }
     if (previous.sa_handler == SIG_IGN) return;
@@ -1251,7 +1254,7 @@ bool GuardedNetworkStart(int* signal_caught) {
   pthread_sigmask(SIG_SETMASK, nullptr, &mask);
   struct sigaction guard;
   memset(&guard, 0, sizeof(guard));
-  guard.sa_sigaction = NetGuardHandler;
+  guard.__sa_handler.__sa_sigaction = NetGuardHandler;
   guard.sa_flags = SA_SIGINFO | SA_ONSTACK;
   sigemptyset(&guard.sa_mask);
   const std::size_t count = sizeof(kGuardedSignals) / sizeof(kGuardedSignals[0]);
