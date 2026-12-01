@@ -1196,8 +1196,7 @@ bp::GameView GameViewFor(Shell& shell, const Game& game, std::vector<Action>* ac
       add(shell.running_app == game.app ? "RESUME GAME" : "RUNNING", kResumeGame, shell.running_app != game.app);
       add("VERIFY & UPDATE", kVerify, true);
       add("MOVE", kMove, true);
-      add("UNINSTALL", kUninstall, true);
-      view.note = "Close the game before verifying, moving or uninstalling it. The overlay menu's Steam entry brings "
+      view.note = "Close the game before verifying, moving or uninstalling it (OPTIONS). The overlay menu's Steam entry brings "
                   "this page back over a running game.";
     } else {
       view.state = bp::kInstalled;
@@ -1207,7 +1206,6 @@ bp::GameView GameViewFor(Shell& shell, const Game& game, std::vector<Action>* ac
       add("MOVE", kMove);
       add("LANGUAGE", kLanguage, other_download);
       if (readable && InOrbisDesk()) add("EXECUTABLE", kExecutable);
-      add("UNINSTALL", kUninstall);
       if (cold.on) {
         view.status_chip = "COLDCLIENT \xc2\xb7 EXPERIMENTAL";
         view.note = "Play starts the game through gbe_fork's ColdClient loader with its own Steam client. "
