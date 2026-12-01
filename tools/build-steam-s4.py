@@ -8,7 +8,7 @@ title's screen (native/steam/steam_ui.c, with Nayuki's qrcodegen 1.8.0 from .dep
 and its sealed session file (native/steam/steam_session.cpp).
     python3 tools/build-steam-s4.py --target host   build/steam-s4-host/steam_client (run it from there;
                                                     buttons from stdin: x, o, t, u, d)
-    python3 tools/build-steam-s4.py --target ps4    the title ORBS00001 version 01.14 in out/steam-s4
+    python3 tools/build-steam-s4.py --target ps4    the title ORBS00001 version 01.15 in out/steam-s4
                                                     (--check: stop after the import check)
 This builder never uploads and never signs in: the sign-in is the user's, on the console."""
 import argparse,hashlib,json,os,pathlib,shutil,subprocess
@@ -25,7 +25,7 @@ GBE={'emu-win-release-vs22.7z':'300186c34f49a9ea75b33ce2af299267cc1dad0225cf45e8
 GBE_TAG='release-2026_09_27'
 QRCODEGEN={'qrcodegen.c':'300eff07ee25baaa7578f20284411638154716379437391e7e689c0e6ce81403',
            'qrcodegen.h':'e82df4bff37d18b5863b9e7486fe6bda1b6cda8c3b9ecebfec473907265cb589'}
-BUILD='S4';VERSION='01.14';TITLE_ID='ORBS00001';CONTENT='IV0000-ORBS00001_00-ORBISWINSTEAM001'
+BUILD='S4';VERSION='01.15';TITLE_ID='ORBS00001';CONTENT='IV0000-ORBS00001_00-ORBISWINSTEAM001'
 # what S4 links of Playden's src/steam/backend: S2's download path, and S3's sign-in and owned-games clients
 BACKEND=['proto_wire','auth_messages','cm_messages','json','token_claims','http_client','ws_client','native_network',
          'cm_client','app_info_http','binary_kv','vdf','app_info','content_language','cdn_client','depot_manifest',

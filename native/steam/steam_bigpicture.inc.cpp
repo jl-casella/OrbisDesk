@@ -273,7 +273,7 @@ LibraryViews Views(Shell& shell) {
 }
 
 bool AddTileShown(Shell& shell, const LibraryViews& views) {
-  if (!InOrbisDesk() || shell.lib_view >= static_cast<int>(views.names.size())) return false;
+  if (shell.lib_view >= static_cast<int>(views.names.size())) return false;
   const auto& name = views.names[static_cast<std::size_t>(shell.lib_view)];
   return shell.lib_view == 1 || name == "Non-Steam";
 }
@@ -1749,7 +1749,7 @@ ShellExit TabButton(Shell& shell, unsigned button) {
         else if (button == STEAM_UI_UP && i >= 6) i -= 6;
         else if (button == STEAM_UI_DOWN && i + 6 < n) i += 6;
         else if (button == STEAM_UI_DOWN && i / 6 < (n - 1) / 6) i = n - 1;
-        else if (button == STEAM_UI_CROSS && tile && i == games_n) AddNonSteam(shell);
+        else if (button == STEAM_UI_CROSS && tile && i == games_n) ImportGames(shell);
         else if (button == STEAM_UI_CROSS && i < games_n) GameScreen(shell, *list[static_cast<std::size_t>(i)]);
         else if (button == STEAM_UI_SQUARE && i < games_n) {
           const auto app = list[static_cast<std::size_t>(i)]->app;

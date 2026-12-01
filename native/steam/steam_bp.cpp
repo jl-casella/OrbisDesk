@@ -352,14 +352,14 @@ void DrawLibrary(Painter& p, const LibraryView& view) {
     for (float d = 10; d < 260; d += 18) sd_rect(c, x, y + d, 2.5f, 10, dash), sd_rect(c, x + 177.5f, y + d, 2.5f, 10, dash);
     sd_rect(c, x + 72, y + 92, 36, 5, kAccent);
     sd_rect(c, x + 87.5f, y + 76.5f, 5, 36, kAccent);
-    const char* const lines[] = {"ADD A", "NON-STEAM", "GAME"};
+    const char* const lines[] = {"IMPORT", "GAME", "FOLDERS"};
     for (int l = 0; l < 3; ++l) p.Text(x + (180 - p.Width(18, lines[l])) / 2, y + 140 + l * 24.0f, 18, kHi, lines[l]);
   }
   // more below: a fade over the second row's lower edge
   if (first + 12 < cells) More(p, 1700, 914);
   const bool on_tile = view.add_tile && view.index == count && !view.views_focus;
   if (on_tile)
-    p.HintBar({{kCross, "", "ADD A GAME"}, {kNoButton, kLeftRight, "VIEWS"}, {kNoButton, "L1 / R1", "SECTIONS"},
+    p.HintBar({{kCross, "", "IMPORT GAME FOLDERS"}, {kNoButton, kLeftRight, "VIEWS"}, {kNoButton, "L1 / R1", "SECTIONS"},
                {kNoButton, "OPTIONS", "POWER"}});
   else
     p.HintBar({{kCross, "", view.views_focus ? "SHOW" : "DETAILS"}, {kSquare, "", "FAVORITE"}, {kTriangle, "", "SORT"},
