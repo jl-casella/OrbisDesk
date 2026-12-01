@@ -12,12 +12,51 @@
 #include <dirent.h>
 #include <map>
 #include <set>
+#ifndef STEAM_HOST
+#include <orbis/libkernel.h>
+#endif
 
 namespace orbisdesk {
 namespace {
 
 constexpr std::size_t kCopyBufferSize = 256 * 1024;
 constexpr const char* kStateSuffix = ".orbisdesk-import-state";
+
+struct CopyStat { unsigned mode = 0; std::uint64_t size = 0; std::int64_t mtime_sec = 0, mtime_nsec = 0; };
+bool CopyStatFd(int fd, CopyStat* result) {
+#ifdef STEAM_HOST
+  struct stat st {};
+  if (fstat(fd, &st)) return false;
+  result->mode = static_cast<unsigned>(st.st_mode);
+  result->size = st.st_size < 0 ? 0 : static_cast<std::uint64_t>(st.st_size);
+  result->mtime_sec = st.st_mtim.tv_sec;
+  result->mtime_nsec = st.st_mtim.tv_nsec;
+#else
+  // PS4 libc's struct stat does not match the kernel ABI. Read the kernel wire struct as the
+  // adjacent storage implementation does, while keeping the fd O_NOFOLLOW validated.
+  alignas(8) unsigned char wire[256] = {};
+  if (sceKernelFstat(fd, reinterpret_cast<OrbisKernelStat*>(wire))) { errno = EIO; return false; }
+  std::uint16_t mode = 0;
+  std::int64_t size = 0;
+  memcpy(&mode, wire + 8, sizeof(mode));
+  memcpy(&result->mtime_sec, wire + 40, sizeof(result->mtime_sec));
+  memcpy(&result->mtime_nsec, wire + 48, sizeof(result->mtime_nsec));
+  memcpy(&size, wire + 72, sizeof(size));
+  result->mode = mode;
+  result->size = size < 0 ? 0 : static_cast<std::uint64_t>(size);
+#endif
+  return true;
+}
+
+bool CopyStatPath(const std::string& path, CopyStat* result) {
+  const int fd = open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
+  if (fd < 0) return false;
+  const bool ok = CopyStatFd(fd, result);
+  const int saved_errno = errno;
+  close(fd);
+  errno = saved_errno;
+  return ok;
+}
 
 void Fail(ImportCopyFailure* failure, const char* step, const std::string& path, int error = errno) {
   if (!failure) return;
@@ -125,13 +164,13 @@ bool CheckPartialTree(const std::string& source_root, const std::string& destina
     const std::string name = entry->d_name;
     if (name == "." || name == "..") continue;
     const std::string child = relative.empty() ? name : relative + "/" + name;
-    struct stat st {};
-    if (lstat((destination + "/" + child).c_str(), &st)) {
+    CopyStat st{};
+    if (!CopyStatPath(destination + "/" + child, &st)) {
       Fail(failure, "inspect existing destination", child);
       ok = false;
       break;
     }
-    if (S_ISDIR(st.st_mode)) {
+    if (S_ISDIR(st.mode)) {
       if (!directories.count(child)) {
         Fail(failure, "unexpected destination folder", child, EEXIST);
         ok = false;
@@ -141,15 +180,15 @@ bool CheckPartialTree(const std::string& source_root, const std::string& destina
         ok = false;
         break;
       }
-    } else if (S_ISREG(st.st_mode)) {
+    } else if (S_ISREG(st.mode)) {
       const auto known = files.find(child);
-      if (known == files.end() || st.st_size < 0 || static_cast<std::uint64_t>(st.st_size) > known->second) {
+      if (known == files.end() || st.size > known->second) {
         Fail(failure, "unexpected destination file", child, EEXIST);
         ok = false;
         break;
       }
       if (!SamePrefix(source_root + "/" + child, destination + "/" + child,
-                      static_cast<std::uint64_t>(st.st_size), source_buffer, target_buffer, failure)) {
+                      st.size, source_buffer, target_buffer, failure)) {
         ok = false;
         break;
       }
@@ -236,8 +275,8 @@ bool PrepareDestination(const ImportCopyPlan& plan, const std::string& destinati
                         const std::map<std::string, std::uint64_t>& files,
                         const std::set<std::string>& directories, std::vector<char>* source_buffer,
                         std::vector<char>* target_buffer, std::string* state_path, ImportCopyFailure* failure) {
-  struct stat st {};
-  if (lstat(destination.c_str(), &st)) {
+  CopyStat st{};
+  if (!CopyStatPath(destination, &st)) {
     if (errno != ENOENT) {
       Fail(failure, "inspect destination", destination);
       return false;
@@ -246,7 +285,7 @@ bool PrepareDestination(const ImportCopyPlan& plan, const std::string& destinati
       Fail(failure, "create destination", destination);
       return false;
     }
-  } else if (!S_ISDIR(st.st_mode)) {
+  } else if (!S_ISDIR(st.mode)) {
     Fail(failure, "destination is not a folder", destination, EEXIST);
     return false;
   }
@@ -276,10 +315,10 @@ bool ValidatePlan(const ImportCopyPlan& plan, std::map<std::string, std::uint64_
     Fail(failure, "validate source root", plan.source_root, EINVAL);
     return false;
   }
-  struct stat source_root_stat {};
-  const int source_root_result = lstat(plan.source_root.c_str(), &source_root_stat);
-  if (source_root_result || !S_ISDIR(source_root_stat.st_mode)) {
-    const int error = source_root_result ? errno : ENOTDIR;
+  CopyStat source_root_stat{};
+  const bool source_root_found = CopyStatPath(plan.source_root, &source_root_stat);
+  if (!source_root_found || !S_ISDIR(source_root_stat.mode)) {
+    const int error = source_root_found ? ENOTDIR : (errno ? errno : EIO);
     Fail(failure, "validate source folder", plan.source_root, error);
     return false;
   }
@@ -358,8 +397,9 @@ bool CopyImportedGame(const ImportCopyPlan& plan, const std::string& destination
     const std::string path = destination + "/" + directory;
     if (mkdir(path.c_str(), 0777)) {
       const int error = errno;
-      struct stat st {};
-      if (error != EEXIST || lstat(path.c_str(), &st) || !S_ISDIR(st.st_mode)) {
+      CopyStat st{};
+      const bool inspected = CopyStatPath(path, &st);
+      if (error != EEXIST || !inspected || !S_ISDIR(st.mode)) {
         Fail(failure, "create folder", directory, error);
         return false;
       }
@@ -375,11 +415,10 @@ bool CopyImportedGame(const ImportCopyPlan& plan, const std::string& destination
       Fail(failure, "open source", file.relative);
       return false;
     }
-    struct stat before {};
-    const int before_result = fstat(in, &before);
-    if (before_result || !S_ISREG(before.st_mode) || before.st_size < 0 ||
-        static_cast<std::uint64_t>(before.st_size) != file.size) {
-      const int error = before_result ? errno : ESTALE;
+    CopyStat before{};
+    const bool before_ok = CopyStatFd(in, &before);
+    if (!before_ok || !S_ISREG(before.mode) || before.size != file.size) {
+      const int error = before_ok ? ESTALE : (errno ? errno : EIO);
       close(in);
       Fail(failure, "source changed", file.relative, error);
       return false;
@@ -393,17 +432,16 @@ bool CopyImportedGame(const ImportCopyPlan& plan, const std::string& destination
       Fail(failure, "open destination file", file.relative, error);
       return false;
     }
-    struct stat current {};
-    const int current_result = fstat(out, &current);
-    if (current_result || !S_ISREG(current.st_mode) || current.st_size < 0 ||
-        static_cast<std::uint64_t>(current.st_size) > file.size) {
-      const int error = current_result ? errno : EIO;
+    CopyStat current{};
+    const bool current_ok = CopyStatFd(out, &current);
+    if (!current_ok || !S_ISREG(current.mode) || current.size > file.size) {
+      const int error = current_ok ? EIO : (errno ? errno : EIO);
       close(in);
       close(out);
       Fail(failure, "inspect destination file", file.relative, error);
       return false;
     }
-    const std::uint64_t existing = static_cast<std::uint64_t>(current.st_size);
+    const std::uint64_t existing = current.size;
     if (existing && !SamePrefix(source, target, existing, &source_buffer, &target_buffer, failure)) {
       close(in);
       close(out);
@@ -453,11 +491,11 @@ bool CopyImportedGame(const ImportCopyPlan& plan, const std::string& destination
       }
     }
 
-    struct stat after {};
-    const int after_result = ok ? fstat(in, &after) : 0;
-    if (ok && (file_done != file.size || after_result || before.st_size != after.st_size ||
-               before.st_mtime != after.st_mtime)) {
-      const int error = after_result ? errno : ESTALE;
+    CopyStat after{};
+    const bool after_ok = ok ? CopyStatFd(in, &after) : true;
+    if (ok && (file_done != file.size || !after_ok || before.size != after.size ||
+               before.mtime_sec != after.mtime_sec || before.mtime_nsec != after.mtime_nsec)) {
+      const int error = errno ? errno : ESTALE;
       Fail(failure, "source changed during copy", file.relative, error);
       ok = false;
     }

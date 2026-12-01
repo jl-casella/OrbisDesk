@@ -1,14 +1,57 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Explicit staging roots. Never remove source data or overwrite an existing install.
 #include <string.h>
+#include <fcntl.h>
+#include <limits.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <algorithm>
+#ifndef STEAM_HOST
+#include <orbis/libkernel.h>
+#endif
 
 using ImportFile = orbisdesk::ImportFile;
-struct ImportFolder { std::string name, root; std::vector<ImportFile> files; std::vector<std::string> dirs, programs; };
+struct ImportFolder {
+  std::string name, root;
+  std::vector<ImportFile> files;
+  std::vector<std::string> dirs, programs;
+  unsigned program_depth = UINT_MAX;
+};
+
+struct ImportEntryInfo { unsigned mode = 0; std::uint64_t size = 0; };
+bool ImportInfo(const std::string& path, ImportEntryInfo* info) {
+  // Open without following links, then ask the kernel for its stat layout. The PS4 SDK libc's
+  // struct stat is not the kernel's wire struct; the non-Steam scanner uses the same SCE path.
+  const int fd = open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
+  if (fd < 0) return false;
+#ifdef STEAM_HOST
+  struct stat st {};
+  const bool ok = fstat(fd, &st) == 0;
+  if (ok) { info->mode = static_cast<unsigned>(st.st_mode); info->size = st.st_size < 0 ? 0 : st.st_size; }
+#else
+  alignas(8) unsigned char wire[256] = {};
+  const bool ok = sceKernelFstat(fd, reinterpret_cast<OrbisKernelStat*>(wire)) == 0;
+  if (!ok) errno = EIO;
+  if (ok) {
+    std::uint16_t mode = 0;
+    std::int64_t size = 0;
+    memcpy(&mode, wire + 8, sizeof(mode));
+    memcpy(&size, wire + 72, sizeof(size));
+    info->mode = mode;
+    info->size = size < 0 ? 0 : static_cast<std::uint64_t>(size);
+  }
+#endif
+  const int saved_errno = errno;
+  close(fd);
+  errno = saved_errno;
+  return ok;
+}
+
 bool ScanImport(ImportFolder& game, const std::string& rel, unsigned depth) {
   if (depth > 32 || game.files.size() + game.dirs.size() > 100000) return false;
   const auto path = game.root + (rel.empty() ? "" : "/" + rel);
-  struct stat folder_status {};
-  if (lstat(path.c_str(), &folder_status) || !S_ISDIR(folder_status.st_mode)) return false;
+  ImportEntryInfo folder_status{};
+  if (!ImportInfo(path, &folder_status) || !S_ISDIR(folder_status.mode)) return false;
   // ListFolder filters extensions; enumerate directly to include every game asset.
   DIR* dir = opendir(path.c_str()); if (!dir) return false;
   bool ok = true;
@@ -17,14 +60,21 @@ bool ScanImport(ImportFolder& game, const std::string& rel, unsigned depth) {
     const std::string name = e->d_name; if (name == "." || name == "..") continue;
     if (name.find('\\') != std::string::npos || name.find(':') != std::string::npos) { ok = false; break; }
     const auto child = rel.empty() ? name : rel + "/" + name;
-    struct stat st{};
-    if (lstat((game.root + "/" + child).c_str(), &st)) { ok = false; break; }
-    if (S_ISDIR(st.st_mode)) { game.dirs.push_back(child); if (!ScanImport(game, child, depth + 1)) { ok = false; break; } }
-    else if (S_ISREG(st.st_mode) && st.st_size >= 0) {
-      game.files.push_back({child, static_cast<std::uint64_t>(st.st_size)});
+    if (e->d_type == DT_LNK) { ok = false; break; }
+    ImportEntryInfo st{};
+    if (!ImportInfo(game.root + "/" + child, &st)) { ok = false; break; }
+    if (S_ISDIR(st.mode)) { game.dirs.push_back(child); if (!ScanImport(game, child, depth + 1)) { ok = false; break; } }
+    else if (S_ISREG(st.mode)) {
+      game.files.push_back({child, st.size});
       const auto lower = orbisdesk::LowerAscii(name);
       if (lower.size() > 4 && lower.substr(lower.size()-4) == ".exe" && !orbisdesk::ExcludedProgram(name) &&
-          orbisdesk::ReadExeInfo(game.root + "/" + child).pe) game.programs.push_back(child);
+          depth <= 3 && orbisdesk::ReadExeInfo(game.root + "/" + child).pe) {
+        if (depth < game.program_depth) {
+          game.program_depth = depth;
+          game.programs.clear();
+        }
+        if (depth == game.program_depth) game.programs.push_back(child);
+      }
     } else { ok = false; break; }
     if (game.files.size() + game.dirs.size() > 100000) { ok = false; break; }
   }
@@ -32,11 +82,33 @@ bool ScanImport(ImportFolder& game, const std::string& rel, unsigned depth) {
 }
 void ImportGames(Shell& shell) {
   std::vector<ImportFolder> games;
-  std::vector<std::string> roots{orbisdesk::Roots().z + "/orbisdesk/import"};
-  for (const auto& usb : orbisdesk::Roots().usb) roots.push_back(usb + "/orbisdesk/import");
+  std::vector<std::string> roots{orbisdesk::Roots().z + "/orbisdesk/import",
+                                 orbisdesk::Roots().z + "/orbisdesk/Import"};
+  for (const auto& usb : orbisdesk::Roots().usb) {
+    roots.push_back(usb + "/orbisdesk/import");
+    roots.push_back(usb + "/orbisdesk/Import");
+  }
   for (const auto& root : roots) {
     std::vector<orbisdesk::FolderEntry> entries;
-    if (!orbisdesk::ListFolder(root, {}, &entries)) continue;
+    errno = 0;
+    DIR* probe = opendir(root.c_str());
+    const int open_error = errno;
+    int seen = 0, dirs = 0, unknown = 0;
+    if (probe) {
+      errno = 0;
+      while (dirent* item = readdir(probe)) {
+        if (item->d_name[0] == '.' && (!item->d_name[1] ||
+            (item->d_name[1] == '.' && !item->d_name[2]))) continue;
+        ++seen;
+        if (item->d_type == DT_DIR) ++dirs;
+        else if (item->d_type == DT_UNKNOWN) ++unknown;
+      }
+      closedir(probe);
+    }
+    const bool listed = orbisdesk::ListFolder(root, {}, &entries);
+    note("PWSTEAM import root=%s open=%d open_errno=%d entries=%d dirs=%d unknown=%d listed=%d folders=%d",
+         root.c_str(), probe != nullptr, open_error, seen, dirs, unknown, listed, static_cast<int>(entries.size()));
+    if (!listed) continue;
     for (const auto& e : entries) if (e.folder) games.push_back({e.name, root + "/" + e.name, {}, {}, {}});
   }
   int selected=0;
@@ -53,7 +125,8 @@ void ImportGames(Shell& shell) {
     if(b==STEAM_UI_DOWN&&selected+1<static_cast<int>(games.size()))++selected;
     if(b!=STEAM_UI_CROSS||games.empty())continue;
     auto game=games[selected]; Splash("SCANNING GAME FILES");
-    if(!ScanImport(game,"",0)||game.programs.empty()){StorageMessage("IMPORT\nCOULD NOT SCAN THE FOLDER OR FIND A GAME EXECUTABLE.");continue;}
+    if(!ScanImport(game,"",0)||game.programs.empty()){StorageMessage("IMPORT\nCOULD NOT SCAN THE FOLDER OR FIND A GAME EXECUTABLE WITHIN THREE FOLDERS.");continue;}
+    std::sort(game.programs.begin(), game.programs.end());
     int exe=0;
     for (;;) {
       bp::FoundView choice; choice.subtitle="CHOOSE THE GAME EXECUTABLE"; choice.selected=exe;

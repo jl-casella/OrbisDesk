@@ -161,10 +161,20 @@ int main(int argc, char** argv) {
   roots.z = (base / "data").string();
   roots.usb = {(base / "usb0").string()};
   fs::create_directories(base / "data/orbisdesk/import/Internal Game/bin");
+  fs::create_directories(base / "data/orbisdesk/import/Internal Game/one/two/three");
   fs::create_directories(base / "data/orbisdesk");
-  fs::create_directories(base / "usb0/orbisdesk/import/USB Game");
+  fs::create_directories(base / "usb0/orbisdesk/import/USB Game/bin");
+  fs::create_directories(base / "usb0/orbisdesk/import/USB Game/nested");
+  fs::create_directories(base / "usb0/orbisdesk/import/USB Game/nested/deep");
   Write(base / "data/orbisdesk/import/Internal Game/bin/game.exe", "internal executable bytes");
-  Write(base / "usb0/orbisdesk/import/USB Game/game.exe", "usb executable bytes");
+  Write(base / "data/orbisdesk/import/Internal Game/root.exe", "root executable bytes");
+  Write(base / "data/orbisdesk/import/Internal Game/one/two/three/deep.exe", "deep executable bytes");
+  fs::create_directories(base / "data/orbisdesk/import/Internal Game/one/two/three/four");
+  Write(base / "data/orbisdesk/import/Internal Game/one/two/three/four/too-deep.exe", "too deep executable bytes");
+  Write(base / "usb0/orbisdesk/import/USB Game/bin/level1.exe", "level one executable bytes");
+  Write(base / "usb0/orbisdesk/import/USB Game/nested/level2.exe", "level two executable bytes");
+  Write(base / "usb0/orbisdesk/import/USB Game/nested/deep/level3.exe", "level three executable bytes");
+  Write(base / "deep-only/a/b/c/d/too-deep.exe", "too deep executable bytes");
   Shell shell;
 
   buttons = {STEAM_UI_CROSS, STEAM_UI_CROSS, STEAM_UI_CROSS};
@@ -172,9 +182,12 @@ int main(int argc, char** argv) {
   assert(buttons.empty() && messages.empty() && added.size() == 1);
   assert(added[0].name == "Internal Game");
   assert(added[0].program.find("Z:\\orbisdesk\\local-games\\") == 0);
+  assert(added[0].program.size() >= 8 && added[0].program.substr(added[0].program.size() - 8) == "root.exe");
   assert(fs::exists(base / "data/orbisdesk/local-games" / std::to_string(next_id) / "bin/game.exe"));
+  assert(fs::exists(base / "data/orbisdesk/local-games" / std::to_string(next_id) / "one/two/three/deep.exe"));
+  assert(fs::exists(base / "data/orbisdesk/local-games" / std::to_string(next_id) / "one/two/three/four/too-deep.exe"));
   assert(fs::exists(base / "data/orbisdesk/import/Internal Game/bin/game.exe"));
-  assert(fs::exists(base / "usb0/orbisdesk/import/USB Game/game.exe"));
+  assert(fs::exists(base / "usb0/orbisdesk/import/USB Game/bin/level1.exe"));
   std::cout << "PASS install-to-console copies the selected game under managed internal storage and preserves staging\n";
 
   ++next_id;
@@ -182,10 +195,15 @@ int main(int argc, char** argv) {
   ImportGames(shell);
   assert(buttons.empty() && messages.empty() && added.size() == 2);
   assert(added[1].name == "USB Game");
-  assert(added[1].program == "D:\\orbisdesk\\import\\USB Game\\game.exe");
+  assert(added[1].program == "D:\\orbisdesk\\import\\USB Game\\bin\\level1.exe");
   assert(!fs::exists(base / "data/orbisdesk/local-games" / std::to_string(next_id)));
-  assert(fs::exists(base / "usb0/orbisdesk/import/USB Game/game.exe"));
+  assert(fs::exists(base / "usb0/orbisdesk/import/USB Game/nested/deep/level3.exe"));
   std::cout << "PASS launch-from-here adds USB path without copying the source\n";
+
+  ImportFolder too_deep;
+  too_deep.root = (base / "deep-only").string();
+  assert(ScanImport(too_deep, "", 0) && too_deep.programs.empty());
+  std::cout << "PASS excludes executables beyond three nested folders while scanning the full tree\n";
 
   fs::remove_all(base);
 }
