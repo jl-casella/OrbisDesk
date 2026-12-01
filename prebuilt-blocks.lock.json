@@ -2,26 +2,26 @@
   "schema_version": 1,
   "blocks": {
     "graphics": {
-      "key": "6975c74fbb7ad05ceace403231fc815314e0a98aa349696e305598ab2ed3a7a1",
+      "key": "fd41903a2876b89d2cf92a9bfb5ee607e0202b65f3eca21c17aa686306e9eebb",
       "repository": "jl-casella/OrbisDesk",
-      "tag": "prebuilt-graphics-6975c74fbb7ad05c-46038171950",
-      "producer_sha": "e6375118e53644361b2fc4181fd776a94a38a2db",
-      "run_id": "46038171950",
+      "tag": "prebuilt-graphics-fd41903a2876b89d-46551565116",
+      "producer_sha": "e99dc4df651cee949551efe608adf41417248bac",
+      "run_id": "46551565116",
       "manifest": {
-        "name": "graphics-6975c74fbb7ad05c.manifest.json",
-        "sha256": "93623c86149d72ae634735afed6aa9be0f348fef0dfb361cf45e092ad770f3f9",
-        "size": 14593113,
-        "url": "https://github.com/jl-casella/OrbisDesk/releases/download/prebuilt-graphics-6975c74fbb7ad05c-46038171950/graphics-6975c74fbb7ad05c.manifest.json"
+        "name": "graphics-fd41903a2876b89d.manifest.json",
+        "sha256": "2ae38161b175f13c252dc3ef3ec386733cc314566ee6fbd734460bc5236bf056",
+        "size": 14593594,
+        "url": "https://github.com/jl-casella/OrbisDesk/releases/download/prebuilt-graphics-fd41903a2876b89d-46551565116/graphics-fd41903a2876b89d.manifest.json"
       },
       "payload": {
-        "sha256": "8ca0ddf9bed74aafd04dfa11e69918f9897b590c2e3dae23544bebbcbe263a8c",
-        "size": 586852696,
+        "sha256": "2c8b4adbce83ef306f4fff3714314c25c8a40e1886ab18bf1858a59b300b30e7",
+        "size": 586867013,
         "parts": [
           {
-            "name": "graphics-6975c74fbb7ad05c.payload.tar.gz.part000",
-            "sha256": "8ca0ddf9bed74aafd04dfa11e69918f9897b590c2e3dae23544bebbcbe263a8c",
-            "size": 586852696,
-            "url": "https://github.com/jl-casella/OrbisDesk/releases/download/prebuilt-graphics-6975c74fbb7ad05c-46038171950/graphics-6975c74fbb7ad05c.payload.tar.gz.part000"
+            "name": "graphics-fd41903a2876b89d.payload.tar.gz.part000",
+            "sha256": "2c8b4adbce83ef306f4fff3714314c25c8a40e1886ab18bf1858a59b300b30e7",
+            "size": 586867013,
+            "url": "https://github.com/jl-casella/OrbisDesk/releases/download/prebuilt-graphics-fd41903a2876b89d-46551565116/graphics-fd41903a2876b89d.payload.tar.gz.part000"
           }
         ]
       }
