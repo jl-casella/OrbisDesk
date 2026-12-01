@@ -866,6 +866,21 @@ revise('dlls/ntdll/unix/virtual.c','''    view_block_start = alloc_virtual_heap(
 #endif
     assert( view_block_start != MAP_FAILED );''')
 
+# Resource cleanup adapted from prospero-win 0870 (LGPL-2.1-or-later).
+# Keep it as an exact, attributed patch; metadata survives native descriptor release.
+image_patch=ROOT/'patches/wine/0004-ps4-image-view-fds.patch'
+image_paths=re.findall(r'^\+\+\+ b/(.+)$',image_patch.read_text(),re.M)
+for path in image_paths:
+    target=overlay/path
+    if path not in base['files'] and path not in extra:
+        target.parent.mkdir(parents=True,exist_ok=True);target.write_text((source/path).read_text())
+    if path not in extra:extra[path]=[target.read_text(),target.read_text()]
+patched=subprocess.run(['patch','--batch','--fuzz=0','-p1','-d',str(overlay),'-i',str(image_patch)],
+                       capture_output=True,text=True)
+if patched.returncode:raise SystemExit(patched.stdout+patched.stderr)
+for path in image_paths:extra[path][1]=(overlay/path).read_text()
+base['image_view_fd_patch_sha256']=hashlib.sha256(image_patch.read_bytes()).hexdigest()
+
 diff=[]
 for path,(old,new) in extra.items():
     diff.extend(difflib.unified_diff(old.splitlines(True),new.splitlines(True),'a/'+path,'b/'+path))

@@ -1138,6 +1138,17 @@ static void *log_sync(void *arg)
 }
 int main(void)
 {
+#if PW_IMAGE_VIEW_FD_RELEASE
+    /* Development candidate only; the server reads this before releasing any image fd.
+     * Respect an explicit environment override for the control run. Not access(): in this
+     * title's libc it fails for every path (04.98 on hardware kept the release on with the
+     * marker present); the kernel's stat with its own struct, as the other markers here. */
+    OrbisKernelStat fd_release_marker;
+    const int fd_release_off_rc=sceKernelStat("/data/orbisdesk/image-view-fd-release.off",&fd_release_marker);
+    if(fd_release_off_rc==0)
+        setenv("WINE_PS4_IMAGE_VIEW_FD_RELEASE","0",1);
+    else setenv("WINE_PS4_IMAGE_VIEW_FD_RELEASE","1",0);
+#endif
     /* 04.83: the native-fault lines of pw_wine_signals.c use thread-local storage, which the separate-process
      * PRX (pop-wine-child.prx, same object, no main here) cannot reach: only the title turns them on */
     extern int pw_native_fault_diag;
@@ -1156,6 +1167,15 @@ int main(void)
     note(HW_BUILD " entered_launcher log=%s\n",path);
     note(HW_BUILD " app_version=" HW_VERSION " release=" HW_RELEASE "\n");
     redirect_stderr();
+#if PW_IMAGE_VIEW_FD_RELEASE
+    {
+        const char *applied=getenv("WINE_PS4_IMAGE_VIEW_FD_RELEASE");
+        note(HW_BUILD " image_view_fd_release marker=/data/orbisdesk/image-view-fd-release.off stat_rc=0x%x marker_present=%d applied=%s\n",
+             (unsigned)fd_release_off_rc,fd_release_off_rc==0,applied?applied:"(unset)");
+        extern void pw_wine_resource_snapshot(const char *);
+        pw_wine_resource_snapshot("title-start");
+    }
+#endif
     {pthread_t sync_thread;int sync_rc=pthread_create(&sync_thread,NULL,log_sync,NULL);note(HW_BUILD " log_sync rc=%d\n",sync_rc);}
     install_crash_handler();
     trace_setup();
