@@ -524,14 +524,20 @@ static int poll_controller(unsigned reads,uint32_t *previous,int *moved)
     }
     /* 04.57: menus use physical controls; every game-facing path below shares one remap. */
     extern unsigned pw_hw_overlay_input_options(void);
-    pw_pad_remap(&data,pw_hw_overlay_input_options());
+    unsigned input=pw_hw_overlay_input_options();
+    pw_pad_remap(&data,input);
+    /* 05.22: the overlay's RIGHT STICK MOUSE (per EXE): the right stick, as remapped, is mouse motion below, in game
+     * mode too, as a profile's "rstick = mouse" (W248) is; games read it centred. Swap sticks moves both roles. */
+    int rs_mouse=rstick_mouse || (input&PW_PAD_RSTICK_MOUSE);
+    OrbisPadData game=data;
+    pw_pad_game_view(&game,input);
     /* W178: the state xinput reads; a new packet number whenever an input changed */
     pthread_mutex_lock(&pad_state_lock);
-    if(pad_last.buttons!=data.buttons || pad_last.connected!=data.connected ||
-       memcmp(&pad_last.leftStick,&data.leftStick,sizeof(data.leftStick)) ||
-       memcmp(&pad_last.rightStick,&data.rightStick,sizeof(data.rightStick)) ||
-       memcmp(&pad_last.analogButtons,&data.analogButtons,sizeof(data.analogButtons))) ++pad_packet;
-    pad_last=data;
+    if(pad_last.buttons!=game.buttons || pad_last.connected!=game.connected ||
+       memcmp(&pad_last.leftStick,&game.leftStick,sizeof(game.leftStick)) ||
+       memcmp(&pad_last.rightStick,&game.rightStick,sizeof(game.rightStick)) ||
+       memcmp(&pad_last.analogButtons,&game.analogButtons,sizeof(game.analogButtons))) ++pad_packet;
+    pad_last=game;
     uint64_t read_us=xinput_read_us;
     pthread_mutex_unlock(&pad_state_lock);
     int gaming=read_us && sceKernelGetProcessTime()-read_us<GAME_MODE_US,changed=0;
@@ -557,7 +563,7 @@ static int poll_controller(unsigned reads,uint32_t *previous,int *moved)
         int rx=(int)data.rightStick.x-128,rdy=(int)data.rightStick.y-128;
         uint32_t stick=profile_stick_mouse?0:(dy<-STICK_THRESHOLD?STICK_UP:0)|(dy>STICK_THRESHOLD?STICK_DOWN:0)|
                        (dx<-STICK_THRESHOLD?STICK_LEFT:0)|(dx>STICK_THRESHOLD?STICK_RIGHT:0);
-        if(!rstick_mouse) stick|=(rdy<-STICK_THRESHOLD?RSTICK_UP:0)|(rdy>STICK_THRESHOLD?RSTICK_DOWN:0)|
+        if(!rs_mouse) stick|=(rdy<-STICK_THRESHOLD?RSTICK_UP:0)|(rdy>STICK_THRESHOLD?RSTICK_DOWN:0)|
                                  (rx<-STICK_THRESHOLD?RSTICK_LEFT:0)|(rx>STICK_THRESHOLD?RSTICK_RIGHT:0);
         for(unsigned i=0;i<profile_count;i++) {
             uint32_t now=stick&profile_keys[i].stick,before=stick_keys_down&profile_keys[i].stick;
@@ -589,7 +595,7 @@ static int poll_controller(unsigned reads,uint32_t *previous,int *moved)
     /* W248: a profile's right stick as mouse look, in game mode too (VC reads the pad through DirectInput and
      * turns its camera with the mouse): relative motion, quadratic past the dead zone up to rstick_speed pixels
      * a second at full tilt; the remainder carries to the next read. Off with the overlay's Mouse off. */
-    if(rstick_mouse && !mouse_off) {
+    if(rs_mouse && !mouse_off) {
         int axes[2]={(int)data.rightStick.x-128,ry};
         double *carry[2]={&rstick_fx,&rstick_fy},range=128.0-rstick_deadzone;
         int delta[2];
@@ -606,7 +612,7 @@ static int poll_controller(unsigned reads,uint32_t *previous,int *moved)
             push_relative(delta[0],delta[1],"rstick");changed=1;
         }
     } else rstick_fx=rstick_fy=0;
-    if(!game_mode && !profile_active && !mouse_off && !rstick_mouse && abs(ry)>DEADZONE) {
+    if(!game_mode && !profile_active && !mouse_off && !rs_mouse && abs(ry)>DEADZONE) {
         scroll+=-(double)ry*abs(ry)/160.0;
         while(scroll>=120) {push_wheel(120,"pad");scroll-=120;changed=1;}
         while(scroll<=-120) {push_wheel(-120,"pad");scroll+=120;changed=1;}

@@ -11,7 +11,10 @@ assert re.search(r"stick_defaults\[\]\s*=\s*\{\s*\{STICK_UP,'W'\},\s*\{STICK_DOW
 smk=(r/'fixtures/padmaps/SuperMarioKart.exe.ini').read_text()
 assert all(f"stick_{direction} = {key}" in smk for direction,key in (("up","up"),("down","down"),("left","left"),("right","right")))
 poll=pad[pad.index('static int poll_controller('):pad.index('static int poll_mouse(')]
-assert poll.index('pw_hw_overlay_pad(&data)')<poll.index('pw_pad_remap(&data,')<poll.index('pad_last=data;')<poll.index('int dx=')
+assert poll.index('pw_hw_overlay_pad(&data)')<poll.index('pw_pad_remap(&data,')<poll.index('pw_pad_game_view(&game,')<poll.index('pad_last=game;')<poll.index('int dx=')
+# 05.22: RIGHT STICK MOUSE drives the W248 mouse-look path (in game mode too) and stops the wheel/rstick keys
+assert 'int rs_mouse=rstick_mouse || (input&PW_PAD_RSTICK_MOUSE);' in poll and 'if(rs_mouse && !mouse_off) {' in poll
+assert 'if(!rs_mouse) stick|=' in poll and '!mouse_off && !rs_mouse && abs(ry)>DEADZONE' in poll and 'rstick_mouse &&' not in poll
 assert pad.count('pw_pad_remap(')==1
 code=r'''
 #include <assert.h>
@@ -110,6 +113,16 @@ static void tests(void){
  assert(profile_select("left4dead2.exe"));reply_get();fps_choice=2;fps_choose();assert(fps_limit==60);
  profile_store(IT_SWAPSTICKS,1);assert(pw_hw_overlay_input_options()==PW_PAD_SWAP_STICKS);
  fail_rename=1;assert(!profile_store(IT_SWAPSTICKS,0));assert(pw_hw_overlay_input_options()==PW_PAD_SWAP_STICKS);fail_rename=0;
+ /* 05.22: RIGHT STICK MOUSE replaces the session MOUSE toggle: per EXE, off by default, applied live with swap sticks,
+  * saved as rstickmouse.<exe>=on and read back; a failed save keeps the live option. */
+ assert(!profile_value(IT_MOUSE));
+ assert(profile_store(IT_MOUSE,1));assert(pw_hw_overlay_input_options()==(PW_PAD_SWAP_STICKS|PW_PAD_RSTICK_MOUSE));
+ expect_file(CONFIG_FILE,"rstickmouse.left4dead2.exe=on");
+ fail_rename=1;assert(!profile_store(IT_MOUSE,0));assert(pw_hw_overlay_input_options()&PW_PAD_RSTICK_MOUSE);fail_rename=0;
+ {int n=cursor_saved_count;memset(cursor_saved,0,sizeof(cursor_saved));cursor_saved_count=0;read_config();
+  int s=cursor_slot("left4dead2.exe",0);assert(cursor_saved_count==n && s>=0 && cursor_saved[s].rsmouse && cursor_saved[s].swapsticks);}
+ assert(cursor_slot("hl2.exe",0)>=0 && !cursor_saved[cursor_slot("hl2.exe",0)].rsmouse);
+ assert(profile_store(IT_MOUSE,0));assert(pw_hw_overlay_input_options()==PW_PAD_SWAP_STICKS);
  fail_rename=1;fps_choice=0;fps_choose();assert(fps_limit==60);fail_rename=0;
  /* Header/list navigation and internal filtering; list order remains fixed on guest exit. */
  cursor_slot("wfm.exe",1);cursor_slot("explorer.exe",1);focus=FOCUS_ITEMS;section=SEC_PERF;item=0;

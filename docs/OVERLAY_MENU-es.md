@@ -30,6 +30,8 @@ Todos los pedidos GET y SET tienen ahora un límite de tres segundos, incluso un
 
 CONTROLES suma dos interruptores independientes, apagados por defecto y guardados para el EXE elegido: **INTERCAMBIAR STICKS** (`swapsticks.<exe>=on`) intercambia los dos ejes de los sticks izquierdo/derecho y L3/R3; **INVERTIR A/B Y X/Y** (`swapbuttons.<exe>=on`) intercambia Cruz/Círculo y Cuadrado/Triángulo. Intercambiar sticks pasa una función de mouse del stick izquierdo al stick físico derecho y viceversa, sin reescribir el perfil de teclas.
 
+**MOUSE STICK DERECHO** (05.22) reemplaza el interruptor MOUSE de toda la sesión. Viene apagado y se guarda por EXE como `rstickmouse.<exe>=on`. Encendido, el stick derecho mueve el mouse con movimiento relativo, también en modo juego, y eso pisa el uso que el juego hace de ese stick: XInput, DirectInput y el reporte DualSense lo ven centrado, y R3 sigue siendo un botón. Sin él, un juego que lee XInput (modo juego, por ejemplo GTA III) no tiene puntero por stick y sólo el touchpad mueve el mouse. El touchpad sigue siendo mouse en ambos casos. Con INTERCAMBIAR STICKS también encendido, primero se aplica el intercambio, así que cada stick conserva el rol que se le dio: el stick físico izquierdo es el mouse y el físico derecho es el stick izquierdo del juego.
+
 Ambos usan el mismo alcance inmediato/al próximo inicio que los demás ajustes del perfil. La entrada se transforma una sola vez, después de que el overlay y los menús nativos de Steam lean el mando físico y antes de publicar el estado del control o generar eventos de mouse/teclas. Así XInput, las rutas HID/DualSense y los perfiles de teclas/mouse comparten la misma disposición lógica. Los botones de confirmar/volver y la navegación del overlay no cambian; el teclado/mouse USB tampoco. No se agregan lecturas de configuración durante el sondeo de entrada. Las pruebas de host cubren todas las combinaciones de botones frontales/clics, direcciones de ejes, ambos interruptores juntos, persistencia, reversión ante fallos y aislamiento de perfiles inactivos; falta probar el comportamiento en consola.
 
 ## Disposición
@@ -61,7 +63,7 @@ Los colores son los del cliente de Steam: página `#1b2838`, franja `#171a21`, r
 | CONTROLES | CONTROL: genérico, Xbox 360, Xbox One, DualSense | deslizador | por programa, `pad.<exe>=` |
 | | INTERCAMBIAR STICKS | interruptor | por programa, `swapsticks.<exe>=on` |
 | | INVERTIR A/B Y X/Y | interruptor | por programa, `swapbuttons.<exe>=on` |
-| | MOUSE | interruptor | sólo esta sesión |
+| | MOUSE STICK DERECHO (05.22) | interruptor, apagado por defecto | por programa, `rstickmouse.<exe>=on` |
 | | CURSOR: juego, siempre, oculto | deslizador | por programa, `cursor.<exe>=` |
 | | MAPEO DE TECLAS (04.36) | acción: una pantalla con los botones del mando y sus teclas | por programa, `C:\orbis\padmaps\<exe>.ini` |
 | | TECLADO | acción: el teclado en pantalla | no |

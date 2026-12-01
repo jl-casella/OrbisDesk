@@ -30,6 +30,8 @@ All GET and SET requests now have a three-second deadline, including a GET no wo
 
 CONTROLS adds two independent toggles, off by default and saved per selected EXE: **SWAP STICKS** (`swapsticks.<exe>=on`) exchanges both axes of the left/right sticks and L3/R3; **SWAP A/B AND X/Y** (`swapbuttons.<exe>=on`) exchanges Cross/Circle and Square/Triangle. Swapping sticks moves an existing left-stick mouse function to the physical right stick and vice versa, without rewriting the key profile.
 
+**RIGHT STICK MOUSE** (05.22) replaces the session-wide MOUSE toggle. It is off by default and saved per EXE as `rstickmouse.<exe>=on`. When on, the right stick moves the mouse, as relative motion, also in game mode, which overrides the game's use of that stick: XInput, DirectInput and the DualSense report see it centred, while R3 stays a button. Without it, a game that reads XInput (game mode, for example GTA III) gets no stick pointer, and only the touchpad moves the mouse. The touchpad stays a mouse either way. With SWAP STICKS also on, the swap is applied first, so each stick keeps the role it was given: the physical left stick is the mouse and the physical right stick is the game's left stick.
+
 Both use the same live-versus-next-start scope as the other profile settings. Input is remapped once, after the native overlay and Steam menus read the physical pad and before publishing gamepad state or generating mouse/key events. XInput, the HID/DualSense paths and key/mouse profiles therefore share the same logical layout. The overlay's confirmation/back buttons and its navigation remain unchanged; USB keyboard/mouse are unaffected. No polling-time configuration file reads are added. Host tests cover all face/click combinations, axis directions, both toggles together, persistence, rollback and inactive-profile isolation; console behavior remains to be tested.
 
 ## Layout
@@ -61,7 +63,7 @@ The colours are the Steam client's: page `#1b2838`, band `#171a21`, highlight `#
 | CONTROLS | CONTROLLER: generic, Xbox 360, Xbox One, DualSense | slider | per program, `pad.<exe>=` |
 | | SWAP STICKS | toggle | per program, `swapsticks.<exe>=on` |
 | | SWAP A/B AND X/Y | toggle | per program, `swapbuttons.<exe>=on` |
-| | MOUSE | toggle | this run only |
+| | RIGHT STICK MOUSE (05.22) | toggle, off by default | per program, `rstickmouse.<exe>=on` |
 | | CURSOR: game, always, hidden | slider | per program, `cursor.<exe>=` |
 | | KEY MAPPING (04.36) | action: a screen of the pad's buttons and their keys | per program, `C:\orbis\padmaps\<exe>.ini` |
 | | KEYBOARD | action: the on-screen keyboard | no |
