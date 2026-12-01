@@ -87,9 +87,13 @@ static int heap_enter(sigset_t *previous_mask)
     }
     for (;;)
     {
-        /* Do not mask while waiting: the current owner may need SIGQUIT to
-         * exit. Mask only around each ownership attempt and retain the mask
-         * for the winner until heap_leave releases the lock. */
+        /* Wine delivers SIGQUIT to a specific thread to terminate it. If that
+         * interrupts this thread after it owns the global allocator lock, the
+         * owner can disappear without releasing the lock and every allocator
+         * caller can stall behind it. Defer SIGQUIT only for the lock owner,
+         * through the wrapped allocation, then release the lock before
+         * restoring the signal mask. Keep SIGQUIT enabled while waiting so a
+         * blocked waiter remains terminable. */
         if (pw_wine_pthread_sigmask(SIG_BLOCK, &quit_set, &saved_mask) == 0)
             quit_blocked = 1;
         expected = 0;
