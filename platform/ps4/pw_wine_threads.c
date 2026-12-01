@@ -34,10 +34,16 @@ extern int pw_wine_orbis_signal(int signal);  /* pw_wine_signals.c: SDK (musl) n
 extern int pw_wine_pthread_sigmask(int,const sigset_t *,sigset_t *);
 
 /* A quit handler exits the target pthread. It must not interrupt that thread
- * while it owns the registry mutex, or its leave destructor would deadlock. */
+ * while it owns the registry mutex, or its leave destructor would deadlock.
+ * 05.24 (The Lost Forest's Mono GC, "PWSERVER stuck ... req=29" select; Age of
+ * Empires II closed by the overlay, "req=8" terminate_thread): nor a suspend.
+ * SIGUSR1's handler waits in the server until the thread is resumed; taken
+ * while this mutex was held, the server's next send_thread_signal waited for
+ * the mutex in pw_wine_thread_kill and the whole title froze. Both signals
+ * arrive once the mutex is released. */
 static int thread_lock(sigset_t *previous)
 {
-    sigset_t set;sigemptyset(&set);sigaddset(&set,SIGQUIT);
+    sigset_t set;sigemptyset(&set);sigaddset(&set,SIGQUIT);sigaddset(&set,SIGUSR1);
     if(pw_wine_pthread_sigmask(SIG_BLOCK,&set,previous)) {registry_reliable=0;return -1;}
     if(pthread_mutex_lock(&lock)) {
         registry_reliable=0;pw_wine_pthread_sigmask(SIG_SETMASK,previous,NULL);return -1;
