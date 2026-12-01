@@ -63,6 +63,7 @@
 #include "steam_shortcut.h"
 #include "steam_storage.h"
 #include "steam_nonsteam.h"
+#include "steam_import_copy.h"
 #include "steam_bp.h"
 #include "steam_family_library.h"
 #include "steam_covers.h"

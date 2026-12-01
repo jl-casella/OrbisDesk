@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Explicit staging roots. Never remove source data or overwrite an existing install.
-#include "steam_import_copy.h"
 #include <string.h>
 
 using ImportFile = orbisdesk::ImportFile;
