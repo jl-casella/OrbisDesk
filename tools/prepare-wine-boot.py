@@ -435,6 +435,42 @@ revise('dlls/ntdll/unix/env.c','    run_wineboot( env, env_pos );', '''#ifdef __
     else
 #endif
         run_wineboot( env, env_pos );''')
+# 05.20 (Virtua Fighter 3 Recomp kept its messages from its log.txt): the title's fds 0-2 are the console's own
+# streams, character devices nothing reads (the run log is another fd; native/wine_hardware.c: dup2 onto 1/2 is
+# EPERM there). As the standard handles of a GUI process they made every program's CRT see a terminal (_isatty
+# true, GetFileType CHAR) and lose what it wrote to stderr. A GUI program Windows' Explorer starts has no standard
+# handles: the CRT then gives stdout/stderr no file (fileno -2, _isatty false) and a program that logs to a file of
+# its own does so. Only such character devices are left out: a file or pipe on fd 0-2 stays a standard handle
+# (pop_wine_child.c puts its child log on fd 2, and its guests' stderr keeps reaching it). Console programs are
+# unchanged either way: AllocConsole gives them conhost's handles (build-guest-hw.py, W056).
+revise('dlls/ntdll/unix/env.c','''    int output_fd = -1;
+
+    wine_server_fd_to_handle( 0, GENERIC_READ|SYNCHRONIZE,  OBJ_INHERIT, &params->hStdInput );
+    wine_server_fd_to_handle( 1, GENERIC_WRITE|SYNCHRONIZE, OBJ_INHERIT, &params->hStdOutput );
+    wine_server_fd_to_handle( 2, GENERIC_WRITE|SYNCHRONIZE, OBJ_INHERIT, &params->hStdError );
+''','''    int output_fd = -1;
+
+#ifdef __ORBIS__
+    if (main_image_info.SubSystemType != IMAGE_SUBSYSTEM_WINDOWS_CUI)
+    {
+        extern int pw_wine_fstat( int fd, struct stat *st );  /* the console's stat layout, decoded */
+        static const unsigned int access[3] = { GENERIC_READ|SYNCHRONIZE, GENERIC_WRITE|SYNCHRONIZE, GENERIC_WRITE|SYNCHRONIZE };
+        HANDLE *handles[3] = { &params->hStdInput, &params->hStdOutput, &params->hStdError };
+        int fd;
+        for (fd = 0; fd < 3; fd++)
+        {
+            struct stat st;
+            int got = !pw_wine_fstat( fd, &st ), keep = got && !S_ISCHR( st.st_mode );
+            if (keep) wine_server_fd_to_handle( fd, access[fd], OBJ_INHERIT, handles[fd] );
+            fprintf( stderr, "PWBOOT std_handle fd=%d mode=%#o kept=%d\\n", fd, got ? (unsigned int)st.st_mode : 0u, keep );
+        }
+        return;
+    }
+#endif
+    wine_server_fd_to_handle( 0, GENERIC_READ|SYNCHRONIZE,  OBJ_INHERIT, &params->hStdInput );
+    wine_server_fd_to_handle( 1, GENERIC_WRITE|SYNCHRONIZE, OBJ_INHERIT, &params->hStdOutput );
+    wine_server_fd_to_handle( 2, GENERIC_WRITE|SYNCHRONIZE, OBJ_INHERIT, &params->hStdError );
+''')
 # Retail PS4 (W007) terminates between first_teb_ready and inprocess_channel_ready
 # with no error output; mark each step of that span so the console log locates it.
 revise('dlls/ntdll/unix/loader.c','    dbg_init();\n    startup_info_size = server_init_process();',

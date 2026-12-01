@@ -160,6 +160,10 @@ for part in ('virtual','driver'):
 env_build=json.loads((ROOT/'build/env-ps4/report.json').read_text())
 if env_build['builder_sha256']!=sha(ROOT/'tools/build-env-ps4.py') or sha(ROOT/env_build['object'])!=env_build['object_sha256']:
     raise SystemExit('env object differs from its build')
+# alpha-4 (05.04: an env.c change from tools/prepare-wine-boot.py built into build/wine-boot/env.o never reached the
+# title, because this link takes build/env-ps4/env.o): that object must come from the current overlay's env.c
+if env_build['original_source_sha256']!=sha(ROOT/'.deps/wine/ps4-overlay/dlls/ntdll/unix/env.c'):
+    raise SystemExit('env-ps4 object is older than the ps4-overlay env.c: run tools/build-env-ps4.py')
 env_original=str(ROOT/'build/wine-boot/env.o')
 if command.count(env_original)!=1:raise SystemExit('Expected one proven Wine env object in link')
 command=[str(ROOT/env_build['object']) if arg==env_original else arg for arg in command]
@@ -420,6 +424,15 @@ for key,e in dxvk['files'].items():
     # W192: and as dxvk_dxgi.dll, which Wine's dxgi (tools/build-dxgi-hw.py) loads beside itself
     # to create swap chains for DXVK devices in explorer's process
     if key=='x64/dxgi.dll':copy_verified(ROOT/'out/dxvk'/e['path'],folder/'dxvk_dxgi.dll',e['sha256'])
+# alpha-4: vkd3d-proton (tools/stage-vkd3d-proton.py) as the native d3d12/d3d12core of 64-bit programs, chosen by
+# user.reg DllOverrides below: Direct3D 12 for every program, not only those that carry their own copy (VF3 recomp).
+# Its swap chains go through DXVK's dxgi (tools/build-dxgi-hw.py); x86 is not staged (the stager says why).
+vkd3d=json.loads((ROOT/'out/vkd3d-proton/manifest.json').read_text())
+if vkd3d['builder_sha256']!=sha(ROOT/'tools/stage-vkd3d-proton.py'):raise SystemExit('vkd3d-proton differs from its stager')
+for key,e in vkd3d['files'].items():
+    arch,name=key.split('/')
+    if arch!='x64':raise SystemExit('vkd3d-proton: only x64 is staged, not '+key)
+    copy_verified(ROOT/'out/vkd3d-proton'/e['path'],prefix/'drive_c/windows/system32'/name,e['sha256'])
 # W128: the hardware 32-bit ddraw (tools/build-ddraw-hw.py): with wined3d's Vulkan renderer a
 # windowed primary is presented through the back buffer (the Vulkan front buffer has no drawable).
 ddraw_hw=json.loads((ROOT/'out/ddraw-hw/manifest.json').read_text())
@@ -455,8 +468,11 @@ for name,e in wow32['modules_x64'].items():
 # W261 (W259/W260: games found Wine DLLs missing one at a time): the rest of the tree's modules a program could import,
 # in syswow64 (i386) or system32 (x86_64) only: none has a Unix side, and Wine loads a builtin found there (as the
 # sealed prefix's own modules); their registration is appended to system.reg below.
+vkd3d_system32={key.split('/')[1] for key in vkd3d['files']}
 for arch,windows in (('i386-windows','syswow64'),('x86_64-windows','system32')):
     for name,e in wow32['w261'][arch].items():
+        # alpha-4 (05.13 shipped Wine's d3d12/d3d12core over vkd3d-proton's): system32 keeps the vkd3d-proton copies
+        if windows=='system32' and name in vkd3d_system32:continue
         copy_verified(ROOT/'out/wine-i386'/e['path'],prefix/'drive_c/windows'/windows/name,e['sha256'])
 # W280 (W278: GTA San Andreas ends on wmvcore's delay-load of winegstreamer.dll, absent here): wmvcore.dll whose
 # readers fail with ERR "PWWMV" and HRESULT_FROM_WIN32 when winegstreamer.dll does not load (tools/build-wmvcore-hw.py);
@@ -786,8 +802,13 @@ HOST_TREE_MODULES=[f'dlls/{stem}/x86_64-windows/{stem}.dll' for stem in
 HOST_TREE_MODULES+=[f'dlls/{stem}/i386-windows/{stem}.dll' for stem in ('d3dcompiler_47','dwmapi')]
 require_host_targets(HOST_TREE_MODULES)
 vulkan_files={}
+# alpha-4: the 64-bit winevulkan.dll is the hardware variant (tools/build-winevulkan-hw.py): a program that loads it
+# directly (vkd3d-proton) gets the Khronos loader's vkGetInstanceProcAddr, so MangoHud's layer sees its swap chain
+winevulkan_hw=json.loads((ROOT/'out/winevulkan-hw/manifest.json').read_text())
+if winevulkan_hw['builder_sha256']!=sha(ROOT/'tools/build-winevulkan-hw.py'):raise SystemExit('winevulkan differs from its builder')
 for stem in ('winevulkan','vulkan-1'):
     source=ROOT/'.deps/wine/runtime/build/dlls'/stem/'x86_64-windows'/(stem+'.dll')
+    if stem=='winevulkan':source=ROOT/'out/winevulkan-hw'/winevulkan_hw['winevulkan']['path']
     vulkan_files[source.name]=sha(source)
     for target in (data/'wine/lib/wine/x86_64-windows'/source.name,prefix/'drive_c/windows/system32'/source.name):
         copy_verified(source,target,vulkan_files[source.name])
@@ -1023,6 +1044,9 @@ overrides=text.index('[Software\\\\Wine\\\\DllOverrides]');overrides=text.index(
 text=text[:overrides]+'"vulkan-1"="native,builtin"\n'+text[overrides:]
 # W124: Direct3D 8-11 through DXVK (staged above), for 32- and 64-bit programs
 text=text[:overrides]+''.join('"%s"="native,builtin"\n'%name for name in ('d3d10core','d3d11','d3d8','d3d9'))+text[overrides:]
+# alpha-4: Direct3D 12 through vkd3d-proton (staged above) for 64-bit programs; 32-bit ones find no native file in
+# syswow64 and keep Wine's builtin
+text=text[:overrides]+''.join('"%s"="native,builtin"\n'%name for name in ('d3d12','d3d12core'))+text[overrides:]
 # W262 set "opengl32"="native,builtin" (Mesa's opengl32 with Zink for 32-bit programs); W263 takes it out:
 # every 32-bit program that loaded the i386 Mesa (wined3d imports opengl32) ended the title (CE-34878). The Mesa
 # files stay in syswow64; Wine's builtin opengl32 is preferred again, as in W261.
@@ -1708,6 +1732,20 @@ for source in ('tools/build-mangojuice-hw.py','mangojuice.lock.json'):  # MangoJ
     manifest['source_hashes'][source]=sha(ROOT/source)
 manifest['source_hashes']['tools/build-winecfg-hw.py']=sha(ROOT/'tools/build-winecfg-hw.py')  # W182
 manifest['source_hashes']['tools/build-dxgi-hw.py']=sha(ROOT/'tools/build-dxgi-hw.py')  # W192
+manifest['source_hashes']['tools/build-winevulkan-hw.py']=sha(ROOT/'tools/build-winevulkan-hw.py')  # alpha-4
+manifest['source_hashes']['tools/stage-vkd3d-proton.py']=sha(ROOT/'tools/stage-vkd3d-proton.py')  # alpha-4
+manifest['vkd3d_proton']={'version':vkd3d['version'],'files':vkd3d['files'],'archive_sha256':vkd3d['archive_sha256'],
+    'dll_overrides':{'d3d12':'native,builtin','d3d12core':'native,builtin'},'arch':'x64 only'}
+# alpha-4 (05.13: a later block put Wine's d3d12/d3d12core over these): what the prefix ships in the end must be
+# vkd3d-proton's, whatever staged after it. The W095 pass above rewrote it with llvm-strip-19 --strip-debug (05.14:
+# checksum cleared, section slack filled, size rounded up), so the release file through that same pass is the
+# reference; the release file itself too, for a module llvm-strip refuses (kept as it is).
+for key,e in vkd3d['files'].items():
+    staged=prefix/'drive_c/windows/system32'/key.split('/')[1];reference=ROOT/'build'/('vkd3d-proton-check-'+staged.name)
+    subprocess.run(['llvm-strip-19','--strip-debug','-o',str(reference),str(ROOT/'out/vkd3d-proton'/e['path'])],check=True)
+    accepted={e['sha256'],sha(reference)};reference.unlink()
+    if sha(staged) not in accepted:
+        raise SystemExit('system32 %s is not vkd3d-proton %s (something staged over it): %s'%(staged.name,vkd3d['version'],sha(staged)))
 manifest['source_hashes']['platform/ps4/pw_wine_threads.c']=sha(ROOT/'platform/ps4/pw_wine_threads.c')  # W195
 manifest['source_hashes']['tools/build-nsi-hw.py']=sha(ROOT/'tools/build-nsi-hw.py')  # W174 (phase 8)
 manifest['source_hashes']['tools/stage-wine-mono.py']=sha(ROOT/'tools/stage-wine-mono.py')  # Wine Mono
