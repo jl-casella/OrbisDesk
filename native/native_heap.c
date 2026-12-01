@@ -10,8 +10,12 @@
 #include <errno.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <signal.h>
 #include <stdio.h>
 #include <string.h>
+
+/* Wine uses thread-directed SIGQUIT to terminate a guest thread. */
+extern int pw_wine_pthread_sigmask(int, const sigset_t *, sigset_t *);
 
 extern void *scePthreadSelf(void);
 extern int sceKernelUsleep(unsigned int usec);
@@ -61,10 +65,15 @@ static void heap_failure(uint64_t kind,size_t size,size_t count,int error,uintpt
     heap_line("PWHEAP allocation_failed v=1",names,values,sizeof(values)/sizeof(values[0]));
 }
 
-static void heap_enter(void)
+static int heap_enter(sigset_t *previous_mask)
 {
     uintptr_t self = (uintptr_t)scePthreadSelf();
     uintptr_t expected;
+    sigset_t quit_set, saved_mask;
+    int quit_blocked = 0;
+
+    sigemptyset(&quit_set);
+    sigaddset(&quit_set, SIGQUIT);
 
     /* Allocation-family functions may call each other through wrapped symbols.
      * Owner identity comes from libkernel, independently of Wine's GS/TEB.
@@ -74,33 +83,51 @@ static void heap_enter(void)
         ++depth;
         ++nested;
         ++operations;
-        return;
+        return 0;
     }
     for (;;)
     {
+        /* Do not mask while waiting: the current owner may need SIGQUIT to
+         * exit. Mask only around each ownership attempt and retain the mask
+         * for the winner until heap_leave releases the lock. */
+        if (pw_wine_pthread_sigmask(SIG_BLOCK, &quit_set, &saved_mask) == 0)
+            quit_blocked = 1;
         expected = 0;
         if (__atomic_compare_exchange_n(&owner, &expected, self, 0,
-                                        __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) break;
+                                        __ATOMIC_ACQUIRE, __ATOMIC_RELAXED))
+        {
+            if (quit_blocked) *previous_mask = saved_mask;
+            break;
+        }
+        if (quit_blocked)
+        {
+            pw_wine_pthread_sigmask(SIG_SETMASK, &saved_mask, NULL);
+            quit_blocked = 0;
+        }
         __atomic_add_fetch(&waits, 1, __ATOMIC_RELAXED);
         sceKernelUsleep(1);
     }
     depth = 1;
     ++operations;
+    return quit_blocked;
 }
 
-static void heap_leave(void)
+static void heap_leave(int restore_mask, const sigset_t *previous_mask)
 {
     if (--depth) return;
     __atomic_store_n(&owner, 0, __ATOMIC_RELEASE);
+    if (restore_mask)
+        pw_wine_pthread_sigmask(SIG_SETMASK, previous_mask, NULL);
 }
 
 #define HEAP_RETURN(type, expression, failure, kind, size, count, block) do { \
     int heap_errno = errno; \
-    heap_enter(); \
+    sigset_t heap_previous_mask; \
+    int heap_restore_mask = heap_enter(&heap_previous_mask); \
     errno = heap_errno; \
     type result = (expression); \
     heap_errno = errno; \
-    heap_leave(); \
+    heap_leave(heap_restore_mask, &heap_previous_mask); \
     if (failure) heap_failure(kind,size,count,heap_errno,(uintptr_t)__builtin_return_address(0)); \
     (void)(block); \
     errno = heap_errno; \
@@ -123,11 +150,12 @@ int __wrap_posix_memalign(void **ptr, size_t alignment, size_t size)
 void __wrap_free(void *ptr)
 {
     int heap_errno = errno;
-    heap_enter();
+    sigset_t heap_previous_mask;
+    int heap_restore_mask = heap_enter(&heap_previous_mask);
     errno = heap_errno;
     __real_free(ptr);
     heap_errno = errno;
-    heap_leave();
+    heap_leave(heap_restore_mask, &heap_previous_mask);
     errno = heap_errno;
 }
 
@@ -237,12 +265,13 @@ void pw_native_heap_report(void)
 {
     unsigned long long calls, recursion, contention;
     int heap_errno = errno;
-    heap_enter();
+    sigset_t previous_mask;
+    int restore_mask = heap_enter(&previous_mask);
     calls = operations;
     recursion = nested;
     contention = __atomic_load_n(&waits, __ATOMIC_RELAXED);
-    heap_leave();
-    fprintf(stderr, "PWHEAP serialized_sdk_allocator entries=8 operations=%llu nested=%llu waits=%llu\n",
+    heap_leave(restore_mask, &previous_mask);
+    fprintf(stderr, "PWHEAP serialized_sdk_allocator entries=8 sigquit_guard=1 operations=%llu nested=%llu waits=%llu\n",
             calls, recursion, contention);
     errno = heap_errno;
 }
