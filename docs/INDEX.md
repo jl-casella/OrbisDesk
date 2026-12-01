@@ -240,6 +240,7 @@ Regenerate both languages: `python3 tools/build-doc-index.py`.
 - [SEAMONKEY_FLEXIBLE_MEMORY.md](SEAMONKEY_FLEXIBLE_MEMORY.md) — SeaMonkey and the flexible memory pool
 - [SEAMONKEY_GPU.md](SEAMONKEY_GPU.md) — SeaMonkey GPU compositing
 - [SEAMONKEY_RESPONSIVENESS.md](SEAMONKEY_RESPONSIVENESS.md) — SeaMonkey responsiveness on the console
+- [SERVER_KQUEUE.md](SERVER_KQUEUE.md) — The in-process wineserver waits with kqueue
 - [SHADER_CACHE.md](SHADER_CACHE.md) — Shader compiles, frame time and the disk shader cache
 - [VCRUNTIME_FALLBACK.md](VCRUNTIME_FALLBACK.md) — Visual C++ runtime DLLs after a redistributable's uninstall (04.92)
 - [WARCRAFT3.md](WARCRAFT3.md) — Warcraft III 1.07: Storm's static imports and the AVI intro movies

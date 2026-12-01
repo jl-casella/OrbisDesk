@@ -1601,8 +1601,17 @@ for source in ('platform/ps4/pw_compiler_policy.h','platform/ps4/pw_compiler_gue
 manifest['source_hashes']['fixtures/win32/orbis32host.c']=sha(ROOT/'fixtures/win32/orbis32host.c')
 manifest['source_hashes']['tools/build-pop-wine-child.py']=sha(ROOT/'tools/build-pop-wine-child.py')
 manifest['compiler_policy']['diagnostics']='DXVK INFO worker count announcements in performance builds; environment policy logs do not prove effective worker count'
-for source in ('tools/wine_guest_quiesce.py','platform/ps4/pw_thread_quiesce.h','platform/ps4/pw_guest_quiesce.inc.c','tools/build-wow64-world-ps4.py','platform/ps4/pw_wine_signals.c','platform/ps4/pw_native_fault_record.h','tools/build-wine-delete-server.py'):
+for source in ('tools/wine_guest_quiesce.py','platform/ps4/pw_thread_quiesce.h','platform/ps4/pw_guest_quiesce.inc.c','tools/build-wow64-world-ps4.py','platform/ps4/pw_wine_signals.c','platform/ps4/pw_native_fault_record.h','tools/build-wine-delete-server.py','tools/wine_server_kqueue.py','tools/wine_inproc_sync.py','platform/ps4/pw_ntsync.h','platform/ps4/pw_ntsync.inc.c'):
     manifest['source_hashes'][source]=sha(ROOT/source)
+manifest['inproc_sync']={'backend':'in-process ntsync-style device (platform/ps4/pw_ntsync.inc.c)',
+    'control_file':'/data/orbisdesk/inproc-sync.txt ("0" keeps every object on the server)',
+    'scope':'events, semaphores, mutexes and Wine internal syncs of clients in the title process; other processes use the server',
+    'report':'PWSYNC lines','hardware_validation':'pending'}
+manifest['server_loop']={'backend':'kqueue-with-poll-fallback',
+    'control_file':'/data/orbisdesk/server-kqueue.txt ("0" keeps the poll loop)',
+    'self_test':'pipe readable through kevent before first use',
+    'report':'PWSERVER loop every 5 s with traces or performance summaries',
+    'hardware_validation':'pending'}
 manifest['performance_diagnostics']['batch_reports']='first present and every 300 presents; top unbatched functions, empty housekeeping skips'
 manifest['performance_diagnostics']['fg_reports']='periodic shown_rate; generated flips confirmed, source-real submissions; startup preparation timing'
 manifest['thread_alerts']={'backend':'kernel-event-with-per-entry-server-fallback',

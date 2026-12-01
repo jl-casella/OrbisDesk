@@ -28,6 +28,10 @@ replace(p,'#include "config.h"', '''#include "config.h"
 #undef HAVE_KQUEUE
 #endif''')
 changes[p][1] = patch_thread_alerts(changes[p][1])
+# 05.12: events, semaphores and mutexes in the process, over an in-process device (tools/wine_inproc_sync.py,
+# platform/ps4/pw_ntsync.inc.c); /data/orbisdesk/inproc-sync.txt with "0" keeps every object on the server.
+from wine_inproc_sync import client_sync, client_thread, CLIENT_SERVER_OLD, CLIENT_SERVER_NEW
+changes[p][1] = client_sync(changes[p][1])
 p=edit('thread')
 replace(p,'#ifdef __FreeBSD__\n#include <sys/thr.h>','#if defined(__FreeBSD__) && !defined(__ORBIS__)\n#include <sys/thr.h>')
 replace(p,'#elif defined(__FreeBSD__)','#elif defined(__FreeBSD__) && !defined(__ORBIS__)')
@@ -173,6 +177,7 @@ replace(p,'    NTSTATUS status = STATUS_SUCCESS;\n    int stdin_fd = -1, stdout_
     int stdin_fd = -1, stdout_fd = -1;''')
 
 diff=[]
+changes['dlls/ntdll/unix/thread.c'][1] = client_thread(changes['dlls/ntdll/unix/thread.c'][1])  # 05.12 alert id
 for path,(old,new) in changes.items():
     target=overlay/path;target.parent.mkdir(parents=True,exist_ok=True);target.write_text(new)
     diff.extend(difflib.unified_diff(old.splitlines(True),new.splitlines(True),'a/'+path,'b/'+path))
@@ -832,6 +837,7 @@ revise('server/request.c','''            set_fd_events( current->reply_fd, POLLO
 # 04.59: high-file-descriptor cache pressure fix, shared with the world producer.
 from wine_fd_pressure import OLD as fd_pressure_old, NEW as fd_pressure_new, BUDGET_CHANGES
 revise('dlls/ntdll/unix/server.c', fd_pressure_old, fd_pressure_new)
+revise('dlls/ntdll/unix/server.c', CLIENT_SERVER_OLD, CLIENT_SERVER_NEW)  # 05.12: the device id from the mailbox
 for fd_budget_old, fd_budget_new in BUDGET_CHANGES:
     revise('dlls/ntdll/unix/server.c', fd_budget_old, fd_budget_new)
 # W018: stopped inside alloc_virtual_heap; record every placement attempt.
