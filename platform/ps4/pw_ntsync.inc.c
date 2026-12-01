@@ -170,17 +170,47 @@ static void pw_lock_init( void )
     pthread_mutexattr_destroy( &attr );
 }
 
+/* 05.24 (The Lost Forest, W303 05.24 run-0026: "PWSERVER stuck ... req=29 rstage=1d03", the server inside select's
+ * handler, the whole title frozen): the server's check_wait takes this lock (tools/wine_inproc_sync.py). A thread
+ * that SuspendThread (Mono's GC) stopped while it held the lock waited in its SIGUSR1 handler for the server, and the
+ * server waited for the lock. While the lock is held, SIGUSR1 (suspend) and SIGQUIT (end) wait; they arrive at the
+ * outermost unlock. The mask before the outermost lock is kept with the owner (written under the lock). */
+#include <signal.h>
+#ifdef __ORBIS__
+extern int pw_wine_pthread_sigmask( int how, const sigset_t *set, sigset_t *old );  /* SDK signal layout */
+#define PW_LOCK_SIGMASK pw_wine_pthread_sigmask
+#else
+#define PW_LOCK_SIGMASK pthread_sigmask
+#endif
+static sigset_t pw_lock_saved_mask;
+
 void pw_ntsync_lock( void )
 {
+    sigset_t block, previous;
+    int masked;
+
+    sigemptyset( &block );
+    sigaddset( &block, SIGUSR1 );
+    sigaddset( &block, SIGQUIT );
+    masked = !PW_LOCK_SIGMASK( SIG_BLOCK, &block, &previous );
     pthread_once( &pw_lock_once, pw_lock_init );
     pthread_mutex_lock( &pw_lock );
-    if (!pw_lock_depth++) pw_lock_owner = pthread_self();
+    if (!pw_lock_depth++)
+    {
+        pw_lock_owner = pthread_self();
+        if (masked) pw_lock_saved_mask = previous;
+        else PW_LOCK_SIGMASK( SIG_BLOCK, NULL, &pw_lock_saved_mask );   /* nothing to restore but the current mask */
+    }
 }
 
 void pw_ntsync_unlock( void )
 {
-    --pw_lock_depth;
+    sigset_t restore;
+    int outermost = !--pw_lock_depth;
+
+    if (outermost) restore = pw_lock_saved_mask;
     pthread_mutex_unlock( &pw_lock );
+    if (outermost) PW_LOCK_SIGMASK( SIG_SETMASK, &restore, NULL );
 }
 
 int pw_ntsync_is_id( int fd )
