@@ -197,8 +197,8 @@ static inline void fd_poll_event( struct fd *fd, int event )
 ''',
      '''    main_loop_epoll();
     /* fall through to normal poll loop */
-#if defined(__ORBIS__) && defined(USE_EPOLL)
-    fprintf( stderr, "PWSERVER poll_loop epoll_fd=%d\\n", epoll_fd );  /* OrbisDesk W202 */
+#if defined(__ORBIS__)
+    fprintf( stderr, "PWSERVER poll_loop kqueue_fd=%d\\n", kqueue_fd );  /* OrbisDesk W202, 05.10 */
 #endif
 '''),
     # W268 (W266: NFS Underground 2 stalled 1-4 s in explorer's world until a pad or key event): server timers that
@@ -291,7 +291,19 @@ static int set_unix_lock( struct fd *fd, file_pos_t start, file_pos_t end, int t
      '''            if (PW_LOCK_FCNTL( fd->unix_fd, F_GETLK, &fl ) != -1)''')):
     if fd_text.count(old)!=1:raise SystemExit('Unexpected context in server/fd.c: '+old[:60])
     fd_text=fd_text.replace(old,new)
-fd_init = '    fd->poll_index = -1;'
+# 05.10 (GTA IV at 10-15 fps, run-0060 of 05.00: NtSetEvent ~120 us per call, the in-process server's main loop
+# "PWSERVER poll_loop epoll_fd=-1"): Linux epoll does not exist on the console, so every server wake was a poll() over
+# the whole descriptor table (257-320 descriptors in that run, one request socket and wait pipe per Windows thread),
+# which the FreeBSD 9 kernel scans and clears in full on each call. The console's libkernel exports kqueue/kevent
+# (the SDK has no <sys/event.h>), so the server waits there: one kevent call returns only ready descriptors.
+# A descriptor kqueue refuses stays on a small poll() next to the kqueue descriptor; any kqueue failure falls back to
+# the old poll loop. /data/orbisdesk/server-kqueue.txt with "0" keeps the old loop (A/B on the same build).
+# With traces or performance summaries on, "PWSERVER loop" reports the main loop's busy share every 5 s.
+from wine_server_kqueue import apply as apply_server_kqueue
+fd_text=apply_server_kqueue(fd_text)
+# Only the two constructors initialize request_retry. A completed image can
+# remove its poll slot later without discarding an existing timeout owner.
+fd_init = '\n    fd->poll_index = -1;'
 if fd_text.count(fd_init) != 2: raise SystemExit('Unexpected fd initializers')
 selected.write_text(fd_text.replace(fd_init, fd_init + '''
 #ifdef __ORBIS__
@@ -406,6 +418,10 @@ DECL_HANDLER(new_thread)
 #endif''')):
     if thread_text.count(old)!=1:raise SystemExit('Unexpected context in server/thread.c: '+old[:60])
     thread_text=thread_text.replace(old,new)
+# 05.12: check_wait under the in-process device lock; the device and alert ids through the mailbox, only for
+# clients in this process (tools/wine_inproc_sync.py)
+import wine_inproc_sync
+thread_text=wine_inproc_sync.server_thread(thread_text)
 thread_selected=work/'thread.c';thread_selected.write_text(thread_text);thread_obj=work/'thread.o'
 thread_command=[str(thread_selected) if arg==str(thread_source) else str(thread_obj) if arg==str(ROOT/'build/wine-server/thread.o') else arg
                 for arg in thread_entry['command']]
@@ -636,6 +652,21 @@ request_command=[str(request_selected) if arg==str(request_source) else str(requ
 if str(request_obj) not in request_command or str(request_selected) not in request_command:raise SystemExit('request.o recipe changed')
 with (work/'request-compile.log').open('w') as log:
     subprocess.run(request_command,cwd=ROOT/'.deps/wine/ps4-unix',stdout=log,stderr=subprocess.STDOUT,check=True)
+diag_units={}
+# 05.12: inproc syncs that the server can wait on, and event/mutex/semaphore requests that accept them
+# (separate processes and mixed waits keep working; tools/wine_inproc_sync.py)
+for name,patch in wine_inproc_sync.SERVER_UNITS:
+    diag_entry=next(e for e in base['results'] if e['unit']==name)
+    diag_source=ROOT/'.deps/wine/source/server'/(name+'.c')
+    if sha(diag_source)!=diag_entry['source_sha256']:raise SystemExit('Server '+name+' source changed from proven input')
+    diag_selected=work/(name+'.c');diag_selected.write_text(patch(diag_source.read_text()));diag_obj=work/(name+'.o')
+    diag_command=[str(diag_selected) if arg==str(diag_source) else str(diag_obj) if arg==str(ROOT/'build/wine-server'/(name+'.o')) else arg
+                  for arg in diag_entry['command']]
+    if str(diag_obj) not in diag_command or str(diag_selected) not in diag_command:raise SystemExit(name+'.o recipe changed')
+    with (work/(name+'-compile.log')).open('w') as log:
+        subprocess.run(diag_command,cwd=ROOT/'.deps/wine/ps4-unix',stdout=log,stderr=subprocess.STDOUT,check=True)
+    diag_units[name]={'obj':diag_obj,'original_source_sha256':sha(diag_source),'source_sha256':sha(diag_selected),
+                      'object_sha256':sha(diag_obj),'command':diag_command}
 units=[]
 for unit in base['results']:
     original=ROOT/'build/wine-server'/(unit['unit']+'.o')
@@ -643,7 +674,8 @@ for unit in base['results']:
     units.append(obj if unit['unit']=='fd' else sock_obj if unit['unit']=='sock' else
                  thread_obj if unit['unit']=='thread' else registry_obj if unit['unit']=='registry' else
                  ptrace_obj if unit['unit']=='ptrace' else process_obj if unit['unit']=='process' else
-                 request_obj if unit['unit']=='request' else original)
+                 request_obj if unit['unit']=='request' else
+                 diag_units[unit['unit']]['obj'] if unit['unit'] in diag_units else original)
 combined=work/'combined.o'
 subprocess.run(['ld.lld','-r','-o',str(combined),*map(str,units)],check=True)
 mapping=ROOT/'build/wine-server/namespace.txt'
@@ -662,4 +694,6 @@ report={'wine_commit':base['wine_commit'],'original_source_sha256':sha(source),'
                   'object_sha256':sha(ptrace_obj),'command':ptrace_command},
         'request':{'original_source_sha256':sha(request_source),'source_sha256':sha(request_selected),
                    'object_sha256':sha(request_obj),'command':request_command}}
+for name,info in diag_units.items():  # 'diag_' prefix: report['object'] is inprocess.o's path (build-wine-hardware.py)
+    report['diag_'+name]={k:v for k,v in info.items() if k!='obj'}
 (work/'report.json').write_text(json.dumps(report,indent=2)+'\n');print(json.dumps(report))
