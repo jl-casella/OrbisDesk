@@ -14,6 +14,9 @@ poll=pad[pad.index('static int poll_controller('):pad.index('static int poll_mou
 assert poll.index('pw_hw_overlay_pad(&data)')<poll.index('pw_pad_remap(&data,')<poll.index('pw_pad_game_view(&game,')<poll.index('pad_last=game;')<poll.index('int dx=')
 # 05.22: RIGHT STICK MOUSE drives the W248 mouse-look path (in game mode too) and stops the wheel/rstick keys
 assert 'int rs_mouse=rstick_mouse || (input&PW_PAD_RSTICK_MOUSE);' in poll and 'if(rs_mouse && !mouse_off) {' in poll
+# 05.23: mapped buttons send keys in game mode too and are hidden from the state games read
+assert poll.index('pw_pad_game_view(&game,')<poll.index('pw_pad_hide_buttons(&game,profile_buttons);')<poll.index('pad_last=game;')
+assert 'for(unsigned i=0;profile_active && i<profile_count;i++) {' in poll and 'profile_active && !game_mode && i<profile_count' not in poll
 assert 'if(!rs_mouse) stick|=' in poll and '!mouse_off && !rs_mouse && abs(ry)>DEADZONE' in poll and 'rstick_mouse &&' not in poll
 assert pad.count('pw_pad_remap(')==1
 code=r'''
@@ -190,7 +193,7 @@ def run(d):
     inc=d/'include/orbis';inc.mkdir(parents=True,exist_ok=True)
     (inc/'libkernel.h').write_text('#include <stdint.h>\n#include <sys/types.h>\nuint64_t sceKernelGetProcessTime(void);size_t sceKernelGetDirectMemorySize(void);int sceKernelAvailableDirectMemorySize(void);\n')
     buttons=sorted(set(re.findall(r'ORBIS_PAD_BUTTON_\w+',text)))
-    (inc/'Pad.h').write_text('typedef struct {unsigned buttons;int connected;struct {unsigned char x,y;} leftStick,rightStick;unsigned char unrelated[32];} OrbisPadData;\n'+''.join('#define %s (1u<<%d)\n'%(name,i) for i,name in enumerate(buttons)))
+    (inc/'Pad.h').write_text('typedef struct {unsigned buttons;int connected;struct {unsigned char x,y;} leftStick,rightStick;struct {unsigned char l2,r2;} analogButtons;unsigned char unrelated[32];} OrbisPadData;\n'+''.join('#define %s (1u<<%d)\n'%(name,i) for i,name in enumerate(buttons)))
     (d/'check.c').write_text(code)
     subprocess.run(['cc','-std=gnu11','-O1','-g','-ffunction-sections','-fdata-sections','-fsanitize=address,undefined','-no-pie','-Wl,--gc-sections','-I'+str(d/'include'),'-I'+str(r/'native'),'-I'+str(r/'platform/ps4'),str(d/'check.c'),'-lpthread','-o',str(d/'check')],check=True)
     subprocess.run([str(d/'check')]+(['preview'] if args.preview_dir else []),cwd=d,check=True,timeout=30)

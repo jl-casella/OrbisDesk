@@ -53,6 +53,15 @@ int main(void){
   assert(report[33]==3 && report[34]==(800&255));
   assert(pad_state(&x,1) && xinput_read_us==123456);
  }
+ /* 05.23: buttons a key profile maps read released, L2/R2 also as triggers; others are untouched */
+ {OrbisPadData d={0};d.connected=1;d.buttons=ORBIS_PAD_BUTTON_OPTIONS|ORBIS_PAD_BUTTON_L2|ORBIS_PAD_BUTTON_CROSS;
+  d.analogButtons.l2=200;d.analogButtons.r2=150;d.leftStick.x=d.leftStick.y=d.rightStick.x=d.rightStick.y=128;
+  struct PwXinputPad x;uint8_t report[64];
+  pad_last=d;assert(pad_state(&x,0) && (x.buttons&0x0010) && (x.buttons&0x1000) && x.left_trigger==200);
+  pw_pad_hide_buttons(&d,ORBIS_PAD_BUTTON_OPTIONS|ORBIS_PAD_BUTTON_L2);pad_last=d;
+  assert(pad_state(&x,0) && !(x.buttons&0x0010) && (x.buttons&0x1000) && x.left_trigger==0 && x.right_trigger==150);
+  assert(pw_wine_pad_dualsense(report) && report[5]==0 && report[6]==150 && (report[8]&0xf0)==0x20);
+  pw_pad_hide_buttons(&d,0);assert(d.buttons==ORBIS_PAD_BUTTON_CROSS && d.analogButtons.r2==150);}
  pad_last.connected=0;struct PwXinputPad x;memset(&x,0xff,sizeof(x));assert(!pad_state(&x,0));assert(!x.connected && !x.buttons);
  uint8_t report[64];assert(!pw_wine_pad_dualsense(report));
  puts("PASS: 512 real-SDK pad cases through actual XInput and DualSense encoders; axes, A/B, X/Y, L3/R3, right-stick mouse centring, triggers, touch and game-mode read tracking");

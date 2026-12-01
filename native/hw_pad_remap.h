@@ -29,4 +29,12 @@ static inline void pw_pad_game_view(OrbisPadData *data,unsigned options)
 {
     if(options&PW_PAD_RSTICK_MOUSE) data->rightStick.x=data->rightStick.y=128;
 }
+/* 05.23: buttons a key profile maps (remapped bits) send their key instead, so games read them released; L2/R2 also
+ * as triggers */
+static inline void pw_pad_hide_buttons(OrbisPadData *data,uint32_t mapped)
+{
+    data->buttons&=~mapped;
+    if(mapped&ORBIS_PAD_BUTTON_L2) data->analogButtons.l2=0;
+    if(mapped&ORBIS_PAD_BUTTON_R2) data->analogButtons.r2=0;
+}
 #endif

@@ -166,7 +166,8 @@ L3+R3 closes everything from either place, and unsaved changes are dropped.
 - The rules of W181 are unchanged:
   - once a profile has a key, buttons without one send nothing;
   - the left stick sends W/S/A/D unless named or `stick = mouse`;
-  - keys do not go while a program reads the pad through XInput (game mode).
+  - while a program reads the pad through XInput (game mode), stick directions send no keys and the game reads the sticks.
+- 05.23: a mapped button sends its key in game mode too (GTA III with OPTIONS = escape did nothing before). XInput, DirectInput and the DualSense report then see that button released, and L2/R2 also as triggers, so the game does not get the same press twice; unmapped buttons and the sticks reach the game as before.
 - The screen's help says this.
 
 Limits:

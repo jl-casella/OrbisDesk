@@ -166,7 +166,8 @@ L3+R3 cierra todo desde cualquiera de los dos lugares, y se descartan los cambio
 - Las reglas de W181 no cambian:
   - cuando un perfil tiene una tecla, los botones sin tecla no mandan nada;
   - el stick izquierdo manda W/S/A/D salvo que se lo nombre o haya `stick = mouse`;
-  - las teclas no van mientras un programa lee el mando por XInput (modo juego).
+  - mientras un programa lee el mando por XInput (modo juego), las direcciones de los sticks no mandan teclas y el juego lee los sticks.
+- 05.23: un botón con tecla manda su tecla también en modo juego (en GTA III, OPTIONS = escape antes no hacía nada). XInput, DirectInput y el reporte DualSense ven ese botón suelto, y L2/R2 también como gatillos, así el juego no recibe dos veces la misma pulsación; los botones sin tecla y los sticks llegan al juego como antes.
 - La ayuda de la pantalla lo dice.
 
 Límites:

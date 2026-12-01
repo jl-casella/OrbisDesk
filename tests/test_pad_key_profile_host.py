@@ -46,6 +46,7 @@ enum {STICK_UP=1,STICK_DOWN=2,STICK_LEFT=4,STICK_RIGHT=8,RSTICK_UP=16,RSTICK_DOW
 enum {PROFILE_MOUSE_LEFT=0x100,PROFILE_MOUSE_RIGHT,PROFILE_MOUSE_MIDDLE,PROFILE_WHEEL_UP,PROFILE_WHEEL_DOWN,PROFILE_TARGETS};
 struct {uint32_t button,stick,vk;} profile_keys[PROFILE_KEYS];
 unsigned profile_count;
+uint32_t profile_buttons;
 int profile_active,profile_stick_mouse,profile_touchpad,rstick_mouse,rstick_speed=900,rstick_deadzone=24;
 char profile_name[96];
 '''+''.join(f"#define {name} (1u<<{i})\n" for i,name in enumerate(pad_buttons))+declaration('static const struct {const char *name;uint32_t button,stick;} profile_sources[]=')+r'''
@@ -76,7 +77,16 @@ int main(void) {
  reset_profile();write_profile("cross = space\nstick = mouse\n");
  pw_hw_pad_profile("sample.exe");
  assert(profile_count==1 && profile_stick_mouse && profile_active);
- puts("PASS: production profile loader assigns WASD defaults, honors explicit directions, and preserves stick=mouse");
+ assert(profile_buttons==ORBIS_PAD_BUTTON_CROSS);
+
+ /* 05.23: the mapped buttons (GTA III's OPTIONS = escape), which games then read released; stick defaults add none */
+ reset_profile();write_profile("options = escape\nl2 = e\nstick_up = up\n");
+ pw_hw_pad_profile("sample.exe");
+ assert(profile_buttons==(ORBIS_PAD_BUTTON_OPTIONS|ORBIS_PAD_BUTTON_L2) && profile_keys[0].vk==VK_ESCAPE);
+ reset_profile();write_profile("rstick = mouse\n");
+ pw_hw_pad_profile("sample.exe");
+ assert(!profile_buttons && !profile_active && rstick_mouse);
+ puts("PASS: production profile loader assigns WASD defaults, honors explicit directions, preserves stick=mouse and lists mapped buttons");
  return 0;
 }
 '''.replace('PROFILE_PATH',str(directory / 'sample.exe.ini'))
