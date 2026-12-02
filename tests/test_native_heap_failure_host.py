@@ -23,6 +23,7 @@ int sceKernelUsleep(unsigned usec) {(void)usec;assert(0);return 0;}
 #include <signal.h>
 void pw_wine_signal_redeliver(unsigned bits) {(void)bits;}
 int (*pw_wine_signal_defer_hook)(unsigned);
+uint64_t sceKernelGetTscFrequency(void) {return 1000000000;}
 void *__real_malloc(size_t size) {(void)size;if(fail){errno=ENOMEM;return NULL;}return success;}
 void *__real_calloc(size_t n,size_t size) {(void)n;return __real_malloc(size);}
 void *__real_realloc(void *p,size_t size) {(void)p;return __real_malloc(size);}
