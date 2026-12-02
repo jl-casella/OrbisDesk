@@ -73,6 +73,17 @@ static int set_dword(HKEY root, const WCHAR *path, const WCHAR *name, DWORD valu
     return rc == ERROR_SUCCESS;
 }
 
+/* The official Valve client host must live in OrbisDesk's tested headless child process. The host
+ * is named steam.exe when installed, so Wine's per-image execution profile selects the helper path
+ * already exercised by the separate-process probes. */
+static int prepare_steam_host(void)
+{
+    const int ok = set_string(HKEY_CURRENT_USER, L"Software\\Wine\\AppDefaults\\steam.exe",
+                              L"OrbisExecutionMode", L"separate");
+    const LONG flushed = RegFlushKey(HKEY_CURRENT_USER);
+    return ok && flushed == ERROR_SUCCESS ? 0 : 1;
+}
+
 static void delete_value(HKEY root, const WCHAR *path, const WCHAR *name)
 {
     HKEY key;
@@ -504,12 +515,14 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE previous, LPSTR runtime_command
     const char *how;
     own_arguments(command, sizeof(command), &how);
     const int matches = runtime_command && !strcmp(runtime_command, command);
-    const char *what = !strncmp(command, "--register", 10) ? "register"
+    const char *what = !strncmp(command, "--prepare-steam-host", 20) ? "prepare-steam-host"
+                       : !strncmp(command, "--register", 10) ? "register"
                        : !strncmp(command, "--play", 6)    ? "play"
                        : _strnicmp(command, "steam://", 8) == 0 || strstr(command, "steam://") ? "url"
                        : command[0]                        ? "other"
                                                            : "none";
     report_start(what, how, strlen(command), matches);
+    if (!strncmp(command, "--prepare-steam-host", 20)) return prepare_steam_host();
     if (!strncmp(command, "--register", 10)) return register_steam(command + 10);
     if (!strncmp(command, "--play", 6)) return play_game(command + 6);
     if (command[0]) {

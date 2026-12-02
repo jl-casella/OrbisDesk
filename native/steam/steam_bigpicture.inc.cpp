@@ -6,6 +6,7 @@
 // through Explorer. Logs carry events and counts, never a game or the account.
 
 #include "../../platform/ps4/pw_steamstub_profile.h"
+#include "steam_valve_client.h"
 
 #ifdef STEAM_UI_HOSTED
 #include <orbis/Rtc.h>
@@ -128,6 +129,7 @@ struct Shell {
   std::uint32_t running_app = 0;
   unsigned running_token = 0;
   int running_baseline = 0;
+  bool steam_host_active = false;
   // the non-Steam list changed: joined again to the library between screens (MergeNonSteam)
   bool nonsteam_dirty = false;
 };
@@ -363,6 +365,181 @@ int LaunchReply(unsigned token, unsigned* value) {
   return 0;
 }
 
+bool LaunchThroughExplorer(const orbisdesk::LaunchEntry& entry, unsigned* token);
+
+constexpr char kValveClientFolder[] = "/data/orbisdesk/steam-client/client";
+constexpr char kValveHostExe[] = "/data/wine-prefix/drive_c/orbis/steam/steam-host.exe";
+constexpr char kSteamHostStateDir[] = DATA_DIR;
+constexpr char kSteamOnlineHandoff[] = DATA_DIR "/online-session.txt";
+constexpr char kSteamHostReady[] = DATA_DIR "/steam-host.ready";
+constexpr char kSteamHostStop[] = DATA_DIR "/steam-host.stop";
+constexpr char kSteamHostStopped[] = DATA_DIR "/steam-host.stopped";
+
+bool EnsureSteamHostStateDir() {
+  if (mkdir(kSteamHostStateDir, 0700) && errno != EEXIST) return false;
+  struct stat state {};
+  return stat(kSteamHostStateDir, &state) == 0 && S_ISDIR(state.st_mode) && chmod(kSteamHostStateDir, 0700) == 0;
+}
+
+bool WaitForGuestCommand(unsigned token) {
+  for (int waited = 0; waited < 80; ++waited) {
+    unsigned value = 0;
+    const int state = LaunchReply(token, &value);
+    if (state == 2) return value == 0;
+    if (state < 0) return false;
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  }
+  return false;
+}
+
+bool PrepareSteamHostProfile() {
+  orbisdesk::LaunchEntry entry;
+  entry.ok = true;
+  entry.image = "C:\\orbis\\steam-open.exe";
+  entry.arguments = "--prepare-steam-host";
+  entry.directory = "C:\\orbis";
+  unsigned token = 0;
+  return LaunchThroughExplorer(entry, &token) && WaitForGuestCommand(token);
+}
+
+bool WriteSteamAppId(const std::string& path, std::uint32_t app) {
+  const std::string value = std::to_string(app) + "\n";
+  std::string have;
+  int error = 0;
+  if (ReadAll(path, &have, &error) && have == value) return true;
+  return WriteText(path, value, 0644);
+}
+
+bool WriteSteamAppIdFiles(const orbisdesk::LaunchEntry& entry, std::uint32_t app) {
+  const auto image = orbisdesk::WindowsToUnix(entry.image);
+  const auto directory = orbisdesk::WindowsToUnix(entry.directory);
+  if (image.empty() || directory.empty()) return false;
+  const auto slash = image.find_last_of('/');
+  if (slash == std::string::npos) return false;
+  const bool image_ok = WriteSteamAppId(image.substr(0, slash) + "/steam_appid.txt", app);
+  const bool directory_ok = WriteSteamAppId(directory + "/steam_appid.txt", app);
+  return image_ok && directory_ok;
+}
+
+bool StartSteamHost(Shell& shell, const Game& game) {
+  if (shell.session.steam_id == 0 || shell.session.account_name.empty() || shell.session.refresh_token.empty()) {
+    StorageMessage("STEAM ONLINE\nSIGN IN TO STEAM AGAIN BEFORE STARTING THIS GAME.");
+    return false;
+  }
+  if (!shell.context.http) {
+    StorageMessage("STEAM ONLINE\nTHE NETWORK CLIENT IS NOT READY.");
+    return false;
+  }
+  if (!EnsureSteamHostStateDir()) {
+    StorageMessage("STEAM ONLINE\nTHE PRIVATE STEAM SESSION FOLDER COULD NOT BE PREPARED.");
+    return false;
+  }
+  Splash("PREPARING STEAM ONLINE");
+  std::atomic<bool> cancel{false};
+  const auto client = orbisdesk::steamclient::EnsureValveClient(*shell.context.http, cancel, kValveClientFolder, kValveHostExe);
+  note("PWSTEAM valve_client ok=%d installed=%d version=%s", client.ok, client.installed_now,
+       client.version.empty() ? "-" : client.version.c_str());
+  if (!client.ok) {
+    StorageMessage("STEAM ONLINE\n" + client.error + ".");
+    return false;
+  }
+  if (!orbisdesk::steamclient::ClearValveClientSignIn(kValveClientFolder)) {
+    note("PWSTEAM valve_client saved_sign_in_remove=0");
+    StorageMessage("STEAM ONLINE\nTHE PREVIOUS STEAM CLIENT SIGN-IN COULD NOT BE CLEARED.");
+    return false;
+  }
+  const std::string no_sign_in = std::string(kValveClientFolder) + "/steam-host.no-sign-in";
+  if (unlink(no_sign_in.c_str()) && errno != ENOENT) {
+    note("PWSTEAM valve_client no_sign_in_switch_remove=0 errno=%d", errno);
+    StorageMessage("STEAM ONLINE\nTHE STEAM HOST TEST SWITCH COULD NOT BE CLEARED.");
+    return false;
+  }
+  unlink(kSteamOnlineHandoff);
+  unlink(kSteamHostReady);
+  unlink(kSteamHostStop);
+  unlink(kSteamHostStopped);
+  const std::string handoff = "app_id=" + std::to_string(game.app) + "\nsteam_id=" +
+                              std::to_string(shell.session.steam_id) + "\naccount_name=" +
+                              shell.session.account_name + "\nrefresh_token=" + shell.session.refresh_token +
+                              "\nclient_sha256=" + client.client_sha256 + "\nkeep=0\n";
+  if (!WriteText(kSteamOnlineHandoff, handoff, 0600)) {
+    StorageMessage("STEAM ONLINE\nTHE PRIVATE SESSION HANDOFF COULD NOT BE WRITTEN.");
+    return false;
+  }
+  auto clear_handoff = [] {
+    unlink(kSteamOnlineHandoff);
+    unlink(kSteamHostReady);
+    unlink(kSteamHostStop);
+    unlink(kSteamHostStopped);
+  };
+  if (!PrepareSteamHostProfile()) {
+    clear_handoff();
+    note("PWSTEAM valve_host profile=separate failed=1");
+    StorageMessage("STEAM ONLINE\nTHE HEADLESS STEAM HOST COULD NOT BE PREPARED.");
+    return false;
+  }
+  orbisdesk::LaunchEntry host;
+  host.ok = true;
+  host.image = "Z:\\orbisdesk\\steam-client\\client\\steam.exe";
+  host.directory = "Z:\\orbisdesk\\steam-client\\client";
+  unsigned token = 0;
+  if (!LaunchThroughExplorer(host, &token)) {
+    clear_handoff();
+    note("PWSTEAM valve_host request_write=0 errno=%d", errno);
+    StorageMessage("STEAM ONLINE\nTHE HEADLESS STEAM HOST COULD NOT BE STARTED.");
+    return false;
+  }
+  for (int waited = 0; waited < 600; ++waited) {
+    std::string ready;
+    int error = 0;
+    if (ReadAll(kSteamHostReady, &ready, &error)) {
+      if (ready.rfind("ok", 0) == 0) {
+        shell.steam_host_active = true;
+        note("PWSTEAM valve_host ready=1 version=%s", client.version.c_str());
+        return true;
+      }
+      if (ready.rfind("failed", 0) == 0) {
+        note("PWSTEAM valve_host ready=0 result=failed");
+        clear_handoff();
+        StorageMessage("STEAM ONLINE\n" + ready);
+        return false;
+      }
+    }
+    unsigned value = 0;
+    const int state = LaunchReply(token, &value);
+    if (state == 2 || state < 0) {
+      note("PWSTEAM valve_host exited_before_ready=1 state=%d", state);
+      clear_handoff();
+      StorageMessage("STEAM ONLINE\nTHE HEADLESS STEAM HOST EXITED BEFORE SIGN-IN.");
+      return false;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  }
+  note("PWSTEAM valve_host ready=0 timeout=1");
+  WriteText(kSteamHostStop, "stop\n", 0600);
+  for (int waited = 0; waited < 100 && !orbisdesk::PathExists(kSteamHostStopped); ++waited)
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  clear_handoff();
+  StorageMessage("STEAM ONLINE\nSTEAM DID NOT SIGN IN IN TIME. CHECK THE STEAM HOST LOG.");
+  return false;
+}
+
+void StopSteamHost(Shell& shell) {
+  if (!shell.steam_host_active) return;
+  WriteText(kSteamHostStop, "stop\n", 0600);
+  bool stopped = false;
+  for (int waited = 0; waited < 100; ++waited) {
+    if (orbisdesk::PathExists(kSteamHostStopped)) { stopped = true; break; }
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  }
+  unlink(kSteamOnlineHandoff);
+  unlink(kSteamHostStop);
+  unlink(kSteamHostStopped);
+  unlink(kSteamHostReady);
+  shell.steam_host_active = false;
+  note("PWSTEAM valve_host stopped=%d", stopped);
+}
+
 bool LaunchThroughExplorer(const orbisdesk::LaunchEntry& entry, unsigned* token) {
   const std::string dir = kTitleLaunchDir;
   mkdir(dir.c_str(), 0777);
@@ -457,7 +634,10 @@ bool WaitForGame(Shell& shell) {
   }
   const auto seconds = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - start).count();
   note("PWSTEAM play %s seconds=%lld seen=%d", ended ? "ended" : "shown_over_game", static_cast<long long>(seconds), seen);
-  if (ended) shell.running_app = 0;
+  if (ended) {
+    shell.running_app = 0;
+    StopSteamHost(shell);
+  }
   steam_ui_unhide();
   return ended;
 }
@@ -470,7 +650,8 @@ struct LaunchOutcome {
   int state = 0;
   unsigned value = 0;
 };
-LaunchOutcome LaunchAndWait(Shell& shell, const Game& game, const orbisdesk::LaunchEntry& entry);
+LaunchOutcome LaunchAndWait(Shell& shell, const Game& game, const orbisdesk::LaunchEntry& entry,
+                            bool claim_registration = true);
 
 // ---- full emulation for SteamStub games (the approved review of 2026-11-25) ----
 // SteamStub looks for a running Steam client; OrbisDesk's is native. Opted in per game, Play starts the game
@@ -610,6 +791,7 @@ bool SetUpColdClient(const Game& game, const orbisdesk::InstalledRecord& record,
 // installed, before each Play, when its emulation changes, after a move, and by Create shortcuts; a file is
 // rewritten only when it changes.
 constexpr char kLaunchPlanDir[] = DATA_DIR "/launch";
+constexpr char kLaunchModeFile[] = ".orbisdesk-launch-mode.txt";
 
 struct LaunchPlan {
   bool ok = false;
@@ -621,6 +803,16 @@ struct LaunchPlan {
 
 LaunchPlan PlanLaunch(std::uint32_t app, const orbisdesk::InstalledRecord& record, const std::string& root) {
   LaunchPlan plan;
+  std::string selected_mode;
+  int selected_mode_error = 0;
+  if (ReadAll(root + "/" + kLaunchModeFile, &selected_mode, &selected_mode_error)) {
+    while (!selected_mode.empty() && (selected_mode.back() == '\n' || selected_mode.back() == '\r'))
+      selected_mode.pop_back();
+  }
+  if (selected_mode == "online") {
+    plan.message = "Valve Steam Online starts from Steam Big Picture so OrbisDesk can pass the signed-in account to its headless Steam host.";
+    return plan;
+  }
   const auto cold = ReadColdClient(root);
   const bool full_emulation = cold.on;  // the game's launch mode (LaunchModeMenu), SteamStub or not
   if (record.steamstub && !full_emulation && !orbisdesk::ReadLaunchOverride(root).set) {
@@ -754,18 +946,25 @@ void CreateAllShortcuts(Shell& shell) {
 }
 
 // ---- launch modes (the approved review of 2026-11-26) ----
-// Triangle on an installed Steam game's page chooses how Play, its Desktop and Start shortcuts (steam-open --play) and
-// steam://run start it: Direct (the game's own Steam files), the Steam API emulator (gbe_fork's steam_api), full
-// emulation (gbe_fork's ColdClient loader). The mode is the game's
-// own state, the emulator's record and the ColdClient choice in its folder, so a game keeps the mode it had; the
-// recommended one is only marked. The user's choice is also written to kLaunchModeFile in the game's folder, which
-// moves with it. Nothing here gets past an online ownership check (Rockstar's launcher checks GTA IV's with Valve).
-enum LaunchMode { kModeDirect = 0, kModeApi = 1, kModeCold = 2, kModeCompat = 3, kModeCount = 4 };
-constexpr char kLaunchModeFile[] = ".orbisdesk-launch-mode.txt";
-const char* const kModeNames[] = {"direct", "api", "coldclient", "compat"};
-const char* const kModeLabels[] = {"Direct", "Steam API emulator", "Full emulation (ColdClient)", "ColdClient + SteamStub compatibility"};
+// Triangle on an installed Steam game's page chooses how Play starts it: Direct (the game's own Steam files), the
+// Steam API emulator (gbe_fork's steam_api), full emulation (gbe_fork's ColdClient loader), or Valve Steam Online
+// (Playden's pinned real-client host). Desktop and Start shortcuts follow modes they can run; Online requires the
+// live signed-in Big Picture session. The mode is the game's
+// own launch-mode marker plus the existing emulator and ColdClient state, so a game keeps its choice across runs;
+// the recommended one is only marked. Online mode runs Valve's official client host and passes Steam's own
+// entitlement checks. Nothing bypasses a publisher launcher or an ownership check.
+enum LaunchMode { kModeDirect = 0, kModeApi = 1, kModeCold = 2, kModeCompat = 3, kModeOnline = 4, kModeCount = 5 };
+const char* const kModeNames[] = {"direct", "api", "coldclient", "compat", "online"};
+const char* const kModeLabels[] = {"Direct", "Steam API emulator", "Full emulation (ColdClient)",
+                                   "ColdClient + SteamStub compatibility", "Valve Steam (Online)"};
 
 int CurrentLaunchMode(const std::string& root) {
+  std::string saved;
+  int error = 0;
+  if (ReadAll(root + "/" + kLaunchModeFile, &saved, &error)) {
+    while (!saved.empty() && (saved.back() == '\n' || saved.back() == '\r')) saved.pop_back();
+    if (saved == "online") return kModeOnline;
+  }
   const auto cold = ReadColdClient(root);
   if (cold.on) return cold.compatibility ? kModeCompat : kModeCold;
   return orbisdesk::EmulatorEnabled(root) ? kModeApi : kModeDirect;
@@ -777,7 +976,7 @@ bool ApiEmulatorPossible(const orbisdesk::InstalledRecord& record) {
 
 // SteamStub: explicit startup compatibility; Steam API: the emulator; else Direct
 int RecommendedLaunchMode(const orbisdesk::InstalledRecord& record) {
-  if (HasSteamStub(record)) return kModeCompat;
+  if (HasSteamStub(record)) return kModeOnline;
   if (record.steam_api && ApiEmulatorPossible(record)) return kModeApi;
   return kModeDirect;
 }
@@ -791,6 +990,11 @@ void NoteLaunchMode(std::uint32_t app, const std::string& root, const orbisdesk:
 
 // why `mode` can't apply to the game, "" when it can
 std::string LaunchModeUnavailable(int mode, const std::string& root, const orbisdesk::InstalledRecord& record) {
+  if (mode == kModeOnline) {
+    if (!orbisdesk::ChooseLaunchEntry(record.launches, record.checks, root, record.language, true).ok)
+      return "NO WINDOWS EXECUTABLE TO START";
+    return "";
+  }
   if (mode == kModeApi) {
     if (ApiEmulatorPossible(record) || orbisdesk::EmulatorEnabled(root)) return "";
     return record.steam_api && record.format < 2 ? "VERIFY THE GAME FIRST" : "THE GAME HAS NO STEAM_API.DLL";
@@ -813,6 +1017,7 @@ bool LaunchModeMenu(const Game& game, const bp::GameView& page, const orbisdesk:
 // another launch mode (every mode, the approved review's decision 4).
 void AfterPlay(Shell& shell, const Game& game, const std::string& root, const orbisdesk::InstalledRecord& record,
                const LaunchOutcome& outcome) {
+  if (!outcome.started) StopSteamHost(shell);
   auto state = ReadColdClient(root);
   state.last_seconds = outcome.seconds;
   state.last_code = outcome.state == 2 ? outcome.value : 0;
@@ -871,6 +1076,20 @@ void PlayGame(Shell& shell, const Game& game) {
     return;
   }
   RefreshLaunchPlan(game.app);  // its shortcut and steam://run start what this Play does
+  if (CurrentLaunchMode(root) == kModeOnline) {
+    const auto entry = orbisdesk::ChooseLaunchEntry(record.launches, record.checks, root, record.language, true);
+    if (!entry.ok) {
+      StorageMessage("PLAY\n" + game.name + "\nTHERE IS NO WINDOWS EXECUTABLE TO START: " + Upper(entry.skipped) + ".");
+      return;
+    }
+    if (!ColdClientCompatibilityProfile(entry, false) || !WriteSteamAppIdFiles(entry, game.app)) {
+      StorageMessage("PLAY\n" + game.name + "\nTHE STEAM APP ID OR STARTUP PROFILE COULD NOT BE PREPARED.");
+      return;
+    }
+    if (!StartSteamHost(shell, game)) return;
+    AfterPlay(shell, game, root, record, LaunchAndWait(shell, game, entry, false));
+    return;
+  }
   const bool full_emulation = ReadColdClient(root).on;  // the game's launch mode
   if (record.steamstub && !full_emulation && !orbisdesk::ReadLaunchOverride(root).set) {
     StorageMessage("PLAY\n" + game.name + "\n" WARN_LINE "STEAMSTUB DRM: TRIANGLE ON THE GAME'S PAGE CHOOSES A FULL "
@@ -904,14 +1123,15 @@ void PlayGame(Shell& shell, const Game& game) {
 }
 
 // Starts `entry` through Explorer and stays out of the way until the game ends.
-LaunchOutcome LaunchAndWait(Shell& shell, const Game& game, const orbisdesk::LaunchEntry& entry) {
+LaunchOutcome LaunchAndWait(Shell& shell, const Game& game, const orbisdesk::LaunchEntry& entry,
+                            bool claim_registration) {
   LaunchOutcome outcome;
   if (!InOrbisDesk()) {
     StorageMessage("PLAY\n" + game.name + "\nGAMES START INSIDE ORBISDESK, FROM ITS STEAM CLIENT OR THE GAME'S SHORTCUT.");
     return outcome;
   }
   // the prefix names OrbisDesk as Steam again, whatever a game's emulator wrote since
-  ClaimSteamRegistration(game.non_steam ? 0 : game.app, true);
+  if (claim_registration) ClaimSteamRegistration(game.non_steam ? 0 : game.app, true);
   const int baseline = OpenPrograms();
   unsigned token = 0;
   Splash("STARTING " + Upper(game.name));
@@ -1095,6 +1315,8 @@ void ToggleEmulator(const Game& game, const std::string& root, const orbisdesk::
 // What each mode does, under the menu.
 std::string LaunchModeText(int mode, bool stub) {
   switch (mode) {
+    case kModeOnline:
+      return "Valve's official Steam client signs in with this OrbisDesk account in a headless helper process. The game keeps its own Valve Steam DLLs, so Steam networking and legitimate ownership or subscription checks can reach Valve. This does not open Steam's desktop client or use Steam to install the game. Launch from Big Picture; shortcuts and steam:// links cannot carry the live sign-in session.";
     case kModeDirect:
       return stub ? "Direct starts the game's own exe. Its SteamStub DRM looks for a running Steam client, which OrbisDesk "
                     "doesn't have, so Play stays off in this mode."
@@ -1142,7 +1364,8 @@ bool LaunchModeMenu(const Game& game, const bp::GameView& page, const orbisdesk:
     view.selected = selected;
     view.text = LaunchModeText(selected, stub) +
                 (selected == recommended ? " Recommended for this game." : "") +
-                " Play, its Desktop and Start shortcuts and Steam links use the mode chosen here.";
+                (selected == kModeOnline ? " Start it from Big Picture." :
+                                           " Play, its Desktop and Start shortcuts and Steam links use the mode chosen here.");
     view.hints = {{bp::kNoButton, bp::kUpDown, "CHOOSE"}, {bp::kCross, "", "USE"}, {bp::kCircle, "", "BACK"}};
     Present([&](bp::Painter& p) { bp::DrawChoice(p, view); });
     const unsigned button = steam_ui_wait(STEAM_UI_UP | STEAM_UI_DOWN | STEAM_UI_CROSS | STEAM_UI_CIRCLE);
@@ -1155,7 +1378,7 @@ bool LaunchModeMenu(const Game& game, const bp::GameView& page, const orbisdesk:
     }
     if (selected == current) return false;
     if (!why[selected].empty()) continue;
-    if (selected >= kModeCold && (selected != current)) {
+    if ((selected == kModeCold || selected == kModeCompat) && (selected != current)) {
       const std::string other = SecondLauncher(root);
       std::string text = stub ? "This game is protected by SteamStub. Full emulation gives it gbe_fork's Steam client, "
                                 "which may let it start, or may not."
@@ -1185,7 +1408,7 @@ bool LaunchModeMenu(const Game& game, const bp::GameView& page, const orbisdesk:
       steam_ui_show(("LAUNCH MODE\n" + game.name + "\nRESTORING THE ORIGINAL STEAM API...\n").c_str(), nullptr);
       std::string failure;
       if (!orbisdesk::RestoreEmulator(root, note, &failure)) {
-        const bool forgot = orbisdesk::ForgetEmulator(root);
+        const bool forgot = selected == kModeOnline ? false : orbisdesk::ForgetEmulator(root);
         note("PWSTEAM launch_mode restore_failed forgot=%d", forgot);
         StorageMessage("LAUNCH MODE\n" + game.name + "\n" + failure +
                        (forgot ? " THE MODE CHANGES ANYWAY; VERIFY & UPDATE PUTS STEAM'S FILES BACK." : ""));
@@ -1196,7 +1419,7 @@ bool LaunchModeMenu(const Game& game, const bp::GameView& page, const orbisdesk:
       ToggleEmulator(game, root, record);
       if (!orbisdesk::EmulatorEnabled(root)) return false;  // it said why
     }
-    const bool want = selected >= kModeCold;
+    const bool want = selected == kModeCold || selected == kModeCompat;
     if (want != cold.on || cold.compatibility != (selected == kModeCompat)) {
       const auto previous = cold;
       const auto entry = orbisdesk::ChooseLaunchEntry(record.launches, record.checks, root, record.language, true);

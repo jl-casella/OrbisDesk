@@ -51,13 +51,15 @@ struct LaunchEntry {bool ok=true;size_t index=0;std::string image,directory,argu
 struct InstallResult {bool ok;std::vector<int> launches;std::vector<Check> checks;};
 struct Shortcuts {bool launcher;};
 static bool emulated;
+static bool restore_fail;
+static unsigned forgotten_emulators;
 static bool PathExists(const std::string& p){return fs::exists(p);}
 static std::string WindowsToUnix(const std::string& p){return p;}
 static bool EmulatorEnabled(const std::string&){return emulated;}
 struct LaunchOverride {bool set=false;};  // no executable chosen on the game's page (steam_shortcut.h)
 static LaunchOverride ReadLaunchOverride(const std::string&){return {};}
-static bool RestoreEmulator(const std::string&,void(*)(const char*,...),std::string*){emulated=false;return true;}
-static bool ForgetEmulator(const std::string&){emulated=false;return true;}
+static bool RestoreEmulator(const std::string&,void(*)(const char*,...),std::string*){if(restore_fail)return false;emulated=false;return true;}
+static bool ForgetEmulator(const std::string&){++forgotten_emulators;emulated=false;return true;}
 static bool EnableEmulator(const std::string&,uint32_t,const std::vector<std::string>&,const std::string&,
                            void(*)(const char*,...),std::string*){emulated=true;return true;}
 static LaunchEntry ChooseLaunchEntry(const std::vector<int>&,const std::vector<Check>&,const std::string& p,
@@ -66,6 +68,7 @@ static Shortcuts WriteGameShortcuts(uint32_t,const std::string&,const InstallRes
                                     const std::string&,const std::string&,bool cold){return {cold};}
 }
 constexpr const char* kColdClientFile=".orbisdesk-coldclient.txt";
+constexpr const char* kLaunchModeFile=".orbisdesk-launch-mode.txt";
 static std::string cold_dir;
 #define kColdClientDir cold_dir
 constexpr const char* kColdClientWindows="C:\\orbis\\steam\\coldclient";
@@ -94,6 +97,7 @@ int main(int argc,char** argv){
  std::ofstream(game_root+"/game.exe")<<"EXE unchanged";
  Game game{19680,"fixture"};orbisdesk::InstalledRecord record;bp::GameView page;
  assert(CurrentLaunchMode(game_root)==kModeDirect);
+ assert(RecommendedLaunchMode(record)==kModeOnline);
  assert(WriteText(game_root+"/"+kColdClientFile,"on\n",0644));
  assert(CurrentLaunchMode(game_root)==kModeCold&&!ReadColdClient(game_root).compatibility);
  pad={STEAM_UI_DOWN,STEAM_UI_CROSS};assert(LaunchModeMenu(game,page,record));
@@ -112,7 +116,20 @@ int main(int argc,char** argv){
  assert(CurrentLaunchMode(game_root)==kModeCold&&refreshed==before);
  pad={STEAM_UI_DOWN,STEAM_UI_CROSS};assert(LaunchModeMenu(game,page,record));
  pad={STEAM_UI_DOWN,STEAM_UI_CROSS};assert(LaunchModeMenu(game,page,record));
+ pad={STEAM_UI_DOWN,STEAM_UI_CROSS};assert(LaunchModeMenu(game,page,record));
  assert(CurrentLaunchMode(game_root)==kModeDirect&&!fs::exists(marker));
+ pad={STEAM_UI_UP,STEAM_UI_CROSS};assert(LaunchModeMenu(game,page,record));
+ assert(CurrentLaunchMode(game_root)==kModeOnline);
+ assert(LaunchModeUnavailable(kModeOnline,game_root,record).empty());
+ auto online_plan=PlanLaunch(game.app,record,game_root);
+ assert(!online_plan.ok&&online_plan.message.find("Big Picture")!=std::string::npos);
+ pad={STEAM_UI_DOWN,STEAM_UI_CROSS};assert(LaunchModeMenu(game,page,record));
+ assert(CurrentLaunchMode(game_root)==kModeDirect);
+ orbisdesk::emulated=true;orbisdesk::restore_fail=true;
+ pad={STEAM_UI_DOWN,STEAM_UI_DOWN,STEAM_UI_DOWN,STEAM_UI_CROSS};
+ assert(!LaunchModeMenu(game,page,record));
+ assert(orbisdesk::emulated&&orbisdesk::forgotten_emulators==0);
+ orbisdesk::restore_fail=false;orbisdesk::emulated=false;
  record.steamstub=false;for(auto& check:record.checks)check.steamstub=false;
  assert(!LaunchModeUnavailable(kModeCompat,game_root,record).empty());
  record.steamstub=true;fs::remove(cold_dir+"/orbisdesk_steamstub_x86.dll");
@@ -120,7 +137,7 @@ int main(int argc,char** argv){
  assert(ColdClientFilesReady()&&!ColdClientFilesReady(true));
  assert(ReadAll(game_root+"/game.exe",&contents,&error)&&contents=="EXE unchanged");
  assert(!fs::exists(std::string(argv[1])+"/two/game.exe"+PW_STEAMSTUB_SUFFIX));
- puts("PASS actual launch modes: old ColdClient unchanged, opt-in, Play and plan, disable, failures/rollback, missing payload, EXE unchanged");
+ puts("PASS actual launch modes: old ColdClient unchanged, Online Steam mode and shortcut block, protected DLL restore failure, opt-in, Play and plan, disable, failures/rollback, missing payload, EXE unchanged");
 }
 '''
 with tempfile.TemporaryDirectory(prefix='orbisdesk-compat-menu-') as temporary:

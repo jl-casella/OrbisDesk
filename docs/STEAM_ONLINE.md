@@ -1,0 +1,43 @@
+# Native Steam online launch mode
+
+[English](STEAM_ONLINE.md) | [Español](STEAM_ONLINE-es.md)
+
+**Status:** implementation candidate; host compile and host launch-mode tests pass, but OrbisDesk's full PS4 build and console run are still required.
+
+## Goal and boundary
+
+OrbisDesk keeps its native Big Picture UI, Steam authentication, library and depot installer. It does not start Valve's desktop client or ask Steam to install games. For a selected game, it starts a small Windows helper beside the game. The helper loads Valve's current official `steamclient.dll` files, signs in with the account already authenticated in OrbisDesk, and stays alive while the game runs. The game uses the Steam DLLs already present in its install. This is intended to make Steam networking and legitimate Steam ownership/subscription checks work through Valve's own client.
+
+This is the Playden PS4 architecture ported into OrbisDesk. The source for the host and Valve client installer is pinned in `dependencies.lock.json` as `playden-ps4-steam-host` at `6b21ed26f974c53afd9a333a9e3f9b885f59b157`. The existing Playden PS5 SteamKit code remains the reference for OrbisDesk's native account and HTTP layers. gbe_fork remains available as a separate compatibility choice; it is not used for Online mode.
+
+## Launch sequence
+
+1. The player selects **Valve Steam (Online)** for a Steam game in Big Picture. SteamStub games recommend this mode.
+2. At Play, OrbisDesk confirms it has a signed-in account and HTTP client. It downloads Valve's current `bins_win64` client package from Valve's CDN if the validated copy is missing or stale. The Playden installer verifies the manifest hash and extracted client files. Valve's desktop `steam.exe` is not retained; the pinned Playden host executable is installed in its place.
+3. OrbisDesk removes saved client sign-in state so the helper uses the current OrbisDesk account, then writes a mode-0600 handoff under `/data/orbisdesk/steam/online-session.txt`. The handoff contains the game's AppID, SteamID, account name, refresh token and the expected client DLL hash. The helper reads and deletes it.
+4. Before launching the helper, OrbisDesk sets the Wine `steam.exe` execution profile to `separate`. This uses OrbisDesk's existing GoldHEN helper-process path, so the client host does not share the game's address space and does not own a GPU surface.
+5. The helper loads Valve's client DLL, logs in, publishes Steam's active-process registry values and waits for the app entitlement result. It writes readiness and a token-free log under `/data/orbisdesk/steam/`.
+6. After the host reports ready, OrbisDesk writes `steam_appid.txt` beside the chosen game executable and in its working directory, then launches the game's executable with the game's own Steam files. It does not run `ClaimSteamRegistration` during this launch; doing so would erase the active client registration.
+7. When the game exits, OrbisDesk asks the host to log off and stop. Sign-in failure, an early host exit, timeout or game launch failure also cleans up the handoff and requests host shutdown.
+
+Online launch plans for Desktop/Start shortcuts and `steam://run` are blocked. Those paths do not have the live native account session available to create the secure handoff. Launch Online games from Big Picture.
+
+## Paths and diagnostics
+
+- Valve client files: `/data/orbisdesk/steam-client/client/`
+- Download/resume state: `/data/orbisdesk/steam-client/downloads/`
+- Packaged host executable: `C:\orbis\steam\steam-host.exe` in the Wine prefix; the client installer copies it to the Valve client folder as `steam.exe`
+- Account handoff and stop/ready markers: `/data/orbisdesk/steam/`
+- Host log: `/data/orbisdesk/steam/steam-host.log`; it must never contain the refresh token
+- Useful native log events: `PWSTEAM valve_client`, `PWSTEAM valve_host`, `PWSTEAM launch_mode`, and `PWSTEAM play ended`
+
+## Validation still required
+
+- Build the full hosted OrbisDesk object and hardware package with the pinned sources.
+- Confirm the packaged host is the exact OrbisDesk-adapted host, the separate process profile is set, and all Wine/client/handoff paths agree.
+- On the PS4, use a legitimately owned account and test a known online Steamworks title; confirm the client reaches ready, the game sees the real Steam user, and networking works.
+- Test a SteamStub-protected game the account owns, then a family-shared or subscription-entitled game if available. The host's ownership report is diagnostic; Valve remains authoritative, and this change does not bypass ownership checks.
+- Close the game normally and by returning to Big Picture; verify the host logs off and exits and the next launch starts cleanly.
+- Test no-account, network failure, host timeout, client update and interrupted download paths. Confirm every failure leaves no refresh token or stale active-process registration behind.
+
+Do not treat a successful host build or a ready marker as proof that the game received Steam networking or passed Valve's ownership check.

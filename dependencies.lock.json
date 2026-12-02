@@ -79,6 +79,12 @@
       "commit": "fb74dbfd6bb96fc19a96afc1f48a4e40a885216b",
       "role": "Steam client reference and curl patch; current local copy is an export"
     },
+    "playden-ps4-steam-host": {
+      "path": "upstream/playden-ps4",
+      "url": "https://github.com/plastikman/playden-ps4.git",
+      "commit": "6b21ed26f974c53afd9a333a9e3f9b885f59b157",
+      "role": "Pinned source for the native Steam client host and Valve client installer"
+    },
     "Vulkan-Headers": {
       "path": "~/vk-h0/src/Vulkan-Headers",
       "url": "https://github.com/KhronosGroup/Vulkan-Headers.git",
