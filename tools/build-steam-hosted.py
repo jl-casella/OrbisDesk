@@ -310,11 +310,11 @@ run([DLLTOOL,'-m','i386:x86-64','-k','-d',host_work/'advapi32.def','-l',host_lib
 host_objects=[]
 for source in (host_work/'core/shc.c',host_work/'win/host.c'):
     obj=host_work/(source.stem+'.o')
-    run(['clang','--target=x86_64-pc-windows-msvc','-O2','-ffreestanding','-fno-builtin','-fno-stack-protector',
+    run(['clang-19','--target=x86_64-pc-windows-msvc','-O2','-ffreestanding','-fno-builtin','-fno-stack-protector',
          '-mno-stack-arg-probe','-Wall','-Wextra','-Werror','-I',host_work/'core','-c',source,'-o',obj])
     host_objects.append(obj)
 host_exe=steam/'steam-host.exe'
-run(['lld-link','/nodefaultlib','/entry:Entry','/subsystem:windows','/brepro','/opt:ref','/debug:none',
+run(['lld-link-19','/nodefaultlib','/entry:Entry','/subsystem:windows','/brepro','/opt:ref','/debug:none',
      '/out:'+str(host_exe),*host_objects,host_libs/'kernel32.lib',host_libs/'advapi32.lib'])
 (steam/'steam-host-SOURCE.txt').write_text(
     'Playden steam-host adapted for OrbisDesk, GPL-3.0-or-later.\n'
