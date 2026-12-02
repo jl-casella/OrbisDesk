@@ -67,6 +67,7 @@
 #include "steam_covers.h"
 #include "steam_draw.h"
 #include "steam_ui.h"
+#include "steam_valve_client.h"
 
 #if defined(STEAM_UI_HOSTED)
 // Inside OrbisDesk's title: the same data as the standalone title (session, library, games), the CA

@@ -6,7 +6,6 @@
 // through Explorer. Logs carry events and counts, never a game or the account.
 
 #include "../../platform/ps4/pw_steamstub_profile.h"
-#include "steam_valve_client.h"
 
 #ifdef STEAM_UI_HOSTED
 #include <orbis/Rtc.h>
