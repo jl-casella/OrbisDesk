@@ -67,7 +67,8 @@ int main(int argc, char** argv) {
 with tempfile.TemporaryDirectory(prefix='orbisdesk-valve-host-') as temp:
     work = pathlib.Path(temp)
     (work/'check.cpp').write_text(check)
-    subprocess.run(['clang++', '-std=c++17', '-g', '-O1', '-Wall', '-Wextra', '-Werror', '-fsanitize=address,undefined',
+    # LLVM 19's sanitizer runtime: clang 14's crashes at random on kernels with more mmap randomization
+    subprocess.run(['clang++-19', '-std=c++17', '-g', '-O1', '-Wall', '-Wextra', '-Werror', '-fsanitize=address,undefined',
                     '-pthread', '-I' + str(root/'native/steam'), str(work/'check.cpp'),
                     str(root/'native/steam/steam_valve_host.cpp'), '-o', str(work/'check')], check=True)
     subprocess.run([str(work/'check'), str(work)], check=True, timeout=60)
