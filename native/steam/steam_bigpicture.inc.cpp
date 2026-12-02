@@ -797,8 +797,8 @@ LaunchPlan PlanLaunch(std::uint32_t app, const orbisdesk::InstalledRecord& recor
   const auto cold = ReadColdClient(root);
   const bool full_emulation = cold.on;  // the game's launch mode (LaunchModeMenu), SteamStub or not
   if (record.steamstub && !full_emulation && !orbisdesk::ReadLaunchOverride(root).set) {
-    plan.message = "This game has SteamStub DRM. Choose a full emulation launch mode on its page in Steam Big Picture "
-                   "(Triangle), then start it again.";
+    plan.message = "This game has SteamStub DRM. Choose Valve Steam (Online) in Launch Mode and start it from Big "
+                   "Picture; a desktop shortcut cannot carry the live Steam session.";
     return plan;
   }
   const auto entry = orbisdesk::ChooseLaunchEntry(record.launches, record.checks, root, record.language, full_emulation);
@@ -1073,8 +1073,8 @@ void PlayGame(Shell& shell, const Game& game) {
   }
   const bool full_emulation = ReadColdClient(root).on;  // the game's launch mode
   if (record.steamstub && !full_emulation && !orbisdesk::ReadLaunchOverride(root).set) {
-    StorageMessage("PLAY\n" + game.name + "\n" WARN_LINE "STEAMSTUB DRM: TRIANGLE ON THE GAME'S PAGE CHOOSES A FULL "
-                   "EMULATION LAUNCH MODE (EXPERIMENTAL).");
+    StorageMessage("PLAY\n" + game.name + "\n" WARN_LINE "STEAMSTUB DRM: DIRECT MODE CANNOT PASS THIS CHECK. PRESS "
+                   "TRIANGLE, CHOOSE VALVE STEAM (ONLINE), AND START FROM BIG PICTURE.");
     return;
   }
   const auto entry = orbisdesk::ChooseLaunchEntry(record.launches, record.checks, root, record.language, full_emulation);
@@ -1529,8 +1529,9 @@ bp::GameView GameViewFor(Shell& shell, const Game& game, std::vector<Action>* ac
                     "EXECUTABLE chooses another one.";
         view.note_warn = true;
       } else if (stub && !(entry.ok && entry.chosen)) {
-        view.note = "SteamStub DRM: this exe looks for a running Steam client, which OrbisDesk doesn't have. Triangle "
-                    "chooses a full emulation launch mode, an experimental way that may let it start.";
+        view.note = "SteamStub DRM: Direct mode cannot pass this check. Press Triangle and choose Valve Steam (Online), "
+                    "the recommended mode. It uses your signed-in Steam account; start from Big Picture. This mode "
+                    "still needs console validation.";
         view.note_warn = true;
       } else if (entry.ok) {
         view.note = "Play opens " + Basename(entry.image) + (entry.chosen ? " (chosen with EXECUTABLE)" : "") +

@@ -451,7 +451,7 @@ int main(int argc, char** argv) {
          {"COVER", "FROM STEAM'S STORE", "IMAGE ON THE CONSOLE", "PLAIN TILE", "USE THIS COVER"});
   }
   {
-    // full emulation for a SteamStub game: the page with it on, and Triangle's menu
+    // SteamStub recommends Valve Steam Online; full emulation remains a separate experimental option.
     GameView g = game_installed();
     g.cover = cover(33230, "Assassin's Creed II", true, "E:");
     g.status = "INSTALLED ON USB 1  \xc2\xb7  CROSS TO PLAY";
@@ -459,8 +459,8 @@ int main(int argc, char** argv) {
     g.facts = {{"SIZE", "7.9 GB"}, {"LOCATION", "E:\\Steam Games\\33230"},
                {"STARTS", "AssassinsCreedIIGame.exe \xc2\xb7 32-bit \xc2\xb7 through the ColdClient loader"},
                {"STEAM EMULATION", "Full (ColdClient)  \xc2\xb7  TRIANGLE CHANGES IT"}, {"LAST RUN", "Closed after 6 s"}};
-    g.note = "Play starts the game through gbe_fork's ColdClient loader, so SteamStub finds a Steam client. "
-             "Experimental: it may not start, and other launchers this game needs are not provided.";
+    g.note = "Full emulation is active and experimental. For Steam's real online and SteamStub entitlement checks, "
+             "choose Valve Steam (Online) in Launch Mode and start from Big Picture.";
     g.hints = {{kCross, "", "PLAY"}, {kNoButton, kLeftRight, "ACTIONS"}, {kTriangle, "", "STEAM EMULATION"}, {kCircle, "", "BACK"}};
     shot("21-coldclient-page", [&](Painter& p) { DrawGame(p, g); },
          {"Assassin's Creed II", "COLDCLIENT", "EXPERIMENTAL", "STEAM EMULATION", "LAST RUN"});
@@ -486,7 +486,8 @@ int main(int argc, char** argv) {
     lm.rows = {{"Direct", "THE GAME'S OWN STEAM FILES", false, false, {}},
                {"Steam API emulator", "", false, false, {{"RECOMMENDED", 0}, {"CURRENT", 1}}},
                {"Full emulation (ColdClient)", "", false, false, {{"EXPERIMENTAL", 2}}},
-               {"ColdClient + SteamStub compatibility", "ONLY FOR STEAMSTUB GAMES", true, false, {}}};
+               {"ColdClient + SteamStub compatibility", "ONLY FOR STEAMSTUB GAMES", true, false, {}},
+               {"Valve Steam (Online)", "", false, false, {}}};
     lm.selected = 1;
     lm.text = "Steam API emulator: gbe_fork's steam_api.dll in place of the game's, so it starts without a Steam client. "
               "Recommended for this game. Play, its Desktop and Start shortcuts and Steam links use the mode chosen here.";
@@ -498,10 +499,13 @@ int main(int argc, char** argv) {
     ls.rows = {{"Direct", "STEAMSTUB: PLAY STAYS OFF", false, true, {}},
                {"Steam API emulator", "THE GAME HAS NO STEAM_API.DLL", true, false, {}},
                {"Full emulation (ColdClient)", "", false, false, {{"EXPERIMENTAL", 2}}},
-               {"ColdClient + SteamStub compatibility", "", false, false, {{"RECOMMENDED", 0}, {"CURRENT", 1}, {"EXPERIMENTAL", 2}}}};
-    ls.selected = 3;
+               {"ColdClient + SteamStub compatibility", "", false, false, {{"EXPERIMENTAL", 2}}},
+               {"Valve Steam (Online)", "", false, false, {{"RECOMMENDED", 0}}}};
+    ls.selected = 4;
+    ls.text = "Valve's official Steam client uses this signed-in account for Steam networking and legitimate SteamStub "
+              "entitlement checks. Start from Big Picture. Console validation is still required.";
     shot("24-launch-mode-steamstub", [&](Painter& p) { DrawChoice(p, ls); },
-         {"STEAMSTUB: PLAY STAYS OFF", "THE GAME HAS NO STEAM_API.DLL", "RECOMMENDED"});
+         {"STEAMSTUB: PLAY STAYS OFF", "THE GAME HAS NO STEAM_API.DLL", "Valve Steam (Online)", "RECOMMENDED", "entitlement checks"});
   }
   {
     // covers: a PNG written here, decoded and box-filtered to 144x216, saved and read back as Big Picture does

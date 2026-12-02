@@ -804,10 +804,10 @@ std::string FinishInstall(const Game& game, const orbisdesk::InstallPlan& plan, 
   if (result.ok) {
     if(!orbisdesk::RememberGameStorage(game.app,storage,true))note("PWSTEAM storage installed location_save=0");
     page = "INSTALLED\n" + game.name + "\n";
-    // SteamStub first, where it can't be missed (W293's Alice: Madness Returns read only as "no shortcut")
+    // SteamStub first, with the supported Valve Steam Online path made explicit.
     if (result.steamstub)
-      page += WARN_LINE "STEAMSTUB DRM: TRIANGLE ON THE GAME'S PAGE TURNS ON FULL EMULATION (EXPERIMENTAL), WHICH PLAY "
-              "AND ITS SHORTCUT NEED.\n";
+      page += WARN_LINE "STEAMSTUB DRM: DIRECT MODE CANNOT START THIS GAME. CHOOSE VALVE STEAM (ONLINE) IN LAUNCH MODE, "
+              "THEN PLAY FROM BIG PICTURE. THE GAME STILL CHECKS YOUR STEAM ACCOUNT.\n";
     page += "FILES: " + std::to_string(result.verified) + " VERIFIED - " + Size(result.bytes) + "\n";
     if (!plan.executable.empty())
       page += "EXECUTABLE: " + plan.executable + " - " + (result.arch.empty() ? "NOT READ" : result.arch) + "\n";
@@ -827,7 +827,8 @@ std::string FinishInstall(const Game& game, const orbisdesk::InstallPlan& plan, 
     else if (!shortcut.prefix)
       page += "ORBISDESK IS NOT INSTALLED ON THIS CONSOLE: NO SHORTCUT WAS MADE.\n";
     else if (shortcut.skipped == "steamstub")
-      page += WARN_LINE "NO SHORTCUT WAS MADE: EVERY EXECUTABLE STEAM LISTS HAS STEAMSTUB DRM.\n";
+      page += WARN_LINE "NO SHORTCUT WAS MADE: STEAMSTUB NEEDS A LIVE STEAM SESSION. CHOOSE VALVE STEAM (ONLINE) AND "
+              "START FROM BIG PICTURE.\n";
     else
       page += WARN_LINE "NO SHORTCUT WAS MADE IN ORBISDESK: " + Upper(shortcut.skipped) + ".\n";
     if (emulator) {
@@ -970,10 +971,12 @@ void InstallGame(Context& context, const playden::StoredSession& session, const 
     precheck = orbisdesk::PrecheckExecutables(context.ca, *context.cm, session, plan, no_cancel, note);
     if (precheck.steamstub) {
       steam_ui_show(("STEAMSTUB DRM\n" + game.name + "\n" WARN_LINE
-                     "THE GAME EXECUTABLE HAS STEAMSTUB DRM. ORBISDESK CANNOT RUN THIS GAME AND WOULD MAKE NO SHORTCUT "
-                     "FOR IT.\nNOTHING WAS INSTALLED. ONLY THE START OF THE EXECUTABLE WAS DOWNLOADED TO CHECK IT: " +
+                     "DIRECT MODE CANNOT START THIS GAME. VALVE STEAM (ONLINE) IS THE INTENDED MODE: IT USES YOUR "
+                     "SIGNED-IN STEAM ACCOUNT FOR THE DRM CHECK. AFTER INSTALL, CHOOSE IT IN LAUNCH MODE AND START "
+                     "FROM BIG PICTURE. THIS MODE STILL NEEDS CONSOLE VALIDATION.\nONLY THE START OF THE EXECUTABLE "
+                     "WAS DOWNLOADED TO CHECK IT: " +
                      Size(precheck.fetched) + ".\nTHE FULL INSTALL WOULD TAKE " + Size(plan.install_bytes) + "." PAGE_FOOTER
-                     "O: DO NOT INSTALL     OPTIONS: INSTALL ANYWAY")
+                     "O: DO NOT INSTALL     OPTIONS: INSTALL FOR STEAM ONLINE")
                         .c_str(),
                     nullptr);
       const unsigned answer = steam_ui_wait(STEAM_UI_CIRCLE | STEAM_UI_OPTIONS);
@@ -997,7 +1000,9 @@ void InstallGame(Context& context, const playden::StoredSession& session, const 
                      "\nFREE ON SELECTED STORAGE: " +
                      (space.ok ? Size(space.bytes) : std::string("COULD NOT BE MEASURED")) + "\nFOLDER: " + root + "\n";
   if (steamstub_anyway)
-    page += WARN_LINE "STEAMSTUB DRM: ORBISDESK CANNOT RUN THIS GAME. IT IS INSTALLED ONLY BECAUSE YOU ASKED.\n";
+    page += WARN_LINE "STEAMSTUB: DIRECT MODE CANNOT START THIS GAME. AFTER INSTALL, CHOOSE VALVE STEAM (ONLINE) IN "
+            "LAUNCH MODE AND START FROM BIG PICTURE. IT USES YOUR SIGNED-IN STEAM ACCOUNT; THIS MODE STILL NEEDS "
+            "CONSOLE VALIDATION.\n";
   else if (!again && !precheck.ran)
     page += WARN_LINE "THE EXECUTABLE COULD NOT BE CHECKED FOR STEAMSTUB BEFORE THE DOWNLOAD: " + precheck.failure + "\n";
   if (!space.ok)
