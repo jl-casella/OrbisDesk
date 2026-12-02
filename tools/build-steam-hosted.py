@@ -29,7 +29,11 @@ ROOT=pathlib.Path(__file__).resolve().parents[1];SDK=ROOT/'.deps/sdk/OpenOrbis/P
 # Keep the checkout and $HOME out of __FILE__ strings and debug info.
 PREFIX_MAP=['-ffile-prefix-map=%s=.'%ROOT,'-ffile-prefix-map=%s=vk-h0'%(pathlib.Path.home()/'vk-h0')]
 PLAYDEN=ROOT/'upstream/playden-ps5';REVISION='fb74dbfd6bb96fc19a96afc1f48a4e40a885216b'
-PLAYDEN_PS4=ROOT/'upstream/playden-ps4';PLAYDEN_PS4_REVISION='6b21ed26f974c53afd9a333a9e3f9b885f59b157'
+# Playden PS4's Valve-client host and installer: the commit is dependencies.lock.json's, the one restore-dependencies.py
+# checks out (one place to update it)
+PLAYDEN_PS4_LOCK='playden-ps4-steam-host'
+PLAYDEN_PS4_SPEC=json.loads((ROOT/'dependencies.lock.json').read_text())['repositories'][PLAYDEN_PS4_LOCK]
+PLAYDEN_PS4=ROOT/PLAYDEN_PS4_SPEC['path'];PLAYDEN_PS4_REVISION=PLAYDEN_PS4_SPEC['commit']
 VK=pathlib.Path.home()/'vk-h0'
 STB=(ROOT/'.deps/steam/downloads/stb/stb_image.h','594c2fe35d49488b4382dbfaec8f98366defca819d916ac95becf3e75f4200b3')
 # Big Picture's text (native/steam/steam_draw.c): the OpenOrbis SDK's stb_truetype, compiled static there
@@ -63,7 +67,9 @@ playden_revision=((PLAYDEN/'REVISION').read_text().strip() if (PLAYDEN/'REVISION
                   subprocess.run(['git','-C',str(PLAYDEN),'rev-parse','HEAD'],capture_output=True,text=True).stdout.strip())
 if playden_revision!=REVISION:raise SystemExit('upstream/playden-ps5 is not at '+REVISION)
 playden_ps4_revision=subprocess.run(['git','-C',str(PLAYDEN_PS4),'rev-parse','HEAD'],capture_output=True,text=True).stdout.strip()
-if playden_ps4_revision!=PLAYDEN_PS4_REVISION:raise SystemExit('upstream/playden-ps4 is not at '+PLAYDEN_PS4_REVISION)
+if playden_ps4_revision!=PLAYDEN_PS4_REVISION:
+    raise SystemExit('%s is not at %s (found %s): run python3 tools/restore-dependencies.py --fetch --only %s'
+                     %(PLAYDEN_PS4,PLAYDEN_PS4_REVISION,playden_ps4_revision or 'no checkout',PLAYDEN_PS4_LOCK))
 for path,expected in (STB,STBTT,STBIW,CACERT,*((QRDIR/n,h) for n,h in QRCODEGEN.items()),*((GBEDIR/n,h) for n,h in GBE.items())):
     if not path.is_file() or sha(path)!=expected:raise SystemExit('missing or changed: %s'%path)
 deps=ROOT/'build/steam-deps-ps4/prefix';curl_src=ROOT/'build/steam-deps-ps4/src/curl-8.22.0'
@@ -119,6 +125,7 @@ for source in (PLAYDEN_PS4/'src/platform/managed_directory.cpp',PLAYDEN_PS4/'src
     compile(cxx,source,strict=True)
 compile(cc,PLAYDEN_PS4/'third_party/miniz/miniz.c',strict=True)
 compile(cxx,ROOT/'native/steam/steam_valve_client.cpp',strict=True)
+compile(cxx,ROOT/'native/steam/steam_valve_host.cpp',strict=True)
 # curl again, with STEAM_UI_HOSTED's TCP option numbers (orbis_net_fix.h, through curl_config.h)
 lib=curl_src/'lib';curl_objects=[]
 for source in sorted([*lib.glob('*.c'),*[s for d in ('curlx','vauth','vdns','vquic','vssh','vtls') for s in (lib/d).glob('*.c')]]):
@@ -254,56 +261,16 @@ shutil.copyfile(unpack/'gbe_fork-release-2026_09_27/LICENSE',steam/'gbe-LICENSE-
 # beside a game. Valve's proprietary client files still arrive from Valve's CDN at runtime; only
 # this GPL-licensed host executable is included in the product.
 steam_host_src=PLAYDEN_PS4/'tools/steam-host'
-host_work=work/'steam-host-src';(host_work/'core').mkdir(parents=True)
-shutil.copyfile(steam_host_src/'core/shc.c',host_work/'core/shc.c')
-shutil.copyfile(steam_host_src/'core/shc.h',host_work/'core/shc.h')
-host_text=(steam_host_src/'win/host.c').read_text()
-host_text=host_text.replace('C:\\\\playden\\\\','Z:\\\\orbisdesk\\\\steam\\\\')
-host_text=host_text.replace('playden-steam-host','orbisdesk-steam-host')
-host_text=host_text.replace('.playden-steam-client','.orbisdesk-steam-client')
+# The OrbisDesk adaptation (handoff paths under Z:\orbisdesk\steam, the stop handshake) is
+# native/steam/patches-playden-ps4, applied without fuzz like Playden PS5's patches.
+host_tree=work/'playden-ps4';host_work=host_tree/'tools/steam-host'
+shutil.copytree(steam_host_src,host_work)
+for patch in sorted((ROOT/'native/steam/patches-playden-ps4').glob('*.patch')):run(['patch','--fuzz=0','-p1','-i',patch],cwd=host_tree)
+host_text=(host_work/'win/host.c').read_text()
 if 'C:\\\\playden\\\\' in host_text:
     raise SystemExit('Steam host still contains a Playden handoff path')
-stop_helpers='''static int StopRequested(void) {
-  HANDLE file = CreateFileW(L"Z:\\\\orbisdesk\\\\steam\\\\steam-host.stop", GENERIC_READ, 0, 0, OPEN_EXISTING, 0, 0);
-  if (file == INVALID_HANDLE) return 0;
-  CloseHandle(file);
-  DeleteFileW(L"Z:\\\\orbisdesk\\\\steam\\\\steam-host.stop");
-  return 1;
-}
-static void Stopped(void) {
-  DWORD written = 0;
-  HANDLE file = CreateFileW(L"Z:\\\\orbisdesk\\\\steam\\\\steam-host.stopped", GENERIC_WRITE, 0, 0, CREATE_ALWAYS, 0, 0);
-  if (file == INVALID_HANDLE) return;
-  WriteFile(file, "ok\\n", 3, &written, 0);
-  CloseHandle(file);
-}
-'''
-host_text=host_text.replace('void WINAPI Entry(void) {',stop_helpers+'\nvoid WINAPI Entry(void) {')
-host_text=host_text.replace('''      for (;;) {
-        Pump();
-        SleepEx(50, 1);
-      }''','''      for (;;) {
-        if (StopRequested()) { Stopped(); ExitProcess(0); }
-        Pump();
-        SleepEx(50, 1);
-      }''')
-host_text=host_text.replace('''    for (;;) {
-      const uint64_t now = GetTickCount64();
-      Pump();''','''    for (;;) {
-      if (StopRequested()) {
-        CALL0(g_user, kUserLogOff);
-        Pump();
-        Stopped();
-        ExitProcess(0);
-      }
-      const uint64_t now = GetTickCount64();
-      Pump();''')
 if host_text.count('if (StopRequested())') != 2 or host_text.count('steam-host.stopped') != 1:
     raise SystemExit('could not add the Steam host stop handshake')
-(host_work/'win').mkdir()
-(host_work/'win/host.c').write_text(host_text)
-(host_work/'kernel32.def').write_bytes((steam_host_src/'kernel32.def').read_bytes())
-(host_work/'advapi32.def').write_bytes((steam_host_src/'advapi32.def').read_bytes())
 host_libs=host_work/'lib';host_libs.mkdir()
 run([DLLTOOL,'-m','i386:x86-64','-k','-d',host_work/'kernel32.def','-l',host_libs/'kernel32.lib'])
 run([DLLTOOL,'-m','i386:x86-64','-k','-d',host_work/'advapi32.def','-l',host_libs/'advapi32.lib'])
@@ -374,12 +341,13 @@ sources=['native/steam/steam_client.cpp','native/steam/steam_storage_ui.inc.cpp'
          'native/steam/steam_emu.cpp','native/steam/steam_session.cpp','native/steam/steam_ui.c','native/steam/steam_tls.c',
          'native/steam/orbis/orbis_clock.c','native/steam/orbis/orbis_net_fix.h','native/steam/orbis/curl_config.h',
          'native/steam/orbis_steam_open.c','native/steam/mbedtls_user_config.h',
-         'native/steam/steam_valve_client.cpp','native/steam/steam_valve_client.h',
+         'native/steam/steam_valve_client.cpp','native/steam/steam_valve_client.h','native/steam/steam_valve_host.cpp','native/steam/steam_valve_host.h',
          'platform/ps4/pw_steamstub_profile.h','tools/build-steamstub-addon.py','LICENSES/Detours-MIT.txt']
 manifest={'build':BUILD,'object':str(out.relative_to(ROOT)),'object_sha256':sha(out),'exports':EXPORTS,
     'checked_against':str(wine.relative_to(ROOT)),'new_imports':new,'playden_revision':REVISION,
     'playden_ps4_steam_host_revision':PLAYDEN_PS4_REVISION,
     'patches':{p.name:sha(p) for p in sorted((ROOT/'native/steam/patches').glob('*.patch'))},
+    'playden_ps4_patches':{p.name:sha(p) for p in sorted((ROOT/'native/steam/patches-playden-ps4').glob('*.patch'))},
     'gbe_fork':{'tag':GBE_TAG,**GBE},'steamstub_addon':addon_manifest,
     'qrcodegen':QRCODEGEN,'stb_truetype_sha256':STBTT[1],'stb_image_write_sha256':STBIW[1],'sources_sha256':{s:sha(ROOT/s) for s in sources},
     'prefix_files':{str(p.relative_to(work/'prefix')):sha(p) for p in sorted((work/'prefix').rglob('*')) if p.is_file()},
