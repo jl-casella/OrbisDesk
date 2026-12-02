@@ -83,7 +83,8 @@
       "path": "upstream/playden-ps4",
       "url": "https://github.com/plastikman/playden-ps4.git",
       "commit": "6b21ed26f974c53afd9a333a9e3f9b885f59b157",
-      "role": "Pinned source for the native Steam client host and Valve client installer"
+      "role": "Pinned source for the native Steam client host and Valve client installer",
+      "sparse": ["/src/", "/third_party/miniz/", "/tools/steam-host/"]
     },
     "Vulkan-Headers": {
       "path": "~/vk-h0/src/Vulkan-Headers",
