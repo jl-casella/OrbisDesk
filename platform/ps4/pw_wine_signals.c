@@ -76,8 +76,24 @@ static int to_orbis_how(int how)
 }
 typedef void (*PwHandler)(int,void *,void *);
 static PwHandler handlers[129];
+/* The native allocator's owner takes its own SIGQUIT (Wine ends the thread) or SIGUSR1 (Wine suspends it)
+ * after it releases the lock, without a sigmask call per allocation (native/native_heap.c). The allocator sets
+ * this hook from its constructor; an ELF without it (the services, a PRX) runs every handler at once. A hook,
+ * not a weak symbol: create-fself refuses an unresolved one. FreeBSD numbering: SIGQUIT 3, SIGUSR1 30. */
+enum {PW_ORBIS_SIGQUIT=3,PW_ORBIS_SIGUSR1=30};
+int (*pw_wine_signal_defer_hook)(unsigned bit);
+void pw_wine_signal_redeliver(unsigned bits);
+void pw_wine_signal_redeliver(unsigned bits)
+{
+    /* the same thread, now without the lock: libkernel's pthread_kill, as the frame probe below sends */
+    if(bits&1) pthread_kill(pthread_self(),PW_ORBIS_SIGQUIT);
+    if(bits&2) pthread_kill(pthread_self(),PW_ORBIS_SIGUSR1);
+}
 static void trampoline(int signal,void *info,void *context)
 {
+    int (*defer)(unsigned)=__atomic_load_n(&pw_wine_signal_defer_hook,__ATOMIC_ACQUIRE);
+    if(defer && (signal==PW_ORBIS_SIGQUIT || signal==PW_ORBIS_SIGUSR1) && defer(signal==PW_ORBIS_SIGQUIT?1u:2u))
+        return;
     PwHandler handler=signal>0 && signal<129?handlers[signal]:NULL;
     if(handler) handler(to_musl_signal(signal),info,context);
 }
