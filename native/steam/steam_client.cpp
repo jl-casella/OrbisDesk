@@ -1228,10 +1228,13 @@ void NetGuardHandler(int sig, siginfo_t* info, void* context) {
     if (kGuardedSignals[i] != sig) continue;
     const struct sigaction& previous = net_guard_previous[i];
     if (previous.sa_flags & SA_SIGINFO) {
-      // OpenOrbis' signal.h names this union member __sa_sigaction, while its
-      // sa_sigaction macro expands to the nonexistent sa_sigaction member.
-      if (previous.__sa_handler.__sa_sigaction)
-        previous.__sa_handler.__sa_sigaction(sig, info, context);
+#if defined(STEAM_UI_HOSTED) || defined(STEAM_HOST)
+      // The hosted libc overlay and host libc expose the callback as sa_sigaction.
+      if (previous.sa_sigaction) previous.sa_sigaction(sig, info, context);
+#else
+      // The standalone OpenOrbis SDK has a broken sa_sigaction macro; use its actual union field.
+      if (previous.__sa_handler.__sa_sigaction) previous.__sa_handler.__sa_sigaction(sig, info, context);
+#endif
       return;
     }
     if (previous.sa_handler == SIG_IGN) return;
@@ -1254,7 +1257,11 @@ bool GuardedNetworkStart(int* signal_caught) {
   pthread_sigmask(SIG_SETMASK, nullptr, &mask);
   struct sigaction guard;
   memset(&guard, 0, sizeof(guard));
+#if defined(STEAM_UI_HOSTED) || defined(STEAM_HOST)
+  guard.sa_sigaction = NetGuardHandler;
+#else
   guard.__sa_handler.__sa_sigaction = NetGuardHandler;
+#endif
   guard.sa_flags = SA_SIGINFO | SA_ONSTACK;
   sigemptyset(&guard.sa_mask);
   const std::size_t count = sizeof(kGuardedSignals) / sizeof(kGuardedSignals[0]);

@@ -161,6 +161,12 @@ bool ScanImport(ImportFolder& game, const std::string& rel, unsigned depth) {
 }
 void ImportGames(Shell& shell) {
 #ifndef STEAM_HOST
+  if (!InOrbisDesk()) {
+    StorageMessage("IMPORT\nOPEN STEAM CLIENT INSIDE ORBISDESK TO INSTALL AND PLAY WINDOWS GAMES.");
+    return;
+  }
+#endif
+#ifndef STEAM_HOST
   ImportUsbAccess usb_access;
 #endif
   std::vector<ImportFolder> games;

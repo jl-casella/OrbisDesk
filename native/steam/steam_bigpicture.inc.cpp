@@ -273,6 +273,10 @@ LibraryViews Views(Shell& shell) {
 }
 
 bool AddTileShown(Shell& shell, const LibraryViews& views) {
+  // Staged imports create playable library entries only in OrbisDesk's hosted client. The separate
+  // ORBS00001 diagnostic title has no Explorer launch bridge, so advertising Install there leaves
+  // games that this title cannot launch.
+  if (!InOrbisDesk()) return false;
   if (shell.lib_view >= static_cast<int>(views.names.size())) return false;
   const auto& name = views.names[static_cast<std::size_t>(shell.lib_view)];
   return shell.lib_view == 1 || name == "Non-Steam";
