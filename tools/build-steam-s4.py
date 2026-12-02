@@ -16,6 +16,7 @@ ROOT=pathlib.Path(__file__).resolve().parents[1];SDK=ROOT/'.deps/sdk/OpenOrbis/P
 PLAYDEN=ROOT/'upstream/playden-ps5';REVISION='fb74dbfd6bb96fc19a96afc1f48a4e40a885216b'
 STB=(ROOT/'.deps/steam/downloads/stb/stb_image.h','594c2fe35d49488b4382dbfaec8f98366defca819d916ac95becf3e75f4200b3')
 STBTT=(SDK/'include/stb/stb_truetype.h','97233cfddd15dc96ea28d73b10599887584c38e3166b4cd3ef62934cb79b20e6')
+STBIW=(SDK/'include/stb/stb_image_write.h','f96e1bc909f52534b891c2b757374df2bbeb54f9dac9e2b3459e413d3a2ad9e3')  # steam_covers.cpp TileIcon
 CACERT=(ROOT/'.deps/steam/downloads/cacert-2026-09-25.pem','a41b5d356aea97a529fe27e0f7316d2f9d946d75927476cf9cf1b90637d00505')
 QRDIR=ROOT/'.deps/steam/downloads/qrcodegen-1.8.0'
 # gbe_fork (LGPL-3.0), S5's steam_api replacement: the release build and its tag's source, as downloaded
@@ -45,7 +46,7 @@ parser.add_argument('--check',action='store_true')
 args=parser.parse_args()
 sha=lambda p:hashlib.sha256(p.read_bytes()).hexdigest()
 if (PLAYDEN/'REVISION').read_text().strip()!=REVISION:raise SystemExit('upstream/playden-ps5 is not at '+REVISION)
-for path,expected in (STB,STBTT,CACERT,*((QRDIR/n,h) for n,h in QRCODEGEN.items()),*((GBEDIR/n,h) for n,h in GBE.items())):
+for path,expected in (STB,STBTT,STBIW,CACERT,*((QRDIR/n,h) for n,h in QRCODEGEN.items()),*((GBEDIR/n,h) for n,h in GBE.items())):
     if not path.is_file() or sha(path)!=expected:raise SystemExit('missing or changed: %s'%path)
 deps=ROOT/('build/steam-deps-'+args.target+'/prefix')
 if not (deps/'lib/libcurl.a').is_file():raise SystemExit('run tools/build-steam-deps.py --target '+args.target+' first')
@@ -61,6 +62,7 @@ for part in ('steam','platform','library'):shutil.copytree(PLAYDEN/'src'/part,sr
 for patch in sorted((ROOT/'native/steam/patches').glob('*.patch')):run(['patch','--fuzz=0','-p1','-i',patch],cwd=work/'playden')
 (work/'third_party').mkdir();shutil.copyfile(STB[0],work/'third_party/stb_image.h')
 shutil.copyfile(STBTT[0],work/'third_party/stb_truetype.h')
+shutil.copyfile(STBIW[0],work/'third_party/stb_image_write.h')
 
 common=['-O2','-g','-fPIC','-DMBEDTLS_USER_CONFIG_FILE="mbedtls_user_config.h"','-DCURL_STATICLIB',
         '-I',src,'-I',deps/'include','-I',work/'third_party','-I',QRDIR,'-ffile-prefix-map=%s/='%work]

@@ -3438,6 +3438,62 @@ revise('dlls/win32u/ps5drv.c','''    RECT vk_rect;
 revise('dlls/win32u/ps5drv.c','''        window->vk_rect = fit_image( child || IsRectEmpty( &window->client ) ? client : &window->client, width, height );''',
        '''        window->vk_rect = fit_image( child || IsRectEmpty( &window->client ) ? client : &window->client, width, height );
         window->vk_child = child;''','Whose image a layer is (ESTIRAR).')
+# Home tiles (05.28 run-0064, 05.29 run-0076/0078: NFSMW started from a PS4 Home tile, steam-open the title's program
+# and no explorer, stayed 4:3 over the wallpaper and ESTIRAR did nothing). The game set 1280x960 and the monitor
+# rect took it, but its window kept the desktop's 1280x720: its 1280x960 Vulkan image was fitted inside the client,
+# (160,0)-(1120,720). No window covered the monitor and the mode is not below the desktop, so neither W248 nor
+# PoP D.6 found it. From explorer (PLAY, the desktop) the same window grows to the mode. The highest shown window
+# covering the desktop at 0,0 with its own Vulkan image, while a mode other than the desktop's is set, is full
+# screen too: as an emulated mode, its image becomes the view (ESTIRAR above), so the aspect is kept or, with
+# ESTIRAR, the output filled, no wallpaper or other window around it.
+# 05.30 (run-0081/0083, from a tile): the rule found the window ("fullscreen desktop_window") but the view stayed
+# 1280x720 with the image at (160,0)-(1120,720), still 4:3. Without explorer's desktop Wine emulates 1280x960 by
+# scaling it into the 1280x720 screen, so the window's client (screen pixels) is already (160,0)-(1120,720): the
+# image fills its client, and the ESTIRAR block took that as "no bars". A window found here has its image made the
+# view even when it fills its client; the bars are Wine's, between the client and the screen.
+revise('dlls/win32u/ps5drv.c','''        if (mode_full)  /* PoP D.6 */
+''','''        BOOL desktop_full = FALSE;  /* found below: its image is the view even when it fills its client (05.30) */
+        {
+            extern UINT pw_mode_set_width, pw_mode_set_height;
+
+            if (!fit && full < 0 && pw_mode_set_width && pw_mode_set_height &&
+                (pw_mode_set_width != screen_width || pw_mode_set_height != screen_height))
+                for (i = window_count; i-- > 0;)
+                {
+                    const struct ps5_window *window = &windows[i];
+
+                    if (!window->shown) continue;
+                    if (window->vk_pixels && !window->vk_child && window->visible.left <= 0 && window->visible.top <= 0 &&
+                        window->visible.right >= (INT)screen_width && window->visible.bottom >= (INT)screen_height)
+                    {
+                        static HWND logged;
+
+                        full = i;
+                        desktop_full = TRUE;
+                        if (logged != window->hwnd)
+                        {
+                            logged = window->hwnd;
+                            fprintf( stderr, "PWSINK fullscreen desktop_window hwnd=%p mode=%ux%u image=%ux%u client=%d,%d-%d,%d "
+                                     "at=%d,%d-%d,%d\\n", window->hwnd, pw_mode_set_width, pw_mode_set_height,
+                                     window->vk_width, window->vk_height, (int)window->client.left,
+                                     (int)window->client.top, (int)window->client.right, (int)window->client.bottom,
+                                     (int)window->vk_rect.left, (int)window->vk_rect.top, (int)window->vk_rect.right,
+                                     (int)window->vk_rect.bottom );
+                        }
+                        break;
+                    }
+                    if (!window->topmost) break;
+                }
+        }
+        if (mode_full)  /* PoP D.6 */
+''','A window kept at the desktop size under a larger mode is full screen (home tiles, 05.29).')
+revise('dlls/win32u/ps5drv.c','''                if (image.left <= window->client.left && image.top <= window->client.top &&
+                    image.right >= window->client.right && image.bottom >= window->client.bottom)
+                    SetRectEmpty( &image );  /* it fills its window: no bars */''','''                if (!desktop_full &&  /* 05.30: Wine's scaled mode puts the bars outside the client */
+                    image.left <= window->client.left && image.top <= window->client.top &&
+                    image.right >= window->client.right && image.bottom >= window->client.bottom)
+                    SetRectEmpty( &image );  /* it fills its window: no bars */''',
+       'A window kept at the desktop size under a larger mode has its image as the view (home tiles, 05.30).')
 # 04.19 (SeaMonkey on OpenGL through Zink: a blue area over its title bar, run-0219 has no line that places it): the
 # first frame of each swapchain in a window logs where its image goes, and the next two stacks are listed.
 revise('dlls/win32u/ps5drv.c','''        window->vk_rect = fit_image( child || IsRectEmpty( &window->client ) ? client : &window->client, width, height );

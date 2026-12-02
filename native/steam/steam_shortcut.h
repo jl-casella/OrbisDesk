@@ -77,6 +77,13 @@ bool WriteLaunchOverride(const std::string& root, const LaunchOverride& override
 LaunchEntry ChooseLaunchEntry(const std::vector<Launch>& launches, const std::vector<LaunchCheck>& checks,
                               const std::string& root, const std::string& language, bool allow_steamstub = false);
 
+// What a game's desktop shortcut starts (WriteGameShortcuts): its first usable launch entry, or steam-open.exe
+// --play <app> (kLauncherImage) for a SteamStub game or one started through the launcher; *launcher says which.
+// icon (when not null): the game's own entry, for the launcher's icon. PS4 Home-screen tiles start the same thing.
+LaunchEntry ShortcutLaunchEntry(std::uint32_t app, const std::vector<Launch>& launches,
+                                const std::vector<LaunchCheck>& checks, const std::string& root,
+                                const std::string& language, bool through_launcher, LaunchEntry* icon, bool* launcher);
+
 // Writes the shortcuts of the first usable launch entry of an installed game (present, a PE, no
 // SteamStub); when every entry has SteamStub, the launcher's (ShortcutResult::launcher). `name` is the game's name, for the file and the description. `root`: the game's folder;
 // `language`: its installed content language (SourceLanguageArguments).

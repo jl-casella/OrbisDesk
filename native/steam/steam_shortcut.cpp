@@ -179,6 +179,29 @@ std::string SourceLanguageArguments(const std::string& root, const Launch& launc
   return "-language " + language;
 }
 
+LaunchEntry ShortcutLaunchEntry(std::uint32_t app, const std::vector<Launch>& launches,
+                                const std::vector<LaunchCheck>& checks, const std::string& root,
+                                const std::string& language, bool through_launcher, LaunchEntry* icon, bool* launcher) {
+  LaunchEntry entry = ChooseLaunchEntry(launches, checks, root, language, through_launcher);
+  LaunchEntry own;
+  *launcher = false;
+  // A SteamStub game: the shortcut starts it the way Play does (steam-open.exe --play, which runs the launch plan
+  // Big Picture keeps for it: the game, or gbe_fork's ColdClient loader), with the game's own icon
+  if (through_launcher ? entry.ok : !entry.ok && entry.skipped == "steamstub") {
+    own = ChooseLaunchEntry(launches, checks, root, language, true);
+    if (own.ok) {
+      entry = own;
+      entry.image = kLauncherImage;
+      entry.arguments = LauncherArguments(app);
+      entry.directory = kLauncherFolder;
+      entry.language_arguments.clear();
+      *launcher = true;
+    }
+  }
+  if (icon) *icon = own;
+  return entry;
+}
+
 ShortcutResult WriteGameShortcuts(std::uint32_t app, const std::string& name, const InstallResult& result,
                                   const std::string& root, const std::string& language, const std::string& previous_root,
                                   bool through_launcher) {
@@ -189,21 +212,9 @@ ShortcutResult WriteGameShortcuts(std::uint32_t app, const std::string& name, co
     shortcut.skipped = "no OrbisDesk prefix";
     return shortcut;
   }
-  LaunchEntry entry = ChooseLaunchEntry(result.launches, result.checks, root, language, through_launcher);
-  // A SteamStub game: the shortcut starts it the way Play does (steam-open.exe --play, which runs the launch plan
-  // Big Picture keeps for it: the game, or gbe_fork's ColdClient loader), with the game's own icon
   LaunchEntry icon;
-  if (through_launcher ? entry.ok : !entry.ok && entry.skipped == "steamstub") {
-    icon = ChooseLaunchEntry(result.launches, result.checks, root, language, true);
-    if (icon.ok) {
-      entry = icon;
-      entry.image = kLauncherImage;
-      entry.arguments = LauncherArguments(app);
-      entry.directory = kLauncherFolder;
-      entry.language_arguments.clear();
-      shortcut.launcher = true;
-    }
-  }
+  LaunchEntry entry = ShortcutLaunchEntry(app, result.launches, result.checks, root, language, through_launcher, &icon,
+                                          &shortcut.launcher);
   if (entry.ok) {
     const std::string& target = entry.image;
     const std::string& folder = entry.directory;

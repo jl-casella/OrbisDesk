@@ -952,9 +952,115 @@ LaunchOutcome LaunchAndWait(Shell& shell, const Game& game, const orbisdesk::Lau
   return outcome;
 }
 
+// ---- PS4 Home-screen tiles (docs/HOME_TILES.md, native/home_link_manager.c in OrbisDesk's ELF, weak) ----
+extern "C" int pw_home_link_available(void) __attribute__((weak));
+extern "C" int pw_home_link_lookup(unsigned long appid, char tile[10], int* is_installed) __attribute__((weak));
+extern "C" int pw_home_link_create_icon(unsigned long appid, const char* name, const char* exe, const char* args,
+                                        const char* dir, const unsigned char* png, size_t png_size, char* message,
+                                        size_t size) __attribute__((weak));
+extern "C" int pw_home_link_remove(unsigned long appid, char* message, size_t size) __attribute__((weak));
+
+bool HomeTilesAvailable() {
+  return pw_home_link_available && pw_home_link_lookup && pw_home_link_create_icon && pw_home_link_remove &&
+         pw_home_link_available();
+}
+
+bool HomeTileMade(std::uint32_t app) {
+  char tile[10] = {0};
+  return pw_home_link_lookup && pw_home_link_lookup(app, tile, nullptr);
+}
+
+// A tile starts what the game's desktop shortcut starts (orbisdesk::ShortcutLaunchEntry): the chosen program, or
+// steam-open.exe --play for a SteamStub game or one started through the launcher. The manager waits for the PS4's
+// installer, so the busy screen stays until it answers.
+// Steam's art over HTTPS, for the covers and a tile's picture: the HTTP status, 0 when nothing answered
+orbisdesk::CoverFetch ArtFetch(Shell& shell) {
+  auto http = std::make_shared<steam::HttpClient>(shell.context.ca);
+  return [http](const std::string& url, std::vector<std::uint8_t>* body, const std::atomic<bool>& cancel) -> long {
+    steam::HttpRequest request;
+    request.url = url;
+    request.timeout_ms = 15'000;
+    request.max_response_bytes = 4 << 20;
+    auto response = http->Perform(request, cancel);
+    if (!response.ok()) return 0;
+    if (response.status_code == 200) *body = std::move(response.body);
+    return response.status_code;
+  };
+}
+
+// The new tile's picture (docs/HOME_TILES.md): the game's art made into the icon0.png of the tile's package, which
+// OrbisDesk's manager makes with the game's name. A Steam game's picture is its Steam art; a non-Steam game's is only the cover the user gave it on its page (kept
+// as <id>.cov), never a store lookup by its ID, which is not a Steam app.
+// The tile's 512x512 icon0.png: false (and png empty) when no art was found
+bool HomeTileIcon(Shell& shell, const Game& game, std::vector<std::uint8_t>* png, std::string* source) {
+  const std::atomic<bool> cancel{false};
+  const bool icon = orbisdesk::Covers::TileIcon(game.app, kArtDir, game.non_steam ? orbisdesk::CoverFetch() : ArtFetch(shell),
+                                                cancel, png, source);
+  if (!icon) png->clear();
+  return icon;
+}
+
+// REMOVE PS4 TILE, asked first when `ask`: true when the game has no tile afterwards
+bool HomeTileRemove(const Game& game, bool ask) {
+  char tile[10] = {0}, message[256] = {0};
+  if (!HomeTileMade(game.app)) return true;
+  pw_home_link_lookup(game.app, tile, nullptr);
+  if (ask && !Confirm("PS4 HOME", game.name,
+                      std::string("Remove this game's tile (") + tile + ") from the PS4 Home screen? The game, its saves "
+                      "and its desktop shortcut stay.", "REMOVE", "CANCEL", true, 1))
+    return false;
+  Splash("REMOVING THE TILE");
+  const int rc = pw_home_link_remove(game.app, message, sizeof(message));
+  note("PWSTEAM home_tile remove app=%u non_steam=%d rc=%d", game.app, game.non_steam, rc);
+  if (ask || rc) StorageMessage(std::string("PS4 HOME\n") + (rc ? WARN_LINE : "") + message);
+  return !rc;
+}
+
+// ADD TO PS4 HOME: a tile starting `entry` (what the page's Play starts). `prepare` runs once the user confirmed.
+void HomeTileAdd(Shell& shell, const Game& game, const orbisdesk::LaunchEntry& entry, const std::function<void()>& prepare) {
+  char message[256] = {0};
+  if (!entry.ok) {
+    StorageMessage("PS4 HOME\n" WARN_LINE "THIS GAME HAS NO WINDOWS EXECUTABLE A TILE CAN START.");
+    return;
+  }
+  if (!Confirm("PS4 HOME", game.name,
+               "Add a tile for this game to the PS4 Home screen, with its name and picture? Selecting it starts "
+               "OrbisDesk directly in the game, and leaving the game goes back to Home.",
+               "ADD", "CANCEL", false))
+    return;
+  if (prepare) prepare();
+  // the picture first: the tile's package carries it (without art, OrbisDesk's icon)
+  std::vector<std::uint8_t> png;
+  std::string source;
+  Splash("MAKING THE TILE'S PICTURE");
+  HomeTileIcon(shell, game, &png, &source);
+  Splash("ADDING THE TILE");
+  const int rc = pw_home_link_create_icon(game.app, game.name.c_str(), entry.image.c_str(), entry.arguments.c_str(),
+                                          entry.directory.c_str(), png.empty() ? nullptr : png.data(), png.size(),
+                                          message, sizeof(message));
+  note("PWSTEAM home_tile create app=%u non_steam=%d icon=%s bytes=%zu rc=%d", game.app, game.non_steam,
+       png.empty() ? "none" : source.c_str(), png.size(), rc);
+  StorageMessage(std::string("PS4 HOME\n") + (rc ? WARN_LINE : "") + message);
+}
+
+void HomeTileAction(Shell& shell, const Game& game, const orbisdesk::InstalledRecord& record) {
+  if (HomeTileMade(game.app)) {
+    HomeTileRemove(game, true);
+    return;
+  }
+  const std::string root = GameRoot(game.app);
+  orbisdesk::LaunchEntry icon;
+  bool launcher = false;
+  const auto entry = orbisdesk::ShortcutLaunchEntry(game.app, record.launches, record.checks, root, record.language,
+                                                    ReadColdClient(root).on, &icon, &launcher);
+  note("PWSTEAM home_tile entry app=%u launcher=%d", game.app, launcher);
+  // steam-open --play runs the plan: make it current
+  HomeTileAdd(shell, game, entry, [&] { if (launcher) RefreshLaunchPlan(game.app); });
+}
+
 // ---- the game page ----
 enum Action { kPlay, kResumeGame, kInstall, kVerify, kMove, kLanguage, kUninstall, kCheckDrives, kResumeMove,
-              kPauseDownload, kResumeDownload, kExecutable };
+              kPauseDownload, kResumeDownload, kExecutable, kHomeTile };
 
 // Steam's entries' exes, and the one the user chose (LaunchOverride)
 bool ExeRunning(const orbisdesk::InstalledRecord& record, const std::string& root) {
@@ -1206,6 +1312,10 @@ bp::GameView GameViewFor(Shell& shell, const Game& game, std::vector<Action>* ac
       add("MOVE", kMove);
       add("LANGUAGE", kLanguage, other_download);
       if (readable && InOrbisDesk()) add("EXECUTABLE", kExecutable);
+      if (InOrbisDesk() && HomeTilesAvailable()) {
+        const bool tile = HomeTileMade(game.app);
+        add(tile ? "REMOVE PS4 TILE" : "ADD TO PS4 HOME", kHomeTile, !tile && !entry.ok);
+      }
       if (cold.on) {
         view.status_chip = "COLDCLIENT \xc2\xb7 EXPERIMENTAL";
         view.note = "Play starts the game through gbe_fork's ColdClient loader with its own Steam client. "
@@ -1352,6 +1462,7 @@ void GameScreen(Shell& shell, const Game& game) {
         break;
       case kCheckDrives: break;
       case kExecutable: SteamExecutableScreen(shell, game, record); break;
+      case kHomeTile: HomeTileAction(shell, game, record); break;
       case kPauseDownload:
         if (download) download->cancel = true;
         break;
@@ -1908,20 +2019,7 @@ void StartCovers(Shell& shell) {
     if (!game.non_steam && Info(shell, game).installed) apps.push_back(game.app);
   for (const auto& game : shell.library.games)
     if (!game.non_steam && !Info(shell, game).installed) apps.push_back(game.app);
-  auto http = std::make_shared<steam::HttpClient>(shell.context.ca);
-  shell.covers.Start(
-      kArtDir, apps,
-      [http](const std::string& url, std::vector<std::uint8_t>* body, const std::atomic<bool>& cancel) -> long {
-        steam::HttpRequest request;
-        request.url = url;
-        request.timeout_ms = 15'000;
-        request.max_response_bytes = 4 << 20;
-        auto response = http->Perform(request, cancel);
-        if (!response.ok()) return 0;
-        if (response.status_code == 200) *body = std::move(response.body);
-        return response.status_code;
-      },
-      [] { steam_ui_poke(); }, note);
+  shell.covers.Start(kArtDir, apps, ArtFetch(shell), [] { steam_ui_poke(); }, note);
 }
 
 // The background load came back: a complete one replaces the cached list (a game bought since shows
