@@ -42,6 +42,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <functional>
 #include <thread>
 #include <vector>
 
@@ -169,9 +170,11 @@ bool ReadAll(const std::string& path, std::string* out, int* error) {
     *error = errno;
     return false;
   }
-  char buffer[65536];
+  // on the heap: callers include threads with a small stack (Big Picture's download thread reads the ColdClient
+  // settings here after an install, in FinishInstall)
+  std::vector<char> buffer(65536);
   for (;;) {
-    const ssize_t got = read(fd, buffer, sizeof(buffer));
+    const ssize_t got = read(fd, buffer.data(), buffer.size());
     if (got < 0 && errno == EINTR) continue;
     if (got < 0) {
       *error = errno;
@@ -179,7 +182,7 @@ bool ReadAll(const std::string& path, std::string* out, int* error) {
       return false;
     }
     if (got == 0) break;
-    out->append(buffer, static_cast<size_t>(got));
+    out->append(buffer.data(), static_cast<size_t>(got));
   }
   close(fd);
   return true;

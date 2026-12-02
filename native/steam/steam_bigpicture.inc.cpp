@@ -31,6 +31,11 @@ std::string Clock() {
 std::string Percent(int permille) { return std::to_string(permille / 10) + "%"; }
 
 // ---- the download ----
+void* DownloadThread(void* download_state) {
+  static_cast<Download*>(download_state)->work();
+  return nullptr;
+}
+
 void StartDownload(Context& context, const playden::StoredSession& session, const Game& game,
                    orbisdesk::InstallPlan plan, const std::string& root, const orbisdesk::GameStorage& storage,
                    bool unmeasured_ok, bool again, orbisdesk::Precheck precheck, bool emulator) {
@@ -48,8 +53,7 @@ void StartDownload(Context& context, const playden::StoredSession& session, cons
   d->emulator = emulator;
   // its own copy: the shell replaces the library when the background load comes back
   auto g = std::make_shared<const Game>(game);
-  note("PWSTEAM download start again=%d background=1", again);
-  d->runner = std::thread([d, g, &context, &session] {
+  d->work = [d, g, &context, &session] {
     const orbisdesk::GameStorage where = d->storage;
     d->result = orbisdesk::RunInstall(context.ca, *context.cm, session, d->plan, d->root, d->cancel, d->unmeasured_ok,
                                       &d->progress, note, d->again ? nullptr : &d->precheck,
@@ -58,13 +62,24 @@ void StartDownload(Context& context, const playden::StoredSession& session, cons
     note("PWSTEAM download end ok=%d canceled=%d", d->result.ok, d->result.canceled);
     d->done = true;
     steam_ui_poke();
-  });
+  };
+  // 2 MB, as StartLibraryRefresh's and the client's threads: the default stack is likely too small for what the install's
+  // end runs (alpha-4 05.34 run-0111 and 05.37 run-0128: the title ended at "install done" with no crash line)
+  pthread_attr_t attributes;
+  pthread_attr_init(&attributes);
+  size_t default_stack = 0;
+  pthread_attr_getstacksize(&attributes, &default_stack);
+  pthread_attr_setstacksize(&attributes, 2 << 20);
+  d->threaded = pthread_create(&d->runner, &attributes, DownloadThread, d) == 0;
+  pthread_attr_destroy(&attributes);
+  note("PWSTEAM download start again=%d background=1 threaded=%d default_stack=%zu", again, d->threaded, default_stack);
+  if (!d->threaded) d->work();  // no thread: in front of the user, as the text client installs
 }
 
 // An ended download: counted, listed under Downloads, and (`show`) its result page until O.
 bool CollectDownload(Installs* installs, bool show) {
   if (!download || !download->done.load()) return false;
-  download->runner.join();
+  if (download->threaded) pthread_join(download->runner, nullptr);
   const auto& result = download->result;
   if (result.ok) ++installs->ok;
   else if (result.canceled) ++installs->paused;

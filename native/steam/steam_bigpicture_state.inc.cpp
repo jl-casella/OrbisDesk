@@ -133,7 +133,11 @@ struct Download {
   orbisdesk::InstallProgress progress;
   orbisdesk::InstallResult result;
   std::string page;  // the result page's text, once done
-  std::thread runner;
+  // a pthread with a 2 MB stack, as the client's own thread and the library refresh have (StartDownload): a
+  // std::thread gets the default stack, likely too small for the install's end (FinishInstall)
+  pthread_t runner{};
+  bool threaded = false;  // runner exists and is joined when the download is collected
+  std::function<void()> work;
   // the speed over the last few seconds
   std::uint64_t window_fetched = 0;
   std::chrono::steady_clock::time_point window_start = std::chrono::steady_clock::now();
