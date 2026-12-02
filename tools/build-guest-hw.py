@@ -71,6 +71,7 @@ struct ps4_guest
     HANDLE ended;                  /* W210: set when it has ended and unloaded */
     struct ps4_guest_patch *patches[64];  /* W224: pages of system modules it made writable */
     UINT patch_count;
+    UINT patch_refused;  /* pages past the 64 copies: logged at 1, 2, 4, 8... (ps4_guest_code_writable) */
     DWORD mode_width, mode_height;  /* W248: the display mode when it started */
     LONG serial;                    /* W248: launch order */
     DWORD_PTR affinity;             /* W275: the one core its threads run on, or 0 */
@@ -3304,7 +3305,15 @@ void ps4_guest_code_writable( HANDLE process, void *addr, SIZE_T size, DWORD pro
         {
             if (guest->patch_count == ARRAY_SIZE(guest->patches) ||
                 !(patch = RtlAllocateHeap( GetProcessHeap(), 0, sizeof(*patch) )))
-                ERR( "PWGUEST patch_saved module=%p page=%p not copied (%u copies)\\n", guest->module, page, guest->patch_count );
+            {
+                /* 05.37 run-0131: Crysis Warhead (Bin32) changed the protection of the same 6,161 system pages
+                 * over and over; a line for each one wrote 10.7 million lines (1.2 GB) to /data in 20 minutes.
+                 * The 1st, 2nd, 4th, 8th... refusal is logged, with the running count. */
+                UINT refused = ++guest->patch_refused;
+                if (!(refused & (refused - 1)))
+                    ERR( "PWGUEST patch_saved module=%p page=%p not copied (%u copies, %u refused)\\n", guest->module,
+                         page, guest->patch_count, refused );
+            }
             else
             {
                 patch->page = page;
