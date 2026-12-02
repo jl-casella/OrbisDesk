@@ -69,6 +69,7 @@
 #include "steam_draw.h"
 #include "steam_ui.h"
 #include "steam_valve_client.h"
+#include "steam_valve_host.h"
 
 #if defined(STEAM_UI_HOSTED)
 // Inside OrbisDesk's title: the same data as the standalone title (session, library, games), the CA
@@ -1438,6 +1439,8 @@ int ClientRun() {
   rename(STEAM_LOG, STEAM_LOG_PREVIOUS);
   log_fd = open(STEAM_LOG, O_WRONLY | O_CREAT | O_TRUNC, 0666);
   note("PWSTEAM client " CLIENT_VERSION " start log=%s data=%s games=%s", STEAM_LOG, DATA_DIR, GAMES_DIR);
+  // an Online Play's account handoff the host never read (the title ended while the host was starting)
+  if (orbisdesk::steamhost::RemoveStaleHandoff(DATA_DIR)) note("PWSTEAM valve_host stale_handoff_removed=1");
 #if !defined(STEAM_HOST) && !defined(STEAM_UI_HOSTED)
   note("PWSTEAM sysmodule_net rc=0x%08x", static_cast<unsigned>(sceSysmoduleLoadModuleInternal(ORBIS_SYSMODULE_INTERNAL_NET)));
 #endif

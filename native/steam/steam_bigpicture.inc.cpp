@@ -383,17 +383,8 @@ bool LaunchThroughExplorer(const orbisdesk::LaunchEntry& entry, unsigned* token)
 
 constexpr char kValveClientFolder[] = "/data/orbisdesk/steam-client/client";
 constexpr char kValveHostExe[] = "/data/wine-prefix/drive_c/orbis/steam/steam-host.exe";
+// the host's handshake files (steam_valve_host.h): DATA_DIR, which the host sees as Z:\orbisdesk\steam
 constexpr char kSteamHostStateDir[] = DATA_DIR;
-constexpr char kSteamOnlineHandoff[] = DATA_DIR "/online-session.txt";
-constexpr char kSteamHostReady[] = DATA_DIR "/steam-host.ready";
-constexpr char kSteamHostStop[] = DATA_DIR "/steam-host.stop";
-constexpr char kSteamHostStopped[] = DATA_DIR "/steam-host.stopped";
-
-bool EnsureSteamHostStateDir() {
-  if (mkdir(kSteamHostStateDir, 0700) && errno != EEXIST) return false;
-  struct stat state {};
-  return stat(kSteamHostStateDir, &state) == 0 && S_ISDIR(state.st_mode) && chmod(kSteamHostStateDir, 0700) == 0;
-}
 
 bool WaitForGuestCommand(unsigned token) {
   for (int waited = 0; waited < 80; ++waited) {
@@ -444,7 +435,7 @@ bool StartSteamHost(Shell& shell, const Game& game) {
     StorageMessage("STEAM ONLINE\nTHE NETWORK CLIENT IS NOT READY.");
     return false;
   }
-  if (!EnsureSteamHostStateDir()) {
+  if (!orbisdesk::steamhost::PrepareStateDir(kSteamHostStateDir)) {
     StorageMessage("STEAM ONLINE\nTHE PRIVATE STEAM SESSION FOLDER COULD NOT BE PREPARED.");
     return false;
   }
@@ -468,26 +459,15 @@ bool StartSteamHost(Shell& shell, const Game& game) {
     StorageMessage("STEAM ONLINE\nTHE STEAM HOST TEST SWITCH COULD NOT BE CLEARED.");
     return false;
   }
-  unlink(kSteamOnlineHandoff);
-  unlink(kSteamHostReady);
-  unlink(kSteamHostStop);
-  unlink(kSteamHostStopped);
-  const std::string handoff = "app_id=" + std::to_string(game.app) + "\nsteam_id=" +
-                              std::to_string(shell.session.steam_id) + "\naccount_name=" +
-                              shell.session.account_name + "\nrefresh_token=" + shell.session.refresh_token +
-                              "\nclient_sha256=" + client.client_sha256 + "\nkeep=0\n";
-  if (!WriteText(kSteamOnlineHandoff, handoff, 0600)) {
+  orbisdesk::steamhost::ClearFiles(kSteamHostStateDir);
+  if (!orbisdesk::steamhost::WriteSessionHandoff(kSteamHostStateDir, game.app, shell.session.steam_id,
+                                                 shell.session.account_name, shell.session.refresh_token,
+                                                 client.client_sha256)) {
     StorageMessage("STEAM ONLINE\nTHE PRIVATE SESSION HANDOFF COULD NOT BE WRITTEN.");
     return false;
   }
-  auto clear_handoff = [] {
-    unlink(kSteamOnlineHandoff);
-    unlink(kSteamHostReady);
-    unlink(kSteamHostStop);
-    unlink(kSteamHostStopped);
-  };
   if (!PrepareSteamHostProfile()) {
-    clear_handoff();
+    orbisdesk::steamhost::ClearFiles(kSteamHostStateDir);
     note("PWSTEAM valve_host profile=separate failed=1");
     StorageMessage("STEAM ONLINE\nTHE HEADLESS STEAM HOST COULD NOT BE PREPARED.");
     return false;
@@ -498,58 +478,45 @@ bool StartSteamHost(Shell& shell, const Game& game) {
   host.directory = "Z:\\orbisdesk\\steam-client\\client";
   unsigned token = 0;
   if (!LaunchThroughExplorer(host, &token)) {
-    clear_handoff();
+    orbisdesk::steamhost::ClearFiles(kSteamHostStateDir);
     note("PWSTEAM valve_host request_write=0 errno=%d", errno);
     StorageMessage("STEAM ONLINE\nTHE HEADLESS STEAM HOST COULD NOT BE STARTED.");
     return false;
   }
-  for (int waited = 0; waited < 600; ++waited) {
-    std::string ready;
-    int error = 0;
-    if (ReadAll(kSteamHostReady, &ready, &error)) {
-      if (ready.rfind("ok", 0) == 0) {
-        shell.steam_host_active = true;
-        note("PWSTEAM valve_host ready=1 version=%s", client.version.c_str());
-        return true;
-      }
-      if (ready.rfind("failed", 0) == 0) {
-        note("PWSTEAM valve_host ready=0 result=failed");
-        clear_handoff();
-        StorageMessage("STEAM ONLINE\n" + ready);
-        return false;
-      }
-    }
+  int exit_state = 0;
+  std::string failure;
+  const auto ready = orbisdesk::steamhost::WaitForReady(kSteamHostStateDir, 60'000, [&] {
     unsigned value = 0;
-    const int state = LaunchReply(token, &value);
-    if (state == 2 || state < 0) {
-      note("PWSTEAM valve_host exited_before_ready=1 state=%d", state);
-      clear_handoff();
+    exit_state = LaunchReply(token, &value);
+    return exit_state == 2 || exit_state < 0;
+  }, &failure);
+  switch (ready) {
+    case orbisdesk::steamhost::Ready::kOk:
+      shell.steam_host_active = true;
+      note("PWSTEAM valve_host ready=1 version=%s", client.version.c_str());
+      return true;
+    case orbisdesk::steamhost::Ready::kFailed:
+      note("PWSTEAM valve_host ready=0 result=failed");
+      orbisdesk::steamhost::ClearFiles(kSteamHostStateDir);
+      StorageMessage("STEAM ONLINE\n" + failure);
+      return false;
+    case orbisdesk::steamhost::Ready::kExited:
+      note("PWSTEAM valve_host exited_before_ready=1 state=%d", exit_state);
+      orbisdesk::steamhost::ClearFiles(kSteamHostStateDir);
       StorageMessage("STEAM ONLINE\nTHE HEADLESS STEAM HOST EXITED BEFORE SIGN-IN.");
       return false;
-    }
-    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    case orbisdesk::steamhost::Ready::kTimeout:
+      break;
   }
   note("PWSTEAM valve_host ready=0 timeout=1");
-  WriteText(kSteamHostStop, "stop\n", 0600);
-  for (int waited = 0; waited < 100 && !orbisdesk::PathExists(kSteamHostStopped); ++waited)
-    std::this_thread::sleep_for(std::chrono::milliseconds(100));
-  clear_handoff();
+  orbisdesk::steamhost::Stop(kSteamHostStateDir, 10'000);
   StorageMessage("STEAM ONLINE\nSTEAM DID NOT SIGN IN IN TIME. CHECK THE STEAM HOST LOG.");
   return false;
 }
 
 void StopSteamHost(Shell& shell) {
   if (!shell.steam_host_active) return;
-  WriteText(kSteamHostStop, "stop\n", 0600);
-  bool stopped = false;
-  for (int waited = 0; waited < 100; ++waited) {
-    if (orbisdesk::PathExists(kSteamHostStopped)) { stopped = true; break; }
-    std::this_thread::sleep_for(std::chrono::milliseconds(100));
-  }
-  unlink(kSteamOnlineHandoff);
-  unlink(kSteamHostStop);
-  unlink(kSteamHostStopped);
-  unlink(kSteamHostReady);
+  const bool stopped = orbisdesk::steamhost::Stop(kSteamHostStateDir, 10'000);
   shell.steam_host_active = false;
   note("PWSTEAM valve_host stopped=%d", stopped);
 }

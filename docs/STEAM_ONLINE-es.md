@@ -26,8 +26,8 @@ Los planes de accesos directos de Escritorio/Inicio y `steam://run` quedan bloqu
 
 - Archivos del cliente Valve: `/data/orbisdesk/steam-client/client/`
 - Estado de descarga/reanudación: `/data/orbisdesk/steam-client/downloads/`
-- Host incluido: `C:\orbis\steam\steam-host.exe` dentro del prefijo Wine; el instalador lo copia como `steam.exe` en la carpeta del cliente Valve
-- Handoff y marcadores stop/ready: `/data/orbisdesk/steam/`
+- Host incluido: `C:\orbis\steam\steam-host.exe` dentro del prefijo Wine; el instalador lo copia como `steam.exe` en la carpeta del cliente Valve. Se compila desde la fuente fijada de Playden PS4 con [native/steam/patches-playden-ps4](../native/steam/patches-playden-ps4/) aplicado sin fuzz: las rutas del handoff de OrbisDesk y el aviso de parada.
+- Handoff y marcadores stop/ready: `/data/orbisdesk/steam/` ([steam_valve_host.cpp](../native/steam/steam_valve_host.cpp)). El handoff se escribe en un archivo temporal con modo 0600 y se renombra; el host lo borra apenas lo lee (`keep=0`). Si el título termina antes de que el host lo lea, el cliente Steam lo borra la próxima vez que se abre (`PWSTEAM valve_host stale_handoff_removed=1`).
 - Log del host: `/data/orbisdesk/steam/steam-host.log`; nunca debe contener el refresh token
 - Eventos nativos: `PWSTEAM valve_client`, `PWSTEAM valve_host`, `PWSTEAM launch_mode` y `PWSTEAM play ended`
 

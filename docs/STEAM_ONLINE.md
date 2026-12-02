@@ -26,8 +26,8 @@ Online launch plans for Desktop/Start shortcuts and `steam://run` are blocked. T
 
 - Valve client files: `/data/orbisdesk/steam-client/client/`
 - Download/resume state: `/data/orbisdesk/steam-client/downloads/`
-- Packaged host executable: `C:\orbis\steam\steam-host.exe` in the Wine prefix; the client installer copies it to the Valve client folder as `steam.exe`
-- Account handoff and stop/ready markers: `/data/orbisdesk/steam/`
+- Packaged host executable: `C:\orbis\steam\steam-host.exe` in the Wine prefix; the client installer copies it to the Valve client folder as `steam.exe`. It is built from the pinned Playden PS4 source with [native/steam/patches-playden-ps4](../native/steam/patches-playden-ps4/) applied without fuzz: OrbisDesk's handoff paths and the stop handshake.
+- Account handoff and stop/ready markers: `/data/orbisdesk/steam/` ([steam_valve_host.cpp](../native/steam/steam_valve_host.cpp)). The handoff is written to a temporary file with mode 0600 and renamed into place; the host deletes it as soon as it reads it (`keep=0`). If the title ends before the host reads it, the Steam client removes it the next time it opens (`PWSTEAM valve_host stale_handoff_removed=1`).
 - Host log: `/data/orbisdesk/steam/steam-host.log`; it must never contain the refresh token
 - Useful native log events: `PWSTEAM valve_client`, `PWSTEAM valve_host`, `PWSTEAM launch_mode`, and `PWSTEAM play ended`
 
