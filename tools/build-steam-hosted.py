@@ -72,6 +72,8 @@ if not (deps/'lib/libmbedtls.a').is_file() or not curl_src.is_dir():
 if not (VK/'sysroot/include/c++/v1/__config').is_file():raise SystemExit('no ~/vk-h0/sysroot libc++ headers')
 work=ROOT/'build/steam-hosted';shutil.rmtree(work,ignore_errors=True);work.mkdir(parents=True)
 env=dict(os.environ,OO_PS4_TOOLCHAIN=str(SDK))
+DLLTOOL=shutil.which('llvm-dlltool') or shutil.which('llvm-dlltool-19')
+if not DLLTOOL:raise SystemExit('llvm-dlltool (or llvm-dlltool-19) is required to build the Steam host import libraries')
 def run(command,cwd=work):
     with (work/'build.log').open('a') as log:
         log.write('+ '+' '.join(map(str,command))+'\n');log.flush()
@@ -303,8 +305,8 @@ if host_text.count('if (StopRequested())') != 2 or host_text.count('steam-host.s
 (host_work/'kernel32.def').write_bytes((steam_host_src/'kernel32.def').read_bytes())
 (host_work/'advapi32.def').write_bytes((steam_host_src/'advapi32.def').read_bytes())
 host_libs=host_work/'lib';host_libs.mkdir()
-run(['llvm-dlltool','-m','i386:x86-64','-k','-d',host_work/'kernel32.def','-l',host_libs/'kernel32.lib'])
-run(['llvm-dlltool','-m','i386:x86-64','-k','-d',host_work/'advapi32.def','-l',host_libs/'advapi32.lib'])
+run([DLLTOOL,'-m','i386:x86-64','-k','-d',host_work/'kernel32.def','-l',host_libs/'kernel32.lib'])
+run([DLLTOOL,'-m','i386:x86-64','-k','-d',host_work/'advapi32.def','-l',host_libs/'advapi32.lib'])
 host_objects=[]
 for source in (host_work/'core/shc.c',host_work/'win/host.c'):
     obj=host_work/(source.stem+'.o')
