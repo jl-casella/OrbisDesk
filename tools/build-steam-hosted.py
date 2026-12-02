@@ -122,9 +122,11 @@ for name in ('steam_session','steam_install','steam_storage','steam_shortcut','s
 for source in (PLAYDEN_PS4/'src/platform/managed_directory.cpp',PLAYDEN_PS4/'src/runtime/artifact_hash.cpp',
                PLAYDEN_PS4/'src/update/file_ops.cpp',PLAYDEN_PS4/'src/update/zip_extract.cpp',
                PLAYDEN_PS4/'src/runtime/steam_client_install.cpp'):
-    compile(cxx,source,strict=True)
+    # their stat, lstat and fstat read the PS4 kernel's struct stat (native/steam/orbis/orbis_stat_fix.h)
+    compile(cxx,source,strict=True,extra=('-include',ROOT/'native/steam/orbis/orbis_stat_fix.h'))
 compile(cc,PLAYDEN_PS4/'third_party/miniz/miniz.c',strict=True)
-compile(cxx,ROOT/'native/steam/steam_valve_client.cpp',strict=True)
+compile(cxx,ROOT/'native/steam/steam_valve_client.cpp',strict=True,
+        extra=('-include',ROOT/'native/steam/orbis/orbis_stat_fix.h'))
 compile(cxx,ROOT/'native/steam/steam_valve_host.cpp',strict=True)
 # curl again, with STEAM_UI_HOSTED's TCP option numbers (orbis_net_fix.h, through curl_config.h)
 lib=curl_src/'lib';curl_objects=[]
@@ -339,7 +341,7 @@ sources=['native/steam/steam_client.cpp','native/steam/steam_storage_ui.inc.cpp'
          'native/steam/steam_nonsteam.h','native/steam/steam_nonsteam_ui.inc.cpp','native/steam/steam_draw.c','native/steam/steam_draw.h',
          'native/steam/steam_ui.h','native/steam/steam_install.cpp','native/steam/steam_storage.cpp','native/steam/steam_storage.h','native/steam/steam_install.h','native/steam/steam_shortcut.h','native/steam/steam_shortcut.cpp',
          'native/steam/steam_emu.cpp','native/steam/steam_session.cpp','native/steam/steam_ui.c','native/steam/steam_tls.c',
-         'native/steam/orbis/orbis_clock.c','native/steam/orbis/orbis_net_fix.h','native/steam/orbis/curl_config.h',
+         'native/steam/orbis/orbis_clock.c','native/steam/orbis/orbis_net_fix.h','native/steam/orbis/orbis_stat_fix.h','native/steam/orbis/curl_config.h',
          'native/steam/orbis_steam_open.c','native/steam/mbedtls_user_config.h',
          'native/steam/steam_valve_client.cpp','native/steam/steam_valve_client.h','native/steam/steam_valve_host.cpp','native/steam/steam_valve_host.h',
          'platform/ps4/pw_steamstub_profile.h','tools/build-steamstub-addon.py','LICENSES/Detours-MIT.txt']

@@ -73,6 +73,7 @@ jobs:
       - name: Launch modes and the Valve-client host handshake
         run: |
           python3 tests/test_steam_valve_host_host.py
+          python3 tests/test_orbis_stat_fix_host.py
           python3 tests/test_steamstub_launch_mode_host.py
   host:
     runs-on: ubuntu-22.04

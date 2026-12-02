@@ -7,8 +7,8 @@ the platform-v1 cases. Files that none of those read cannot change its result. A
 is in OUTSIDE_MATRIX skips the matrix. Any other file, an empty diff, or a git failure runs it.
 
 The Steam job builds the Big Picture client's launch modes and the Valve-client host handshake on the host
-(tests/test_steamstub_launch_mode_host.py, tests/test_steam_valve_host_host.py). It runs when a file in
-STEAM_INPUTS changed, or the change list is unknown.
+(tests/test_steamstub_launch_mode_host.py, tests/test_steam_valve_host_host.py, tests/test_orbis_stat_fix_host.py).
+It runs when a file in STEAM_INPUTS changed, or the change list is unknown.
 """
 import argparse
 import fnmatch
@@ -31,7 +31,8 @@ OUTSIDE_MATRIX = (
 
 # What the Steam host tests read, and what decides how they run. When in doubt, add a path: it then runs.
 STEAM_INPUTS = (
-    'native/steam/*', 'tests/test_steam*', 'tools/build-steam-hosted.py', 'dependencies.lock.json',
+    'native/steam/*', 'tests/test_steam*', 'tests/test_orbis_stat_fix_host.py', 'tools/build-steam-hosted.py',
+    'dependencies.lock.json',
     '.github/workflows/ci-pr.yml', 'tools/ci/pr_scope.py', 'tools/ci/install-steam-tests.sh',
 )
 
