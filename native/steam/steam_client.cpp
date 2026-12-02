@@ -49,6 +49,7 @@
 
 #include "steam/backend/app_info.h"
 #include "steam/backend/auth_client.h"
+#include "steam/backend/cloud_sync.h"
 #include "steam/backend/cm_client.h"
 #include "steam/backend/family_groups.h"
 #include "steam/backend/http_client.h"
