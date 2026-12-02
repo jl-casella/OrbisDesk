@@ -728,7 +728,27 @@ void AddNonSteam(Shell& shell) {
 }
 
 // ---- the game page of a non-Steam game ----
-enum NonSteamAction { kNsPlay, kNsResume, kNsCover, kNsEdit, kNsRemove, kNsCheck };
+enum NonSteamAction { kNsPlay, kNsResume, kNsCover, kNsEdit, kNsRemove, kNsCheck, kNsHomeTile };
+
+// What PLAY starts (PlayGame): the program, its launch options, and its folder or the program's own
+orbisdesk::LaunchEntry NonSteamEntry(const Game& game) {
+  orbisdesk::LaunchEntry entry;
+  entry.ok = !game.ns.program.empty();
+  entry.image = game.ns.program;
+  entry.arguments = game.ns.options;
+  entry.directory = game.ns.folder.empty() ? orbisdesk::WindowsFolder(game.ns.program) : game.ns.folder;
+  return entry;
+}
+
+// ADD TO PS4 HOME / REMOVE PS4 TILE on a non-Steam game's page (docs/HOME_TILES.md): the tile starts what PLAY starts,
+// under the game's NonSteamId (the record says kind=nonsteam); its picture is the cover chosen here, if any
+void NonSteamHomeTile(Shell& shell, const Game& game) {
+  if (HomeTileMade(game.app)) {
+    HomeTileRemove(game, true);
+    return;
+  }
+  HomeTileAdd(shell, game, NonSteamEntry(game), {});
+}
 
 bool NonSteamRunning(Shell& shell, const Game& game) {
   if (shell.running_app == game.app) return true;
@@ -754,7 +774,6 @@ bp::GameView NonSteamView(Shell& shell, const Game& game, std::vector<NonSteamAc
     view.status = info.external ? "RECONNECT " + where + " TO PLAY THIS GAME" : "THE PROGRAM IS NOT WHERE IT WAS";
     add("CHECK AGAIN", kNsCheck);
     add("EDIT", kNsEdit);
-    add("REMOVE FROM LIBRARY", kNsRemove);
     view.note = info.external ? "The game stays in the library. Its program is on " + info.letter + ", so it starts again once the drive is back."
                               : "The program was moved or deleted. Edit points the game at its new place.";
     view.note_warn = true;
@@ -763,15 +782,14 @@ bp::GameView NonSteamView(Shell& shell, const Game& game, std::vector<NonSteamAc
     view.status = "RUNNING \xc2\xb7 STARTED FROM BIG PICTURE";
     add(shell.running_app == game.app ? "RESUME GAME" : "RUNNING", kNsResume, shell.running_app != game.app);
     add("EDIT", kNsEdit, true);
-    add("REMOVE FROM LIBRARY", kNsRemove, true);
-    view.note = "Close the game before editing or removing it. The overlay menu's Steam entry brings this page back over a running game.";
+    view.note = "Close the game before editing or removing it (OPTIONS). The overlay menu's Steam entry brings this page back over a running game.";
   } else {
     view.state = bp::kInstalled;
     view.status = "ON " + where + (InOrbisDesk() ? "  \xc2\xb7  CROSS TO PLAY" : "");
     if (InOrbisDesk()) add("PLAY", kNsPlay);
     add("CHANGE COVER", kNsCover);
     add("EDIT", kNsEdit);
-    add("REMOVE FROM LIBRARY", kNsRemove);
+    if (InOrbisDesk() && HomeTilesAvailable()) add(HomeTileMade(game.app) ? "REMOVE PS4 TILE" : "ADD TO PS4 HOME", kNsHomeTile);
     view.note = "Play starts the program through the desktop, the same way Play starts a Steam game. Big Picture comes back when "
                 "the game closes. No Steam emulator is used for a non-Steam game.";
   }
@@ -785,16 +803,23 @@ bp::GameView NonSteamView(Shell& shell, const Game& game, std::vector<NonSteamAc
   view.hints = {{bp::kCross, "", view.buttons.empty() ? "" : view.buttons[0]}, {bp::kNoButton, bp::kLeftRight, "ACTIONS"}};
   if (view.state == bp::kInstalled) view.hints.push_back({bp::kSquare, "", "CHANGE COVER"});
   if (view.state != bp::kRunning) view.hints.push_back({bp::kTriangle, "", "EDIT"});
+  // as a Steam game's UNINSTALL (8ef7c64): OPTIONS, not a button in the row
+  if (view.state != bp::kRunning) view.hints.push_back({bp::kNoButton, "OPTIONS", "REMOVE FROM LIBRARY"});
   view.hints.push_back({bp::kCircle, "", "BACK"});
   return view;
 }
 
 // True when the game left the library (the page must close).
+// A game with a PS4 Home tile takes it along: the tile would otherwise outlive the only page that can remove it. The
+// tile goes first; if it cannot (the installer refused), the game stays in the library and the message says why.
 bool RemoveNonSteam(Shell& shell, const Game& game) {
+  const bool tile = HomeTileMade(game.app);
   if (!Confirm("REMOVE FROM LIBRARY", game.name,
-               "The game leaves Big Picture. Its files and its Desktop and Start shortcuts stay where they are.", "REMOVE",
-               "CANCEL", true, 1))
+               std::string("The game leaves Big Picture. Its files and its Desktop and Start shortcuts stay where they are.") +
+                   (tile ? " Its PS4 Home tile is removed too." : ""),
+               "REMOVE", "CANCEL", true, 1))
     return false;
+  if (tile && !HomeTileRemove(game, false)) return false;
   auto games = orbisdesk::LoadNonSteamGames(NONSTEAM_FILE);
   games.erase(std::remove_if(games.begin(), games.end(), [&](const orbisdesk::NonSteamGame& g) { return g.id == game.app; }),
               games.end());
@@ -807,7 +832,8 @@ bool RemoveNonSteam(Shell& shell, const Game& game) {
   if (shell.favorites.erase(game.app)) SaveFavorites(shell.favorites);
   if (shell.played.erase(game.app)) SavePlayed(shell.played);
   shell.nonsteam_dirty = true;
-  note("PWSTEAM nonsteam removed=1");
+  note("PWSTEAM nonsteam removed=1 app=%u name=%s program=%s", (unsigned)game.app, game.name.c_str(),
+       game.ns.program.c_str());
   return true;
 }
 
@@ -817,6 +843,12 @@ bool EditNonSteam(Shell& shell, const Game& game) {
   CoverPick cover;
   bool chosen = false;
   if (!DetailsScreen(shell, &edited, false, &cover, &chosen)) return false;
+  // a PS4 Home tile belongs to the program's ID: another program would leave it with no page to remove it from
+  const bool tile = HomeTileMade(game.app);
+  if (tile && edited.id != game.app) {
+    StorageMessage("EDIT\n" WARN_LINE "THIS GAME HAS A PS4 HOME TILE. REMOVE THE TILE BEFORE CHOOSING ANOTHER PROGRAM.");
+    return false;
+  }
   auto games = orbisdesk::LoadNonSteamGames(NONSTEAM_FILE);
   if (edited.id != game.app)
     for (const auto& g : games)
@@ -853,6 +885,9 @@ bool EditNonSteam(Shell& shell, const Game& game) {
   // the same entry: the page shows the new values at once
   for (auto& g : shell.library.games)
     if (g.app == game.app) g.name = edited.name, g.ns = edited;
+  if (tile && (edited.name != game.ns.name || edited.folder != game.ns.folder || edited.options != game.ns.options))
+    StorageMessage("EDIT\nSAVED. THE PS4 HOME TILE KEEPS THE NAME, FOLDER AND OPTIONS IT WAS MADE WITH: REMOVE IT AND ADD IT "
+                   "AGAIN TO FOLLOW THESE CHANGES.");
   RefreshGame(shell, game);
   return false;
 }
@@ -882,7 +917,7 @@ void NonSteamScreen(Shell& shell, const Game& game) {
     view.focus = focus;
     Present([&](bp::Painter& p) { bp::DrawGame(p, view); });
     const unsigned button = steam_ui_wait_for(STEAM_UI_CROSS | STEAM_UI_CIRCLE | STEAM_UI_TRIANGLE | STEAM_UI_SQUARE |
-                                                  STEAM_UI_LEFT | STEAM_UI_RIGHT,
+                                                  STEAM_UI_LEFT | STEAM_UI_RIGHT | STEAM_UI_OPTIONS,
                                               2000);
     if (!button) {
       RefreshGame(shell, game);  // a drive plugged in, a game that ended
@@ -901,6 +936,9 @@ void NonSteamScreen(Shell& shell, const Game& game) {
     } else if (button == STEAM_UI_SQUARE) {
       if (view.state != bp::kInstalled) continue;
       action = kNsCover;
+    } else if (button == STEAM_UI_OPTIONS) {  // its confirmation names the PS4 Home tile it removes too
+      if (view.state == bp::kRunning) continue;
+      action = kNsRemove;
     } else {  // triangle
       if (view.state == bp::kRunning) continue;
       action = kNsEdit;
@@ -916,6 +954,7 @@ void NonSteamScreen(Shell& shell, const Game& game) {
         if (RemoveNonSteam(shell, game)) return;
         break;
       case kNsCheck: break;
+      case kNsHomeTile: NonSteamHomeTile(shell, game); break;
     }
     RefreshGame(shell, game);
   }

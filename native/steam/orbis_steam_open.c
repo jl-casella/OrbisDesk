@@ -18,6 +18,7 @@
  * Built by tools/build-steam-hosted.py with x86_64-w64-mingw32-gcc. */
 #include <windows.h>
 #include <winternl.h>
+#include <tlhelp32.h>
 
 #include <ctype.h>
 #include <stdio.h>
@@ -212,11 +213,15 @@ static void report_run(const char *how, unsigned long app, int args, const char 
     }
 }
 
+static HANDLE started_process;  /* the plan's process, kept by start_plan for --wait */
+
 /* Starts the plan of `app` with `extra` (UTF-8) after its command line. 0 started; 1 not (shown); 3 no plan. */
 static int start_plan(const char *how, unsigned long app, const char *extra)
 {
     char app_text[16];
-    snprintf(app_text, sizeof(app_text), " %lu", app);
+    /* a non-Steam game's ID (its top bit; a PS4 Home tile, native/home_link.h hl_next_files) is no Steam app: no
+     * running app, as its Play in Big Picture registers (ClaimSteamRegistration(0)) */
+    snprintf(app_text, sizeof(app_text), " %lu", app & 0x80000000UL ? 0UL : app);
     register_steam(app_text);
     WCHAR path[MAX_PATH];
     swprintf(path, MAX_PATH, PLAN_DIR L"%lu.plan", app);
@@ -280,15 +285,110 @@ static int start_plan(const char *how, unsigned long app, const char *extra)
         return 1;
     }
     CloseHandle(pi.hThread);
-    CloseHandle(pi.hProcess);
+    started_process = pi.hProcess;
     return 0;
+}
+
+/* Wine's own service and device hosts (as native/hw_overlay.c's program_background), the desktop, and this program:
+ * none of them is the game */
+static int background_process(const WCHAR *name, DWORD pid)
+{
+    static const WCHAR *const hosts[] = {L"services.exe", L"winedevice.exe", L"plugplay.exe", L"rpcss.exe",
+                                         L"svchost.exe", L"wineboot.exe", L"winemenubuilder.exe", L"conhost.exe",
+                                         L"explorer.exe", L"start.exe", L"cmd.exe"};
+    if (pid == GetCurrentProcessId()) return 1;
+    for (unsigned i = 0; i < sizeof(hosts) / sizeof(hosts[0]); i++)
+        if (!lstrcmpiW(name, hosts[i])) return 1;
+    return 0;
+}
+
+/* the processes other than background_process ones, and the first one's name */
+static int game_processes(char *first, size_t size)
+{
+    int count = 0;
+    first[0] = 0;
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE) return -1;
+    PROCESSENTRY32W entry;
+    entry.dwSize = sizeof(entry);
+    for (BOOL more = Process32FirstW(snap, &entry); more; more = Process32NextW(snap, &entry)) {
+        if (background_process(entry.szExeFile, entry.th32ProcessID)) continue;
+        if (!count++) WideCharToMultiByte(CP_UTF8, 0, entry.szExeFile, -1, first, (int)size, NULL, NULL);
+    }
+    CloseHandle(snap);
+    return count;
+}
+
+/* --wait (a PS4 Home tile, native/home_link.h hl_next_files): steam-open is the title's main program there, and the
+ * title ends with it (hardware 2026-12-01: GTA IV's ColdClient loader started, steam-open returned, OrbisDesk went
+ * back to Home after 5 s). It waits for the plan's process, then while any other program runs: a loader that starts
+ * the game and leaves hands the wait to the game. */
+static unsigned long pumped;  /* messages dispatched while waiting */
+
+/* Waits for handle (or only time_ms with none) while dispatching this thread's messages. Without explorer, this
+ * thread can own the desktop window, and win32u's desktop proc is what grows it to a display mode a game sets
+ * (defwnd.c WM_DISPLAYCHANGE). 05.28 run-0064: NFSMW set 1280x960 from a tile, the desktop stayed 1280x720 under a
+ * WaitForSingleObject here, its window was clipped to it, and the screen never went full screen as it does from
+ * PLAY. */
+static void wait_pumping(HANDLE handle, DWORD time_ms)
+{
+    const DWORD start = GetTickCount();
+    for (;;) {
+        DWORD left = INFINITE;
+        if (time_ms != INFINITE) {
+            const DWORD spent = GetTickCount() - start;  /* unsigned: right across the 49-day wrap */
+            if (spent >= time_ms) return;
+            left = time_ms - spent;
+        }
+        const DWORD rc = MsgWaitForMultipleObjects(handle ? 1 : 0, handle ? &handle : NULL, FALSE, left, QS_ALLINPUT);
+        if (handle && rc == WAIT_OBJECT_0) return;
+        if (rc == WAIT_OBJECT_0 + (handle ? 1 : 0)) {
+            MSG msg;
+            while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE)) {
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+                ++pumped;
+            }
+            continue;
+        }
+        if (rc == WAIT_TIMEOUT) return;
+        if (rc == WAIT_FAILED) {  /* never spin */
+            if (handle) WaitForSingleObject(handle, left);
+            else Sleep(left);
+            return;
+        }
+    }
+}
+
+static void wait_for_game(unsigned long app)
+{
+    char first[MAX_PATH] = {0}, line[256];
+    DWORD wrote = 0, waited = 0;
+    HANDLE err = GetStdHandle(STD_ERROR_HANDLE);
+    const DWORD desktop_thread = GetWindowThreadProcessId(GetDesktopWindow(), NULL);
+    if (started_process) {
+        wait_pumping(started_process, INFINITE);
+        CloseHandle(started_process);
+        started_process = NULL;
+    }
+    int count;
+    while ((count = game_processes(first, sizeof(first))) > 0) {
+        wait_pumping(NULL, 1000);
+        ++waited;
+    }
+    const int n = snprintf(line, sizeof(line), "PWSTEAM play wait app=%lu done=%d after_s=%lu last=%s desktop_thread=%04lx "
+                           "own=%d pumped=%lu\n", app, count, (unsigned long)waited, first[0] ? first : "-",
+                           (unsigned long)desktop_thread, desktop_thread == GetCurrentThreadId(), pumped);
+    if (n > 0 && err && err != INVALID_HANDLE_VALUE) WriteFile(err, line, (DWORD)n, &wrote, NULL);
 }
 
 static int play_game(const char *args)
 {
     const unsigned long app = strtoul(args, NULL, 10);
     if (!app) return 2;
+    const int wait = strstr(args, "--wait") != NULL;
     const int rc = start_plan("shortcut", app, "");
+    if (!rc && wait) wait_for_game(app);
     if (rc == 3)
         show_utf8("This game's start is not prepared yet. Open the Steam client once, or choose Create shortcuts in its "
                   "Settings.", MB_ICONWARNING);

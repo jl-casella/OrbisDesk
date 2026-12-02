@@ -555,6 +555,68 @@ int main(int argc, char** argv) {
     std::cout << (boxed && middle && dark ? "PASS" : "FAIL") << " landscape cover letterbox\n";
     if (!boxed || !middle || !dark) ++failures;
 
+    // a PS4 Home tile's icon0.png (docs/HOME_TILES.md): 512x512, the art whole and centred over a dark fill. Read
+    // back through the covers' own decoders: Decode takes the square's 2:3 middle (a portrait art's exact place),
+    // DecodeLandscape the whole square across the tile's width (its sides: the fill)
+    {
+      auto ihdr = [](const std::vector<uint8_t>& p, unsigned w, unsigned h) {
+        auto be = [&](std::size_t at) { return unsigned(p[at]) << 24 | unsigned(p[at + 1]) << 16 | unsigned(p[at + 2]) << 8 | p[at + 3]; };
+        return p.size() > 33 && p[0] == 0x89 && p[1] == 'P' && !memcmp(&p[12], "IHDR", 4) && be(16) == w && be(20) == h;
+      };
+      auto save = [&](const std::vector<uint8_t>& p, const char* name) {
+        if (FILE* o = fopen((out_dir + "/" + name).c_str(), "wb")) {
+          fwrite(p.data(), 1, p.size(), o);
+          fclose(o);
+        }
+      };
+      std::vector<uint8_t> portrait_png, icon, header_png, from_cover, fetched;
+      if ((f = fopen(png.c_str(), "rb"))) {
+        int ch;
+        while ((ch = fgetc(f)) != EOF) portrait_png.push_back(static_cast<uint8_t>(ch));
+        fclose(f);
+      }
+      header_png = bytes;  // cover-header.png, read above
+      const bool made = orbisdesk::Covers::TileIconFromImage(portrait_png.data(), portrait_png.size(), &icon) && ihdr(icon, 512, 512);
+      std::vector<uint32_t> middle_part, whole;
+      const bool art = made && orbisdesk::Covers::Decode(icon.data(), icon.size(), &middle_part) &&
+                       middle_part[10 * 144 + 72] == 0xffff0000u && middle_part[200 * 144 + 72] == 0xff0000ffu;
+      const int band = (216 - 144) * 2 / 5;
+      const bool sides = made && orbisdesk::Covers::DecodeLandscape(icon.data(), icon.size(), &whole) &&
+                         red(whole[static_cast<std::size_t>((band + 70) * 144 + 3)]) < 140 &&
+                         (whole[static_cast<std::size_t>((band + 70) * 144 + 3)] & 255) < 140 &&
+                         whole[static_cast<std::size_t>((band + 20) * 144 + 72)] == 0xffff0000u;
+      if (made) save(icon, "tile-icon-portrait.png");
+      const bool wide_ok = orbisdesk::Covers::TileIconFromImage(header_png.data(), header_png.size(), &icon) && ihdr(icon, 512, 512);
+      if (wide_ok) save(icon, "tile-icon-header.png");
+      const bool cover_ok = orbisdesk::Covers::TileIconFromCover(pixels, &from_cover) && ihdr(from_cover, 512, 512);
+      const bool refused = !orbisdesk::Covers::TileIconFromImage(reinterpret_cast<const uint8_t*>("not an image"), 12, &icon) &&
+                           !orbisdesk::Covers::TileIconFromCover(std::vector<uint32_t>(10), &icon);
+      // the fetch order: the store answers nothing and the library paths 404, so the header is taken
+      const std::atomic<bool> cancel{false};
+      std::vector<std::string> asked;
+      std::string source;
+      orbisdesk::CoverFetch header_only = [&](const std::string& url, std::vector<uint8_t>* body, const std::atomic<bool>&) -> long {
+        asked.push_back(url);
+        if (url.find("/header.jpg") == std::string::npos) return url.find("IStoreBrowseService") != std::string::npos ? 500 : 404;
+        *body = header_png;
+        return 200;
+      };
+      const bool via_header = orbisdesk::Covers::TileIcon(42, out_dir, header_only, cancel, &fetched, &source) &&
+                              source == "header" && ihdr(fetched, 512, 512) && asked.size() == 4 &&
+                              asked[1].find("/42/library_600x900.jpg") != std::string::npos;
+      // no network at all: the kept cover (42.cov, saved above) scaled up; none kept: nothing
+      orbisdesk::CoverFetch offline = [](const std::string&, std::vector<uint8_t>*, const std::atomic<bool>&) -> long { return 0; };
+      const bool via_cover = orbisdesk::Covers::TileIcon(42, out_dir, offline, cancel, &fetched, &source) && source == "cover";
+      const bool none = !orbisdesk::Covers::TileIcon(43, out_dir, offline, cancel, &fetched, &source);
+      const bool all = made && art && sides && wide_ok && cover_ok && refused && via_header && via_cover && none;
+      std::cout << (all ? "PASS" : "FAIL") << " tile icon (512x512 PNG; portrait, header, kept cover; fetch order)\n";
+      if (!all) {
+        std::cout << "  made=" << made << " art=" << art << " sides=" << sides << " wide=" << wide_ok << " cover=" << cover_ok
+                  << " refused=" << refused << " header=" << via_header << " kept=" << via_cover << " none=" << none << "\n";
+        ++failures;
+      }
+    }
+
     // the store's answer: a renamed cover, a hashed folder, an app without a library cover, an unknown app,
     // and a path that tries to leave Steam's asset host
     const std::string reply =
