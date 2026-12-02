@@ -809,6 +809,153 @@ bool ColdClientOn(const std::string& root) { return ReadColdClient(root).on; }
 
 bool LaunchModeMenu(const Game& game, const bp::GameView& page, const orbisdesk::InstalledRecord& record);
 
+int CloudChoice(const std::string& title, const std::string& text, const std::vector<std::string>& buttons) {
+  int focus = 0;
+  for (;;) {
+    bp::MessageView view;
+    view.label = "STEAM CLOUD";
+    view.title = title;
+    view.text = text;
+    view.buttons = buttons;
+    view.focus = focus;
+    view.hints = {{bp::kNoButton, bp::kLeftRight, "CHOOSE"}, {bp::kCross, "", "SELECT"},
+                  {bp::kCircle, "", "CANCEL"}};
+    Present([&](bp::Painter& painter) { bp::DrawMessage(painter, view); });
+    const unsigned button = steam_ui_wait(STEAM_UI_CROSS | STEAM_UI_CIRCLE | STEAM_UI_LEFT | STEAM_UI_RIGHT);
+    if (button == STEAM_UI_CIRCLE) return -1;
+    if (button == STEAM_UI_LEFT || button == STEAM_UI_RIGHT) {
+      if (!buttons.empty()) focus = (focus + (button == STEAM_UI_RIGHT ? 1 : static_cast<int>(buttons.size()) - 1)) %
+                                    static_cast<int>(buttons.size());
+    } else if (button == STEAM_UI_CROSS) {
+      return focus;
+    }
+  }
+}
+
+void CloudNotice(const std::string& title, const std::string& text, bool warning = false) {
+  bp::MessageView view;
+  view.label = "STEAM CLOUD";
+  view.title = title;
+  view.text = text;
+  view.warn = warning;
+  view.buttons = {"OK"};
+  view.hints = {{bp::kCross, "", "OK"}, {bp::kCircle, "", "BACK"}};
+  Present([&](bp::Painter& painter) { bp::DrawMessage(painter, view); });
+  steam_ui_wait(STEAM_UI_CROSS | STEAM_UI_CIRCLE);
+}
+
+// Playden's CloudSync is also the protocol implementation here. OrbisDesk has one shared Wine prefix
+// (not a bottle per game), and CloudSync's mapping patch maps Windows saves to its `orbis` user.
+// A game has a private persistent baseline/backup directory even if its files live on USB.
+bool SyncCloudGame(Shell& shell, const Game& game, bool before_play, bool notify_success, bool notify_errors = true) {
+  if (game.non_steam || !game.info.cloud.declared) {
+    if (!game.non_steam) note("PWSTEAM cloud skip app=%u reason=no-declaration", game.app);
+    return true;
+  }
+  if (download && !download->done.load()) {
+    note("PWSTEAM cloud skip app=%u reason=download-running", game.app);
+    if (!before_play) {
+      CloudNotice("CLOUD SAVES NOT CHECKED", "Wait for the current download to finish, then check Cloud saves again.", true);
+      return false;
+    }
+    return CloudChoice("CLOUD SAVES NOT CHECKED", "A game download is still using Steam. Play without syncing its saves?",
+                       {"PLAY WITHOUT SYNC", "CANCEL"}) == 0;
+  }
+  // The library refresh and Cloud use the same CM client. Settle the refresh before using it here.
+  if (library_refresh && !library_refresh->joined) JoinLibraryRefresh(false);
+  const std::string game_root = GameRoot(game.app);
+  if (game_root.empty()) {
+    note("PWSTEAM cloud skip app=%u reason=game-root-missing", game.app);
+    if (before_play)
+      return CloudChoice("CLOUD SAVES NOT CHECKED", "The game's install location could not be found. Play without syncing?",
+                         {"PLAY WITHOUT SYNC", "CANCEL"}) == 0;
+    CloudNotice("CLOUD SAVES NOT CHECKED", "The game's install location could not be found.", true);
+    return false;
+  }
+
+  steam::cloud::GameSaveLocation location;
+  location.app_id = game.app;
+  location.game_root = game_root;
+  location.prefix_root = "/data/wine-prefix";
+  location.state_root = std::string(DATA_DIR) + "/cloud/" + std::to_string(game.app);
+  std::atomic<bool> cancel{false};
+  steam::cloud::CloudSync cloud(*shell.context.cm, *shell.context.http);
+  cloud.SetTrace([app = game.app](const char* step) { note("PWSTEAM cloud step app=%u step=%s", app, step); });
+  bp::MessageView checking;
+  checking.label = "STEAM CLOUD";
+  checking.title = game.name;
+  checking.text = "CHECKING THE SAVES ON THIS CONSOLE AND IN STEAM CLOUD.";
+  Present([&](bp::Painter& painter) { bp::DrawMessage(painter, checking); });
+  const auto plan = cloud.Check(shell.session, location, cancel);
+  note("PWSTEAM cloud check app=%u state=%d downloads=%zu uploads=%zu conflicts=%zu local=%zu remote=%zu",
+       game.app, static_cast<int>(plan.status), plan.downloads, plan.uploads, plan.conflicts,
+       plan.local_files, plan.remote_files);
+
+  steam::cloud::Resolution resolution = steam::cloud::Resolution::kAutomatic;
+  bool confirm_account = false;
+  switch (plan.status) {
+    case steam::cloud::PlanStatus::kUpToDate:
+      if (notify_success)
+        CloudNotice("SAVES UP TO DATE", plan.message);
+      return true;
+    case steam::cloud::PlanStatus::kReady:
+      break;
+    case steam::cloud::PlanStatus::kNeedsAccount:
+      if (CloudChoice("CONFIRM STEAM ACCOUNT", plan.message +
+                          "\n\nThis console has no trusted save history for this Steam account. Confirm before uploading.",
+                      {"CONFIRM AND SYNC", "CANCEL"}) != 0)
+        return !before_play;
+      confirm_account = true;
+      break;
+    case steam::cloud::PlanStatus::kConflict: {
+      std::string detail = plan.message + "\n\nON THIS CONSOLE: " + std::to_string(plan.local_files) +
+                           " FILES. IN STEAM CLOUD: " + std::to_string(plan.remote_files) + " FILES.";
+      if (plan.requires_account_confirmation)
+        detail += "\n\nConfirm this Steam account before changing its Cloud saves.";
+      if (plan.first_overwrite)
+        detail += "\n\nThis first upload would replace existing Steam Cloud saves.";
+      const int choice = CloudChoice("SAVES NEED A CHOICE", detail,
+                                     {"USE THIS CONSOLE", "USE STEAM CLOUD", "CANCEL"});
+      if (choice < 0 || choice == 2) return !before_play;
+      resolution = choice == 0 ? steam::cloud::Resolution::kUseLocal : steam::cloud::Resolution::kUseCloud;
+      confirm_account = plan.requires_account_confirmation && choice == 0;
+      break;
+    }
+    case steam::cloud::PlanStatus::kUnsupported:
+    case steam::cloud::PlanStatus::kFailed: {
+      note("PWSTEAM cloud check failed app=%u status=%d", game.app, static_cast<int>(plan.status));
+      if (notify_errors) CloudNotice("CLOUD SAVES UNAVAILABLE", plan.message, true);
+      if (!before_play) return false;
+      return CloudChoice("CLOUD SAVES UNAVAILABLE", plan.message + "\n\nPlay without syncing?",
+                         {"PLAY WITHOUT SYNC", "CANCEL"}) == 0;
+    }
+  }
+
+  const auto result = cloud.Apply(shell.session, location, plan, resolution, confirm_account, cancel,
+                                 [&](std::uint64_t done, std::uint64_t total) {
+    bp::MessageView progress;
+    progress.label = "STEAM CLOUD";
+    progress.title = game.name;
+    progress.text = total ? "MOVING SAVES BETWEEN THIS CONSOLE AND STEAM CLOUD."
+                          : "UPDATING THE STEAM CLOUD SAVE LIST.";
+    progress.permille = total ? static_cast<int>(std::min<std::uint64_t>(1000, done * 1000 / total)) : 0;
+    Present([&](bp::Painter& painter) { bp::DrawMessage(painter, progress); });
+  });
+  note("PWSTEAM cloud apply app=%u ok=%d downloaded=%zu uploaded=%zu removed_local=%zu removed_remote=%zu",
+       game.app, result.ok, result.downloaded, result.uploaded, result.removed_local, result.removed_remote);
+  if (!result.ok) {
+    if (notify_errors) CloudNotice("CLOUD SYNC FAILED", result.message, true);
+    if (!before_play) return false;
+    return CloudChoice("CLOUD SYNC FAILED", result.message + "\n\nPlay without syncing?",
+                       {"PLAY WITHOUT SYNC", "CANCEL"}) == 0;
+  }
+  if (notify_success) {
+    CloudNotice("CLOUD SAVES SYNCED", result.message + "\n\nDOWNLOADED: " + std::to_string(result.downloaded) +
+                                              "  UPLOADED: " + std::to_string(result.uploaded));
+  }
+  return true;
+}
+
 // After a start from Play: the last run on the page, and, when the game closed within 30 s, a word and the way to
 // another launch mode (every mode, the approved review's decision 4).
 void AfterPlay(Shell& shell, const Game& game, const std::string& root, const orbisdesk::InstalledRecord& record,
@@ -820,6 +967,7 @@ void AfterPlay(Shell& shell, const Game& game, const std::string& root, const or
   const int mode = CurrentLaunchMode(root);
   note("PWSTEAM play ended mode=%s started=%d ended=%d reply=%d code=%u seconds=%lld", kModeNames[mode], outcome.started,
        outcome.ended, outcome.state, outcome.value, outcome.seconds);
+  if (outcome.started && outcome.ended) SyncCloudGame(shell, game, false, false, true);
   if (!outcome.started || !outcome.ended || outcome.seconds >= 30) return;
   int focus = 0;
   for (;;) {
@@ -886,6 +1034,10 @@ void PlayGame(Shell& shell, const Game& game) {
   // whether Play starts the executable chosen on the page (EXECUTABLE) or Steam's entry
   note("PWSTEAM play entry app=%u chosen=%d chosen_missing=%d coldclient=%d", game.app, entry.chosen, entry.chosen_missing,
        full_emulation);
+  if (!SyncCloudGame(shell, game, true, false)) {
+    note("PWSTEAM play canceled app=%u reason=cloud-gate", game.app);
+    return;
+  }
   if (!full_emulation) {
     if (!ColdClientCompatibilityProfile(entry, false)) {
       StorageMessage("PLAY\nTHE PREVIOUS STARTUP COMPATIBILITY PROFILE COULD NOT BE REMOVED.");
@@ -953,7 +1105,7 @@ LaunchOutcome LaunchAndWait(Shell& shell, const Game& game, const orbisdesk::Lau
 }
 
 // ---- the game page ----
-enum Action { kPlay, kResumeGame, kInstall, kVerify, kMove, kLanguage, kUninstall, kCheckDrives, kResumeMove,
+enum Action { kPlay, kResumeGame, kInstall, kVerify, kMove, kLanguage, kCloudSaves, kUninstall, kCheckDrives, kResumeMove,
               kPauseDownload, kResumeDownload, kExecutable };
 
 // Steam's entries' exes, and the one the user chose (LaunchOverride)
@@ -1206,6 +1358,7 @@ bp::GameView GameViewFor(Shell& shell, const Game& game, std::vector<Action>* ac
       add("MOVE", kMove);
       add("LANGUAGE", kLanguage, other_download);
       if (readable && InOrbisDesk()) add("EXECUTABLE", kExecutable);
+      if (game.info.cloud.declared) add("CLOUD SAVES", kCloudSaves, other_download);
       if (cold.on) {
         view.status_chip = "COLDCLIENT \xc2\xb7 EXPERIMENTAL";
         view.note = "Play starts the game through gbe_fork's ColdClient loader with its own Steam client. "
@@ -1340,6 +1493,7 @@ void GameScreen(Shell& shell, const Game& game) {
         InstallGame(shell.context, shell.session, shell.library, game, shell.installs, "", false);
         break;
       case kLanguage: InstallGame(shell.context, shell.session, shell.library, game, shell.installs, "", true); break;
+      case kCloudSaves: SyncCloudGame(shell, game, false, true); break;
       case kMove:
         if (MoveGame(game)) {
           RefreshGame(shell, game);
