@@ -95,6 +95,24 @@ sink_obj=work/'sink.o';run([*flags,'-I'+str(ROOT/'native'),'-DPW_SINK_MAX_DUMPS=
 pad=work/'hw_pad.o';run([*flags,'-c',ROOT/'native/hw_pad.c','-o',pad])
 # W236: the control overlay (L3+R3), driven by the pad thread and drawn by the sink
 overlay_obj=work/'hw_overlay.o';run([*flags,'-I'+str(ROOT/'native'),'-c',ROOT/'native/hw_overlay.c','-o',overlay_obj])
+# PS4 Home-screen tiles (docs/HOME_TILES.md): the manager Big Picture calls to install and remove a game's tile,
+# and the generator of the tile's package, with the game's name and picture (native/home_link_pkg.c,
+# LGPL-3.0-or-later, from LibOrbisPkg), and the tile's picture for the start screen (native/home_link_cover.c, the
+# SDK's stb_image v2.25, PNG only). One object whose only globals are the pw_home_link_* calls.
+HOME_LINK_STB={'stb_image.h':'281c4f378083e1f195cd06fb98f1ec7eb9749353eb19c915f17c2af46abbafee'}
+for header,expected in HOME_LINK_STB.items():
+    if sha(sdk/'include/stb'/header)!=expected:raise SystemExit('Unexpected SDK header: include/stb/'+header)
+home_link_parts=[]
+for name,source,extra in (('home_link_manager',ROOT/'native/home_link_manager.c',[]),
+                          ('home_link_pkg',ROOT/'native/home_link_pkg.c',[]),
+                          ('home_link_cover',ROOT/'native/home_link_cover.c',['-w'])):
+    obj=work/(name+'.o');home_link_parts.append(obj)
+    run([*flags,*extra,'-I'+str(ROOT/'native'),'-c',source,'-o',obj])
+HOME_LINK_CALLS=['pw_home_link_available','pw_home_link_lookup','pw_home_link_create','pw_home_link_create_icon',
+                 'pw_home_link_remove','pw_home_link_cover']
+home_link_joined=work/'home_link_joined.o';run(['ld.lld','-r','-o',home_link_joined,*home_link_parts])
+home_link_obj=work/'home_link.o'
+run(['objcopy',*('--keep-global-symbol='+name for name in HOME_LINK_CALLS),home_link_joined,home_link_obj])
 # W070 (H1): Mesa's RADV on GNM in Wine's ELF (tools/vk-h0, VARIANT=wine build in ~/vk-h0) and
 # the G001 Vulkan probe in its in-Wine form (native/vk_probe/main.c, PW_VK_IN_WINE), which the
 # launcher runs before Wine starts. libc++/libc++abi call pw_vk_pthread_once like Mesa does.
@@ -274,7 +292,7 @@ if sha(steam_object)!=steam_build['object_sha256']:raise SystemExit('Steam objec
 for source,digest in steam_build['sources_sha256'].items():
     if sha(ROOT/source)!=digest:raise SystemExit('Steam source differs from its producer: '+source)
 command[1:1]=[str(steam_object)]
-command[1:1]=['--wrap=exit','--wrap=_exit','--wrap=sceKernelDebugOutText','--wrap=write','--wrap=vfprintf','--wrap=fprintf','--wrap=fputs','--wrap=fwrite',str(wrapper),str(pad),str(overlay_obj)];command+=['-lSceSysmodule','-lSceSystemService','-lScePad','-lSceUserService','-lSceRtc','-lSceAudioOut','-lSceNet']
+command[1:1]=['--wrap=exit','--wrap=_exit','--wrap=sceKernelDebugOutText','--wrap=write','--wrap=vfprintf','--wrap=fprintf','--wrap=fputs','--wrap=fwrite',str(wrapper),str(pad),str(overlay_obj),str(home_link_obj)];command+=['-lSceSysmodule','-lSceSystemService','-lScePad','-lSceUserService','-lSceRtc','-lSceAudioOut','-lSceNet']
 run(command)
 def symbols(elf,flag):
     listing=subprocess.run(['llvm-nm-14',flag,str(elf)],capture_output=True,text=True,check=True).stdout
@@ -1548,6 +1566,21 @@ if identity_hits and not args.allow_build_paths:
     raise SystemExit('build PC paths in %d shipped files (first: %s); rebuild them with -ffile-prefix-map, '
                      'or --allow-build-paths for a development build'%(len(identity_hits),', '.join(identity_hits[:5])))
 content='IV0000-ORBW00002_00-ORBISWINW0010000'
+# PS4 Home-screen tiles (docs/HOME_TILES.md): the forwarder's files of tools/build-home-forwarder.py, from which
+# OrbisDesk makes each tile's package on the console, at /app0/home-links/forwarder/, when they were built; without
+# them Big Picture offers no tile action. No ready-made tile packages are carried.
+home_tiles={'forwarder':None,'generator_files':{}}
+home_manifest=ROOT/'out/home-forwarder/manifest.json'
+if home_manifest.is_file():
+    forwarders=json.loads(home_manifest.read_text())
+    if 'generator_files' not in forwarders or forwarders.get('slots'):
+        raise SystemExit('out/home-forwarder is an older build with tile packages: run tools/build-home-forwarder.py')
+    home_tiles['forwarder']={k:forwarders[k] for k in ('eboot_sha256','source_sha256','imports')}
+    for name,entry in forwarders['generator_files'].items():
+        source=ROOT/entry['path']
+        if sha(source)!=entry['sha256']:raise SystemExit('forwarder file differs from its build: '+entry['path'])
+        embedded['home-links/forwarder/'+name]=source
+    home_tiles['generator_files']=forwarders['generator_files']
 pkg=package_app(ROOT,app,out,'OrbisDesk','ORBW00002',content,version=args.app_version,filename='OrbisDesk.pkg',extra=embedded)
 manifest={'build':'W303','app_version':args.app_version,'title_id':'ORBW00002','package':str(pkg.relative_to(ROOT)),'package_sha256':sha(pkg),
     'package_bytes':pkg.stat().st_size,'eboot_sha256':sha(app/'eboot.bin'),'base_wine_elf_sha256':base['bootstrap_sha256'],
@@ -1804,6 +1837,11 @@ for source in ('native/dos_audio.c','native/doshost_win32.c','platform/ps4/pw_do
     manifest['source_hashes'][source]=sha(ROOT/source)
 manifest['product']={'name':'OrbisDesk','slug':'orbisdesk','state_root':'/data/orbisdesk',
     'upgrade_identity_preserved':True,'legacy_evidence_unchanged':True}
+manifest['home_tiles']={**home_tiles,'hardware_validation':'pending'}
+for source in ('native/home_link.h','native/home_link_manager.c','native/home_link_forwarder.c','native/home_link_pkg.h',
+               'native/home_link_pkg.c','native/home_link_cover.c'):
+    manifest['source_hashes'][source]=sha(ROOT/source)
+manifest['home_tiles']['stb']=HOME_LINK_STB
 manifest['request_writer']={
     'client_object':str(request_client_chunked.relative_to(ROOT)),
     'client_object_sha256':sha(request_client_chunked),
