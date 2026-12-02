@@ -19,6 +19,9 @@ static char captured[512];
 static void *success=(void *)0x1234;
 void *scePthreadSelf(void) {return (void *)1;}
 int sceKernelUsleep(unsigned usec) {(void)usec;assert(0);return 0;}
+/* the signal dispatcher's redelivery (native/native_heap.c defers the owner's SIGQUIT/SIGUSR1) */
+#include <signal.h>
+void pw_wine_signal_redeliver(unsigned bits) {(void)bits;}
 void *__real_malloc(size_t size) {(void)size;if(fail){errno=ENOMEM;return NULL;}return success;}
 void *__real_calloc(size_t n,size_t size) {(void)n;return __real_malloc(size);}
 void *__real_realloc(void *p,size_t size) {(void)p;return __real_malloc(size);}

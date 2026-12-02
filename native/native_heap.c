@@ -14,8 +14,14 @@
 #include <stdio.h>
 #include <string.h>
 
-/* Wine uses thread-directed SIGQUIT to terminate a guest thread. */
-extern int pw_wine_pthread_sigmask(int, const sigset_t *, sigset_t *);
+/* Wine uses thread-directed SIGQUIT to terminate a guest thread, and SIGUSR1 to suspend one (SuspendThread,
+ * Mono's and Unity's GC stop the world with it). Either one, taken by the thread that owns this allocator,
+ * deadlocks: an ended owner never releases the lock, and a suspended one is resumed only after the thread
+ * that suspended it (the GC) allocates. Blocking both signals around the lock costs two sigmask system calls
+ * per outermost allocation. Without a system call: the title's signal dispatcher (platform/ps4/
+ * pw_wine_signals.c) asks pw_native_heap_defer_signal first. The owner's own SIGQUIT/SIGUSR1 is recorded
+ * in the lock word's low bits and sent again (pw_wine_signal_redeliver) once the lock is released. */
+extern void pw_wine_signal_redeliver(unsigned bits);
 
 extern void *scePthreadSelf(void);
 extern int sceKernelUsleep(unsigned int usec);
@@ -28,9 +34,13 @@ extern void *__real___memalign(size_t, size_t);
 extern void *__real_aligned_alloc(size_t, size_t);
 extern int __real_posix_memalign(void **, size_t, size_t);
 
+/* the owner's scePthreadSelf handle shifted left by 2 (a user address, below 2^47), with the signals deferred
+ * while it owns the lock in the two low bits: 1 SIGQUIT, 2 SIGUSR1 */
 static uintptr_t owner;
+#define HEAP_DEFER_MASK ((uintptr_t)3)
+#define HEAP_OWNER(self) ((uintptr_t)(self) << 2)
 static unsigned int depth;
-static unsigned long long operations, nested, waits;
+static unsigned long long operations, nested, waits, deferred_signals;
 
 /* Alice 04.87: std::bad_alloc precedes an abort, but says neither how much was
  * requested nor who requested it. Record failed allocations after releasing the
@@ -65,73 +75,67 @@ static void heap_failure(uint64_t kind,size_t size,size_t count,int error,uintpt
     heap_line("PWHEAP allocation_failed v=1",names,values,sizeof(values)/sizeof(values[0]));
 }
 
-static int heap_enter(sigset_t *previous_mask)
+static void heap_enter(void)
 {
-    uintptr_t self = (uintptr_t)scePthreadSelf();
+    uintptr_t self = HEAP_OWNER(scePthreadSelf());
     uintptr_t expected;
-    sigset_t quit_set, saved_mask;
-    int quit_blocked = 0;
-
-    sigemptyset(&quit_set);
-    sigaddset(&quit_set, SIGQUIT);
 
     /* Allocation-family functions may call each other through wrapped symbols.
      * Owner identity comes from libkernel, independently of Wine's GS/TEB.
      * scePthreadSelf returns the current kernel thread's non-null handle. */
-    if (__atomic_load_n(&owner, __ATOMIC_ACQUIRE) == self)
+    if ((__atomic_load_n(&owner, __ATOMIC_ACQUIRE) & ~HEAP_DEFER_MASK) == self)
     {
         ++depth;
         ++nested;
         ++operations;
-        return 0;
+        return;
     }
+    /* A waiter does not own the lock: its signals stay immediate, so a blocked waiter remains terminable */
     for (;;)
     {
-        /* Wine delivers SIGQUIT to a specific thread to terminate it. If that
-         * interrupts this thread after it owns the global allocator lock, the
-         * owner can disappear without releasing the lock and every allocator
-         * caller can stall behind it. Defer SIGQUIT only for the lock owner,
-         * through the wrapped allocation, then release the lock before
-         * restoring the signal mask. Keep SIGQUIT enabled while waiting so a
-         * blocked waiter remains terminable. */
-        if (pw_wine_pthread_sigmask(SIG_BLOCK, &quit_set, &saved_mask) == 0)
-            quit_blocked = 1;
         expected = 0;
         if (__atomic_compare_exchange_n(&owner, &expected, self, 0,
                                         __ATOMIC_ACQUIRE, __ATOMIC_RELAXED))
-        {
-            if (quit_blocked) *previous_mask = saved_mask;
             break;
-        }
-        if (quit_blocked)
-        {
-            pw_wine_pthread_sigmask(SIG_SETMASK, &saved_mask, NULL);
-            quit_blocked = 0;
-        }
         __atomic_add_fetch(&waits, 1, __ATOMIC_RELAXED);
         sceKernelUsleep(1);
     }
     depth = 1;
     ++operations;
-    return quit_blocked;
 }
 
-static void heap_leave(int restore_mask, const sigset_t *previous_mask)
+static void heap_leave(void)
 {
     if (--depth) return;
-    __atomic_store_n(&owner, 0, __ATOMIC_RELEASE);
-    if (restore_mask)
-        pw_wine_pthread_sigmask(SIG_SETMASK, previous_mask, NULL);
+    /* One exchange releases the lock and collects what was deferred: a signal before it was recorded in the
+     * word, one after it finds another owner (or none) and runs at once */
+    uintptr_t deferred = __atomic_exchange_n(&owner, 0, __ATOMIC_RELEASE) & HEAP_DEFER_MASK;
+    if (deferred)
+        pw_wine_signal_redeliver((unsigned)deferred);
+}
+
+/* From the signal dispatcher, on the interrupted thread: 1 = deferred (do not run the handler now).
+ * bit: 1 SIGQUIT, 2 SIGUSR1. Only the owner's own signals; nothing else touches the word's low bits. */
+int pw_native_heap_defer_signal(unsigned bit);
+int pw_native_heap_defer_signal(unsigned bit)
+{
+    if (!(bit & HEAP_DEFER_MASK)) return 0;
+    uintptr_t self = HEAP_OWNER(scePthreadSelf());
+    if (!self ||
+        (__atomic_load_n(&owner, __ATOMIC_ACQUIRE) & ~HEAP_DEFER_MASK) != self)
+        return 0;
+    __atomic_fetch_or(&owner, (uintptr_t)(bit & HEAP_DEFER_MASK), __ATOMIC_ACQ_REL);
+    __atomic_add_fetch(&deferred_signals, 1, __ATOMIC_RELAXED);
+    return 1;
 }
 
 #define HEAP_RETURN(type, expression, failure, kind, size, count, block) do { \
     int heap_errno = errno; \
-    sigset_t heap_previous_mask; \
-    int heap_restore_mask = heap_enter(&heap_previous_mask); \
+    heap_enter(); \
     errno = heap_errno; \
     type result = (expression); \
     heap_errno = errno; \
-    heap_leave(heap_restore_mask, &heap_previous_mask); \
+    heap_leave(); \
     if (failure) heap_failure(kind,size,count,heap_errno,(uintptr_t)__builtin_return_address(0)); \
     (void)(block); \
     errno = heap_errno; \
@@ -154,12 +158,11 @@ int __wrap_posix_memalign(void **ptr, size_t alignment, size_t size)
 void __wrap_free(void *ptr)
 {
     int heap_errno = errno;
-    sigset_t heap_previous_mask;
-    int heap_restore_mask = heap_enter(&heap_previous_mask);
+    heap_enter();
     errno = heap_errno;
     __real_free(ptr);
     heap_errno = errno;
-    heap_leave(heap_restore_mask, &heap_previous_mask);
+    heap_leave();
     errno = heap_errno;
 }
 
@@ -267,15 +270,15 @@ int __wrap___munmap(void *addr, size_t len)
 
 void pw_native_heap_report(void)
 {
-    unsigned long long calls, recursion, contention;
+    unsigned long long calls, recursion, contention, deferred;
     int heap_errno = errno;
-    sigset_t previous_mask;
-    int restore_mask = heap_enter(&previous_mask);
+    heap_enter();
     calls = operations;
     recursion = nested;
     contention = __atomic_load_n(&waits, __ATOMIC_RELAXED);
-    heap_leave(restore_mask, &previous_mask);
-    fprintf(stderr, "PWHEAP serialized_sdk_allocator entries=8 sigquit_guard=1 operations=%llu nested=%llu waits=%llu\n",
-            calls, recursion, contention);
+    deferred = __atomic_load_n(&deferred_signals, __ATOMIC_RELAXED);
+    heap_leave();
+    fprintf(stderr, "PWHEAP serialized_sdk_allocator entries=8 signal_guard=defer signals=quit,usr1 operations=%llu "
+            "nested=%llu waits=%llu deferred=%llu\n", calls, recursion, contention, deferred);
     errno = heap_errno;
 }

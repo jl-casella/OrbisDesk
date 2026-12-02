@@ -21,6 +21,9 @@ static size_t last_unmap;
 static char captured[512];
 void *scePthreadSelf(void) {return (void *)1;}
 int sceKernelUsleep(unsigned usec) {(void)usec;assert(0);return 0;}
+/* the signal dispatcher's redelivery (native/native_heap.c defers the owner's SIGQUIT/SIGUSR1) */
+#include <signal.h>
+void pw_wine_signal_redeliver(unsigned bits) {(void)bits;}
 void *__real_malloc(size_t size) {(void)size;return NULL;}
 void *__real_calloc(size_t n,size_t size) {(void)n;(void)size;return NULL;}
 void *__real_realloc(void *p,size_t size) {(void)p;(void)size;return NULL;}
