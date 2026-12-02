@@ -129,6 +129,13 @@ int pw_native_heap_defer_signal(unsigned bit)
     return 1;
 }
 
+/* platform/ps4/pw_wine_signals.c asks this before running Wine's SIGQUIT/SIGUSR1 handler */
+extern int (*pw_wine_signal_defer_hook)(unsigned bit);
+__attribute__((constructor)) static void heap_signal_hook(void)
+{
+    __atomic_store_n(&pw_wine_signal_defer_hook, pw_native_heap_defer_signal, __ATOMIC_RELEASE);
+}
+
 #define HEAP_RETURN(type, expression, failure, kind, size, count, block) do { \
     int heap_errno = errno; \
     heap_enter(); \

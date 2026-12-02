@@ -24,6 +24,7 @@ int sceKernelUsleep(unsigned usec) {(void)usec;assert(0);return 0;}
 /* the signal dispatcher's redelivery (native/native_heap.c defers the owner's SIGQUIT/SIGUSR1) */
 #include <signal.h>
 void pw_wine_signal_redeliver(unsigned bits) {(void)bits;}
+int (*pw_wine_signal_defer_hook)(unsigned);
 void *__real_malloc(size_t size) {(void)size;return NULL;}
 void *__real_calloc(size_t n,size_t size) {(void)n;(void)size;return NULL;}
 void *__real_realloc(void *p,size_t size) {(void)p;(void)size;return NULL;}

@@ -21,6 +21,7 @@ static unsigned redelivered,redeliveries,deferred_now,signal_bit,inner;
 void *scePthreadSelf(void) {return (void *)me;}
 int sceKernelUsleep(unsigned usec) {(void)usec;assert(0);return 0;}
 void pw_wine_signal_redeliver(unsigned bits) {redelivered|=bits;++redeliveries;}
+int (*pw_wine_signal_defer_hook)(unsigned);
 int pw_native_heap_defer_signal(unsigned bit);
 void *__wrap_malloc(size_t);
 void __wrap_free(void *);
