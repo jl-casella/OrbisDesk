@@ -12,8 +12,10 @@ What differs from the standalone build, for living in Wine's ELF:
     (native/steam/orbis/orbis_net_fix.h);
   - clock_gettime/clock_getres renamed in the Steam objects only (objcopy --redefine-sym) to
     native/steam/orbis/orbis_clock.c's pw_steam_* (a global --wrap would also turn Wine's and Mesa's);
-  - every defined symbol made local except the four OrbisDesk calls: pw_hw_steam_open,
-    pw_hw_steam_draw, pw_hw_steam_pad and pw_hw_steam_active. Nothing else can clash with Wine's.
+  - every defined symbol made local except the six OrbisDesk calls: pw_hw_steam_open,
+    pw_hw_steam_draw, pw_hw_steam_pad, pw_hw_steam_active, and pw_hw_steam_online and
+    pw_hw_steam_online_end (an Online game's shortcut, tile or steam://run, native/hw_pad.c).
+    Nothing else can clash with Wine's.
 Then every symbol the object still needs must be defined or imported by the newest
 build/wine-hardware-w*/wine.elf, or be one of S2's console-proven imports (NEW_IMPORTS).
 Outputs, in build/steam-hosted/:
@@ -51,7 +53,8 @@ BUILD='SH1'
 BACKEND=['proto_wire','auth_messages','cm_messages','json','token_claims','http_client','ws_client','native_network',
          'cm_client','app_info_http','binary_kv','vdf','app_info','content_language','cdn_client','depot_manifest',
          'depot_chunk','gzip','game_path','auth_client','password_crypto','library_client','family_groups']
-EXPORTS=['pw_hw_steam_open','pw_hw_steam_draw','pw_hw_steam_pad','pw_hw_steam_active']
+EXPORTS=['pw_hw_steam_open','pw_hw_steam_draw','pw_hw_steam_pad','pw_hw_steam_active','pw_hw_steam_online',
+         'pw_hw_steam_online_end']
 # what the object may need that Wine's ELF doesn't have yet: the S2 imports the standalone title proved
 # on the console (docs/STEAM_S2.md), and OrbisDesk's optional ROOT accessor (weak)
 NEW_IMPORTS={'sceNetRecv','sceNetResolverAbort','sceNetGetDnsInfo','__pthread_cleanup_push_imp',
