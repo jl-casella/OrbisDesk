@@ -653,6 +653,21 @@
     "filename": "libjpeg-turbo8_2.1.2-0ubuntu1_amd64.deb",
     "version": "2.1.2-0ubuntu1",
     "sha256": "bb9538fa94f06bf6b7907105439f0a0a30e3ec27030832820a6c2cc2dc6578a8"
+   },
+   "libpango-1.0-0": {
+    "filename": "libpango-1.0-0_1.50.6+ds-2ubuntu1_amd64.deb",
+    "version": "1.50.6+ds-2ubuntu1",
+    "sha256": "cbc98b6f1676ea97454639c573f81ac7578224b7733dc80b377eca82d1eb0c86"
+   },
+   "libpangocairo-1.0-0": {
+    "filename": "libpangocairo-1.0-0_1.50.6+ds-2ubuntu1_amd64.deb",
+    "version": "1.50.6+ds-2ubuntu1",
+    "sha256": "112050121990441b7ad72b12fdfd32a52adfb71c2cf8b466634eb925c5076706"
+   },
+   "libpangoft2-1.0-0": {
+    "filename": "libpangoft2-1.0-0_1.50.6+ds-2ubuntu1_amd64.deb",
+    "version": "1.50.6+ds-2ubuntu1",
+    "sha256": "6590177d0dff28a473bee0f7965f3bc12302464f8fb43fdd3b3a1cddd69453b1"
    }
   }
  },
