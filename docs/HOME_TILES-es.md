@@ -88,7 +88,7 @@ ADD TO PS4 HOME arma en la consola el paquete propio del ícono. Lleva el nombre
 ### La pantalla de inicio desde un ícono
 
 Cuando OrbisDesk arranca desde un ícono (un claim válido, o un reinicio dentro de la sesión de ese ícono), su pantalla de inicio es la del juego:
-- la imagen del juego va donde está el logo de OrbisDesk, en 235x235 píxeles (la altura del logo), centrada sobre él y sobre negro;
+- la imagen del juego va donde está el logo de OrbisDesk, en 235x235 píxeles (la altura del logo), centrada sobre él y sobre negro. Solo se dibuja el arte: el fondo difuminado que lo rodea en la imagen del tile de Home aquí es negro, como el fondo. El PNG del tile indica dónde está el arte en un chunk `tEXt` (`OrbisDesk-art`, `x,y,w,h`), que no cambia sus píxeles ni el tile de Home;
 - quedan "ORBISDESK" y la barra verde con su porcentaje;
 - no se muestran la versión, el texto de la etapa debajo de la barra ni la indicación de MANAGE INSTALLATION.
 
