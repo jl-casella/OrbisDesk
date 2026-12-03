@@ -32,6 +32,17 @@ Los planes de accesos directos de Escritorio/Inicio y `steam://run` quedan bloqu
 - Log del host: `/data/orbisdesk/steam/steam-host.log`; nunca debe contener el refresh token
 - Eventos nativos: `PWSTEAM valve_client`, `PWSTEAM valve_host`, `PWSTEAM launch_mode` y `PWSTEAM play ended`
 
+## El host en un proceso separado
+
+El cliente Valve corre como un proceso propio de la PS4 (native/pop_wine_child.c), cliente del wineserver del título. Lo que necesitó ahí, encontrado en hardware entre 05.42 y 05.56:
+
+- Configuración de red: ese proceso no puede cargar libSceNetCtl, así que el título publica lo que lee en `/data/orbisdesk/process-p014/netctl-info.bin` antes de cada inicio separado ([pw_wine_netctl.c](../platform/ps4/pw_wine_netctl.c)); sin eso iphlpapi no listaba adaptadores y Steam nunca intentaba conectarse.
+- Opciones de socket ([pw_wine_sockopt.c](../platform/ps4/pw_wine_sockopt.c), [prueba](../tests/test_wine_sockopt_host.py)): el IP_DONTFRAGMENT de Windows pasa a ser el IP_DONTFRAG del kernel; un SO_SNDBUF/SO_RCVBUF en cero y los tiempos de keep-alive que el kernel no tiene se aceptan y quedan los valores del sistema. Cada rechazo hacía que Steam descartara el socket ("Unable to set default socket options, error 10022").
+- cryptnet ([build-guest-hw.py](../tools/build-guest-hw.py)): un pedido de lista de revocación abierto sin contexto falla como timeout en vez de esperar sobre un contexto NULL.
+- Sin AudioOut en ese proceso: la prueba del driver de audio de Wine nunca volvía ahí, así que el driver informa que no hay dispositivo y el host sigue sin sonido.
+- Datos de hilo: algunos de sus hilos encontraban por pthread_getspecific los datos Unix de otro hilo mientras su TEB y su pila eran propios, así que una espera del server iba al hilo equivocado y nunca despertaba. Una búsqueda cuya pila está dentro del bloque de datos del hilo del TEB devuelve los datos de ese hilo (`P036 thread_data_by_teb`, una vez por proceso).
+- `C:\orbis\winedebug-separate.txt` agrega canales de debug de Wine solo a este proceso, como `C:\orbis\winedebug.txt` hace con el título.
+
 ## Validación pendiente
 
 - Compilar el objeto hosted completo y el paquete de hardware OrbisDesk con las fuentes fijadas.

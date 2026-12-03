@@ -32,6 +32,17 @@ Online launch plans for Desktop/Start shortcuts and `steam://run` are blocked. T
 - Host log: `/data/orbisdesk/steam/steam-host.log`; it must never contain the refresh token
 - Useful native log events: `PWSTEAM valve_client`, `PWSTEAM valve_host`, `PWSTEAM launch_mode`, and `PWSTEAM play ended`
 
+## The host in a separate process
+
+The Valve client runs as its own PS4 process (native/pop_wine_child.c), a client of the title's wineserver. What it needed there, found on hardware from 05.42 to 05.56:
+
+- Network settings: that process cannot load libSceNetCtl, so the title publishes what it reads to `/data/orbisdesk/process-p014/netctl-info.bin` before each separate start ([pw_wine_netctl.c](../platform/ps4/pw_wine_netctl.c)); without it iphlpapi listed no adapters and Steam never tried to connect.
+- Socket options ([pw_wine_sockopt.c](../platform/ps4/pw_wine_sockopt.c), [test](../tests/test_wine_sockopt_host.py)): Windows' IP_DONTFRAGMENT becomes the kernel's IP_DONTFRAG; a zero SO_SNDBUF/SO_RCVBUF and the keep-alive timing the kernel lacks succeed and keep the system's values. Each refusal made Steam drop the socket ("Unable to set default socket options, error 10022").
+- cryptnet ([build-guest-hw.py](../tools/build-guest-hw.py)): a revocation-list request opened without a context fails as a timeout instead of waiting on a NULL context.
+- No AudioOut in that process: Wine's audio driver test never returned there, so the driver reports no device and the host goes on silent.
+- Thread data: some of its threads found another thread's Unix thread data through pthread_getspecific while their TEB and stack were their own, so a server wait went to the wrong thread and never woke up. A lookup whose stack lies inside the TEB thread's data block returns that thread's data (`P036 thread_data_by_teb`, once per process).
+- `C:\orbis\winedebug-separate.txt` adds Wine debug channels to this process only, as `C:\orbis\winedebug.txt` does for the title.
+
 ## Validation still required
 
 - Build the full hosted OrbisDesk object and hardware package with the pinned sources.

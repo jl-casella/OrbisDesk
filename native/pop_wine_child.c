@@ -486,6 +486,29 @@ static void job_report_started(void){
     clog("{\"build\":\"P019\",\"event\":\"started_reported\",\"status\":\"0x%08x\",\"pid\":%lu,\"tid\":%lu,\"ok\":%d}", (unsigned)status, pid, tid, ok);
 }
 
+/* 05.44: C:\orbis\winedebug-separate.txt adds Wine debug channels to the separate process, as the title's
+ * C:\orbis\winedebug.txt does to it (native/wine_hardware.c W256): its first line, letters, digits and "+-,_" only.
+ * Its own file, so a channel turned on here (+winsock for the Valve Steam host) does not flood the title's log. */
+static const char *child_debug_channels(void)
+{
+    static char channels[256];
+    char extra[160];
+    size_t len = 0;
+    int fd = open("/data/wine-prefix/drive_c/orbis/winedebug-separate.txt", O_RDONLY);
+    snprintf(channels, sizeof(channels), "err+all,fixme-all");
+    if(fd < 0) return channels;
+    ssize_t got = read(fd, extra, sizeof(extra) - 1);
+    close(fd);
+    if(got < 0) got = 0;
+    extra[got] = 0;
+    while(len < (size_t)got && ((extra[len] >= 'a' && extra[len] <= 'z') || (extra[len] >= 'A' && extra[len] <= 'Z') ||
+          (extra[len] >= '0' && extra[len] <= '9') || strchr("+-,_", extra[len]))) len++;
+    extra[len] = 0;
+    if(len) snprintf(channels, sizeof(channels), "err+all,fixme-all,%s", extra);
+    clog("{\"build\":\"P032\",\"event\":\"winedebug\",\"channels\":\"%s\"}", channels);
+    return channels;
+}
+
 int pop_wine_child_run(int server_fd, const char *exe, const char *log_path);
 __attribute__((visibility("default"))) int pop_wine_child_run_job(int server_fd, const char *token, const char *image,
                                                                   const char *cmdline, const char *cwd, const char *log_path);
@@ -564,6 +587,19 @@ int __wrap_sceKernelLoadStartModule(const char *path, size_t args, const void *a
         return retry;
     }
     return handle;
+}
+
+/* 05.47: no audio in this process. Every separate start of the Valve Steam host (05.42 to 05.46) ended right after
+ * mmdevapi loaded Wine's audio driver (wineps4.drv) for Steam's voice chat: the driver's device test opens an
+ * AudioOut port (platform/ps4/pw_wine_audio.c), and no line after it was ever written, PWAUDIO's own included, nor
+ * the 30 s heartbeat. AudioOut is refused here, logged once: the driver reports no device, as on a PC without
+ * one, and the program goes on silent. */
+int __wrap_sceAudioOutInit(void);
+int __wrap_sceAudioOutInit(void){
+    static int reported;
+    if(!reported++)
+        clog("{\"build\":\"P033\",\"event\":\"audio_unavailable\",\"reason\":\"separate_process\"}");
+    return (int)0x80260001;   /* ORBIS_AUDIO_OUT_ERROR_NOT_INIT */
 }
 
 /* PoP D.7 (hardware 2026-11-13: after a session closed with a separate launcher open, the next start hung
@@ -691,7 +727,7 @@ __attribute__((visibility("default"))) int pop_wine_child_run(int server_fd, con
             setenv("WINE_PS4_NLS_DIR", "/data/wine/share/wine/nls", 1) ||
             setenv("WINE_PS4_DATA_DIR", "/data/wine/share/wine", 1) ||
             setenv("WINEDLLPATH", "/data/wine/lib/wine", 1) ||
-            setenv("WINELOADERNOEXEC", "1", 1) || setenv("WINEDEBUG", "err+all,fixme-all", 1)) rc = 91;
+            setenv("WINELOADERNOEXEC", "1", 1) || setenv("WINEDEBUG", child_debug_channels(), 1)) rc = 91;
     else if(pw_wine_chdir(0, "/data") || pw_wine_chdir(1, prefix) || pw_wine_chdir(0, "/data/orbisdesk")) rc = 92;
     clog("{\"build\":\"P017\",\"event\":\"wine_child_prepared\",\"rc\":%d,\"errno\":%d,\"pagesize\":%ld}", rc, rc ? errno : 0, sysconf(_SC_PAGESIZE));
     if(rc) return rc;
@@ -756,4 +792,70 @@ __attribute__((visibility("default"))) int pop_wine_child_run(int server_fd, con
     __wine_main(wine_argc, wine_argv);
     clog("{\"build\":\"P017\",\"event\":\"wine_main_returned\"}");
     return 94;
+}
+
+/* A Windows thread whose Unix thread data, found through pthread_getspecific (that is, through the FS base), is
+ * another thread's while its TEB (GS base) and its stack are its own. Seen in this process (05.52 run-0175):
+ * steam.exe's thread 00b4 called RtlWaitOnAddress, and the system call under it ran with the main thread's (0080)
+ * thread data. The server took the wait on 0080's request descriptor, the timeout went to 0080's wakeup pipe, and
+ * 00b4 waited forever (Big Picture: valve_host ready=0 timeout=1). With this correction (05.54 run-0178: 151
+ * lookups corrected) Steam went on and signed in. Wine's thread data block holds the thread's signal and kernel
+ * stacks (dlls/ntdll/unix/virtual.c virtual_alloc_thread_data: 0x10000 + 0x100000 bytes), so when this thread's
+ * stack is inside the GS thread's block and not inside the block pthread_getspecific returned, the GS thread's data
+ * is the right one. Outside that case (a thread starting, before Wine installs its GS base) the lookup is unchanged.
+ * thread_data_key is 0 until Wine creates it, and 0 is someone else's key (05.53 run-0176: the process stalled
+ * before Wine connected): only the key Wine created counts. */
+#include <sys/types.h>
+extern pthread_key_t thread_data_key;
+extern int sysarch(int, void *);
+extern void *__real_pthread_getspecific(pthread_key_t key);
+extern int __real_pthread_setspecific(pthread_key_t key, const void *value);
+extern int __real_pthread_key_create(pthread_key_t *key, void (*destructor)(void *));
+#define PW_ID_SLOTS 1024
+#define PW_DATA_BLOCK 0x110000ul
+static struct { uintptr_t teb, data; } pw_id_slots[PW_ID_SLOTS];
+static int pw_id_key_ready;
+static unsigned pw_id_fixes;
+int __wrap_pthread_key_create(pthread_key_t *key, void (*destructor)(void *));
+int __wrap_pthread_key_create(pthread_key_t *key, void (*destructor)(void *)){
+    int rc = __real_pthread_key_create(key, destructor);
+    if(!rc && key == &thread_data_key) __atomic_store_n(&pw_id_key_ready, 1, __ATOMIC_RELEASE);
+    return rc;
+}
+int __wrap_pthread_setspecific(pthread_key_t key, const void *value);
+int __wrap_pthread_setspecific(pthread_key_t key, const void *value){
+    if(__atomic_load_n(&pw_id_key_ready, __ATOMIC_ACQUIRE) && key == thread_data_key && value){
+        uintptr_t teb = *(const uintptr_t *)value;   /* struct thread_data: TEB *teb first */
+        unsigned free_slot = PW_ID_SLOTS;
+        for(unsigned i = 0; i < PW_ID_SLOTS; i++){
+            uintptr_t t = __atomic_load_n(&pw_id_slots[i].teb, __ATOMIC_ACQUIRE);
+            if(t == teb){ free_slot = i; break; }
+            if(!t && free_slot == PW_ID_SLOTS) free_slot = i;
+        }
+        if(free_slot < PW_ID_SLOTS && teb){
+            __atomic_store_n(&pw_id_slots[free_slot].data, (uintptr_t)value, __ATOMIC_RELEASE);
+            __atomic_store_n(&pw_id_slots[free_slot].teb, teb, __ATOMIC_RELEASE);
+        }
+    }
+    return __real_pthread_setspecific(key, value);
+}
+static uintptr_t pw_id_data_for(uintptr_t teb){
+    for(unsigned i = 0; i < PW_ID_SLOTS; i++)
+        if(__atomic_load_n(&pw_id_slots[i].teb, __ATOMIC_ACQUIRE) == teb)
+            return __atomic_load_n(&pw_id_slots[i].data, __ATOMIC_ACQUIRE);
+    return 0;
+}
+void *__wrap_pthread_getspecific(pthread_key_t key);
+void *__wrap_pthread_getspecific(pthread_key_t key){
+    void *value = __real_pthread_getspecific(key);
+    if(!__atomic_load_n(&pw_id_key_ready, __ATOMIC_ACQUIRE) || key != thread_data_key || !value) return value;
+    void *gs = NULL;
+    if(sysarch(130 /* AMD64_GET_GSBASE */, &gs) || !gs || (uintptr_t)gs == *(const uintptr_t *)value) return value;
+    uintptr_t gs_data = pw_id_data_for((uintptr_t)gs);
+    uintptr_t sp = (uintptr_t)__builtin_frame_address(0);
+    if(!gs_data || sp - gs_data >= PW_DATA_BLOCK || sp - (uintptr_t)value < PW_DATA_BLOCK) return value;
+    if(__atomic_add_fetch(&pw_id_fixes, 1, __ATOMIC_RELAXED) == 1)   /* the first correction, in this process's log */
+        clog("{\"build\":\"P036\",\"event\":\"thread_data_by_teb\",\"teb_tid\":\"%04lx\"}",
+             (unsigned long)((const uint64_t *)gs)[9]);
+    return (void *)gs_data;
 }
