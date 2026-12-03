@@ -5,7 +5,8 @@
 //   steam-host.ready     the host's answer: "ok", or "failed <reason>"
 //   steam-host.stop      OrbisDesk asks the host to log off and exit
 //   steam-host.stopped   the host's confirmation
-//   steam-host.alive     while the host stays between games: "alive <signed in: 0|1> <app>", rewritten every second
+//   steam-host.alive     while the host stays between games: "alive <signed in: 0|1> <app> <tick>", rewritten every
+//                        second with a new tick (patch 0004)
 //   steam-host.next      OrbisDesk asks a staying host to take the next game: "app=<id>"; it answers in steam-host.ready
 //   (native/steam/patches-playden-ps4/0003)
 // No Playden code here: the host tests build the Big Picture client with this file and without Playden PS4.
@@ -28,9 +29,10 @@ bool WriteSessionHandoff(const std::string& dir, std::uint32_t app, std::uint64_
 // All the files (the handoff included).
 void ClearFiles(const std::string& dir);
 
-// A host that stays between games and is still running: its alive file rewritten within the last `fresh_s` seconds
-// (by the file's time). *signed_in: whether its account is still signed in to Steam.
-bool HostAlive(const std::string& dir, int fresh_s, bool* signed_in);
+// A host that stays between games and is still running: the tick in its alive file moves within `wait_ms` (read every
+// 100 ms; the host writes a new one every second). Not the file's time: 05.61 on the console took a live host for a
+// dead one by it. *signed_in: whether its account is still signed in to Steam.
+bool HostAlive(const std::string& dir, int wait_ms, bool* signed_in);
 
 // The next game for a host that stays: its last answer goes, then "app=<id>" (0600). WaitForReady takes its answer.
 bool RequestNextGame(const std::string& dir, std::uint32_t app);

@@ -654,7 +654,7 @@ bool StartSteamHost(Shell& shell, const Game& game) {
 void StopSteamHostLocked(const char* why) {
   if (!steam_host.active) return;
   bool signed_in = false;
-  const bool alive = orbisdesk::steamhost::HostAlive(kSteamHostStateDir, kHostAliveFreshS, &signed_in);
+  const bool alive = orbisdesk::steamhost::HostAlive(kSteamHostStateDir, kHostAliveWaitMs, &signed_in);
   const bool stopped = orbisdesk::steamhost::Stop(kSteamHostStateDir, alive ? 10'000 : 1'000);
   steam_host = {};
   note("PWSTEAM valve_host stopped=%d why=%s alive=%d", stopped, why, alive);
@@ -674,15 +674,23 @@ bool SteamHostInUse() {
 // second process went) is forgotten, so the next game starts a new one. Only tries the lock: a start or a game switch
 // in progress is left alone.
 void HostWatchdog() {
+  int missed = 0;  // checks in a row without a moving tick: two make it dead (a busy host may miss one)
   for (;;) {
     std::this_thread::sleep_for(std::chrono::seconds(5));
     std::unique_lock<std::mutex> hold(steam_host_lock, std::try_to_lock);
-    if (!hold.owns_lock() || !steam_host.active || steam_host.in_use) continue;
+    if (!hold.owns_lock()) continue;
+    if (!steam_host.active || steam_host.in_use) {
+      missed = 0;
+      continue;
+    }
     bool signed_in = false;
-    const bool alive = orbisdesk::steamhost::HostAlive(kSteamHostStateDir, kHostAliveFreshS * 2, &signed_in);
+    const bool alive = orbisdesk::steamhost::HostAlive(kSteamHostStateDir, kHostAliveWaitMs, &signed_in);
+    missed = alive ? 0 : missed + 1;
+    if (!alive) note("PWSTEAM valve_host alive=0 missed=%d", missed);
     const auto idle = std::chrono::steady_clock::now() - steam_host.idle_since;
-    if (!alive) StopSteamHostLocked("not_answering");
-    else if (idle >= std::chrono::seconds(kHostIdleStopS)) StopSteamHostLocked("idle");
+    if (missed >= 2) StopSteamHostLocked("not_answering");
+    else if (alive && idle >= std::chrono::seconds(kHostIdleStopS)) StopSteamHostLocked("idle");
+    if (!steam_host.active) missed = 0;
   }
 }
 
@@ -701,7 +709,7 @@ void ReleaseSteamHost() {
 // this account; otherwise it stops and false (a new one starts, as before)
 bool ReuseSteamHostLocked(Shell& shell, const Game& game) {
   bool signed_in = false;
-  const bool alive = orbisdesk::steamhost::HostAlive(kSteamHostStateDir, kHostAliveFreshS, &signed_in);
+  const bool alive = orbisdesk::steamhost::HostAlive(kSteamHostStateDir, kHostAliveWaitMs, &signed_in);
   const bool same_account = steam_host.steam_id == shell.session.steam_id;
   note("PWSTEAM valve_host reuse alive=%d signed_in=%d same_account=%d app=%u", alive, signed_in, same_account, game.app);
   if (alive && signed_in && same_account) {

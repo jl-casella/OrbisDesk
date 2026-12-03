@@ -188,7 +188,7 @@ void StartDownload(Context& context, const playden::StoredSession& session, cons
 // sign-out, from Settings, and with the title. The state outlives a client run: a client opened for a shortcut and
 // closed after its game leaves the host for the next one.
 constexpr int kHostIdleStopS = 15 * 60;
-constexpr int kHostAliveFreshS = 5;    // its alive file is rewritten every second
+constexpr int kHostAliveWaitMs = 2'500;  // its alive file gets a new tick every second (HostAlive)
 constexpr int kHostNextGameMs = 20'000;  // the next game's answer: its 10 s ownership wait and some
 struct SteamHostState {
   bool active = false;   // started and signed in, not stopped since

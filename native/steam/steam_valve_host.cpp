@@ -5,7 +5,6 @@
 #include <cerrno>
 #include <chrono>
 #include <cstdio>
-#include <ctime>
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <thread>
@@ -75,18 +74,28 @@ void ClearFiles(const std::string& dir) {
   unlink((Handoff(dir) + ".tmp").c_str());
 }
 
-bool HostAlive(const std::string& dir, int fresh_s, bool* signed_in) {
-  *signed_in = false;
-  struct stat st {};
-  if (stat(AliveFile(dir).c_str(), &st) != 0) return false;
-  const long long age = static_cast<long long>(time(nullptr)) - static_cast<long long>(st.st_mtime);
-  if (age > fresh_s || age < -fresh_s) return false;
+namespace {
+// the alive file's signed-in flag and tick; false when it is absent or not whole
+bool ReadAlive(const std::string& dir, int* logged_on, unsigned long long* tick) {
   std::string text;
-  int logged_on = 0;
   unsigned app = 0;
-  if (!ReadSmall(AliveFile(dir), &text) || sscanf(text.c_str(), "alive %d %u", &logged_on, &app) != 2) return false;
-  *signed_in = logged_on == 1;
-  return true;
+  return ReadSmall(AliveFile(dir), &text) && sscanf(text.c_str(), "alive %d %u %llu", logged_on, &app, tick) == 3;
+}
+}  // namespace
+
+bool HostAlive(const std::string& dir, int wait_ms, bool* signed_in) {
+  *signed_in = false;
+  int logged_on = 0;
+  unsigned long long first = 0, tick = 0;
+  if (!ReadAlive(dir, &logged_on, &first)) return false;
+  for (int waited = 0; waited < wait_ms; waited += 100) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    if (ReadAlive(dir, &logged_on, &tick) && tick != first) {
+      *signed_in = logged_on == 1;
+      return true;
+    }
+  }
+  return false;
 }
 
 bool RequestNextGame(const std::string& dir, std::uint32_t app) {
