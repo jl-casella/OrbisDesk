@@ -877,7 +877,7 @@ void DrawDetails(Painter& p, const DetailsView& view) {
 
 KeyKind KeyAt(int row, int col, bool shift, std::string* text) {
   static const char* const kLower[4] = {"1234567890", "qwertyuiop", "asdfghjkl'", "zxcvbnm-:."};
-  static const char* const kUpper[4] = {"!&()+,?/#_", "QWERTYUIOP", "ASDFGHJKL\"", "ZXCVBNM;!."};
+  static const char* const kUpper[4] = {"!&()+,?/#_", "QWERTYUIOP", "ASDFGHJKL\"", "ZXCVBNM;@."};
   if (row < 0 || row >= kKeyRows || col < 0 || col >= kKeyCols) return kKeyDone;
   if (row < 4) {
     if (text) *text = std::string(1, (shift ? kUpper : kLower)[row][col]);
