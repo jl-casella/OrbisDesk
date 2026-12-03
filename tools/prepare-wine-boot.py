@@ -283,6 +283,15 @@ new='''static int connect_inprocess_server(void)
 # Exclude the old closing brace inside the non-PS4 arm.
 new=new.replace('\n}\n#endif\n}', '\n#endif\n}')
 revise('dlls/ntdll/unix/server.c',old,new)
+# Configure advertises HAVE_PTHREAD_GETTHREADID_NP for the PS4 target, but the
+# OpenOrbis headers do not declare this libkernel function. Keep its prototype
+# available to the ordinary server.c recipe too; the in-process-server guard
+# above does not apply to the --all-unix build.
+revise('dlls/ntdll/unix/server.c', 'static int get_unix_tid(void)\n{', '''#ifdef __ORBIS__
+extern int pthread_getthreadid_np(void); /* libkernel; OpenOrbis has no pthread_np.h */
+#endif
+static int get_unix_tid(void)
+{''')
 revise('dlls/ntdll/unix/loader.c','        data_dir = build_relative_path( dll_dir, LIBDIR "/wine", DATADIR "/wine" );', '''#ifdef __ORBIS__
         const char *data = getenv( "WINE_PS4_DATA_DIR" );
         if (!data || data[0] != '/') fatal_error( "WINE_PS4_DATA_DIR must locate staged Wine data\\n" );

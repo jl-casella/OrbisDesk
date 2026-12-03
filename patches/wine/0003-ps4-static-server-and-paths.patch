@@ -473,7 +473,17 @@
  }
  
  
-@@ -1651,6 +1745,21 @@
+@@ -1611,6 +1705,9 @@
+  *
+  * Retrieve the Unix tid to use on the server side for the current thread.
+  */
++#ifdef __ORBIS__
++extern int pthread_getthreadid_np(void); /* libkernel; OpenOrbis has no pthread_np.h */
++#endif
+ static int get_unix_tid(void)
+ {
+     int ret = -1;
+@@ -1651,6 +1748,21 @@
      ss.ss_flags = 0;
      sigaltstack( &ss, NULL );
  
@@ -495,7 +505,7 @@
      if (server_pipe( reply_pipe ) == -1) server_protocol_perror( "pipe" );
      if (server_pipe( data->wait_fd ) == -1) server_protocol_perror( "pipe" );
      wine_server_send_fd( reply_pipe[1] );
-@@ -1786,7 +1895,13 @@
+@@ -1786,7 +1898,13 @@
              supported_machines_count = wine_server_reply_size( reply ) / sizeof(*supported_machines);
              if (reply->inproc_device)
              {
