@@ -30,3 +30,6 @@ runs:
     - name: Install clean runner prerequisites
       shell: bash
       run: bash tools/ci/install-product.sh
+    - name: Install Zstandard archive reader
+      shell: bash
+      run: sudo apt-get install -y --no-install-recommends zstd
