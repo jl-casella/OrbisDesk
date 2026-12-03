@@ -739,14 +739,21 @@ void DrawChoice(Painter& p, const ChoiceView& view) {
   p.HintBar(view.hints);
 }
 
-void DrawSplash(Painter& p, const std::string& what) {
+void DrawSplash(Painter& p, const std::string& what, int percent) {
   sd_rect(p.canvas(), 0, 0, 1920, 1080, 0xff05080c);
   sd_icon(p.canvas(), SD_ICON_LOGO, 865, 330, 190, 0);
   const std::string who = "ORBISDESK";
   p.Text((1920 - p.Width(40, who, true)) / 2, 548, 40, kInk, who, true);
   p.Text((1920 - p.Width(22, what)) / 2, 612, 22, 0xff8fa0b2, what);
   sd_round(p.canvas(), 840, 676, 240, 6, 3, 0xff16202b);
-  sd_round(p.canvas(), 900, 676, 96, 6, 3, kAccent);
+  if (percent < 0) {
+    sd_round(p.canvas(), 900, 676, 96, 6, 3, kAccent);
+    return;
+  }
+  // a bar that fills, its percentage to its right, as OrbisDesk's own loading screen
+  const int clamped = std::min(100, percent);
+  if (clamped > 0) sd_round(p.canvas(), 840, 676, std::max(6.0f, 240.0f * static_cast<float>(clamped) / 100.0f), 6, 3, kAccent);
+  p.Text(1096, 686, 20, 0xff8fa0b2, std::to_string(clamped) + "%");
 }
 
 // ---- adding a non-Steam game ----

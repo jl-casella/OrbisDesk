@@ -378,8 +378,8 @@ bool Confirm(const std::string& label, const std::string& title, const std::stri
   }
 }
 
-void Splash(const std::string& what) {
-  Present([&](bp::Painter& p) { bp::DrawSplash(p, what); });
+void Splash(const std::string& what, int percent = -1) {
+  Present([&](bp::Painter& p) { bp::DrawSplash(p, what, percent); });
 }
 
 // ---- Play: the game's launch entry through Explorer's bridge (platform/ps4/pw_shell_open.h) ----
@@ -552,7 +552,18 @@ bool StartSteamHost(Shell& shell, const Game& game) {
     StorageMessage("STEAM ONLINE\nTHE PRIVATE STEAM SESSION FOLDER COULD NOT BE PREPARED.");
     return false;
   }
-  Splash("STARTING STEAM ONLINE");
+  // the bar fills with the time the host may take to sign in (WaitForReady's 60 s): 100% at the minute
+  constexpr int kHostReadyMs = 60'000;
+  const auto splash_start = std::chrono::steady_clock::now();
+  int splash_percent = -1;
+  const auto splash = [&] {
+    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - splash_start).count();
+    const int percent = static_cast<int>(std::min<long long>(100, ms * 100 / kHostReadyMs));
+    if (percent == splash_percent) return;
+    splash_percent = percent;
+    Splash("PREPARING STEAM ONLINE", percent);
+  };
+  splash();
   if (!orbisdesk::steamclient::ClearValveClientSignIn(kValveClientFolder)) {
     note("PWSTEAM valve_client saved_sign_in_remove=0");
     StorageMessage("STEAM ONLINE\nTHE PREVIOUS STEAM CLIENT SIGN-IN COULD NOT BE CLEARED.");
@@ -590,7 +601,8 @@ bool StartSteamHost(Shell& shell, const Game& game) {
   }
   int exit_state = 0;
   std::string failure;
-  const auto ready = orbisdesk::steamhost::WaitForReady(kSteamHostStateDir, 60'000, [&] {
+  const auto ready = orbisdesk::steamhost::WaitForReady(kSteamHostStateDir, kHostReadyMs, [&] {
+    splash();  // called every 100 ms; redraws only when the percentage moves
     unsigned value = 0;
     exit_state = LaunchReply(token, &value);
     return exit_state == 2 || exit_state < 0;
