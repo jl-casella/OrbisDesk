@@ -3291,6 +3291,18 @@ void ps4_guest_code_writable( HANDLE process, void *addr, SIZE_T size, DWORD pro
     if (!guest || !addr || !size) return;
     if (!(prot & (PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY))) return;
     if (process != GetCurrentProcess() && GetProcessId( process ) != GetCurrentProcessId()) return;
+    /* 05.60: with every copy slot taken nothing more can be saved, so no page is looked up. Crysis Warhead (Bin32)
+     * changes the protection of the same ~6,000 system pages over and over (05.37 run-0131); each call walked them
+     * one by one through LdrFindEntryForAddress, and the game sat in that loop (05.58 run-0185: 16 million refusals,
+     * the window unresponsive for over a minute). Calls are counted as refusals, logged as before. */
+    if (guest->patch_count == ARRAY_SIZE(guest->patches))
+    {
+        UINT refused = InterlockedIncrement( (LONG *)&guest->patch_refused );
+        if (!(refused & (refused - 1)))
+            ERR( "PWGUEST patch_saved module=%p copies full, call %p+%#lx not looked up (%u refused)\\n", guest->module,
+                 addr, (ULONG)size, refused );
+        return;
+    }
     end = (char *)addr + size;
     for (page = (char *)((ULONG_PTR)addr & ~(ULONG_PTR)0xfff); page < end; page += 0x1000)
     {
