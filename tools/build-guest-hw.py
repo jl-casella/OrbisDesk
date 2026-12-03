@@ -8145,6 +8145,34 @@ revise('ntdll','loader','''    RtlLeaveCriticalSection( &loader_section );
 
 # 04.78: programs built like the DLLs (their folder and file); 64-bit only, the i386 guests start none of them
 PROGRAMS={'services':('programs/services','services.exe')}
+# 05.48 (Valve Steam host in a separate process, 05.47 run-0152: EXCEPTION_ACCESS_VIOLATION reading NULL+8 at
+# cryptnet+0x6B2A, then the process ended): checking a certificate, Steam asked for a revocation list with no timeout.
+# cryptnet then opens a synchronous wininet session and keeps no InetContext, yet wininet answered ERROR_IO_PENDING
+# (its blocking socket read said WSAEWOULDBLOCK and it went asynchronous), and cryptnet waited on context->event with
+# context NULL. A request with no context cannot be waited on: it fails as a timeout, logged, and the caller sees an
+# offline revocation server instead of a crash.
+revise('cryptnet','cryptnet_main','''static struct InetContext *CRYPT_MakeInetContext(DWORD dwTimeout)
+{''','''/* 05.48: wait for a pending request; one opened without a context (no timeout: synchronous) fails as a timeout */
+static DWORD ps4_cryptnet_wait(struct InetContext *context)
+{
+    if (!context)
+    {
+        ERR("PWNET cryptnet request pending without a context (synchronous session): failed as a timeout\\n");
+        return WAIT_TIMEOUT;
+    }
+    return WaitForSingleObject(context->event, context->timeout);
+}
+
+static struct InetContext *CRYPT_MakeInetContext(DWORD dwTimeout)
+{''','A pending request with no InetContext fails as a timeout instead of dereferencing NULL (05.48).')
+_cryptnet=overlay/'cryptnet/cryptnet_main.c'
+_cryptnet_wait=re.compile(r'WaitForSingleObject\(context->event,\s*context->timeout\)')
+_cryptnet_text,_cryptnet_count=_cryptnet_wait.subn('ps4_cryptnet_wait(context)',_cryptnet.read_text())
+if _cryptnet_count<4:raise SystemExit('cryptnet: expected at least 4 context waits, found %d'%_cryptnet_count)
+_cryptnet.write_text(_cryptnet_text.replace('    return ps4_cryptnet_wait(context);','    return WaitForSingleObject(context->event, context->timeout);'))
+revisions.append({'path':'dlls/cryptnet/cryptnet_main.c','module':'cryptnet',
+                  'why':'Every wait on a pending request goes through ps4_cryptnet_wait (%d sites, 05.48).'%_cryptnet_count})
+
 def build(arch,work,out):
     for folder in (work,out):folder.mkdir(parents=True,exist_ok=True)
     modules={}
