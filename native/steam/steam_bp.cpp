@@ -716,10 +716,12 @@ void DrawChoice(Painter& p, const ChoiceView& view) {
   backdrop.hints.clear();
   DrawGame(p, backdrop);
   p.Scrim();
-  p.Modal(300, 190, 1320, 690);
-  p.Text(370, 236, 22, kAccent, view.label);
-  p.TextFit(370, 276, 40, kInk, view.title, 1180);
-  float y = 350;
+  // the panel runs from y 140 to 900, above the hint bar (950); the text under the rows gets the lines left inside it
+  constexpr float kTop = 140, kBottom = 900, kLine = 27;
+  p.Modal(300, kTop, 1320, kBottom - kTop);
+  p.Text(370, kTop + 46, 22, kAccent, view.label);
+  p.TextFit(370, kTop + 86, 40, kInk, view.title, 1180);
+  float y = kTop + 156;
   for (std::size_t i = 0; i < view.rows.size(); ++i, y += 84) {
     const auto& row = view.rows[i];
     const bool sel = static_cast<int>(i) == view.selected;
@@ -735,7 +737,8 @@ void DrawChoice(Painter& p, const ChoiceView& view) {
     if (row.warn && !row.value.empty()) p.Chip(right - p.ChipWidth(row.value), y + 24, row.value, true);
     else if (noted && !row.value.empty()) p.TextRight(right - 4, y + 26, 16, row.disabled ? 0x7397a4b2 : kDim, row.value);
   }
-  p.Wrap(372, y + 16, 1180, 18, 27, kDim, view.text, 5);
+  const int lines = static_cast<int>((kBottom - 20 - (y + 16)) / kLine);
+  if (lines > 0) p.Wrap(372, y + 16, 1180, 18, kLine, kDim, view.text, lines);
   p.HintBar(view.hints);
 }
 

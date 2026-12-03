@@ -552,8 +552,9 @@ bool StartSteamHost(Shell& shell, const Game& game) {
     StorageMessage("STEAM ONLINE\nTHE PRIVATE STEAM SESSION FOLDER COULD NOT BE PREPARED.");
     return false;
   }
-  // the bar fills with the time the host may take to sign in (WaitForReady's 60 s): 100% at the minute
-  constexpr int kHostReadyMs = 60'000;
+  // the bar fills with the time the host may take to sign in: WaitForReady's 150 s, longer than the host's own 120 s
+  // sign-in (native/steam/patches-playden-ps4/0002) and its 10 s ownership wait. 100% at 150 s
+  constexpr int kHostReadyMs = 150'000;
   const auto splash_start = std::chrono::steady_clock::now();
   int splash_percent = -1;
   const auto splash = [&] {
@@ -1414,7 +1415,8 @@ void ToggleEmulator(const Game& game, const std::string& root, const orbisdesk::
 std::string LaunchModeText(int mode, bool stub) {
   switch (mode) {
     case kModeOnline:
-      return "Valve's official Steam client signs in with this OrbisDesk account in a headless helper process. The game keeps its own Valve Steam DLLs, so Steam networking and legitimate ownership or subscription checks can reach Valve. This does not open Steam's desktop client or use Steam to install the game. Launch from Big Picture; shortcuts and steam:// links cannot carry the live sign-in session.";
+      return "Valve's own Steam client signs in with this account in the background. The game keeps its Steam files, so "
+             "its online features and ownership checks reach Valve.";
     case kModeDirect:
       return stub ? "Direct starts the game's own exe. Its SteamStub DRM looks for a running Steam client, which OrbisDesk "
                     "doesn't have, so Play stays off in this mode."
@@ -1616,7 +1618,11 @@ bp::GameView GameViewFor(Shell& shell, const Game& game, std::vector<Action>* ac
     const bool running = (shell.running_app == game.app) || (readable && ExeRunning(record, root));
     const bool stub = readable && HasSteamStub(record);
     const auto cold = readable ? ReadColdClient(root) : ColdClientState{};
-    const auto entry = orbisdesk::ChooseLaunchEntry(record.launches, record.checks, root, record.language, cold.on);
+    // Valve Steam (Online) runs Valve's own client, so SteamStub finds a Steam client there: Play takes the entry as
+    // full emulation does (Play's kModeOnline branch), the SteamStub block and note are for the other modes
+    const bool online = readable && CurrentLaunchMode(root) == kModeOnline;
+    const auto entry =
+        orbisdesk::ChooseLaunchEntry(record.launches, record.checks, root, record.language, cold.on || online);
     if (running) {
       view.state = bp::kRunning;
       view.status = "RUNNING \xc2\xb7 STARTED FROM STEAM";
@@ -1641,6 +1647,9 @@ bp::GameView GameViewFor(Shell& shell, const Game& game, std::vector<Action>* ac
         view.status_chip = "COLDCLIENT \xc2\xb7 EXPERIMENTAL";
         view.note = "Play starts the game through gbe_fork's ColdClient loader with its own Steam client. "
                     "Experimental: it may not start, and other launchers this game needs are not provided.";
+      } else if (online && entry.ok) {
+        view.note = "Play signs in to Valve's Steam client, then opens " + Basename(entry.image) +
+                    ". Start it from Big Picture: its shortcuts can't carry the sign-in.";
       } else if (entry.chosen_missing) {
         view.note = "The program chosen with EXECUTABLE is not in the game's folder any more, so Play starts Steam's entry. "
                     "EXECUTABLE chooses another one.";

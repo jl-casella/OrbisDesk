@@ -2,10 +2,72 @@
 // Small OrbisDesk adapter over Playden's pinned, safety-checked Valve client installer.
 #include "steam_valve_client.h"
 
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include <algorithm>
+
 #include "runtime/artifact_hash.h"
 #include "runtime/steam_client_install.h"
 
 namespace orbisdesk::steamclient {
+namespace {
+
+// `path` holds exactly `text`, written beside it and renamed over it
+bool WriteWhole(const std::string& path, const std::string& text, mode_t mode) {
+  const std::string temporary = path + ".orbisdesk-new";
+  ::unlink(temporary.c_str());
+  const int out = ::open(temporary.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, mode);
+  if (out < 0) return false;
+  std::size_t written = 0;
+  while (written < text.size()) {
+    const auto got = ::write(out, text.data() + written, text.size() - written);
+    if (got <= 0) break;
+    written += static_cast<std::size_t>(got);
+  }
+  const bool ok = written == text.size() && ::fchmod(out, mode) == 0 && ::fsync(out) == 0;
+  ::close(out);
+  if (!ok || ::rename(temporary.c_str(), path.c_str()) != 0) {
+    ::unlink(temporary.c_str());
+    return false;
+  }
+  return true;
+}
+
+bool ReadWhole(const std::string& path, std::size_t max, std::string* text) {
+  const int in = ::open(path.c_str(), O_RDONLY | O_NOFOLLOW);
+  if (in < 0) return false;
+  text->clear();
+  char buffer[65536];
+  ssize_t got = 0;
+  while ((got = ::read(in, buffer, sizeof buffer)) > 0 && text->size() <= max) text->append(buffer, static_cast<std::size_t>(got));
+  ::close(in);
+  return got == 0 && text->size() <= max;
+}
+
+// A whole client installed with an earlier OrbisDesk host (a new package changes steam-host.exe, and with it the hash
+// Playden's marker and check carry) takes the packaged host in place of its steam.exe, so Online mode doesn't download
+// Valve's ~60 MB again. Only a client whose marker names the steam.exe it has (the earlier host, intact) and that has
+// its client DLLs; anything else is left to a fresh download. Nothing but OrbisDesk's own host ends up as steam.exe.
+bool TakeNewHost(const std::string& client_folder, const std::string& host_exe, const std::string& host_hash) {
+  std::string marker, host;
+  if (!ReadWhole(client_folder + "/.playden-steam-client", 128, &marker)) return false;
+  const auto space = marker.find(' ');
+  if (space == std::string::npos || !space || marker.size() != space + 1 + 64 + 1 || marker.back() != '\n') return false;
+  const std::string version = marker.substr(0, space), old_hash = marker.substr(space + 1, 64);
+  if (!std::all_of(version.begin(), version.end(), [](char c) { return c >= '0' && c <= '9'; }) || old_hash == host_hash)
+    return false;
+  if (playden::runtime::HashArtifactFile(client_folder + "/steam.exe").value_or("") != old_hash ||
+      !playden::runtime::HashArtifactFile(client_folder + "/steamclient64.dll") ||
+      !playden::runtime::HashArtifactFile(client_folder + "/steamclient.dll"))
+    return false;
+  if (!ReadWhole(host_exe, 64u << 20, &host) || !WriteWhole(client_folder + "/steam.exe", host, 0755)) return false;
+  if (playden::runtime::HashArtifactFile(client_folder + "/steam.exe").value_or("") != host_hash) return false;
+  return WriteWhole(client_folder + "/.playden-steam-client", version + " " + host_hash + "\n", 0644);
+}
+
+}  // namespace
 
 ValveClientResult InstalledValveClient(const std::string& client_folder, const std::string& host_exe) {
   ValveClientResult current;
@@ -14,6 +76,7 @@ ValveClientResult InstalledValveClient(const std::string& client_folder, const s
     current.error = "OrbisDesk's Steam host is missing or unreadable";
     return current;
   }
+  if (!playden::runtime::SteamClientInstalled(client_folder, *host_hash)) TakeNewHost(client_folder, host_exe, *host_hash);
   if (const auto version = playden::runtime::SteamClientInstalled(client_folder, *host_hash)) {
     const auto client_hash = playden::runtime::HashArtifactFile(client_folder + "/steamclient64.dll");
     if (client_hash && playden::runtime::HashArtifactFile(client_folder + "/steamclient.dll")) {

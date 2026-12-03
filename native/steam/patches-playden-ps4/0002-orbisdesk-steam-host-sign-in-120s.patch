@@ -1,0 +1,22 @@
+--- a/tools/steam-host/win/host.c
++++ b/tools/steam-host/win/host.c
+@@ -483,14 +483,16 @@
+  * may never say so, so the wait is short. Returns the milliseconds it took, or -1. */
+ enum {
+   kOwnedWaitMs = 10000,     /* after the sign-in */
+-  kOwnedDeadlineMs = 50000, /* from the host's start: the title waits 60 s from starting the second process */
++  kOwnedDeadlineMs = 130000, /* from the host's start: the sign-in's 120 s and 10 s more; Big Picture waits 150 s */
+ };
+ 
+ /* Both sign-in attempts end within the title's wait, from the host's start: the client's saved sign-in gets the first
+- * 20 s, the token what is left of 45 s. A sign-in that ended after the game started would connect it half-way. */
++ * 20 s, the token what is left of 120 s. A sign-in that ended after the game started would connect it half-way.
++ * OrbisDesk: 120 s, not 45: on the PS4 Steam's HTTPS ISteamDirectory/GetCMListForConnect can fail after ~35 s before
++ * its UDP fallback signs in (~42 s), past 45 s. Big Picture waits 150 s for the ready file. */
+ enum {
+   kCachedSignInDeadlineMs = 20000,
+-  kSignInDeadlineMs = 45000,
++  kSignInDeadlineMs = 120000,
+ };
+ 
+ static int64_t WaitOwned(uint32_t app_id, uint64_t deadline) {
