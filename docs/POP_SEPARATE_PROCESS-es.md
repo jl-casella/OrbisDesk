@@ -99,7 +99,7 @@ Cada punto se encontró en hardware. El comentario junto al código da la corrid
 - **Página compartida.** Con páginas de 16 KiB, el lugar del despachador de syscalls de ntdll (`0x7ffe1000`) comparte página del host con la vista compartida de `KUSER_SHARED_DATA`. Un segundo proceso pisaba el despachador del título, y explorer saltaba al ntdll del otro proceso. En el proceso separado esa página es privada y se refresca desde la vista compartida cada 15 ms.
 - **Vida del escritorio.** El servidor cierra un escritorio cuando solo quedan los hilos de su dueño. El proceso separado se vuelve proceso de *sistema* de Wine apenas se une, así su salida deja abierto el escritorio del título.
 - **Nombre del escritorio.** `ProcessParameters->Desktop` se pone en `WinSta0\shell` antes de que ntdll copie los parámetros para una imagen de 32 bits. Así todo programa cae en el escritorio del título.
-- **PE32.** La CPU es `wow64native.dll` con `PW_NATIVE_SIGNALS=1`, como en el título.
+- **PE32.** La CPU predeterminada es `wow64native.dll` con `PW_NATIVE_SIGNALS=1`, como en el título. Un directorio de juego puede elegir el traductor IA-32 colocando `orbisdesk-wow64-cpu.txt` junto al EXE con la única línea `wowprospero.dll`; `wow64native.dll` conserva explícitamente el valor predeterminado. El archivo solo afecta el proceso hijo de ese juego.
 - **Esperas.** Usan el `poll` del kernel en vez de un `sceNetEpoll` por llamada. Es una precaución: el título abortó al arrancar dentro de `sceNetEpollControl` después de sesiones con el hijo, hasta reiniciar. La causa no se probó.
 - **Salida del proceso.** Una aserción termina el proceso con `_exit`. Wine atiende `SIGABRT`, y los hijos que fallaban una aserción quedaban colgados.
 

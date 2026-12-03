@@ -460,11 +460,42 @@ static int split_cmdline(char *s, char **argv, int max){
     return n;
 }
 
+/* Per-game WoW64 selection is opt-in. The sidecar lives next to the EXE so an
+ * imported title can keep its setting with its files. */
+static const char *job_cpu_backend(const char *image, const char **source){
+    char path[1100], value[96];
+    const char *slash = strrchr(image, '/');
+    *source = "default";
+    if(!slash) return "wow64native.dll";
+    int n = snprintf(path, sizeof(path), "%.*s/orbisdesk-wow64-cpu.txt", (int)(slash - image), image);
+    if(n < 0 || (size_t)n >= sizeof(path)) return "wow64native.dll";
+    FILE *fp = fopen(path, "r");
+    if(!fp) return "wow64native.dll";
+    *source = "sidecar-invalid";
+    if(!fgets(value, sizeof(value), fp)){ fclose(fp); return "wow64native.dll"; }
+    fclose(fp);
+    value[strcspn(value, "\r\n")] = 0;
+    if(!strcmp(value, "wowprospero.dll")){
+        *source = "sidecar";
+        return "wowprospero.dll";
+    }
+    if(!strcmp(value, "wow64native.dll")) *source = "sidecar";
+    return "wow64native.dll";
+}
+
 /* called before __wine_main with the job's image: current directory and WoW64 CPU */
 static void job_prepare(const char *image){
     char unix_image[1024];
     unsigned machine = dos_to_unix(image, unix_image, sizeof(unix_image)) ? pe_machine(unix_image) : 0;
-    if(machine == 0x14c){ setenv("WINE_PS4_WOW64_CPU", "wow64native.dll", 1); setenv("PW_NATIVE_SIGNALS", "1", 1); }
+    if(machine == 0x14c){
+        const char *source;
+        const char *backend = job_cpu_backend(unix_image, &source);
+        setenv("WINE_PS4_WOW64_CPU", backend, 1);
+        if(!strcmp(backend, "wow64native.dll")) setenv("PW_NATIVE_SIGNALS", "1", 1);
+        else unsetenv("PW_NATIVE_SIGNALS");
+        clog("{\"build\":\"P019\",\"event\":\"wow64_cpu\",\"backend\":\"%s\",\"source\":\"%s\"}",
+             backend, source);
+    }
     int cd = job_cwd[0] ? pw_wine_chdir(0, job_cwd) : -2;
     clog("{\"build\":\"P019\",\"event\":\"job_prepared\",\"machine\":\"%04x\",\"cwd\":\"%s\",\"chdir\":%d,\"argc\":%d}",
          machine, job_cwd, cd, job_argc);

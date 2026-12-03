@@ -99,7 +99,7 @@ Each item was found on hardware. The comment next to the code gives the run and 
 - **Shared page.** With 16 KiB pages, ntdll's syscall-dispatcher slot (`0x7ffe1000`) shares a host page with the shared `KUSER_SHARED_DATA` view. A second process overwrote the title's dispatcher, and explorer then jumped into the other process's ntdll. In the separate process that page is private and refreshed from the shared view every 15 ms.
 - **Desktop lifetime.** The server closes a desktop when only the desktop owner's threads remain. The separate process makes itself a Wine *system* process right after joining, so its exit leaves the title's desktop open.
 - **Desktop name.** `ProcessParameters->Desktop` is set to `WinSta0\shell` before ntdll copies the parameters for a 32-bit image. Every program therefore lands on the title's desktop.
-- **PE32.** The CPU is `wow64native.dll` with `PW_NATIVE_SIGNALS=1`, as in the title.
+- **PE32.** The default CPU is `wow64native.dll` with `PW_NATIVE_SIGNALS=1`, as in the title. A game directory can opt into the IA-32 translator by placing `orbisdesk-wow64-cpu.txt` beside its EXE with the single line `wowprospero.dll`; `wow64native.dll` explicitly keeps the default. The sidecar affects only that game's child process.
 - **Waits** use the kernel's `poll` instead of a `sceNetEpoll` per call. The reason is precautionary: the title aborted at boot inside `sceNetEpollControl` after child sessions, until a reboot. The cause was not proven.
 - **Process exit.** An assertion ends the process with `_exit`. Wine handles `SIGABRT`, and asserting children used to stay hung.
 
