@@ -4,6 +4,8 @@
 
 #include <cerrno>
 #include <chrono>
+#include <cstdio>
+#include <ctime>
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <thread>
@@ -16,6 +18,8 @@ std::string Handoff(const std::string& dir) { return dir + "/online-session.txt"
 std::string ReadyFile(const std::string& dir) { return dir + "/steam-host.ready"; }
 std::string StopFile(const std::string& dir) { return dir + "/steam-host.stop"; }
 std::string StoppedFile(const std::string& dir) { return dir + "/steam-host.stopped"; }
+std::string AliveFile(const std::string& dir) { return dir + "/steam-host.alive"; }
+std::string NextFile(const std::string& dir) { return dir + "/steam-host.next"; }
 
 bool Exists(const std::string& path) {
   struct stat st {};
@@ -66,8 +70,28 @@ bool WriteSessionHandoff(const std::string& dir, std::uint32_t app, std::uint64_
 }
 
 void ClearFiles(const std::string& dir) {
-  for (const auto& path : {Handoff(dir), ReadyFile(dir), StopFile(dir), StoppedFile(dir)}) unlink(path.c_str());
+  for (const auto& path : {Handoff(dir), ReadyFile(dir), StopFile(dir), StoppedFile(dir), AliveFile(dir), NextFile(dir)})
+    unlink(path.c_str());
   unlink((Handoff(dir) + ".tmp").c_str());
+}
+
+bool HostAlive(const std::string& dir, int fresh_s, bool* signed_in) {
+  *signed_in = false;
+  struct stat st {};
+  if (stat(AliveFile(dir).c_str(), &st) != 0) return false;
+  const long long age = static_cast<long long>(time(nullptr)) - static_cast<long long>(st.st_mtime);
+  if (age > fresh_s || age < -fresh_s) return false;
+  std::string text;
+  int logged_on = 0;
+  unsigned app = 0;
+  if (!ReadSmall(AliveFile(dir), &text) || sscanf(text.c_str(), "alive %d %u", &logged_on, &app) != 2) return false;
+  *signed_in = logged_on == 1;
+  return true;
+}
+
+bool RequestNextGame(const std::string& dir, std::uint32_t app) {
+  unlink(ReadyFile(dir).c_str());
+  return app != 0 && WriteFile(NextFile(dir), "app=" + std::to_string(app) + "\n", 0600);
 }
 
 bool RemoveStaleHandoff(const std::string& dir) {

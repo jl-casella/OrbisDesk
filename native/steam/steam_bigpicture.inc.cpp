@@ -161,7 +161,6 @@ struct Shell {
   std::uint32_t running_app = 0;
   unsigned running_token = 0;
   int running_baseline = 0;
-  bool steam_host_active = false;
   // an Online game steam-open started for a request (ServeOnlineRequest): its token, until steam-open says it has
   // gone; and whether the client was opened for that request (it closes after the game)
   unsigned online_token = 0;
@@ -535,6 +534,8 @@ void OfferValveClientDownload(Shell& shell, const Game& game) {
   }
 }
 
+bool ReuseSteamHostLocked(Shell& shell, const Game& game);
+
 bool StartSteamHost(Shell& shell, const Game& game) {
   if (shell.session.steam_id == 0 || shell.session.account_name.empty() || shell.session.refresh_token.empty()) {
     StorageMessage("STEAM ONLINE\nSIGN IN TO STEAM AGAIN BEFORE STARTING THIS GAME.");
@@ -545,6 +546,18 @@ bool StartSteamHost(Shell& shell, const Game& game) {
     note("PWSTEAM valve_host exe_present=0");
     StorageMessage("STEAM ONLINE\nORBISDESK'S STEAM HOST IS MISSING FROM C:\\ORBIS\\STEAM. INSTALL ORBISDESK'S RUNTIME AGAIN.");
     return false;
+  }
+  // a host that stayed from the last game: no client check, handoff or sign-in again (its client was checked when
+  // it started)
+  std::lock_guard<std::mutex> hold(steam_host_lock);
+  if (steam_host.active) {
+    // one game at a time on the account's host
+    if (steam_host.in_use) {
+      note("PWSTEAM valve_host reuse=0 in_use=1 app=%u", game.app);
+      StorageMessage("STEAM ONLINE\nANOTHER GAME IS STILL USING STEAM ONLINE. CLOSE IT FIRST.");
+      return false;
+    }
+    if (ReuseSteamHostLocked(shell, game)) return true;
   }
   const auto client = orbisdesk::steamclient::InstalledValveClient(kValveClientFolder, kValveHostExe);
   if (!client.ok || ValveClientDownloading()) {
@@ -614,7 +627,8 @@ bool StartSteamHost(Shell& shell, const Game& game) {
   }, &failure);
   switch (ready) {
     case orbisdesk::steamhost::Ready::kOk:
-      shell.steam_host_active = true;
+      steam_host.active = steam_host.in_use = true;
+      steam_host.steam_id = shell.session.steam_id;
       note("PWSTEAM valve_host ready=1 version=%s", client.version.c_str());
       return true;
     case orbisdesk::steamhost::Ready::kFailed:
@@ -636,11 +650,75 @@ bool StartSteamHost(Shell& shell, const Game& game) {
   return false;
 }
 
-void StopSteamHost(Shell& shell) {
-  if (!shell.steam_host_active) return;
-  const bool stopped = orbisdesk::steamhost::Stop(kSteamHostStateDir, 10'000);
-  shell.steam_host_active = false;
-  note("PWSTEAM valve_host stopped=%d", stopped);
+// with steam_host_lock held: the host logs off and exits (a host that stopped answering is only forgotten)
+void StopSteamHostLocked(const char* why) {
+  if (!steam_host.active) return;
+  bool signed_in = false;
+  const bool alive = orbisdesk::steamhost::HostAlive(kSteamHostStateDir, kHostAliveFreshS, &signed_in);
+  const bool stopped = orbisdesk::steamhost::Stop(kSteamHostStateDir, alive ? 10'000 : 1'000);
+  steam_host = {};
+  note("PWSTEAM valve_host stopped=%d why=%s alive=%d", stopped, why, alive);
+}
+
+void StopSteamHostNow(const char* why) {
+  std::lock_guard<std::mutex> hold(steam_host_lock);
+  StopSteamHostLocked(why);
+}
+
+bool SteamHostInUse() {
+  std::lock_guard<std::mutex> hold(steam_host_lock);
+  return steam_host.active && steam_host.in_use;
+}
+
+// Every 5 s: an idle host stops after kHostIdleStopS, and one that stopped answering (it died, or the title's
+// second process went) is forgotten, so the next game starts a new one. Only tries the lock: a start or a game switch
+// in progress is left alone.
+void HostWatchdog() {
+  for (;;) {
+    std::this_thread::sleep_for(std::chrono::seconds(5));
+    std::unique_lock<std::mutex> hold(steam_host_lock, std::try_to_lock);
+    if (!hold.owns_lock() || !steam_host.active || steam_host.in_use) continue;
+    bool signed_in = false;
+    const bool alive = orbisdesk::steamhost::HostAlive(kSteamHostStateDir, kHostAliveFreshS * 2, &signed_in);
+    const auto idle = std::chrono::steady_clock::now() - steam_host.idle_since;
+    if (!alive) StopSteamHostLocked("not_answering");
+    else if (idle >= std::chrono::seconds(kHostIdleStopS)) StopSteamHostLocked("idle");
+  }
+}
+
+// The game it started has ended (or never started): the host stays, signed in, for the next one.
+void ReleaseSteamHost() {
+  static std::once_flag watchdog;
+  std::lock_guard<std::mutex> hold(steam_host_lock);
+  if (!steam_host.active || !steam_host.in_use) return;
+  steam_host.in_use = false;
+  steam_host.idle_since = std::chrono::steady_clock::now();
+  std::call_once(watchdog, [] { std::thread(HostWatchdog).detach(); });
+  note("PWSTEAM valve_host idle=1 stops_after_s=%d", kHostIdleStopS);
+}
+
+// with steam_host_lock held, the host active and idle: the next game through it when it is up and signed in with
+// this account; otherwise it stops and false (a new one starts, as before)
+bool ReuseSteamHostLocked(Shell& shell, const Game& game) {
+  bool signed_in = false;
+  const bool alive = orbisdesk::steamhost::HostAlive(kSteamHostStateDir, kHostAliveFreshS, &signed_in);
+  const bool same_account = steam_host.steam_id == shell.session.steam_id;
+  note("PWSTEAM valve_host reuse alive=%d signed_in=%d same_account=%d app=%u", alive, signed_in, same_account, game.app);
+  if (alive && signed_in && same_account) {
+    Splash("STARTING STEAM ONLINE");
+    std::string failure;
+    const bool asked = orbisdesk::steamhost::RequestNextGame(kSteamHostStateDir, game.app);
+    const auto ready = asked ? orbisdesk::steamhost::WaitForReady(kSteamHostStateDir, kHostNextGameMs, nullptr, &failure)
+                             : orbisdesk::steamhost::Ready::kFailed;
+    if (ready == orbisdesk::steamhost::Ready::kOk) {
+      steam_host.in_use = true;
+      note("PWSTEAM valve_host reused=1 app=%u", game.app);
+      return true;
+    }
+    note("PWSTEAM valve_host reused=0 asked=%d timeout=%d", asked, ready == orbisdesk::steamhost::Ready::kTimeout);
+  }
+  StopSteamHostLocked("not_reusable");
+  return false;
 }
 
 bool LaunchThroughExplorer(const orbisdesk::LaunchEntry& entry, unsigned* token) {
@@ -747,7 +825,7 @@ bool WaitForGame(Shell& shell) {
   if (ended) {
     shell.running_app = 0;
     shell.online_token = 0;
-    StopSteamHost(shell);
+    ReleaseSteamHost();
   }
   steam_ui_unhide();
   return ended;
@@ -1141,7 +1219,7 @@ bool LaunchModeMenu(const Game& game, const bp::GameView& page, const orbisdesk:
 // another launch mode (every mode, the approved review's decision 4).
 void AfterPlay(Shell& shell, const Game& game, const std::string& root, const orbisdesk::InstalledRecord& record,
                const LaunchOutcome& outcome) {
-  if (!outcome.started) StopSteamHost(shell);
+  if (!outcome.started) ReleaseSteamHost();
   auto state = ReadColdClient(root);
   state.last_seconds = outcome.seconds;
   state.last_code = outcome.state == 2 ? outcome.value : 0;
@@ -1223,7 +1301,7 @@ bool ServeOnlineRequest(Shell& shell) {
   }
   if (shell.running_app) {
     // the same game's launcher asking for it again (steam://run): its host is up already
-    if (shell.running_app == request.app && shell.steam_host_active) {
+    if (shell.running_app == request.app && SteamHostInUse()) {
       OnlineReply(request.token, "ready");
       return false;
     }
@@ -2189,6 +2267,14 @@ void DrawTab(Shell& shell) {
         kinds.push_back(5);
         view.rows.push_back({"Create shortcuts", "CROSS", false, true});
         kinds.push_back(6);
+        bool host_active = false, host_in_use = false;
+        {
+          std::lock_guard<std::mutex> hold(steam_host_lock);
+          host_active = steam_host.active, host_in_use = steam_host.in_use;
+        }
+        view.rows.push_back({"Steam Online", host_in_use ? "IN USE" : host_active ? "SIGNED IN \xc2\xb7 CROSS STOPS IT" : "NOT RUNNING",
+                             false, !host_active});
+        kinds.push_back(7);
       }
       view.rows.push_back({"Steam account", shell.session.account_name.empty() ? "SIGN OUT" : shell.session.account_name, false, false});
       kinds.push_back(4);
@@ -2228,6 +2314,11 @@ void DrawTab(Shell& shell) {
           view.lead = "Make the Desktop and Start menu shortcuts of every installed Steam game again.";
           view.detail = "For OrbisDesk installed again over kept games: one step for all of them, instead of Verify on "
                         "each. SteamStub games' shortcuts start them as Play does.";
+          break;
+        case 7:
+          view.lead = "Valve's Steam client stays signed in between Online games, so the next one starts at once.";
+          view.detail = "It stops after 15 minutes without an Online game, when you sign out and when OrbisDesk closes. "
+                        "Cross stops it now; the next Online game signs in again.";
           break;
         default:
           view.lead = "Signing out deletes the saved Steam session from this console.";
@@ -2366,7 +2457,7 @@ ShellExit TabButton(Shell& shell, unsigned button) {
       if (InOrbisDesk()) kinds.push_back(0);
       kinds.push_back(1);
       kinds.push_back(2);
-      if (InOrbisDesk()) kinds.push_back(3), kinds.push_back(5), kinds.push_back(6);
+      if (InOrbisDesk()) kinds.push_back(3), kinds.push_back(5), kinds.push_back(6), kinds.push_back(7);
       kinds.push_back(4);
       const int n = static_cast<int>(kinds.size());
       int& row = shell.set_row;
@@ -2425,6 +2516,13 @@ ShellExit TabButton(Shell& shell, unsigned button) {
         AddNonSteam(shell);
       } else if (kind == 6 && button == STEAM_UI_CROSS) {
         CreateAllShortcuts(shell);
+      } else if (kind == 7 && button == STEAM_UI_CROSS) {
+        if (SteamHostInUse()) {
+          StorageMessage("STEAM ONLINE\nAN ONLINE GAME IS STILL RUNNING. CLOSE IT FIRST.");
+        } else {
+          Splash("STOPPING STEAM ONLINE");
+          StopSteamHostNow("settings");
+        }
       } else if (kind == 4 && button == STEAM_UI_CROSS) {
         if (DownloadRunning()) StorageMessage("SIGN OUT\nPAUSE THE DOWNLOAD FIRST.");
         else if (ConfirmSignOut()) return kSignOut;
@@ -2507,7 +2605,7 @@ bool BigPictureShell(Context& context, const playden::StoredSession& session, Li
       note("PWSTEAM online game ended while shown=1");
       shell.running_app = 0;
       shell.online_token = 0;
-      StopSteamHost(shell);
+      ReleaseSteamHost();
       if (shell.online_opened && !shell.big_picture && !DownloadRunning()) {
         exit = kLeave;
         break;

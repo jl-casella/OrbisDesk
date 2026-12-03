@@ -1430,6 +1430,7 @@ int Run() {
   }
   note("PWSTEAM installs ok=%d failed=%d paused=%d", installs.ok, installs.failed, installs.paused);
   if (sign_out) {
+    StopSteamHostNow("sign_out");  // the host is signed in with this account: it goes with the session
     file.Clear();
     DeleteLibraryCache(LIBRARY_CACHE);
     note("PWSTEAM signed_out=1");

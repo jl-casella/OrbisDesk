@@ -3,7 +3,8 @@
 """native/steam/steam_valve_host.cpp, the Valve-client host's handshake files (docs/STEAM_ONLINE.md): the account
 handoff is written whole with mode 0600 and keep=0; a stale one is removed when the client opens; the ready file's
 "ok", "failed ...", the host's early exit and a timeout are told apart; Stop waits for the host's confirmation and
-clears every file either way."""
+clears every file either way. A host that stays between games: its alive file counts while it is fresh and says
+whether the account is signed in; the next game's request replaces the last answer and is written 0600."""
 import pathlib, subprocess, tempfile
 
 root = pathlib.Path(__file__).resolve().parents[1]
@@ -14,7 +15,9 @@ check = r'''
 #include <string>
 #include <sys/stat.h>
 #include <thread>
+#include <ctime>
 #include <unistd.h>
+#include <utime.h>
 using namespace orbisdesk::steamhost;
 static std::string Read(const std::string& path) {
   FILE* f = fopen(path.c_str(), "rb"); if (!f) return "";
@@ -60,7 +63,33 @@ int main(int argc, char** argv) {
   // no answer: false, and the files are cleared all the same
   WriteSessionHandoff(dir, 1, 2, "a", "T", "s");
   assert(!Stop(dir, 300) && !Exists(handoff) && !Exists(dir + "/steam-host.stop"));
-  puts("PASS: handoff 0600 and whole, stale handoff removed, ready/failed/exited/timeout, stop confirmed or not, files cleared");
+  // a host that stays: alive while its file is fresh, with the account's state; stale or unreadable: not alive
+  const std::string alive = dir + "/steam-host.alive";
+  bool signed_in = true;
+  assert(!HostAlive(dir, 5, &signed_in) && !signed_in);
+  Put(alive, "alive 1 17330\n");
+  assert(HostAlive(dir, 5, &signed_in) && signed_in);
+  Put(alive, "alive 0 17330\n");
+  assert(HostAlive(dir, 5, &signed_in) && !signed_in);
+  struct utimbuf old_time {time(nullptr) - 60, time(nullptr) - 60};
+  assert(utime(alive.c_str(), &old_time) == 0 && !HostAlive(dir, 5, &signed_in));
+  Put(alive, "garbage\n");
+  assert(!HostAlive(dir, 5, &signed_in));
+  // the next game: the last answer goes, the request is whole and 0600, WaitForReady takes the host's new answer
+  Put(dir + "/steam-host.ready", "ok\n");
+  assert(RequestNextGame(dir, 19680) && !Exists(dir + "/steam-host.ready"));
+  assert(Read(dir + "/steam-host.next") == "app=19680\n");
+  assert(stat((dir + "/steam-host.next").c_str(), &st) == 0 && (st.st_mode & 0777) == 0600);
+  assert(!RequestNextGame(dir, 0));
+  std::thread next([&] { usleep(100000); Put(dir + "/steam-host.ready", "ok\n"); });
+  assert(WaitForReady(dir, 2000, nullptr, nullptr) == Ready::kOk);
+  next.join();
+  // cleared with the rest
+  Put(alive, "alive 1 1\n");
+  ClearFiles(dir);
+  assert(!Exists(alive) && !Exists(dir + "/steam-host.next"));
+  puts("PASS: handoff 0600 and whole, stale handoff removed, ready/failed/exited/timeout, stop confirmed or not, files "
+       "cleared, a staying host's alive file and next game");
   return 0;
 }
 '''

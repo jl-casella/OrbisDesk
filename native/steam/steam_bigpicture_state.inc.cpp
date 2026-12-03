@@ -182,6 +182,23 @@ void StartDownload(Context& context, const playden::StoredSession& session, cons
                    orbisdesk::InstallPlan plan, const std::string& root, const orbisdesk::GameStorage& storage,
                    bool unmeasured_ok, bool again, orbisdesk::Precheck precheck, bool emulator);
 
+// ---- the Valve Steam host, which stays between Online games (docs/STEAM_ONLINE.md) ----
+// Signed in once, it takes the next game (steam-host.next) instead of signing in again. One game at a time: in_use
+// from its start until that game has ended. It stops after kHostIdleStopS without an Online game (HostWatchdog), at
+// sign-out, from Settings, and with the title. The state outlives a client run: a client opened for a shortcut and
+// closed after its game leaves the host for the next one.
+constexpr int kHostIdleStopS = 15 * 60;
+constexpr int kHostAliveFreshS = 5;    // its alive file is rewritten every second
+constexpr int kHostNextGameMs = 20'000;  // the next game's answer: its 10 s ownership wait and some
+struct SteamHostState {
+  bool active = false;   // started and signed in, not stopped since
+  bool in_use = false;   // a game started through it has not ended yet
+  std::uint64_t steam_id = 0;  // the account it signed in (never reused for another)
+  std::chrono::steady_clock::time_point idle_since{};
+};
+std::mutex steam_host_lock;  // held while the host starts, takes a game or stops; HostWatchdog only tries it
+SteamHostState steam_host;
+
 // ---- an Online game started from its shortcut, tile or steam://run (docs/STEAM_ONLINE.md) ----
 // C:\orbis\steam-open.exe starts those (the launch plan, RefreshLaunchPlan). For a game in Valve Steam (Online) mode
 // it first asks this client, which holds the signed-in session, to prepare the game as Play does (the Valve client,
