@@ -33,12 +33,3 @@ runs:
     - name: Install Zstandard archive reader
       shell: bash
       run: sudo apt-get install -y --no-install-recommends zstd
-    - name: Expose pinned CMake and Ninja tools
-      shell: bash
-      run: |
-        set -euo pipefail
-        for tool in cmake ninja; do
-          tool_path="$GITHUB_WORKSPACE/.deps/linux-tools/bin/$tool"
-          test -x "$tool_path"
-          sudo ln -sf "$tool_path" "/usr/local/bin/$tool"
-        done

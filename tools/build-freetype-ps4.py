@@ -9,6 +9,10 @@ PREFIX_MAP='-ffile-prefix-map=%s=. -ffile-prefix-map=%s=vk-h0'%(ROOT,pathlib.Pat
 source=ROOT/'.deps/shadPS4-fork/externals/freetype'
 work=ROOT/'build/freetype-ps4';work.mkdir(parents=True,exist_ok=True)
 sdk=ROOT/'.deps/sdk/OpenOrbis/PS4Toolchain'
+cmake=ROOT/'.deps/linux-tools/cmake/data/bin/cmake'
+ninja=ROOT/'.deps/linux-tools/bin/ninja'
+if not cmake.is_file() or not ninja.is_file():
+    raise SystemExit('Pinned CMake/Ninja tools are missing from .deps/linux-tools')
 lock=json.loads((ROOT/'fork.lock.json').read_text())
 commit=subprocess.check_output(['git','-C',str(ROOT/'.deps/shadPS4-fork'),'rev-parse','HEAD'],text=True).strip()
 if commit!=lock['commit']:
@@ -27,12 +31,13 @@ inputs={str(p.relative_to(source)):sha(p) for p in sorted(source.rglob('*'))
 flags=(f'--target=x86_64-pc-freebsd12-elf -fPIC -march=btver2 -isysroot {sdk} -isystem {sdk}/include '
        f'-include {ROOT}/platform/ps4/pw_freetype_posix.h -I{ROOT}/platform/ps4 '
        '-DFT_CONFIG_OPTIONS_H=\\\"pw_freetype_options.h\\\" '+PREFIX_MAP)
-configure=['cmake','-S',str(source),'-B',str(work),'-G','Ninja','-DCMAKE_SYSTEM_NAME=FreeBSD',
+configure=[str(cmake),'-S',str(source),'-B',str(work),'-G','Ninja',
+           '-DCMAKE_MAKE_PROGRAM='+str(ninja),'-DCMAKE_SYSTEM_NAME=FreeBSD',
            '-DCMAKE_SYSTEM_PROCESSOR=x86_64','-DCMAKE_C_COMPILER=clang','-DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY',
            '-DCMAKE_C_FLAGS='+flags,'-DCMAKE_BUILD_TYPE=Release','-DBUILD_SHARED_LIBS=OFF',
            *['-DFT_DISABLE_'+name+'=TRUE' for name in ('ZLIB','BZIP2','PNG','HARFBUZZ','BROTLI')]]
 with (work/'configure.log').open('w') as log:subprocess.run(configure,stdout=log,stderr=subprocess.STDOUT,check=True)
-with (work/'build.log').open('w') as log:subprocess.run(['cmake','--build',str(work),'--parallel','12'],stdout=log,stderr=subprocess.STDOUT,check=True)
+with (work/'build.log').open('w') as log:subprocess.run([str(cmake),'--build',str(work),'--parallel','12'],stdout=log,stderr=subprocess.STDOUT,check=True)
 library=work/'libfreetype.a'
 licenses=work/'licenses';licenses.mkdir(exist_ok=True)
 for name in ('LICENSE.TXT','docs/FTL.TXT'):
