@@ -202,7 +202,7 @@ with (work/'gpu-build.log').open('w') as log:
         # even though the initial Mesa build ran in a separate shell that set
         # this PATH locally.
         env = dict(os.environ)
-        env['PATH'] = str(home/'host-tools/bin') + ':' + env.get('PATH', '')
+        env['PATH'] = str(home/'mesa-venv/bin') + ':' + str(home/'host-tools/bin') + ':' + env.get('PATH', '')
         subprocess.run([str(ninja),'-C',str(home/'build/mesa-wine'),'src/amd/common/libamd_common.a'],
                        stdout=log,stderr=subprocess.STDOUT,check=True,env=env)
     except subprocess.CalledProcessError:
