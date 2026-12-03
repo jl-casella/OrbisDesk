@@ -185,6 +185,8 @@ selected=work/'system.c';selected.write_text(text)
 obj=work/'system.o';command=[str(selected) if arg==str(original) else str(obj) if arg==str(ROOT/'build/wine-boot/system.o') else arg for arg in entry['command']]
 with (work/'compile.log').open('w') as log:subprocess.run(command,cwd=ROOT/'.deps/wine/ps4-unix',stdout=log,stderr=subprocess.STDOUT,check=True)
 home=pathlib.Path.home()/'vk-h0'
+ninja=ROOT/'.deps/linux-tools/bin/ninja'
+if not ninja.is_file():raise SystemExit('Pinned Ninja is missing from .deps/linux-tools/bin')
 gpu_source=home/'src/mesa-crema/src/amd/common/ac_ps4_drm.c'
 subprocess.run(['python3',str(ROOT/'tools/vk-h0/patch-crema-telemetry.py'),str(gpu_source)],check=True)
 # W286: RADV's own files (radv-ps4.log, GPU hang and fault reports, flight recorder) go to the renamed state
@@ -194,7 +196,12 @@ if gpu_text.count('/data/orbis-win/gpu'):gpu_source.write_text(gpu_text.replace(
 if '/data/orbis-win' in gpu_source.read_text() or gpu_source.read_text().count('/data/orbisdesk/gpu')<12:
     raise SystemExit('ac_ps4_drm.c: GPU log paths not as expected')
 with (work/'gpu-build.log').open('w') as log:
-    subprocess.run(['ninja','-C',str(home/'build/mesa-wine'),'src/amd/common/libamd_common.a'],stdout=log,stderr=subprocess.STDOUT,check=True)
+    try:
+        subprocess.run([str(ninja),'-C',str(home/'build/mesa-wine'),'src/amd/common/libamd_common.a'],
+                       stdout=log,stderr=subprocess.STDOUT,check=True)
+    except subprocess.CalledProcessError:
+        print('\n'.join((work/'gpu-build.log').read_text(errors='replace').splitlines()[-80:]),flush=True)
+        raise
 gpu_lib=home/'build/mesa-wine/src/amd/common/libamd_common.a'
 report={'wine_commit':base['wine_commit'],'original_source_sha256':sha(original),
         'source_sha256':sha(selected),'object':str(obj.relative_to(ROOT)),'object_sha256':sha(obj),'command':command}
