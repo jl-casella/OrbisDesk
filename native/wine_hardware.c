@@ -1065,6 +1065,29 @@ static int windows_unix_path(const char *windows_path,char *out,size_t size)
     out[n]=0;return 1;
 }
 
+/* Imported games carry an optional WoW64 CPU choice in a sidecar next to the executable.
+ * Keep native WoW64 as the default; only the exact translator marker selects wowprospero. */
+static const char *pw_hw_guest_cpu(const char *windows_exe,char *argument,size_t argument_size,const char **source)
+{
+    char unix_exe[1024],sidecar[1100],value[64];
+    const char *backend="wow64native.dll",*slash;
+    *source="default";
+    if(!windows_unix_path(windows_exe,unix_exe,sizeof(unix_exe)) || !(slash=strrchr(unix_exe,'/'))) goto done;
+    int n=snprintf(sidecar,sizeof(sidecar),"%.*s/orbisdesk-wow64-cpu.txt",(int)(slash-unix_exe),unix_exe);
+    if(n<0 || (size_t)n>=sizeof(sidecar)) goto done;
+    FILE *fp=fopen(sidecar,"r");
+    if(!fp) goto done;
+    *source="sidecar-invalid";
+    if(!fgets(value,sizeof(value),fp)){fclose(fp);goto done;}
+    fclose(fp);
+    value[strcspn(value,"\r\n")]=0;
+    if(!strcmp(value,"wowprospero.dll")){backend="wowprospero.dll";*source="sidecar";}
+    else if(!strcmp(value,"wow64native.dll"))*source="sidecar";
+done:
+    snprintf(argument,argument_size,"--wow64-cpu=%s",backend);
+    return backend;
+}
+
 /* W116: the PE machine of a program given by its Windows path on drive C: (phase 10: or D:..K:),
  * or 0 with the reason in the log (not found, not a PE). */
 static int pe_machine(const char *windows_path)
@@ -1562,7 +1585,8 @@ int main(void)
      * (W015 dropped it with the PE64 fixture; W013/W014 passed it). */
     /* W137: phase 5A, 32-bit code runs natively in compatibility mode (wow64native, W135 probe);
      * wow64.dll falls back to wowprospero.dll when wow64native does not start */
-    static char wow64_cpu[]="--wow64-cpu=wow64native.dll";
+    static char wow64_cpu[40];
+    const char *wow64_backend="wow64native.dll",*wow64_source="default";
     int machine=pe_machine(exe_arg+11);
     /* W129: a program started on its own (relaunch or launch.txt) starts in its own folder, as
      * Explorer would open it; Wine takes the process's current directory from the Unix one.
@@ -1616,8 +1640,17 @@ int main(void)
      * W178: without its counters (PW_VK_BATCH_STATS, PW_VK_BATCH_FALLBACK_PROFILE) and without
      * wow64native's profiler (PW_NATIVE_PROFILE, PW_QPC_TSC_HZ), which measured the W159-W167 work. */
     static char vk_batch[]="--env=PW_VK_BATCH=1";
-    if(machine==0x14c) {args[argc++]=wow64_cpu;cpu="wow64native";if(pw_trace_on()) args[debug_arg]=pe32_log;args[d3d_arg]=d3d_vulkan;
-                        args[argc++]=native_signals;args[argc++]=fit;args[argc++]=vk_batch;}
+    if(machine==0x14c) {
+        wow64_backend=pw_hw_guest_cpu(exe_arg+11,wow64_cpu,sizeof(wow64_cpu),&wow64_source);
+        args[argc++]=wow64_cpu;
+        cpu=!strcmp(wow64_backend,"wowprospero.dll")?"wowprospero":"wow64native";
+        note(HW_BUILD " wow64_cpu image=%s backend=%s source=%s\n",exe_arg+11,wow64_backend,wow64_source);
+        if(pw_trace_on()) args[debug_arg]=pe32_log;
+        args[d3d_arg]=d3d_vulkan;
+        if(!strcmp(wow64_backend,"wow64native.dll")) args[argc++]=native_signals;
+        else unsetenv("PW_NATIVE_SIGNALS");
+        args[argc++]=fit;args[argc++]=vk_batch;
+    }
     /* B0 of the plan for 32-bit guests of explorer (pe32-en-explorer-plan.md): explorer with the raw
      * signal entry 32-bit code needs, while C:\orbis\wow64probe.txt exists; C:\orbis\wow64probe64.exe
      * then measures the low address space and initializes wow64native in this process */
