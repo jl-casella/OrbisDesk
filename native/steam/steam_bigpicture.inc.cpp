@@ -1655,9 +1655,8 @@ bp::GameView GameViewFor(Shell& shell, const Game& game, std::vector<Action>* ac
                     "EXECUTABLE chooses another one.";
         view.note_warn = true;
       } else if (stub && !(entry.ok && entry.chosen)) {
-        view.note = "SteamStub DRM: Direct mode cannot pass this check. Press Triangle and choose Valve Steam (Online), "
-                    "the recommended mode. It uses your signed-in Steam account; start from Big Picture. This mode "
-                    "still needs console validation.";
+        view.note = "SteamStub DRM: this mode can't start it. Triangle chooses Valve Steam (Online), the recommended "
+                    "mode: Play then signs in to Valve's Steam client with your account first.";
         view.note_warn = true;
       } else if (entry.ok) {
         view.note = "Play opens " + Basename(entry.image) + (entry.chosen ? " (chosen with EXECUTABLE)" : "") +

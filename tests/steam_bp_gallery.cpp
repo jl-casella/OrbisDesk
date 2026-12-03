@@ -502,10 +502,11 @@ int main(int argc, char** argv) {
                {"ColdClient + SteamStub compatibility", "", false, false, {{"EXPERIMENTAL", 2}}},
                {"Valve Steam (Online)", "", false, false, {{"RECOMMENDED", 0}}}};
     ls.selected = 4;
-    ls.text = "Valve's official Steam client uses this signed-in account for Steam networking and legitimate SteamStub "
-              "entitlement checks. Start from Big Picture. Console validation is still required.";
+    ls.text = "Valve's own Steam client signs in with this account in the background. The game keeps its Steam files, "
+              "so its online features and ownership checks reach Valve. Recommended for this game. Start it from Big "
+              "Picture.";
     shot("24-launch-mode-steamstub", [&](Painter& p) { DrawChoice(p, ls); },
-         {"STEAMSTUB: PLAY STAYS OFF", "THE GAME HAS NO STEAM_API.DLL", "Valve Steam (Online)", "RECOMMENDED", "entitlement checks"});
+         {"STEAMSTUB: PLAY STAYS OFF", "THE GAME HAS NO STEAM_API.DLL", "Valve Steam (Online)", "RECOMMENDED", "ownership checks"});
   }
   {
     // covers: a PNG written here, decoded and box-filtered to 144x216, saved and read back as Big Picture does

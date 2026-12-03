@@ -973,8 +973,7 @@ void InstallGame(Context& context, const playden::StoredSession& session, const 
       steam_ui_show(("STEAMSTUB DRM\n" + game.name + "\n" WARN_LINE
                      "DIRECT MODE CANNOT START THIS GAME. VALVE STEAM (ONLINE) IS THE INTENDED MODE: IT USES YOUR "
                      "SIGNED-IN STEAM ACCOUNT FOR THE DRM CHECK. AFTER INSTALL, CHOOSE IT IN LAUNCH MODE AND START "
-                     "FROM BIG PICTURE. THIS MODE STILL NEEDS CONSOLE VALIDATION.\nONLY THE START OF THE EXECUTABLE "
-                     "WAS DOWNLOADED TO CHECK IT: " +
+                     "FROM BIG PICTURE.\nONLY THE START OF THE EXECUTABLE WAS DOWNLOADED TO CHECK IT: " +
                      Size(precheck.fetched) + ".\nTHE FULL INSTALL WOULD TAKE " + Size(plan.install_bytes) + "." PAGE_FOOTER
                      "O: DO NOT INSTALL     OPTIONS: INSTALL FOR STEAM ONLINE")
                         .c_str(),
@@ -1001,8 +1000,7 @@ void InstallGame(Context& context, const playden::StoredSession& session, const 
                      (space.ok ? Size(space.bytes) : std::string("COULD NOT BE MEASURED")) + "\nFOLDER: " + root + "\n";
   if (steamstub_anyway)
     page += WARN_LINE "STEAMSTUB: DIRECT MODE CANNOT START THIS GAME. AFTER INSTALL, CHOOSE VALVE STEAM (ONLINE) IN "
-            "LAUNCH MODE AND START FROM BIG PICTURE. IT USES YOUR SIGNED-IN STEAM ACCOUNT; THIS MODE STILL NEEDS "
-            "CONSOLE VALIDATION.\n";
+            "LAUNCH MODE AND START FROM BIG PICTURE.\n";
   else if (!again && !precheck.ran)
     page += WARN_LINE "THE EXECUTABLE COULD NOT BE CHECKED FOR STEAMSTUB BEFORE THE DOWNLOAD: " + precheck.failure + "\n";
   if (!space.ok)
