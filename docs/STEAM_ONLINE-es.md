@@ -21,7 +21,19 @@ Esta es la arquitectura de Playden PS4 portada a OrbisDesk. El host y el instala
 6. Cuando el host indica readiness, OrbisDesk escribe `steam_appid.txt` junto al exe elegido y en su directorio de trabajo, y luego inicia el exe del juego con sus propios archivos Steam. No ejecuta `ClaimSteamRegistration` durante este inicio porque borraría el registro activo del cliente.
 7. Al terminar el juego, OrbisDesk pide al host que cierre sesión y salga. Un fallo de login, salida temprana del host, timeout o fallo al iniciar el juego también limpia el handoff y solicita el cierre del host.
 
-Los planes de accesos directos de Escritorio/Inicio y `steam://run` quedan bloqueados para Online. No tienen la sesión activa disponible para crear un handoff seguro. Los juegos Online se inician desde Big Picture.
+## Accesos directos, tiles de PS4 Home y steam://run
+
+Un juego Online también se inicia desde sus accesos directos de Escritorio e Inicio, su tile de PS4 Home y los enlaces `steam://run`, no solo desde Jugar. Estos caminos ejecutan `C:\orbis\steam-open.exe` dentro de Wine. Ese programa no tiene sesión de cuenta, así que le pide al cliente Steam del título que prepare el juego y después inicia el juego él mismo:
+
+1. Elegir Valve Steam (Online) en Launch Mode escribe el plan de inicio del juego como `state=online` (`Z:\orbisdesk\steam\launch\<app>.plan`), con el mismo ejecutable que inicia Jugar. Sus accesos directos se reescriben para iniciar `steam-open.exe --play <app>`. Un tile creado después de la elección inicia lo mismo. Un tile creado antes conserva lo que tenía al crearse, así que hay que quitarlo y agregarlo de nuevo. Para los juegos que ya estaban en Online antes de este cambio, **Create shortcuts** en Settings reescribe sus accesos directos una vez; los planes se reescriben al abrir el cliente.
+2. steam-open envía `<steam-online> <app> <token>` al lado nativo por el canal existente de perfiles del mando ([hw_pad.c](../native/hw_pad.c)). El pedido lleva solo el ID de la app y un token aleatorio, sin datos de la cuenta. Si el cliente Steam no está abierto, se abre para el pedido. Si está detrás de un juego, vuelve sobre él.
+3. Big Picture prepara el juego como lo hace Jugar, en su propia pantalla: la comprobación y la oferta de descarga del cliente, el handoff de la cuenta, el host y la pantalla de inicio. Responde en `Z:\orbisdesk\steam\online-reply.txt` con `<token> ready`, o `<token> failed <motivo>`. Un motivo vacío significa que Big Picture ya mostró la razón en su pantalla. El handoff sigue siendo el mismo archivo con modo 0600, que se borra cuando el host lo lee, y ningún token llega al acceso directo, al plan, a la respuesta ni a los logs.
+4. Con `ready`, Big Picture se oculta y steam-open inicia el juego con `CreateProcessW`, con los argumentos de la URL en `steam://run`. Espera al juego y a lo que el juego haya iniciado. No espera a los programas que ya estaban abiertos antes del juego. Después envía `<steam-online-end> <token>` y Big Picture detiene el host.
+5. Si el cliente se abrió solo para este pedido, se cierra después del juego, salvo que haya una descarga en curso, y siguen el escritorio o el final del tile. Si ya estaba abierto, vuelve como después de Jugar.
+
+Si no hay una cuenta iniciada, el cliente no muestra su pantalla de inicio de sesión para un pedido así. steam-open muestra: "Steam is not signed in on this console. Open Steam in OrbisDesk, sign in, then start the game again." A un segundo pedido mientras se prepara otro se le dice que Steam está ocupado. Un pedido de otro juego mientras corre uno iniciado desde Steam se rechaza con un mensaje. Un `steam://run` del propio launcher del juego en curso recibe `ready` enseguida, porque su host ya está activo.
+
+Un tile de PS4 Home inicia OrbisDesk sin el escritorio, así que ningún Explorer responde los pedidos de inicio que Big Picture usa para iniciar el host. En el inicio desde un tile (`--wait`), steam-open los responde él mismo mientras se prepara el juego y mientras corre (`Z:\orbisdesk\process-p014\title-launch`, como hace [patch-explorer-open.py](../tools/patch-explorer-open.py) en el escritorio).
 
 ## Rutas y diagnóstico
 
@@ -30,7 +42,7 @@ Los planes de accesos directos de Escritorio/Inicio y `steam://run` quedan bloqu
 - Host incluido: `C:\orbis\steam\steam-host.exe` dentro del prefijo Wine; el instalador lo copia como `steam.exe` en la carpeta del cliente Valve. Se compila desde la fuente fijada de Playden PS4 con [native/steam/patches-playden-ps4](../native/steam/patches-playden-ps4/) aplicado sin fuzz: las rutas del handoff de OrbisDesk y el aviso de parada (0001), y los plazos de 120 s para el inicio de sesión y 130 s para el entitlement (0002).
 - Handoff y marcadores stop/ready: `/data/orbisdesk/steam/` ([steam_valve_host.cpp](../native/steam/steam_valve_host.cpp)). El handoff se escribe en un archivo temporal con modo 0600 y se renombra; el host lo borra apenas lo lee (`keep=0`). Si el título termina antes de que el host lo lea, el cliente Steam lo borra la próxima vez que se abre (`PWSTEAM valve_host stale_handoff_removed=1`).
 - Log del host: `/data/orbisdesk/steam/steam-host.log`; nunca debe contener el refresh token
-- Eventos nativos: `PWSTEAM valve_client`, `PWSTEAM valve_host`, `PWSTEAM launch_mode` y `PWSTEAM play ended`
+- Eventos nativos: `PWSTEAM valve_client`, `PWSTEAM valve_host`, `PWSTEAM launch_mode`, `PWSTEAM play ended` y `PWSTEAM online` (pedidos de accesos directos, tiles y enlaces). steam-open escribe `PWSTEAM url run via=... plan=online` en `Z:\orbisdesk\steam\url-run.txt`.
 
 ## El host en un proceso separado
 
@@ -52,5 +64,6 @@ El cliente Valve corre como un proceso propio de la PS4 (native/pop_wine_child.c
 - Cerrar el juego normalmente y volviendo a Big Picture; verificar que el host cierre sesión/salga y que el próximo inicio empiece limpio.
 - Con el cliente ausente, comprobar que Jugar no inicia el juego ni descarga nada sin confirmación, que la descarga aparece en Downloads con progreso (también en cola detrás de un juego) y que tras terminar el juego Online se inicia.
 - Probar cuenta ausente, error de red, timeout del host, actualización del cliente y descarga interrumpida. Verificar que los fallos no dejen refresh token ni registro activo obsoleto.
+- Iniciar un juego Online desde su acceso directo del Escritorio con el cliente cerrado y abierto, desde su tile de PS4 Home y desde un enlace `steam://run`. En cada caso, confirmar la pantalla de inicio, el juego, que el host se detenga después del juego y la vuelta al escritorio, a Big Picture o a PS4 Home. Repetir sin sesión iniciada y confirmar el mensaje.
 
 Un host compilado o un marcador ready no prueban que el juego recibió Steam networking ni que pasó la comprobación de propiedad de Valve.

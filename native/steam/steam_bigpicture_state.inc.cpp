@@ -181,3 +181,43 @@ bool DownloadingApp(std::uint32_t app) { return download && download->app == app
 void StartDownload(Context& context, const playden::StoredSession& session, const Game& game,
                    orbisdesk::InstallPlan plan, const std::string& root, const orbisdesk::GameStorage& storage,
                    bool unmeasured_ok, bool again, orbisdesk::Precheck precheck, bool emulator);
+
+// ---- an Online game started from its shortcut, tile or steam://run (docs/STEAM_ONLINE.md) ----
+// C:\orbis\steam-open.exe starts those (the launch plan, RefreshLaunchPlan). For a game in Valve Steam (Online) mode
+// it first asks this client, which holds the signed-in session, to prepare the game as Play does (the Valve client,
+// the account handoff, the host, the splash): "<steam-online> <app> <token>" through native/hw_pad.c
+// (pw_hw_steam_online, steam_client.cpp). The answer goes to kOnlineReply: "<token> ready" (steam-open starts the
+// game), or "<token> failed <why>" (an empty why: the client already said it on its screen). When the game has
+// gone, steam-open sends "<steam-online-end> <token>" and the host stops. The request carries no account data.
+constexpr char kOnlineReply[] = DATA_DIR "/online-reply.txt";
+struct OnlineRequest {
+  std::uint32_t app = 0;
+  unsigned token = 0;
+};
+std::mutex online_lock;
+OnlineRequest online_pending;               // asked, not taken yet (TakeOnlineRequest)
+std::atomic<unsigned> online_ended{0};      // steam-open's word that the game of this token has gone
+std::atomic<bool> online_opened_client{false};  // the client was opened for a request: it closes after the game
+
+void OnlineReply(unsigned token, const std::string& what) {
+  const std::string text = std::to_string(token) + " " + what + "\n", temp = std::string(kOnlineReply) + ".tmp";
+  const bool written = WriteText(temp, text, 0644) && rename(temp.c_str(), kOnlineReply) == 0;
+  note("PWSTEAM online reply=%s written=%d", what.substr(0, what.find(' ')).c_str(), written);
+}
+
+bool TakeOnlineRequest(OnlineRequest* request) {
+  std::lock_guard<std::mutex> hold(online_lock);
+  if (!online_pending.token) return false;
+  *request = online_pending;
+  online_pending = {};
+  return true;
+}
+
+// a request nobody will take any more (the client closes, or can't sign in): its answer with why
+void FailOnlineRequest(const std::string& why) {
+  OnlineRequest request;
+  if (TakeOnlineRequest(&request)) {
+    note("PWSTEAM online request app=%u dropped=1", request.app);
+    OnlineReply(request.token, "failed " + why);
+  }
+}

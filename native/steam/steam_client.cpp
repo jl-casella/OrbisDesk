@@ -793,7 +793,7 @@ std::string ChooseLanguage(const std::string& heading, const std::vector<std::st
 // a SteamStub game's launch plan for its shortcut, and whether a game's launch mode uses the ColdClient loader
 // (steam_bigpicture.inc.cpp)
 void RefreshLaunchPlan(std::uint32_t app);
-bool ColdClientOn(const std::string& root);
+bool ShortcutThroughLauncher(const std::string& root);
 #include "steam_storage_ui.inc.cpp"
 
 // What came of an install, as its result page says it (without the footer): the shortcuts S5 makes, the
@@ -807,7 +807,7 @@ std::string FinishInstall(const Game& game, const orbisdesk::InstallPlan& plan, 
     // SteamStub first, with the supported Valve Steam Online path made explicit.
     if (result.steamstub)
       page += WARN_LINE "STEAMSTUB DRM: DIRECT MODE CANNOT START THIS GAME. CHOOSE VALVE STEAM (ONLINE) IN LAUNCH MODE, "
-              "THEN PLAY FROM BIG PICTURE. THE GAME STILL CHECKS YOUR STEAM ACCOUNT.\n";
+              "THEN PLAY. THE GAME STILL CHECKS YOUR STEAM ACCOUNT.\n";
     page += "FILES: " + std::to_string(result.verified) + " VERIFIED - " + Size(result.bytes) + "\n";
     if (!plan.executable.empty())
       page += "EXECUTABLE: " + plan.executable + " - " + (result.arch.empty() ? "NOT READ" : result.arch) + "\n";
@@ -817,7 +817,7 @@ std::string FinishInstall(const Game& game, const orbisdesk::InstallPlan& plan, 
     if (plan.languages.size() > 1) page += "LANGUAGE: " + LanguageName(plan.language) + "\n";
     // S5: a launcher in OrbisDesk's Explorer (Desktop and Start menu - Programs - Steam)
     const auto shortcut =
-        orbisdesk::WriteGameShortcuts(game.app, game.name, result, root, plan.language, "", ColdClientOn(root));
+        orbisdesk::WriteGameShortcuts(game.app, game.name, result, root, plan.language, "", ShortcutThroughLauncher(root));
     note("PWSTEAM shortcut prefix=%d desktop=%d start=%d launcher=%d skipped=%s language_args=%s", shortcut.prefix,
          !shortcut.desktop.empty(), !shortcut.start.empty(), shortcut.launcher, shortcut.skipped.c_str(),
          shortcut.language_arguments.empty() ? "none" : shortcut.language_arguments.c_str());
@@ -827,8 +827,8 @@ std::string FinishInstall(const Game& game, const orbisdesk::InstallPlan& plan, 
     else if (!shortcut.prefix)
       page += "ORBISDESK IS NOT INSTALLED ON THIS CONSOLE: NO SHORTCUT WAS MADE.\n";
     else if (shortcut.skipped == "steamstub")
-      page += WARN_LINE "NO SHORTCUT WAS MADE: STEAMSTUB NEEDS A LIVE STEAM SESSION. CHOOSE VALVE STEAM (ONLINE) AND "
-              "START FROM BIG PICTURE.\n";
+      page += WARN_LINE "NO SHORTCUT WAS MADE: STEAMSTUB NEEDS VALVE STEAM (ONLINE). CHOOSING IT IN LAUNCH MODE MAKES "
+              "THE SHORTCUTS.\n";
     else
       page += WARN_LINE "NO SHORTCUT WAS MADE IN ORBISDESK: " + Upper(shortcut.skipped) + ".\n";
     if (emulator) {
@@ -972,8 +972,8 @@ void InstallGame(Context& context, const playden::StoredSession& session, const 
     if (precheck.steamstub) {
       steam_ui_show(("STEAMSTUB DRM\n" + game.name + "\n" WARN_LINE
                      "DIRECT MODE CANNOT START THIS GAME. VALVE STEAM (ONLINE) IS THE INTENDED MODE: IT USES YOUR "
-                     "SIGNED-IN STEAM ACCOUNT FOR THE DRM CHECK. AFTER INSTALL, CHOOSE IT IN LAUNCH MODE AND START "
-                     "FROM BIG PICTURE.\nONLY THE START OF THE EXECUTABLE WAS DOWNLOADED TO CHECK IT: " +
+                     "SIGNED-IN STEAM ACCOUNT FOR THE DRM CHECK. AFTER INSTALL, CHOOSE IT IN LAUNCH MODE.\nONLY THE "
+                     "START OF THE EXECUTABLE WAS DOWNLOADED TO CHECK IT: " +
                      Size(precheck.fetched) + ".\nTHE FULL INSTALL WOULD TAKE " + Size(plan.install_bytes) + "." PAGE_FOOTER
                      "O: DO NOT INSTALL     OPTIONS: INSTALL FOR STEAM ONLINE")
                         .c_str(),
@@ -1000,7 +1000,7 @@ void InstallGame(Context& context, const playden::StoredSession& session, const 
                      (space.ok ? Size(space.bytes) : std::string("COULD NOT BE MEASURED")) + "\nFOLDER: " + root + "\n";
   if (steamstub_anyway)
     page += WARN_LINE "STEAMSTUB: DIRECT MODE CANNOT START THIS GAME. AFTER INSTALL, CHOOSE VALVE STEAM (ONLINE) IN "
-            "LAUNCH MODE AND START FROM BIG PICTURE.\n";
+            "LAUNCH MODE.\n";
   else if (!again && !precheck.ran)
     page += WARN_LINE "THE EXECUTABLE COULD NOT BE CHECKED FOR STEAMSTUB BEFORE THE DOWNLOAD: " + precheck.failure + "\n";
   if (!space.ok)
@@ -1372,6 +1372,13 @@ int Run() {
   // 4-5: a saved session, else a sign-in
   const orbisdesk::SessionFile file(context.data);
   auto session = Restore(context, file);
+  if (!session && online_opened_client) {
+    // opened for an Online game's shortcut, tile or steam://run: no QR sign-in in its place; steam-open says why
+    note("PWSTEAM online request signed_in=0");
+    FailOnlineRequest("Steam is not signed in on this console. Open Steam in OrbisDesk, sign in, then start the game "
+                      "again.");
+    return kDeclined;
+  }
   if (!session) {
     // no saved session (never signed in, signed out, or Steam revoked it): no library of a past one
     DeleteLibraryCache(LIBRARY_CACHE);
@@ -1468,7 +1475,15 @@ std::atomic<bool> client_running{false};
 bool root_mode = false;
 void* ClientThread(void*) {
   ClientRun();
+  // under the request lock: a request either finds the client running (and is answered by it, or here) or opens it
+  std::lock_guard<std::mutex> hold(online_lock);
   client_running = false;
+  online_opened_client = false;
+  if (online_pending.token) {
+    note("PWSTEAM online request app=%u dropped=1", online_pending.app);
+    OnlineReply(online_pending.token, "failed Steam closed before the game could start.");
+    online_pending = {};
+  }
   return nullptr;
 }
 }  // namespace
@@ -1476,6 +1491,22 @@ void* ClientThread(void*) {
 // OrbisDesk's ROOT mode (GoldHEN's jailbreak, native/wine_hardware.c W228): only logged here; the free
 // space measurement tries the same calls either way. Weak, so the client links without it.
 extern "C" int pw_hw_root_mode(void) __attribute__((weak));
+
+namespace {
+// the client's thread, once client_running was set: false when it could not start
+bool StartClientThread() {
+  root_mode = pw_hw_root_mode && pw_hw_root_mode();
+  pthread_t thread;
+  pthread_attr_t attributes;
+  pthread_attr_init(&attributes);
+  pthread_attr_setstacksize(&attributes, 2 << 20);
+  pthread_attr_setdetachstate(&attributes, PTHREAD_CREATE_DETACHED);
+  const int rc = pthread_create(&thread, &attributes, ClientThread, nullptr);
+  pthread_attr_destroy(&attributes);
+  if (rc) client_running = false;
+  return !rc;
+}
+}  // namespace
 
 extern "C" const char* pw_hw_steam_open(void) {
   if (client_running.exchange(true)) {
@@ -1486,19 +1517,41 @@ extern "C" const char* pw_hw_steam_open(void) {
     }
     return "busy";
   }
-  root_mode = pw_hw_root_mode && pw_hw_root_mode();
-  pthread_t thread;
-  pthread_attr_t attributes;
-  pthread_attr_init(&attributes);
-  pthread_attr_setstacksize(&attributes, 2 << 20);
-  pthread_attr_setdetachstate(&attributes, PTHREAD_CREATE_DETACHED);
-  const int rc = pthread_create(&thread, &attributes, ClientThread, nullptr);
-  pthread_attr_destroy(&attributes);
-  if (rc) {
-    client_running = false;
-    return "error thread";
+  return StartClientThread() ? "opened" : "error thread";
+}
+
+// "<steam-online> <app> <token>" from C:\orbis\steam-open.exe (native/hw_pad.c): an Online game's shortcut, tile or
+// steam://run. Kept for Big Picture (TakeOnlineRequest), which opens for it when it isn't open, or comes back over
+// whatever it was behind. "accepted", then the answer in kOnlineReply; "busy" while another request waits.
+extern "C" const char* pw_hw_steam_online(const char* request) {
+  unsigned long app = 0, token = 0;
+  if (!request || sscanf(request, "%lu %lu", &app, &token) != 2 || !app || app >= 0x80000000ul || !token ||
+      token > 0xfffffffful)
+    return "error request";
+  std::lock_guard<std::mutex> hold(online_lock);
+  if (online_pending.token) return "busy";
+  online_pending.app = static_cast<std::uint32_t>(app);
+  online_pending.token = static_cast<unsigned>(token);
+  if (!client_running.exchange(true)) {
+    online_opened_client = true;
+    if (!StartClientThread()) {
+      online_pending = {};
+      online_opened_client = false;
+      return "error thread";
+    }
+  } else {
+    steam_ui_request_show();  // a hidden client comes back; a shown one takes the request at its next turn
   }
-  return "opened";
+  return "accepted";
+}
+
+// "<steam-online-end> <token>": the game steam-open started for this request has gone (or never started)
+extern "C" const char* pw_hw_steam_online_end(const char* request) {
+  unsigned long token = 0;
+  if (!request || sscanf(request, "%lu", &token) != 1 || !token || token > 0xfffffffful) return "error request";
+  online_ended = static_cast<unsigned>(token);
+  steam_ui_poke();
+  return "ok";
 }
 
 // Playden's native_network.cpp (patch 0003): Wine has already called sceNetInit in this title, so the

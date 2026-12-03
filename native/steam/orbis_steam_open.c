@@ -37,6 +37,27 @@ typedef NTSTATUS(WINAPI *unix_call_dispatcher)(UINT64 handle, unsigned int code,
 NTSTATUS WINAPI NtQueryVirtualMemory(HANDLE process, LPCVOID address, ULONG klass, PVOID buffer, SIZE_T length,
                                      SIZE_T *result);
 
+/* A request to the title's native side (native/hw_pad.c): `request` in, its answer (at most 259 bytes) out. 0 when it
+ * answered; 1 when the native side can't be reached here; 2 when the call failed. */
+static int native_request(const char *request, char *answer, size_t size)
+{
+    UNICODE_STRING name;
+    RtlInitUnicodeString(&name, L"xinput1_3");
+    UINT64 result[2] = {0};
+    void **dispatcher = (void **)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "__wine_unix_call_dispatcher");
+    const NTSTATUS status = NtQueryVirtualMemory(GetCurrentProcess(), &name, MEMORY_WINE_LOAD_UNIX_LIB_BY_NAME, result,
+                                                 sizeof(result), NULL);
+    answer[0] = 0;
+    if (status || !dispatcher || !*dispatcher) return 1;
+    struct pad_profile_params params;
+    memset(&params, 0, sizeof(params));
+    lstrcpynA(params.exe, request, sizeof(params.exe));
+    if (((unix_call_dispatcher)*dispatcher)(result[1], 3, &params)) return 2;
+    params.exe[sizeof(params.exe) - 1] = 0;
+    lstrcpynA(answer, params.exe, (int)size);
+    return 0;
+}
+
 #define OWN_EXE L"C:\\orbis\\steam-open.exe"
 #define OWN_DIR L"C:\\orbis\\steam"
 #define RESULT_FILE L"Z:\\orbisdesk\\steam\\registry-owner.txt"
@@ -225,15 +246,236 @@ static void report_run(const char *how, unsigned long app, int args, const char 
 }
 
 static HANDLE started_process;  /* the plan's process, kept by start_plan for --wait */
+static int game_waited;         /* start_plan has waited for the game already (an Online plan) */
+
+/* A tile's start (--wait): this program is the title's main program and no Explorer runs, so it answers the launch
+ * requests Explorer answers on the desktop (tools/patch-explorer-open.py, platform/ps4/pw_shell_open.h) while an
+ * Online game is prepared and runs: Big Picture starts the Valve Steam host through them. */
+static int serve_launches;
+#define TITLE_LAUNCH_FILE L"Z:\\orbisdesk\\process-p014\\title-launch"
+#define TITLE_LAUNCH_REPLY_FILE L"Z:\\orbisdesk\\process-p014\\title-launch-reply"
+
+static void title_launch_reply(DWORD token, const char *what, DWORD value)
+{
+    char text[64];
+    DWORD done = 0;
+    const int n = snprintf(text, sizeof(text), "%lu %s %lu\n", token, what, value);
+    HANDLE file = CreateFileW(TITLE_LAUNCH_REPLY_FILE, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_DELETE, NULL,
+                              CREATE_ALWAYS, 0, NULL);
+    if (file == INVALID_HANDLE_VALUE) return;
+    if (n > 0) WriteFile(file, text, (DWORD)n, &done, NULL);
+    CloseHandle(file);
+}
+
+struct title_launch_wait { HANDLE process; DWORD token; };
+
+static DWORD WINAPI title_launch_waiter(void *arg)
+{
+    struct title_launch_wait *wait = arg;
+    DWORD code = 0;
+    WaitForSingleObject(wait->process, INFINITE);
+    if (!GetExitCodeProcess(wait->process, &code) || code == STILL_ACTIVE) code = 0;
+    title_launch_reply(wait->token, "ended", code);
+    CloseHandle(wait->process);
+    HeapFree(GetProcessHeap(), 0, wait);
+    return 0;
+}
+
+/* one waiting launch request, when there is one: started with CreateProcessW, "<token> started <pid>" or
+ * "<token> failed <error>", then "<token> ended <code>" */
+static void serve_title_launch(void)
+{
+    if (!serve_launches) return;
+    char text[4096], *line[4] = {0}, *p;
+    DWORD got = 0;
+    HANDLE file = CreateFileW(TITLE_LAUNCH_FILE, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0,
+                              NULL);
+    if (file == INVALID_HANDLE_VALUE) return;
+    ReadFile(file, text, sizeof(text) - 1, &got, NULL);
+    CloseHandle(file);
+    DeleteFileW(TITLE_LAUNCH_FILE);
+    text[got] = 0;
+    int k = 0;
+    for (p = text; k < 4 && p && *p; k++) {
+        line[k] = p;
+        p = strchr(p, '\n');
+        if (p) *p++ = 0;
+    }
+    if (!line[0] || !line[0][0]) return;
+    static WCHAR image[MAX_PATH], command[1024], directory[MAX_PATH];
+    image[0] = command[0] = directory[0] = 0;
+    MultiByteToWideChar(CP_UTF8, 0, line[0], -1, image, MAX_PATH - 1);
+    MultiByteToWideChar(CP_UTF8, 0, line[1] ? line[1] : line[0], -1, command, 1023);
+    if (line[2]) MultiByteToWideChar(CP_UTF8, 0, line[2], -1, directory, MAX_PATH - 1);
+    const DWORD token = line[3] ? strtoul(line[3], NULL, 10) : 0;
+    /* with no folder, the program's own, as Explorer does */
+    if (!directory[0]) {
+        lstrcpynW(directory, image, MAX_PATH);
+        WCHAR *slash = wcsrchr(directory, '\\');
+        if (slash) *slash = 0;
+        else directory[0] = 0;
+    }
+    STARTUPINFOW si;
+    memset(&si, 0, sizeof(si));
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION pi;
+    memset(&pi, 0, sizeof(pi));
+    if (!CreateProcessW(image, command, NULL, NULL, FALSE, 0, NULL, directory[0] ? directory : NULL, &si, &pi)) {
+        title_launch_reply(token, "failed", GetLastError());
+        return;
+    }
+    CloseHandle(pi.hThread);
+    title_launch_reply(token, "started", pi.dwProcessId);
+    struct title_launch_wait *wait = HeapAlloc(GetProcessHeap(), 0, sizeof(*wait));
+    HANDLE thread = NULL;
+    if (wait) {
+        wait->process = pi.hProcess;
+        wait->token = token;
+        thread = CreateThread(NULL, 0, title_launch_waiter, wait, 0, NULL);
+    }
+    if (thread) CloseHandle(thread);
+    else {
+        if (wait) HeapFree(GetProcessHeap(), 0, wait);
+        CloseHandle(pi.hProcess);  /* no end reply: the requester's own wait ends it */
+    }
+}
+
+static void wait_pumping(HANDLE handle, DWORD time_ms);
+static int game_processes(char *first, size_t size);
+static void wait_for_game(unsigned long app, int baseline);
+
+/* plan's command line and `extra`, started with CreateProcessW into started_process: 0, or the error */
+static DWORD create_plan_process(const char *image, const char *command, const char *directory, const char *extra)
+{
+    const int args = extra && extra[0];
+    char line[4096];
+    snprintf(line, sizeof(line), "%s%s%s", command, args ? " " : "", args ? extra : "");
+    static WCHAR wide_image[MAX_PATH * 2], wide_command[4096], wide_directory[MAX_PATH * 2];
+    if (!MultiByteToWideChar(CP_UTF8, 0, image, -1, wide_image, MAX_PATH * 2) ||
+        !MultiByteToWideChar(CP_UTF8, 0, line, -1, wide_command, 4096) ||
+        !MultiByteToWideChar(CP_UTF8, 0, directory, -1, wide_directory, MAX_PATH * 2))
+        return ERROR_INVALID_DATA;
+    STARTUPINFOW si;
+    memset(&si, 0, sizeof(si));
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION pi;
+    memset(&pi, 0, sizeof(pi));
+    if (!CreateProcessW(wide_image, wide_command, NULL, NULL, FALSE, 0, NULL, wide_directory[0] ? wide_directory : NULL,
+                        &si, &pi)) {
+        const DWORD error = GetLastError();
+        return error ? error : ERROR_GEN_FAILURE;
+    }
+    CloseHandle(pi.hThread);
+    started_process = pi.hProcess;
+    return 0;
+}
+
+/* ---- Valve Steam (Online) (docs/STEAM_ONLINE.md) ----
+ * The plan says "state=online": the title's Steam client holds the signed-in account, so it prepares the game as
+ * its Play does (the Valve client, the account handoff, the Valve Steam host) and this program starts it after:
+ * "<steam-online> <app> <token>" to the native side (pw_hw_steam_online, native/steam/steam_client.cpp), then the
+ * answer in ONLINE_REPLY_FILE: "<token> ready" or "<token> failed <why>" (an empty why: the client's screen said it).
+ * When the game and what it started have gone, "<steam-online-end> <token>" stops the host. No account data passes
+ * through here. The prefix's Steam registration stays as the host wrote it (no register_steam). */
+#define ONLINE_REPLY_FILE L"Z:\\orbisdesk\\steam\\online-reply.txt"
+#define ONLINE_WAIT_MS (20u * 60u * 1000u)  /* the client's own messages, a sign-in of 120 s and more */
+
+static unsigned long online_token(void)
+{
+    LARGE_INTEGER counter;
+    QueryPerformanceCounter(&counter);
+    unsigned long value = (unsigned long)(counter.QuadPart ^ (counter.QuadPart >> 29) ^ GetTickCount() ^
+                                          (GetCurrentProcessId() << 16));
+    value &= 0x7ffffffful;
+    return value ? value : 1;
+}
+
+/* the client's answer for token into reply ("ready" or "failed <why>"): 1, or 0 when none came in time */
+static int wait_online_reply(unsigned long token, char *reply, size_t size)
+{
+    const DWORD start = GetTickCount();
+    while (GetTickCount() - start < ONLINE_WAIT_MS) {
+        serve_title_launch();
+        char text[700] = {0};
+        DWORD got = 0;
+        HANDLE file = CreateFileW(ONLINE_REPLY_FILE, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
+                                  FILE_ATTRIBUTE_NORMAL, NULL);
+        if (file != INVALID_HANDLE_VALUE) {
+            ReadFile(file, text, sizeof(text) - 1, &got, NULL);
+            CloseHandle(file);
+            text[got] = 0;
+            char *after = NULL;
+            if (strtoul(text, &after, 10) == token && after && *after == ' ') {
+                char *end = strchr(after + 1, '\n');
+                if (end) *end = 0;
+                lstrcpynA(reply, after + 1, (int)size);
+                DeleteFileW(ONLINE_REPLY_FILE);
+                return 1;
+            }
+        }
+        wait_pumping(NULL, 250);
+    }
+    return 0;
+}
+
+static void online_end(unsigned long token)
+{
+    char request[64], answer[260];
+    snprintf(request, sizeof(request), "<steam-online-end> %lu", token);
+    native_request(request, answer, sizeof(answer));
+}
+
+static int start_online(const char *how, unsigned long app, const char *extra, const char *image, const char *command,
+                        const char *directory)
+{
+    const int args = extra && extra[0];
+    const unsigned long token = online_token();
+    char request[64], answer[260], reply[600];
+    DeleteFileW(ONLINE_REPLY_FILE);
+    snprintf(request, sizeof(request), "<steam-online> %lu %lu", app, token);
+    const int rc = native_request(request, answer, sizeof(answer));
+    if (rc || strcmp(answer, "accepted")) {
+        report_run(how, app, args, "online", 0, rc ? (DWORD)rc : ERROR_BUSY);
+        show_utf8(rc ? "OrbisDesk's Steam client can't be reached here, so this Valve Steam (Online) game can't start."
+                  : !strcmp(answer, "busy") ? "Steam is preparing another game. Try again in a moment."
+                                            : "Steam could not take this game's start.",
+                  MB_ICONWARNING);
+        return 1;
+    }
+    if (!wait_online_reply(token, reply, sizeof(reply))) {
+        report_run(how, app, args, "online", 0, ERROR_TIMEOUT);
+        show_utf8("Steam did not answer in time, so the game was not started.", MB_ICONWARNING);
+        online_end(token);
+        return 1;
+    }
+    if (strcmp(reply, "ready")) {
+        report_run(how, app, args, "online", 0, 0);
+        const char *why = !strncmp(reply, "failed", 6) ? reply + 6 : reply;
+        while (*why == ' ') ++why;
+        if (*why) show_utf8(why, MB_ICONWARNING);
+        return 1;
+    }
+    char first[MAX_PATH];
+    const int baseline = game_processes(first, sizeof(first));
+    const DWORD error = create_plan_process(image, command, directory, extra);
+    report_run(how, app, args, "online", !error, error);
+    if (error) {
+        online_end(token);
+        char text[160];
+        snprintf(text, sizeof(text), "Windows could not start the game: error %lu.", error);
+        show_utf8(text, MB_ICONERROR);
+        return 1;
+    }
+    /* the host stays while the game and whatever it started run: the end is said only after them */
+    wait_for_game(app, baseline < 0 ? 0 : baseline);
+    game_waited = 1;
+    online_end(token);
+    return 0;
+}
 
 /* Starts the plan of `app` with `extra` (UTF-8) after its command line. 0 started; 1 not (shown); 3 no plan. */
 static int start_plan(const char *how, unsigned long app, const char *extra)
 {
-    char app_text[16];
-    /* a non-Steam game's ID (its top bit; a PS4 Home tile, native/home_link.h hl_next_files) is no Steam app: no
-     * running app, as its Play in Big Picture registers (ClaimSteamRegistration(0)) */
-    snprintf(app_text, sizeof(app_text), " %lu", app & 0x80000000UL ? 0UL : app);
-    register_steam(app_text);
     WCHAR path[MAX_PATH];
     swprintf(path, MAX_PATH, PLAN_DIR L"%lu.plan", app);
     char plan[8192] = {0};
@@ -256,11 +498,18 @@ static int start_plan(const char *how, unsigned long app, const char *extra)
     plan_value(plan, "command", command, sizeof(command));
     plan_value(plan, "directory", directory, sizeof(directory));
     plan_value(plan, "ini", ini, sizeof(ini));
+    /* Valve Steam (Online): prepared by the title's Steam client first (start_online) */
+    if (!strcmp(state, "online") && image[0]) return start_online(how, app, extra, image, command, directory);
     if (strcmp(state, "ok") || !image[0]) {
         report_run(how, app, args, "blocked", 0, 0);
         show_utf8(message[0] ? message : "This game can't be started from here.", MB_ICONWARNING);
         return 1;
     }
+    char app_text[16];
+    /* a non-Steam game's ID (its top bit; a PS4 Home tile, native/home_link.h hl_next_files) is no Steam app: no
+     * running app, as its Play in Big Picture registers (ClaimSteamRegistration(0)) */
+    snprintf(app_text, sizeof(app_text), " %lu", app & 0x80000000UL ? 0UL : app);
+    register_steam(app_text);
     if (!strcmp(ini, "1")) {
         WCHAR from[MAX_PATH];
         swprintf(from, MAX_PATH, PLAN_DIR L"%lu.ini", app);
@@ -271,32 +520,15 @@ static int start_plan(const char *how, unsigned long app, const char *extra)
             return 1;
         }
     }
-    char line[4096];
-    snprintf(line, sizeof(line), "%s%s%s", command, args ? " " : "", args ? extra : "");
-    static WCHAR wide_image[MAX_PATH * 2], wide_command[4096], wide_directory[MAX_PATH * 2];
-    if (!MultiByteToWideChar(CP_UTF8, 0, image, -1, wide_image, MAX_PATH * 2) ||
-        !MultiByteToWideChar(CP_UTF8, 0, line, -1, wide_command, 4096) ||
-        !MultiByteToWideChar(CP_UTF8, 0, directory, -1, wide_directory, MAX_PATH * 2)) {
-        report_run(how, app, args, "ok", 0, ERROR_INVALID_DATA);
-        return 1;
-    }
-    STARTUPINFOW si;
-    memset(&si, 0, sizeof(si));
-    si.cb = sizeof(si);
-    PROCESS_INFORMATION pi;
-    memset(&pi, 0, sizeof(pi));
-    const BOOL ok = CreateProcessW(wide_image, wide_command, NULL, NULL, FALSE, 0, NULL,
-                                   wide_directory[0] ? wide_directory : NULL, &si, &pi);
-    const DWORD error = ok ? 0 : GetLastError();
-    report_run(how, app, args, "ok", ok, error);
-    if (!ok) {
+    const DWORD error = create_plan_process(image, command, directory, extra);
+    report_run(how, app, args, "ok", !error, error);
+    if (error) {
+        if (error == ERROR_INVALID_DATA) return 1;
         char text[160];
         snprintf(text, sizeof(text), "Windows could not start the game: error %lu.", error);
         show_utf8(text, MB_ICONERROR);
         return 1;
     }
-    CloseHandle(pi.hThread);
-    started_process = pi.hProcess;
     return 0;
 }
 
@@ -371,19 +603,25 @@ static void wait_pumping(HANDLE handle, DWORD time_ms)
     }
 }
 
-static void wait_for_game(unsigned long app)
+/* baseline: the programs that ran before the game (an Online start from the desktop: the user's other programs) */
+static void wait_for_game(unsigned long app, int baseline)
 {
     char first[MAX_PATH] = {0}, line[256];
     DWORD wrote = 0, waited = 0;
     HANDLE err = GetStdHandle(STD_ERROR_HANDLE);
     const DWORD desktop_thread = GetWindowThreadProcessId(GetDesktopWindow(), NULL);
     if (started_process) {
-        wait_pumping(started_process, INFINITE);
+        /* a tile's Online game: the launch requests are answered here while it runs (serve_title_launch) */
+        while (WaitForSingleObject(started_process, 0) == WAIT_TIMEOUT) {
+            serve_title_launch();
+            wait_pumping(started_process, serve_launches ? 500 : INFINITE);
+        }
         CloseHandle(started_process);
         started_process = NULL;
     }
     int count;
-    while ((count = game_processes(first, sizeof(first))) > 0) {
+    while ((count = game_processes(first, sizeof(first))) > baseline) {
+        serve_title_launch();
         wait_pumping(NULL, 1000);
         ++waited;
     }
@@ -398,8 +636,9 @@ static int play_game(const char *args)
     const unsigned long app = strtoul(args, NULL, 10);
     if (!app) return 2;
     const int wait = strstr(args, "--wait") != NULL;
+    serve_launches = wait;  /* a tile: no Explorer answers launch requests (serve_title_launch) */
     const int rc = start_plan("shortcut", app, "");
-    if (!rc && wait) wait_for_game(app);
+    if (!rc && wait && !game_waited) wait_for_game(app, 0);
     if (rc == 3)
         show_utf8("This game's start is not prepared yet. Open the Steam client once, or choose Create shortcuts in its "
                   "Settings.", MB_ICONWARNING);
@@ -529,29 +768,21 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE previous, LPSTR runtime_command
         const int rc = run_url(command);
         if (rc >= 0) return rc;
     }
-    UNICODE_STRING name;
-    RtlInitUnicodeString(&name, L"xinput1_3");
-    UINT64 result[2] = {0};
-    void **dispatcher = (void **)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "__wine_unix_call_dispatcher");
-    const NTSTATUS status = NtQueryVirtualMemory(GetCurrentProcess(), &name, MEMORY_WINE_LOAD_UNIX_LIB_BY_NAME, result,
-                                                 sizeof(result), NULL);
-    if (status || !dispatcher || !*dispatcher) {
+    char answer[260];
+    const int rc = native_request("<steam-open>", answer, sizeof(answer));
+    if (rc == 1) {
         MessageBoxW(NULL, L"OrbisDesk's native side could not be reached: the Steam client is not available here.",
                     L"Open Steam Client", MB_OK | MB_ICONERROR);
         return 1;
     }
-    struct pad_profile_params params;
-    memset(&params, 0, sizeof(params));
-    strcpy(params.exe, "<steam-open>");
-    if (((unix_call_dispatcher)*dispatcher)(result[1], 3, &params)) {
+    if (rc) {
         MessageBoxW(NULL, L"The request to open the Steam client failed.", L"Open Steam Client", MB_OK | MB_ICONERROR);
         return 1;
     }
-    params.exe[sizeof(params.exe) - 1] = 0;
-    if (!strcmp(params.exe, "opened") || !strcmp(params.exe, "busy")) return 0;
+    if (!strcmp(answer, "opened") || !strcmp(answer, "busy")) return 0;
     char text[300];
     lstrcpynA(text, "The Steam client did not open: ", sizeof(text));
-    lstrcatA(text, params.exe);
+    lstrcatA(text, answer);
     MessageBoxA(NULL, text, "Open Steam Client", MB_OK | MB_ICONERROR);
     return 1;
 }

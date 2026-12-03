@@ -162,6 +162,10 @@ struct Shell {
   unsigned running_token = 0;
   int running_baseline = 0;
   bool steam_host_active = false;
+  // an Online game steam-open started for a request (ServeOnlineRequest): its token, until steam-open says it has
+  // gone; and whether the client was opened for that request (it closes after the game)
+  unsigned online_token = 0;
+  bool online_opened = false;
   // the non-Steam list changed: joined again to the library between screens (MergeNonSteam)
   bool nonsteam_dirty = false;
 };
@@ -714,9 +718,16 @@ bool WaitForGame(Shell& shell) {
   bool ended = false;
   for (;;) {
     steam_ui_wait_for(0, 250);
+    if (shell.online_token && online_ended.load() == shell.online_token) {
+      ended = true;
+      break;
+    }
     if (steam_ui_show_requested()) break;
     if (!CollectDownload(shell.installs, false)) {
     }
+    // a game steam-open started (an Online shortcut, tile or steam://run): its end comes from steam-open, which
+    // waits for it and whatever it started
+    if (shell.online_token) continue;
     const int programs = OpenPrograms();
     unsigned value = 0;
     const int state = LaunchReply(shell.running_token, &value);
@@ -735,6 +746,7 @@ bool WaitForGame(Shell& shell) {
   note("PWSTEAM play %s seconds=%lld seen=%d", ended ? "ended" : "shown_over_game", static_cast<long long>(seconds), seen);
   if (ended) {
     shell.running_app = 0;
+    shell.online_token = 0;
     StopSteamHost(shell);
   }
   steam_ui_unhide();
@@ -898,6 +910,7 @@ struct LaunchPlan {
   std::string ini;               // with full emulation: the loader's ini
   std::string message;           // when the game can't start from its shortcut
   bool chosen = false;           // the executable chosen on the game's page (orbisdesk::LaunchOverride)
+  bool online = false;           // Valve Steam (Online): "state=online", prepared by this client before it starts
 };
 
 LaunchPlan PlanLaunch(std::uint32_t app, const orbisdesk::InstalledRecord& record, const std::string& root) {
@@ -909,14 +922,22 @@ LaunchPlan PlanLaunch(std::uint32_t app, const orbisdesk::InstalledRecord& recor
       selected_mode.pop_back();
   }
   if (selected_mode == "online") {
-    plan.message = "Valve Steam Online starts from Steam Big Picture so OrbisDesk can pass the signed-in account to its headless Steam host.";
+    // steam-open asks this client to prepare it (the account stays here: OnlineRequest), then starts the entry
+    const auto entry = orbisdesk::ChooseLaunchEntry(record.launches, record.checks, root, record.language, true);
+    plan.chosen = entry.chosen;
+    if (!entry.ok) {
+      plan.message = "There is no Windows executable to start (" + entry.skipped + ").";
+      return plan;
+    }
+    plan.ok = plan.online = true;
+    plan.start = entry;
     return plan;
   }
   const auto cold = ReadColdClient(root);
   const bool full_emulation = cold.on;  // the game's launch mode (LaunchModeMenu), SteamStub or not
   if (record.steamstub && !full_emulation && !orbisdesk::ReadLaunchOverride(root).set) {
-    plan.message = "This game has SteamStub DRM. Choose Valve Steam (Online) in Launch Mode and start it from Big "
-                   "Picture; a desktop shortcut cannot carry the live Steam session.";
+    plan.message = "This game has SteamStub DRM. Choose Valve Steam (Online) in its Launch Mode in Steam Big Picture, "
+                   "then start it again.";
     return plan;
   }
   const auto entry = orbisdesk::ChooseLaunchEntry(record.launches, record.checks, root, record.language, full_emulation);
@@ -970,14 +991,15 @@ void RefreshLaunchPlan(std::uint32_t app) {
   if (plan.ok && (plan.ini.empty() || ini)) {
     const std::string command =
         "\"" + plan.start.image + "\"" + (plan.start.arguments.empty() ? "" : " " + plan.start.arguments);
-    text = "state=ok\nimage=" + plan.start.image + "\ncommand=" + command + "\ndirectory=" + plan.start.directory +
+    text = std::string("state=") + (plan.online ? "online" : "ok") + "\nimage=" + plan.start.image + "\ncommand=" + command + "\ndirectory=" + plan.start.directory +
            "\nini=" + (ini ? "1" : "0") + "\nchosen=" + (plan.chosen ? "1" : "0") + "\n";  // (steam-open reads by key)
   } else {
     text = "state=blocked\nmessage=" + (plan.ok ? std::string("The loader settings could not be saved.") : plan.message) + "\n";
   }
   if (same(base + ".plan", text)) return;
   const bool saved = WriteText(base + ".plan", text, 0644);
-  note("PWSTEAM launch_plan app=%u state=%s coldclient=%d chosen=%d saved=%d", app, plan.ok ? "ok" : "blocked", !plan.ini.empty(),
+  note("PWSTEAM launch_plan app=%u state=%s coldclient=%d chosen=%d saved=%d", app,
+       plan.ok ? (plan.online ? "online" : "ok") : "blocked", !plan.ini.empty(),
        plan.chosen, saved);
 }
 
@@ -1016,7 +1038,7 @@ void CreateAllShortcuts(Shell& shell) {
     installed.launches = record.launches;
     installed.checks = record.checks;
     const auto links = orbisdesk::WriteGameShortcuts(game.app, game.name, installed, root, record.language, "",
-                                                     ReadColdClient(root).on);
+                                                     ShortcutThroughLauncher(root));
     if (!links.prefix) {
       prefix = false;
       break;
@@ -1107,8 +1129,11 @@ std::string LaunchModeUnavailable(int mode, const std::string& root, const orbis
   return "";
 }
 
-// for steam_client.cpp's shortcuts: the game's mode starts it through the ColdClient loader
-bool ColdClientOn(const std::string& root) { return ReadColdClient(root).on; }
+// for the shortcuts and tiles: the game's mode starts it through steam-open.exe --play, which runs its launch plan
+// (the ColdClient loader, or an Online game prepared by this client first)
+bool ShortcutThroughLauncher(const std::string& root) {
+  return ReadColdClient(root).on || CurrentLaunchMode(root) == kModeOnline;
+}
 
 bool LaunchModeMenu(const Game& game, const bp::GameView& page, const orbisdesk::InstalledRecord& record);
 
@@ -1153,6 +1178,70 @@ void AfterPlay(Shell& shell, const Game& game, const std::string& root, const or
   }
 }
 
+// Valve Steam (Online) up to a signed-in host, as Play and an Online request (ServeOnlineRequest) both need it: the
+// entry to start, its steam_appid.txt files, and the host ready. False when it said on screen why not.
+bool PrepareOnline(Shell& shell, const Game& game, const orbisdesk::InstalledRecord& record, const std::string& root,
+                   orbisdesk::LaunchEntry* entry) {
+  *entry = orbisdesk::ChooseLaunchEntry(record.launches, record.checks, root, record.language, true);
+  if (!entry->ok) {
+    StorageMessage("PLAY\n" + game.name + "\nTHERE IS NO WINDOWS EXECUTABLE TO START: " + Upper(entry->skipped) + ".");
+    return false;
+  }
+  if (!ColdClientCompatibilityProfile(*entry, false) || !WriteSteamAppIdFiles(*entry, game.app)) {
+    StorageMessage("PLAY\n" + game.name + "\nTHE STEAM APP ID OR STARTUP PROFILE COULD NOT BE PREPARED.");
+    return false;
+  }
+  return StartSteamHost(shell, game);
+}
+
+// An Online game's shortcut, tile or steam://run (OnlineRequest): prepared here as Play prepares it, then started by
+// steam-open, which waits for it and says when it has gone. Every request gets an answer in kOnlineReply. True when
+// the client was opened for this request and the game has ended: the client closes, back to the desktop (or, from a
+// tile, to the title's end). A failure the screen already showed is answered with an empty why.
+bool ServeOnlineRequest(Shell& shell) {
+  OnlineRequest request;
+  if (!TakeOnlineRequest(&request)) return false;
+  const bool opened = online_opened_client.exchange(false);
+  const bool close_after = opened && !shell.big_picture;
+  note("PWSTEAM online request app=%u opened_client=%d running=%u", request.app, opened, shell.running_app);
+  const auto fail = [&](const std::string& why) {
+    OnlineReply(request.token, "failed " + why);
+    return close_after;
+  };
+  const Game* game = nullptr;
+  for (const auto& g : shell.library.games)
+    if (!g.non_steam && g.app == request.app) game = &g;
+  if (!game || !orbisdesk::KnownInstalledGame(request.app))
+    return fail("This game is not installed in OrbisDesk's Steam library.");
+  const std::string root = GameRoot(request.app);
+  orbisdesk::InstalledRecord record;
+  if (!orbisdesk::ReadInstallRecord(root, &record))
+    return fail("The game's install record could not be read. Verify it in Steam.");
+  if (CurrentLaunchMode(root) != kModeOnline) {
+    RefreshLaunchPlan(request.app);
+    return fail("This game is not set to Valve Steam (Online) any more. Start it again.");
+  }
+  if (shell.running_app) {
+    // the same game's launcher asking for it again (steam://run): its host is up already
+    if (shell.running_app == request.app && shell.steam_host_active) {
+      OnlineReply(request.token, "ready");
+      return false;
+    }
+    return fail("Another game started from Steam is still running. Close it first.");
+  }
+  orbisdesk::LaunchEntry entry;
+  if (!PrepareOnline(shell, *game, record, root, &entry)) return fail("");
+  shell.played[request.app] = static_cast<std::uint64_t>(time(nullptr));
+  SavePlayed(shell.played);
+  shell.running_app = request.app;
+  shell.online_token = request.token;
+  shell.online_opened = opened;
+  steam_ui_hide();  // before steam-open starts the game: the game takes the screen and the pad
+  OnlineReply(request.token, "ready");
+  const bool ended = WaitForGame(shell);
+  return ended && close_after && !DownloadRunning();  // a download keeps the client open
+}
+
 void PlayGame(Shell& shell, const Game& game) {
   if (game.non_steam) {
     const std::string program = orbisdesk::WindowsToUnix(game.ns.program);
@@ -1176,23 +1265,15 @@ void PlayGame(Shell& shell, const Game& game) {
   }
   RefreshLaunchPlan(game.app);  // its shortcut and steam://run start what this Play does
   if (CurrentLaunchMode(root) == kModeOnline) {
-    const auto entry = orbisdesk::ChooseLaunchEntry(record.launches, record.checks, root, record.language, true);
-    if (!entry.ok) {
-      StorageMessage("PLAY\n" + game.name + "\nTHERE IS NO WINDOWS EXECUTABLE TO START: " + Upper(entry.skipped) + ".");
-      return;
-    }
-    if (!ColdClientCompatibilityProfile(entry, false) || !WriteSteamAppIdFiles(entry, game.app)) {
-      StorageMessage("PLAY\n" + game.name + "\nTHE STEAM APP ID OR STARTUP PROFILE COULD NOT BE PREPARED.");
-      return;
-    }
-    if (!StartSteamHost(shell, game)) return;
+    orbisdesk::LaunchEntry entry;
+    if (!PrepareOnline(shell, game, record, root, &entry)) return;
     AfterPlay(shell, game, root, record, LaunchAndWait(shell, game, entry, false));
     return;
   }
   const bool full_emulation = ReadColdClient(root).on;  // the game's launch mode
   if (record.steamstub && !full_emulation && !orbisdesk::ReadLaunchOverride(root).set) {
     StorageMessage("PLAY\n" + game.name + "\n" WARN_LINE "STEAMSTUB DRM: DIRECT MODE CANNOT PASS THIS CHECK. PRESS "
-                   "TRIANGLE, CHOOSE VALVE STEAM (ONLINE), AND START FROM BIG PICTURE.");
+                   "TRIANGLE AND CHOOSE VALVE STEAM (ONLINE).");
     return;
   }
   const auto entry = orbisdesk::ChooseLaunchEntry(record.launches, record.checks, root, record.language, full_emulation);
@@ -1371,7 +1452,7 @@ void HomeTileAction(Shell& shell, const Game& game, const orbisdesk::InstalledRe
   orbisdesk::LaunchEntry icon;
   bool launcher = false;
   const auto entry = orbisdesk::ShortcutLaunchEntry(game.app, record.launches, record.checks, root, record.language,
-                                                    ReadColdClient(root).on, &icon, &launcher);
+                                                    ShortcutThroughLauncher(root), &icon, &launcher);
   note("PWSTEAM home_tile entry app=%u launcher=%d", game.app, launcher);
   // steam-open --play runs the plan: make it current
   HomeTileAdd(shell, game, entry, [&] { if (launcher) RefreshLaunchPlan(game.app); });
@@ -1464,8 +1545,7 @@ bool LaunchModeMenu(const Game& game, const bp::GameView& page, const orbisdesk:
     view.selected = selected;
     view.text = LaunchModeText(selected, stub) +
                 (selected == recommended ? " Recommended for this game." : "") +
-                (selected == kModeOnline ? " Start it from Big Picture." :
-                                           " Play, its Desktop and Start shortcuts and Steam links use the mode chosen here.");
+                " Play, its Desktop and Start shortcuts, its PS4 tile and Steam links use the mode chosen here.";
     view.hints = {{bp::kNoButton, bp::kUpDown, "CHOOSE"}, {bp::kCross, "", "USE"}, {bp::kCircle, "", "BACK"}};
     Present([&](bp::Painter& p) { bp::DrawChoice(p, view); });
     const unsigned button = steam_ui_wait(STEAM_UI_UP | STEAM_UI_DOWN | STEAM_UI_CROSS | STEAM_UI_CIRCLE);
@@ -1549,7 +1629,7 @@ bool LaunchModeMenu(const Game& game, const bp::GameView& page, const orbisdesk:
     installed.launches = record.launches;
     installed.checks = record.checks;
     const auto links =
-        orbisdesk::WriteGameShortcuts(game.app, game.name, installed, root, record.language, "", ReadColdClient(root).on);
+        orbisdesk::WriteGameShortcuts(game.app, game.name, installed, root, record.language, "", ShortcutThroughLauncher(root));
     note("PWSTEAM launch_mode set app=%u mode=%s saved=%d shortcut_launcher=%d", game.app, kModeNames[selected], written,
          links.launcher);
     NoteLaunchMode(game.app, root, record);
@@ -1649,7 +1729,7 @@ bp::GameView GameViewFor(Shell& shell, const Game& game, std::vector<Action>* ac
                     "Experimental: it may not start, and other launchers this game needs are not provided.";
       } else if (online && entry.ok) {
         view.note = "Play signs in to Valve's Steam client, then opens " + Basename(entry.image) +
-                    ". Start it from Big Picture: its shortcuts can't carry the sign-in.";
+                    ". Its shortcuts and PS4 tile sign in first the same way.";
       } else if (entry.chosen_missing) {
         view.note = "The program chosen with EXECUTABLE is not in the game's folder any more, so Play starts Steam's entry. "
                     "EXECUTABLE chooses another one.";
@@ -2415,6 +2495,23 @@ bool BigPictureShell(Context& context, const playden::StoredSession& session, Li
       shell.nonsteam_dirty = false;
       MergeNonSteam(&shell.library);
       shell.info.clear();
+      Refresh(shell);
+    }
+    // an Online game's shortcut, tile or steam://run (OnlineRequest)
+    if (ServeOnlineRequest(shell)) {
+      exit = kLeave;
+      break;
+    }
+    // a game a request started, shown over and gone since: its host stops
+    if (shell.online_token && online_ended.load() == shell.online_token) {
+      note("PWSTEAM online game ended while shown=1");
+      shell.running_app = 0;
+      shell.online_token = 0;
+      StopSteamHost(shell);
+      if (shell.online_opened && !shell.big_picture && !DownloadRunning()) {
+        exit = kLeave;
+        break;
+      }
       Refresh(shell);
     }
     // the overlay or Start asked for Steam while it was already up: nothing to do

@@ -21,7 +21,19 @@ This is the Playden PS4 architecture ported into OrbisDesk. The source for the h
 6. After the host reports ready, OrbisDesk writes `steam_appid.txt` beside the chosen game executable and in its working directory, then launches the game's executable with the game's own Steam files. It does not run `ClaimSteamRegistration` during this launch; doing so would erase the active client registration.
 7. When the game exits, OrbisDesk asks the host to log off and stop. Sign-in failure, an early host exit, timeout or game launch failure also cleans up the handoff and requests host shutdown.
 
-Online launch plans for Desktop/Start shortcuts and `steam://run` are blocked. Those paths do not have the live native account session available to create the secure handoff. Launch Online games from Big Picture.
+## Shortcuts, PS4 Home tiles and steam://run
+
+An Online game also starts from its Desktop and Start shortcuts, its PS4 Home tile and `steam://run` links, not only from Play. These paths run `C:\orbis\steam-open.exe` inside Wine. That program has no account session, so it asks the title's Steam client to prepare the game and then starts the game itself:
+
+1. Choosing Valve Steam (Online) in Launch Mode writes the game's launch plan as `state=online` (`Z:\orbisdesk\steam\launch\<app>.plan`), with the same executable Play starts. Its shortcuts are rewritten to start `steam-open.exe --play <app>`. A tile made after the choice starts the same thing. A tile made before it keeps what it was made with, so remove it and add it again. For games set to Online before this change, **Create shortcuts** in Settings rewrites their shortcuts once; the plans are rewritten when the client opens.
+2. steam-open sends `<steam-online> <app> <token>` to the native side through the existing pad-profile channel ([hw_pad.c](../native/hw_pad.c)). The request carries only the app ID and a random token, no account data. If the Steam client is not open, it opens for the request. If it is behind a game, it comes back over it.
+3. Big Picture prepares the game as Play does, on its own screen: the client check and download offer, the account handoff, the host and the splash. It answers in `Z:\orbisdesk\steam\online-reply.txt` with `<token> ready`, or `<token> failed <why>`. An empty why means Big Picture already showed the reason on its screen. The handoff stays the same mode-0600 file, deleted when the host reads it, and no token reaches the shortcut, the plan, the reply or the logs.
+4. On `ready`, Big Picture hides and steam-open starts the game with `CreateProcessW`, with the URL's arguments for `steam://run`. It waits for the game and for whatever the game started. Programs that were already running before the game are not waited for. Then it sends `<steam-online-end> <token>`, and Big Picture stops the host.
+5. If the client was opened only for this request, it closes after the game, unless a download is running, and the desktop or the tile's end follows. If it was already open, it comes back as after Play.
+
+If no account is signed in, the client does not show its sign-in screen for such a request. steam-open shows: "Steam is not signed in on this console. Open Steam in OrbisDesk, sign in, then start the game again." A second request while one is being prepared is told that Steam is busy. A request for another game while one started from Steam runs is refused with a message. A `steam://run` from the running game's own launcher is answered `ready` at once, because its host is already up.
+
+A PS4 Home tile starts OrbisDesk without the desktop, so no Explorer answers the launch requests Big Picture uses to start the host. For a tile's start (`--wait`), steam-open answers them itself while the game is being prepared and while it runs (`Z:\orbisdesk\process-p014\title-launch`, as [patch-explorer-open.py](../tools/patch-explorer-open.py) does on the desktop).
 
 ## Paths and diagnostics
 
@@ -30,7 +42,7 @@ Online launch plans for Desktop/Start shortcuts and `steam://run` are blocked. T
 - Packaged host executable: `C:\orbis\steam\steam-host.exe` in the Wine prefix; the client installer copies it to the Valve client folder as `steam.exe`. It is built from the pinned Playden PS4 source with [native/steam/patches-playden-ps4](../native/steam/patches-playden-ps4/) applied without fuzz: OrbisDesk's handoff paths and the stop handshake (0001), and the 120 s sign-in and 130 s entitlement deadlines (0002).
 - Account handoff and stop/ready markers: `/data/orbisdesk/steam/` ([steam_valve_host.cpp](../native/steam/steam_valve_host.cpp)). The handoff is written to a temporary file with mode 0600 and renamed into place; the host deletes it as soon as it reads it (`keep=0`). If the title ends before the host reads it, the Steam client removes it the next time it opens (`PWSTEAM valve_host stale_handoff_removed=1`).
 - Host log: `/data/orbisdesk/steam/steam-host.log`; it must never contain the refresh token
-- Useful native log events: `PWSTEAM valve_client`, `PWSTEAM valve_host`, `PWSTEAM launch_mode`, and `PWSTEAM play ended`
+- Useful native log events: `PWSTEAM valve_client`, `PWSTEAM valve_host`, `PWSTEAM launch_mode`, `PWSTEAM play ended`, and `PWSTEAM online` (requests from shortcuts, tiles and links). steam-open writes `PWSTEAM url run via=... plan=online` to `Z:\orbisdesk\steam\url-run.txt`.
 
 ## The host in a separate process
 
@@ -52,5 +64,6 @@ The Valve client runs as its own PS4 process (native/pop_wine_child.c), a client
 - Close the game normally and by returning to Big Picture; verify the host logs off and exits and the next launch starts cleanly.
 - With the client missing, confirm Play neither starts the game nor downloads anything without a confirmation, the download appears under Downloads with its progress (also when queued behind a game), and the Online game starts once it has finished.
 - Test no-account, network failure, host timeout, client update and interrupted download paths. Confirm every failure leaves no refresh token or stale active-process registration behind.
+- Start an Online game from its Desktop shortcut with the client closed and with it open, from its PS4 Home tile, and from a `steam://run` link. Each time, confirm the splash, the game, the host stopping after the game, and the return to the desktop, Big Picture or PS4 Home. Repeat signed out and confirm the message.
 
 Do not treat a successful host build or a ready marker as proof that the game received Steam networking or passed Valve's ownership check.

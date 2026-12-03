@@ -460,7 +460,7 @@ int main(int argc, char** argv) {
                {"STARTS", "AssassinsCreedIIGame.exe \xc2\xb7 32-bit \xc2\xb7 through the ColdClient loader"},
                {"STEAM EMULATION", "Full (ColdClient)  \xc2\xb7  TRIANGLE CHANGES IT"}, {"LAST RUN", "Closed after 6 s"}};
     g.note = "Full emulation is active and experimental. For Steam's real online and SteamStub entitlement checks, "
-             "choose Valve Steam (Online) in Launch Mode and start from Big Picture.";
+             "choose Valve Steam (Online) in Launch Mode.";
     g.hints = {{kCross, "", "PLAY"}, {kNoButton, kLeftRight, "ACTIONS"}, {kTriangle, "", "STEAM EMULATION"}, {kCircle, "", "BACK"}};
     shot("21-coldclient-page", [&](Painter& p) { DrawGame(p, g); },
          {"Assassin's Creed II", "COLDCLIENT", "EXPERIMENTAL", "STEAM EMULATION", "LAST RUN"});
@@ -503,8 +503,8 @@ int main(int argc, char** argv) {
                {"Valve Steam (Online)", "", false, false, {{"RECOMMENDED", 0}}}};
     ls.selected = 4;
     ls.text = "Valve's own Steam client signs in with this account in the background. The game keeps its Steam files, "
-              "so its online features and ownership checks reach Valve. Recommended for this game. Start it from Big "
-              "Picture.";
+              "so its online features and ownership checks reach Valve. Recommended for this game. Play, its Desktop and "
+              "Start shortcuts, its PS4 tile and Steam links use the mode chosen here.";
     shot("24-launch-mode-steamstub", [&](Painter& p) { DrawChoice(p, ls); },
          {"STEAMSTUB: PLAY STAYS OFF", "THE GAME HAS NO STEAM_API.DLL", "Valve Steam (Online)", "RECOMMENDED", "ownership checks"});
   }

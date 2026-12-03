@@ -84,7 +84,7 @@ static void RefreshLaunchPlan(uint32_t){++refreshed;}
 ''' + part('struct ColdClientState {','// a second launcher') + part('bool ColdClientFilesReady(',"// The loader's ini")
 code += part("// The loader's ini",'// ---- each installed game')
 code += part('struct LaunchPlan {','void RefreshLaunchPlan(')
-code += part('enum LaunchMode {','// for steam_client.cpp')
+code += part('enum LaunchMode {','bool LaunchModeMenu(const Game& game, const bp::GameView& page, const orbisdesk::InstalledRecord& record);')
 code += part('std::string LaunchModeText(', '// Triangle on an installed')
 code += part('bool LaunchModeMenu(const Game& game, const bp::GameView& page, const orbisdesk::InstalledRecord& record) {',
              'std::string ArchName(')
@@ -121,10 +121,11 @@ int main(int argc,char** argv){
  pad={STEAM_UI_UP,STEAM_UI_CROSS};assert(LaunchModeMenu(game,page,record));
  assert(CurrentLaunchMode(game_root)==kModeOnline);
  assert(LaunchModeUnavailable(kModeOnline,game_root,record).empty());
+ assert(ShortcutThroughLauncher(game_root));  // its shortcuts and tile: steam-open --play, which asks Big Picture
  auto online_plan=PlanLaunch(game.app,record,game_root);
- assert(!online_plan.ok&&online_plan.message.find("Big Picture")!=std::string::npos);
+ assert(online_plan.ok&&online_plan.online&&online_plan.start.image==game_root+"/game.exe"&&online_plan.ini.empty());
  pad={STEAM_UI_DOWN,STEAM_UI_CROSS};assert(LaunchModeMenu(game,page,record));
- assert(CurrentLaunchMode(game_root)==kModeDirect);
+ assert(CurrentLaunchMode(game_root)==kModeDirect&&!ShortcutThroughLauncher(game_root));
  orbisdesk::emulated=true;orbisdesk::restore_fail=true;
  pad={STEAM_UI_DOWN,STEAM_UI_DOWN,STEAM_UI_DOWN,STEAM_UI_CROSS};
  assert(!LaunchModeMenu(game,page,record));
@@ -137,7 +138,7 @@ int main(int argc,char** argv){
  assert(ColdClientFilesReady()&&!ColdClientFilesReady(true));
  assert(ReadAll(game_root+"/game.exe",&contents,&error)&&contents=="EXE unchanged");
  assert(!fs::exists(std::string(argv[1])+"/two/game.exe"+PW_STEAMSTUB_SUFFIX));
- puts("PASS actual launch modes: old ColdClient unchanged, Online Steam mode and shortcut block, protected DLL restore failure, opt-in, Play and plan, disable, failures/rollback, missing payload, EXE unchanged");
+ puts("PASS actual launch modes: old ColdClient unchanged, Online Steam mode and its online launch plan, protected DLL restore failure, opt-in, Play and plan, disable, failures/rollback, missing payload, EXE unchanged");
 }
 '''
 with tempfile.TemporaryDirectory(prefix='orbisdesk-compat-menu-') as temporary:
