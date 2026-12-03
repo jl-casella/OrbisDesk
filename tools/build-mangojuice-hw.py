@@ -32,7 +32,8 @@ MSYS2_REPO='https://repo.msys2.org/mingw/ucrt64/'
 PREFIX='mingw-w64-ucrt-x86_64-'
 ROOT_PACKAGES=(PREFIX+'libadwaita',PREFIX+'libgee')
 BUILD_PACKAGES=(PREFIX+'vala',)  # its share/vala-0.56/vapi only; nothing of it ships
-DEBS=('valac','valac-bin','libvala-0.56-0','libvalacodegen-0.56-0','zstd','librsvg2-bin')
+DEBS=('valac','valac-bin','libvala-0.56-0','libvalacodegen-0.56-0','zstd','librsvg2-bin',
+      'libgdk-pixbuf-2.0-0','libjpeg-turbo8')
 # MSYS2's vulkan-1.dll is not shipped: system32's is OrbisDesk's Khronos loader (build-wine-hardware.py)
 NOT_SHIPPED={'vulkan-1.dll'}
 # not needed to build or run: documentation, translations of other packages, Python, Tcl/Tk

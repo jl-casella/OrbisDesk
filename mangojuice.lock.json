@@ -643,6 +643,16 @@
     "filename": "librsvg2-bin_2.52.5+dfsg-3ubuntu0.2_amd64.deb",
     "version": "2.52.5+dfsg-3ubuntu0.2",
     "sha256": "ddce7b6107bbbad1f70d138abeecce3a9309836662af929f7683e89236506445"
+   },
+   "libgdk-pixbuf-2.0-0": {
+    "filename": "libgdk-pixbuf-2.0-0_2.42.8+dfsg-1ubuntu0.5_amd64.deb",
+    "version": "2.42.8+dfsg-1ubuntu0.5",
+    "sha256": "dc19853a6d8981b6a4ab140f454d7ad4f4688f3de959663f30e18c6327b8a64f"
+   },
+   "libjpeg-turbo8": {
+    "filename": "libjpeg-turbo8_2.1.2-0ubuntu1_amd64.deb",
+    "version": "2.1.2-0ubuntu1",
+    "sha256": "bb9538fa94f06bf6b7907105439f0a0a30e3ec27030832820a6c2cc2dc6578a8"
    }
   }
  },
