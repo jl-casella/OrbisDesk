@@ -8,9 +8,22 @@ runs:
     - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
       with:
         python-version: '3.12'
-    - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+    - name: Set up .NET on GitHub-hosted runner
+      if: env.ORBISDESK_NFS_CACHE == ''
+      uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
       with:
         dotnet-version: '8.0.x'
+    - name: Set up .NET in user space on local runner
+      if: env.ORBISDESK_NFS_CACHE != ''
+      shell: bash
+      run: |
+        set -euo pipefail
+        install_dir="$HOME/.dotnet"
+        mkdir -p "$install_dir"
+        curl --fail --location --silent --show-error https://dot.net/v1/dotnet-install.sh \
+          | bash /dev/stdin --channel 8.0 --install-dir "$install_dir" --no-path
+        echo "$install_dir" >> "$GITHUB_PATH"
+        echo "DOTNET_ROOT=$install_dir" >> "$GITHUB_ENV"
     - name: Prepare runner disk and verify build budget
       shell: bash
       run: python3 tools/ci/runner_disk.py prepare
