@@ -96,7 +96,11 @@ def fetch(pins):
             urllib.request.urlretrieve(pins['msys2']['repository']+p['filename'],target)
     for name,d in pins['ubuntu']['debs'].items():
         target=DEPS/'debs'/d['filename']
-        if not target.exists() or sha(target)!=d['sha256']:run(['apt-get','download',name+'='+d['version']],cwd=DEPS/'debs')
+        if not target.exists() or sha(target)!=d['sha256']:
+            url='https://launchpad.net/ubuntu/+archive/primary/+files/'+d['filename']
+            urllib.request.urlretrieve(url,target)
+        if sha(target)!=d['sha256']:
+            raise SystemExit('Ubuntu package differs from its lock: '+str(target))
 
 def png_rgba(data):
     """the RGBA rows of an 8-bit, non-interlaced RGBA PNG (rsvg-convert's output)"""
