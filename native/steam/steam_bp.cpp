@@ -745,17 +745,22 @@ void DrawSplash(Painter& p, const std::string& what, int percent) {
   const std::string who = "ORBISDESK";
   p.Text((1920 - p.Width(40, who, true)) / 2, 548, 40, kInk, who, true);
   p.Text((1920 - p.Width(22, what)) / 2, 612, 22, 0xff8fa0b2, what);
-  sd_round(p.canvas(), 840, 676, 240, 6, 3, 0xff16202b);
   if (percent < 0) {
+    sd_round(p.canvas(), 840, 676, 240, 6, 3, 0xff16202b);
     sd_round(p.canvas(), 900, 676, 96, 6, 3, kAccent);
     return;
   }
-  // a bar that fills, its percentage to its right, as OrbisDesk's own loading screen
+  // a bar that fills, its percentage to its right, as OrbisDesk's own loading screen. Bar, gap and percentage are
+  // one block centred under the logo (its middle is x 960), measured with "100%" so it never moves as the number grows.
+  constexpr float kBarW = 240, kGap = 16;
+  const float block = kBarW + kGap + p.Width(20, "100%");
+  const float bar_x = 960 - block / 2;
+  sd_round(p.canvas(), bar_x, 676, kBarW, 6, 3, 0xff16202b);
   const int clamped = std::min(100, percent);
-  if (clamped > 0) sd_round(p.canvas(), 840, 676, std::max(6.0f, 240.0f * static_cast<float>(clamped) / 100.0f), 6, 3, kAccent);
+  if (clamped > 0) sd_round(p.canvas(), bar_x, 676, std::max(6.0f, kBarW * static_cast<float>(clamped) / 100.0f), 6, 3, kAccent);
   // y is the top of the text's 1.25 em line box: at 666 Tahoma's digits (cap height ~0.73 em, baseline ~20.4 below
   // the top at 20 px) have their middle at 679, the bar's middle (676 + 6 / 2)
-  p.Text(1096, 666, 20, 0xff8fa0b2, std::to_string(clamped) + "%");
+  p.Text(bar_x + kBarW + kGap, 666, 20, 0xff8fa0b2, std::to_string(clamped) + "%");
 }
 
 // ---- adding a non-Steam game ----
