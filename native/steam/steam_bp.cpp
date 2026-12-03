@@ -753,7 +753,9 @@ void DrawSplash(Painter& p, const std::string& what, int percent) {
   // a bar that fills, its percentage to its right, as OrbisDesk's own loading screen
   const int clamped = std::min(100, percent);
   if (clamped > 0) sd_round(p.canvas(), 840, 676, std::max(6.0f, 240.0f * static_cast<float>(clamped) / 100.0f), 6, 3, kAccent);
-  p.Text(1096, 686, 20, 0xff8fa0b2, std::to_string(clamped) + "%");
+  // y is the top of the text's 1.25 em line box: at 666 Tahoma's digits (cap height ~0.73 em, baseline ~20.4 below
+  // the top at 20 px) have their middle at 679, the bar's middle (676 + 6 / 2)
+  p.Text(1096, 666, 20, 0xff8fa0b2, std::to_string(clamped) + "%");
 }
 
 // ---- adding a non-Steam game ----
