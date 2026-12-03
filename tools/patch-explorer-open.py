@@ -44,20 +44,109 @@ static DWORD WINAPI pw_title_launch_waiter(void *arg)
     return 0;
 }
 
+/* title-launch waits for this reply. Do not route CreateProcess through the desktop window queue: that queue
+ * can be stalled by Wine/UI waits while Steam Big Picture is synchronously waiting for the launch result. */
+static void pw_title_launch_dispatch(struct pw_shell_launch_request *launch)
+{
+    STARTUPINFOW si = {sizeof(si)};
+    PROCESS_INFORMATION pi = {0};
+    BOOL ok;
+    DWORD error;
+    /* Hardware 2026-11-26 (run-0214): Rockstar's launcher, in the separate process, opened steam://run/12210//...
+     * to have Steam start GTA IV; its shell read the prefix's steam:// handler, which another copy's Steam emulator
+     * had taken, and asked for that program with the URL. A request that hands a steam:// URL to a program other
+     * than OrbisDesk's handler goes to C:\orbis\steam-open.exe with the URL: it starts the installed game, as
+     * Play does, or opens the Steam client. */
+    {
+        const WCHAR *url = NULL, *at;
+        const WCHAR *slash = wcsrchr(launch->image, '\\');
+        for (at = launch->command; *at && !url; ++at)
+            if (!wcsnicmp(at, L"steam://", 8)) url = at;
+        if (url && wcsicmp(slash ? slash + 1 : launch->image, L"steam-open.exe"))
+        {
+            WCHAR target[1024];
+            int n = 0;
+            while (url[n] && url[n] != '"' && n < 960) { target[n] = url[n]; ++n; }  /* with the program, within the 1024 */
+            target[n] = 0;
+            lstrcpyW(launch->image, L"C:\\orbis\\steam-open.exe");
+            wsprintfW(launch->command, L"\"C:\\orbis\\steam-open.exe\" \"%s\"", target);
+            lstrcpyW(launch->directory, L"C:\\orbis");
+            ERR("PWLAUNCH steam_url handler=orbisdesk rerouted=1\n");
+        }
+    }
+    /* Hardware 2026-11-16 (run-0174): Warcraft III's war3.exe, handed over by its launcher in the separate
+     * process, came with no directory and started in explorer's, so it found none of its .mpq files and
+     * said "Warcraft III was unable to initialize". With none, the program's own folder, where a launcher
+     * started from the desktop runs. */
+    if (!launch->directory[0])
+    {
+        WCHAR *slash = wcsrchr(launch->image, '\\');
+        if (slash && slash - launch->image < MAX_PATH - 1)
+        {
+            memcpy(launch->directory, launch->image, (slash - launch->image) * sizeof(WCHAR));
+            launch->directory[slash - launch->image] = 0;
+            if (slash - launch->image == 2) lstrcatW(launch->directory, L"\\");   /* "E:" is not a root */
+        }
+    }
+    ok = CreateProcessW(launch->image, launch->command, NULL, NULL, FALSE, 0, NULL,
+                        launch->directory[0] ? launch->directory : NULL, &si, &pi);
+    error = ok ? 0 : GetLastError();
+    ERR("PWLAUNCH image=%s command=%s dir=%s ok=%d error=%lu pid=%04lx\n", debugstr_w(launch->image),
+        debugstr_w(launch->command), debugstr_w(launch->directory), ok, error, pi.dwProcessId);
+    if (ok)
+    {
+        struct pw_title_launch_wait *wait = HeapAlloc(GetProcessHeap(), 0, sizeof(*wait));
+        HANDLE thread = NULL, done;
+        WCHAR done_name[64];
+        /* PoP D.5: the separate process's CreateProcess returns this event as the program's process handle
+         * (native/pop_wine_child_stubs.c); it is created before the reply that lets that process open it */
+        wsprintfW(done_name, L"Global\\PWTitleLaunch_%lu", launch->token);
+        done = CreateEventW(NULL, TRUE, FALSE, done_name);
+        pw_title_launch_reply(launch->token, "started", pi.dwProcessId);
+        if (wait)
+        {
+            wait->handles[0] = pi.hProcess;
+            wait->handles[1] = pi.hThread;
+            wait->done = done;
+            wait->token = launch->token;
+            thread = CreateThread(NULL, 0, pw_title_launch_waiter, wait, 0, NULL);
+        }
+        if (thread) CloseHandle(thread);
+        else
+        {
+            /* nothing to wait with: the separate process ends now, as before */
+            pw_title_launch_reply(launch->token, "ended", 0);
+            if (done) { SetEvent(done); CloseHandle(done); }
+            CloseHandle(pi.hThread);
+            CloseHandle(pi.hProcess);
+            HeapFree(GetProcessHeap(), 0, wait);
+        }
+    }
+    else pw_title_launch_reply(launch->token, "failed", error);
+    HeapFree(GetProcessHeap(), 0, launch);
+}
+
 static DWORD WINAPI pw_title_launch_watch(void *arg)
 {
-    HWND desktop = arg;
+    (void)arg;
     for (;;)
     {
         char text[4096], *line[4] = {0}, *p;
-        DWORD got = 0;
+        DWORD got = 0, read_error = 0;
+        BOOL read_ok;
         int k;
         HANDLE file;
         Sleep(500);
         file = CreateFileW(PW_TITLE_LAUNCH_FILE, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
         if (file == INVALID_HANDLE_VALUE) continue;
-        ReadFile(file, text, sizeof(text) - 1, &got, NULL);
+        read_ok = ReadFile(file, text, sizeof(text) - 1, &got, NULL);
+        if (!read_ok) read_error = GetLastError();
         CloseHandle(file);
+        if (!read_ok || !got)
+        {
+            ERR("PWLAUNCH request_read ok=%d bytes=%lu error=%lu\n", read_ok, got, read_error);
+            continue;
+        }
         DeleteFileW(PW_TITLE_LAUNCH_FILE);
         text[got] = 0;
         for (p = text, k = 0; k < 4 && p && *p; k++) { line[k] = p; p = strchr(p, '\n'); if (p) *p++ = 0; }
@@ -69,11 +158,9 @@ static DWORD WINAPI pw_title_launch_watch(void *arg)
             MultiByteToWideChar(CP_UTF8, 0, line[1] ? line[1] : line[0], -1, launch->command, 1023);
             if (line[2]) MultiByteToWideChar(CP_UTF8, 0, line[2], -1, launch->directory, MAX_PATH - 1);
             if (line[3]) launch->token = strtoul(line[3], NULL, 10);
-            if (!PostMessageW(desktop, PW_SHELL_LAUNCH_MESSAGE, 0, (LPARAM)launch))
-            {
-                pw_title_launch_reply(launch->token, "failed", GetLastError());
-                HeapFree(GetProcessHeap(), 0, launch);
-            }
+            ERR("PWLAUNCH request token=%lu image=%s bytes=%lu dispatch=watcher\n",
+                launch->token, debugstr_w(launch->image), got);
+            pw_title_launch_dispatch(launch);
         }
     }
     return 0;
@@ -87,7 +174,7 @@ replacement=r'''    {
         static LONG title_launch_started;
         if (!InterlockedExchange(&title_launch_started, 1))
         {
-            HANDLE thread = CreateThread(NULL, 0, pw_title_launch_watch, hwnd, 0, NULL);
+            HANDLE thread = CreateThread(NULL, 0, pw_title_launch_watch, NULL, 0, NULL);
             STARTUPINFOW si = {sizeof(si)};
             PROCESS_INFORMATION pi = {0};
             WCHAR register_command[] = L"\"C:\\orbis\\steam-open.exe\" --register 0";
@@ -106,86 +193,8 @@ replacement=r'''    {
     switch(message)
     {
     case PW_SHELL_LAUNCH_MESSAGE:
-        {
-            struct pw_shell_launch_request *launch = (void *)lp;
-            STARTUPINFOW si = {sizeof(si)};
-            PROCESS_INFORMATION pi = {0};
-            BOOL ok;
-            DWORD error;
-            /* Hardware 2026-11-26 (run-0214): Rockstar's launcher, in the separate process, opened steam://run/12210//...
-             * to have Steam start GTA IV; its shell read the prefix's steam:// handler, which another copy's Steam emulator
-             * had taken, and asked for that program with the URL. A request that hands a steam:// URL to a program other
-             * than OrbisDesk's handler goes to C:\orbis\steam-open.exe with the URL: it starts the installed game, as
-             * Play does, or opens the Steam client. */
-            {
-                const WCHAR *url = NULL, *at;
-                const WCHAR *slash = wcsrchr(launch->image, '\\');
-                for (at = launch->command; *at && !url; ++at)
-                    if (!wcsnicmp(at, L"steam://", 8)) url = at;
-                if (url && wcsicmp(slash ? slash + 1 : launch->image, L"steam-open.exe"))
-                {
-                    WCHAR target[1024];
-                    int n = 0;
-                    while (url[n] && url[n] != '"' && n < 960) { target[n] = url[n]; ++n; }  /* with the program, within the 1024 */
-                    target[n] = 0;
-                    lstrcpyW(launch->image, L"C:\\orbis\\steam-open.exe");
-                    wsprintfW(launch->command, L"\"C:\\orbis\\steam-open.exe\" \"%s\"", target);
-                    lstrcpyW(launch->directory, L"C:\\orbis");
-                    ERR("PWLAUNCH steam_url handler=orbisdesk rerouted=1\n");
-                }
-            }
-            /* Hardware 2026-11-16 (run-0174): Warcraft III's war3.exe, handed over by its launcher in the separate
-             * process, came with no directory and started in explorer's, so it found none of its .mpq files and
-             * said "Warcraft III was unable to initialize". With none, the program's own folder, where a launcher
-             * started from the desktop runs. */
-            if (!launch->directory[0])
-            {
-                WCHAR *slash = wcsrchr(launch->image, '\\');
-                if (slash && slash - launch->image < MAX_PATH - 1)
-                {
-                    memcpy(launch->directory, launch->image, (slash - launch->image) * sizeof(WCHAR));
-                    launch->directory[slash - launch->image] = 0;
-                    if (slash - launch->image == 2) lstrcatW(launch->directory, L"\\");   /* "E:" is not a root */
-                }
-            }
-            ok = CreateProcessW(launch->image, launch->command, NULL, NULL, FALSE, 0, NULL,
-                                launch->directory[0] ? launch->directory : NULL, &si, &pi);
-            error = ok ? 0 : GetLastError();
-            ERR("PWLAUNCH image=%s command=%s dir=%s ok=%d error=%lu pid=%04lx\n", debugstr_w(launch->image),
-                debugstr_w(launch->command), debugstr_w(launch->directory), ok, error, pi.dwProcessId);
-            if (ok)
-            {
-                struct pw_title_launch_wait *wait = HeapAlloc(GetProcessHeap(), 0, sizeof(*wait));
-                HANDLE thread = NULL, done;
-                WCHAR done_name[64];
-                /* PoP D.5: the separate process's CreateProcess returns this event as the program's process handle
-                 * (native/pop_wine_child_stubs.c); it is created before the reply that lets that process open it */
-                wsprintfW(done_name, L"Global\\PWTitleLaunch_%lu", launch->token);
-                done = CreateEventW(NULL, TRUE, FALSE, done_name);
-                pw_title_launch_reply(launch->token, "started", pi.dwProcessId);
-                if (wait)
-                {
-                    wait->handles[0] = pi.hProcess;
-                    wait->handles[1] = pi.hThread;
-                    wait->done = done;
-                    wait->token = launch->token;
-                    thread = CreateThread(NULL, 0, pw_title_launch_waiter, wait, 0, NULL);
-                }
-                if (thread) CloseHandle(thread);
-                else
-                {
-                    /* nothing to wait with: the separate process ends now, as before */
-                    pw_title_launch_reply(launch->token, "ended", 0);
-                    if (done) { SetEvent(done); CloseHandle(done); }
-                    CloseHandle(pi.hThread);
-                    CloseHandle(pi.hProcess);
-                    HeapFree(GetProcessHeap(), 0, wait);
-                }
-            }
-            else pw_title_launch_reply(launch->token, "failed", error);
-            HeapFree(GetProcessHeap(), 0, launch);
-            return 0;
-        }
+        pw_title_launch_dispatch((struct pw_shell_launch_request *)lp);
+        return 0;
     case WM_COPYDATA:
         {
             const COPYDATASTRUCT *data = (const COPYDATASTRUCT *)lp;
