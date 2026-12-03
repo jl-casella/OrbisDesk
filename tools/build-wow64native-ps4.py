@@ -188,6 +188,27 @@ void * WINAPI pw_native_prepare_simulate(void)
      '                   "callq *__wine_unix_call_dispatcher(%rip)\\n\\t"\n'
      '                   "fxrstor64 0x30(%rsp)\\n\\t"   /* OrbisDesk W262: the guest\'s x87/SSE state */\n'
      '                   "movl %eax,0xb0(%r13)\\n\\t"')]))
+# W303 MDK trace: GetStdHandle faulted at fs:0x18 with FS=0000 after an ordinary
+# 32->64->32 syscall. W169 fixed the RESET_STATE/iretq path, but the normal ljmp
+# returns above never reload FS after the transition to 64-bit code. Restore the
+# flat WoW64 selector before pw_native_restore_guest_fs writes the TEB base. Do
+# this in both system-call and Unix-call returns; r10 is scratch in compatibility
+# mode, so the syscall result in EAX remains intact.
+normal_return = ('                   "movl 0xc4(%r13),%r14d\\n\\t"  /* context->Esp */\n'
+                 '                   "call pw_native_restore_guest_fs\\n\\t"\n'
+                 '                   "xchgq %r14,%rsp\\n\\t"\n'
+                 '                   "ljmp *(%r14)')
+normal_return_with_fs = ('                   "movl 0xc4(%r13),%r14d\\n\\t"  /* context->Esp */\n'
+                          '                   "movzwl " __ASM_NAME("fs32_sel") "(%rip),%r10d\\n\\t"  /* OrbisDesk: normal WoW64 return selector */\n'
+                          '                   "mov %r10w,%fs\\n\\t"\n'
+                          '                   "call pw_native_restore_guest_fs\\n\\t"\n'
+                          '                   "xchgq %r14,%rsp\\n\\t"\n'
+                          '                   "ljmp *(%r14)')
+cpu_text=cpu_c.read_text()
+if cpu_text.count(normal_return) != 2:
+    raise SystemExit('Expected both wow64native normal guest-return paths in cpu.c')
+cpu_c.write_text(cpu_text.replace(normal_return, normal_return_with_fs))
+adaptations[-1]['adapted_sha256']=sha(cpu_c)
 run(['x86_64-w64-mingw32-gcc','-c','-o',work/'pe/cpu.o',cpu_c,*pe_flags])
 dll=out/'x86_64-windows/wow64native.dll'
 run([HOST/'tools/winegcc/winegcc','-o',dll,'--wine-objdir','.','--cc-cmd=x86_64-w64-mingw32-gcc','-b','x86_64-w64-mingw32',
