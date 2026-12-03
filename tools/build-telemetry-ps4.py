@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Add one private telemetry query to the proven system.c, without running the CPU draft preparer."""
-import hashlib,json,pathlib,subprocess
+import hashlib,json,os,pathlib,subprocess
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 sha=lambda p:hashlib.sha256(p.read_bytes()).hexdigest()
 base=json.loads((ROOT/'build/wine-boot/report.json').read_text())
@@ -197,8 +197,14 @@ if '/data/orbis-win' in gpu_source.read_text() or gpu_source.read_text().count('
     raise SystemExit('ac_ps4_drm.c: GPU log paths not as expected')
 with (work/'gpu-build.log').open('w') as log:
     try:
+        # Ninja may rerun Mesa's Meson setup when its inputs changed. That setup
+        # resolves glslangValidator again, so keep the pinned host tools visible
+        # even though the initial Mesa build ran in a separate shell that set
+        # this PATH locally.
+        env = dict(os.environ)
+        env['PATH'] = str(home/'host-tools/bin') + ':' + env.get('PATH', '')
         subprocess.run([str(ninja),'-C',str(home/'build/mesa-wine'),'src/amd/common/libamd_common.a'],
-                       stdout=log,stderr=subprocess.STDOUT,check=True)
+                       stdout=log,stderr=subprocess.STDOUT,check=True,env=env)
     except subprocess.CalledProcessError:
         print('\n'.join((work/'gpu-build.log').read_text(errors='replace').splitlines()[-80:]),flush=True)
         raise
