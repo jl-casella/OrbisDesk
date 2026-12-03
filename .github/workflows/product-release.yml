@@ -12,6 +12,11 @@ on:
         type: choice
         options: [reuse, cold]
         default: reuse
+      runner:
+        description: 'Build on GitHub-hosted CI, or use the private NFS-backed runner on the plastikman fork'
+        type: choice
+        options: [hosted, local]
+        default: hosted
   push:
     branches: [main]
 permissions:
@@ -59,17 +64,18 @@ jobs:
     uses: ./.github/workflows/ci-pr.yml
   build:
     needs: [authorize, checks]
-    runs-on: orbisdesk-build
+    runs-on: ${{ inputs.runner == 'local' && 'orbisdesk-build' || 'ubuntu-22.04' }}
     timeout-minutes: 360
     env:
       PRODUCT_CACHE_MODE: ${{ inputs.cache_mode || 'reuse' }}
-      ORBISDESK_NFS_CACHE: /orbis-cache/deps/orbisdesk
+      ORBISDESK_NFS_CACHE: ${{ inputs.runner == 'local' && '/orbis-cache/deps/orbisdesk' || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
       - name: Verify the cluster NFS cache mount
+        if: ${{ inputs.runner == 'local' }}
         run: |
           set -euo pipefail
           test -d /orbis-cache/deps
@@ -142,6 +148,9 @@ jobs:
           key: product-wine-v1-${{ steps.product-key.outputs.wine_key }}-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Verify and assemble exact product assets
         run: python3 tools/ci/release.py assemble
+      - name: Preserve product candidate on local NFS
+        if: ${{ inputs.runner == 'local' }}
+        run: python3 tools/ci/nfs_candidate.py
       - name: Record final runner disk usage
         if: always()
         run: python3 tools/ci/runner_disk.py record
