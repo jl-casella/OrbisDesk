@@ -111,16 +111,12 @@ run([UNIX/'orbis-cc','-c','-o',unix_object,unix_c,*wine_flags,'-I'+str(MODULE),
 pe_flags=['-I'+str(MODULE),'-I'+str(HOST/'include'),'-I'+str(WINE/'include'),'-I'+str(WINE/'include/msvcrt'),
           '-D_MSVCR_VER=0','-D__WINESRC__','-D__WINE_PE_BUILD','-Wall','-fno-strict-aliasing',
           '-mcx16','-mcmodel=small','-O2','-g','-fno-builtin','-fshort-wchar',*PREFIX_MAP]
-# W169: and the RESET_STATE return (NtContinue after an exception) loads that selector instead of
-# context->SegFs. W168 set fs32_sel to 0x13, but the contexts 32-bit code hands to
-# NtRaiseException/NtContinue come from its own RtlCaptureContext and still carry fs=0000, so the
-# resumed code still faulted at fs:0x18. The guest FS is never anything else here: its base is
-# the TEB, set by pw_native_restore_guest_fs right after.
+# W169: the RESET_STATE return (NtContinue after an exception) uses the process's valid selector,
+# not context->SegFs, which may be zero. W304 moves that selector load to after the FS-base helper.
 cpu_c=work/'src/cpu.c'
 adaptations.append(adapt(MODULE/'cpu.c',cpu_c,[
     ('                   "mov 0x90(%r13),%fs\\n\\t"     /* context->SegFs */\n',
-     '                   "movzwl " __ASM_NAME("fs32_sel") "(%rip),%eax\\n\\t"  /* OrbisDesk W169: not context->SegFs */\n'
-     '                   "mov %ax,%fs\\n\\t"\n'),
+     ''),
     # W170: the end of a SuperMarioKart race calls TerminateThread(NULL). NtTerminateThread(0) is not
     # the current thread: it fails with STATUS_INVALID_HANDLE and the caller keeps running, but
     # BTCpuThreadTerm took NULL as the current thread and cleared its state first, guest FS base
@@ -189,25 +185,36 @@ void * WINAPI pw_native_prepare_simulate(void)
      '                   "fxrstor64 0x30(%rsp)\\n\\t"   /* OrbisDesk W262: the guest\'s x87/SSE state */\n'
      '                   "movl %eax,0xb0(%r13)\\n\\t"')]))
 # W303 MDK trace: GetStdHandle faulted at fs:0x18 with FS=0000 after an ordinary
-# 32->64->32 syscall. W169 fixed the RESET_STATE/iretq path, but the normal ljmp
-# returns above never reload FS after the transition to 64-bit code. Restore the
-# flat WoW64 selector before pw_native_restore_guest_fs writes the TEB base. Do
-# this in both system-call and Unix-call returns; r10 is scratch in compatibility
-# mode, so the syscall result in EAX remains intact.
+# 32->64->32 syscall. W169 fixed the RESET_STATE/iretq path, and W303 added the
+# selector to normal ljmp returns, but both loaded it *before* calling
+# pw_native_restore_guest_fs. Ensure the selector is the final segment state set
+# after the host-FS helper and immediately before returning to guest mode on all
+# three return sites. r10 is scratch; the syscall result in EAX remains intact.
 normal_return = ('                   "movl 0xc4(%r13),%r14d\\n\\t"  /* context->Esp */\n'
                  '                   "call pw_native_restore_guest_fs\\n\\t"\n'
                  '                   "xchgq %r14,%rsp\\n\\t"\n'
                  '                   "ljmp *(%r14)')
 normal_return_with_fs = ('                   "movl 0xc4(%r13),%r14d\\n\\t"  /* context->Esp */\n'
-                          '                   "movzwl " __ASM_NAME("fs32_sel") "(%rip),%r10d\\n\\t"  /* OrbisDesk: normal WoW64 return selector */\n'
-                          '                   "mov %r10w,%fs\\n\\t"\n'
                           '                   "call pw_native_restore_guest_fs\\n\\t"\n'
+                          '                   "movzwl " __ASM_NAME("fs32_sel") "(%rip),%r10d\\n\\t"  /* OrbisDesk W304: sysarch clears FS selector */\n'
+                          '                   "mov %r10w,%fs\\n\\t"\n'
                           '                   "xchgq %r14,%rsp\\n\\t"\n'
                           '                   "ljmp *(%r14)')
 cpu_text=cpu_c.read_text()
 if cpu_text.count(normal_return) != 2:
     raise SystemExit('Expected both wow64native normal guest-return paths in cpu.c')
 cpu_c.write_text(cpu_text.replace(normal_return, normal_return_with_fs))
+# W304: RESET_STATE/NtContinue also calls the host-FS helper after constructing
+# the iretq frame. Load the guest selector after that sysarch transition too.
+reset_return = ('                   "call pw_native_restore_guest_fs\\n\\t"\n'
+                '                   "iretq" )')
+reset_return_with_fs = ('                   "call pw_native_restore_guest_fs\\n\\t"\n'
+                        '                   "movzwl " __ASM_NAME("fs32_sel") "(%rip),%r10d\\n\\t"  /* OrbisDesk W304: sysarch clears FS selector */\n'
+                        '                   "mov %r10w,%fs\\n\\t"\n'
+                        '                   "iretq" )')
+if cpu_c.read_text().count(reset_return) != 1:
+    raise SystemExit('Expected one wow64native RESET_STATE guest-return path')
+cpu_c.write_text(cpu_c.read_text().replace(reset_return, reset_return_with_fs))
 adaptations[-1]['adapted_sha256']=sha(cpu_c)
 run(['x86_64-w64-mingw32-gcc','-c','-o',work/'pe/cpu.o',cpu_c,*pe_flags])
 dll=out/'x86_64-windows/wow64native.dll'
