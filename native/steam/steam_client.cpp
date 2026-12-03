@@ -1373,10 +1373,14 @@ int Run() {
   const orbisdesk::SessionFile file(context.data);
   auto session = Restore(context, file);
   if (!session && online_opened_client) {
-    // opened for an Online game's shortcut, tile or steam://run: no QR sign-in in its place; steam-open says why
+    // opened for an Online game's shortcut, tile or steam://run: no QR sign-in in its place, a page that says why
     note("PWSTEAM online request signed_in=0");
-    FailOnlineRequest("Steam is not signed in on this console. Open Steam in OrbisDesk, sign in, then start the game "
-                      "again.");
+    steam_ui_started();
+    steam_ui_show("STEAM ONLINE\nSTEAM IS NOT SIGNED IN ON THIS CONSOLE. OPEN STEAM IN ORBISDESK, SIGN IN, THEN START "
+                  "THE GAME AGAIN." PAGE_FOOTER "O: BACK",
+                  nullptr);
+    steam_ui_wait(STEAM_UI_CIRCLE);
+    FailOnlineRequest("");
     return kDeclined;
   }
   if (!session) {
@@ -1485,6 +1489,8 @@ void* ClientThread(void*) {
     OnlineReply(online_pending.token, "failed Steam closed before the game could start.");
     online_pending = {};
   }
+  // one taken and not answered (the client ended during its game): a tile's steam-open must not wait for ever
+  if (const unsigned token = online_inflight.exchange(0)) OnlineReply(token, "failed");
   return nullptr;
 }
 }  // namespace

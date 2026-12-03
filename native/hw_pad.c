@@ -118,8 +118,9 @@ extern int pw_hw_overlay_pad(const OrbisPadData *data);
  * while open, and "<steam-open>" (C:\orbis\steam-open.exe) opens it (native/steam/steam_client.cpp) */
 extern int pw_hw_steam_pad(const OrbisPadData *data);
 extern const char *pw_hw_steam_open(void);
-/* an Online-mode game's shortcut, tile or steam://run: "<steam-online> <app> <token>" asks the client to prepare
- * it, "<steam-online-end> <token>" says its game has gone (native/steam/orbis_steam_open.c, docs/STEAM_ONLINE.md) */
+/* an Online-mode game's shortcut, tile or steam://run: "<steam-online> <app> <token>" hands its start to the client
+ * (native/steam/orbis_steam_open.c, docs/STEAM_ONLINE.md); "<steam-online-end> <token>" is no longer sent, and
+ * still answered for an older steam-open */
 extern const char *pw_hw_steam_online(const char *request) __attribute__((weak));
 extern const char *pw_hw_steam_online_end(const char *request) __attribute__((weak));
 

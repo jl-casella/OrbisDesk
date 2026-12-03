@@ -804,16 +804,9 @@ bool WaitForGame(Shell& shell) {
   bool ended = false;
   for (;;) {
     steam_ui_wait_for(0, 250);
-    if (shell.online_token && online_ended.load() == shell.online_token) {
-      ended = true;
-      break;
-    }
     if (steam_ui_show_requested()) break;
     if (!CollectDownload(shell.installs, false)) {
     }
-    // a game steam-open started (an Online shortcut, tile or steam://run): its end comes from steam-open, which
-    // waits for it and whatever it started
-    if (shell.online_token) continue;
     const int programs = OpenPrograms();
     unsigned value = 0;
     const int state = LaunchReply(shell.running_token, &value);
@@ -832,8 +825,10 @@ bool WaitForGame(Shell& shell) {
   note("PWSTEAM play %s seconds=%lld seen=%d", ended ? "ended" : "shown_over_game", static_cast<long long>(seconds), seen);
   if (ended) {
     shell.running_app = 0;
-    shell.online_token = 0;
     ReleaseSteamHost();
+    // a tile's steam-open waits for this word: the title ends with it
+    if (shell.online_token) OnlineReply(shell.online_token, "ended");
+    shell.online_token = 0;
   }
   steam_ui_unhide();
   return ended;
@@ -1280,52 +1275,65 @@ bool PrepareOnline(Shell& shell, const Game& game, const orbisdesk::InstalledRec
   return StartSteamHost(shell, game);
 }
 
-// An Online game's shortcut, tile or steam://run (OnlineRequest): prepared here as Play prepares it, then started by
-// steam-open, which waits for it and says when it has gone. Every request gets an answer in kOnlineReply. True when
-// the client was opened for this request and the game has ended: the client closes, back to the desktop (or, from a
-// tile, to the title's end). A failure the screen already showed is answered with an empty why.
+// An Online game's shortcut, tile or steam://run (OnlineRequest): started here as Play starts it, through the title's
+// launch requests (Explorer on the desktop, the tile's steam-open without it), with a steam://run's arguments. Why it
+// can't start is said on this screen: a desktop steam-open has ended by now. Every request gets an answer in
+// kOnlineReply for a tile's steam-open, "ended" once the game has gone (WaitForGame) or "failed". True when the
+// client was opened for this request and the game has ended: the client closes, back to the desktop (or, from a tile,
+// to the title's end).
 bool ServeOnlineRequest(Shell& shell) {
   OnlineRequest request;
   if (!TakeOnlineRequest(&request)) return false;
   const bool opened = online_opened_client.exchange(false);
   const bool close_after = opened && !shell.big_picture;
-  note("PWSTEAM online request app=%u opened_client=%d running=%u", request.app, opened, shell.running_app);
+  const std::string args = TakeOnlineArguments(request.token);
+  note("PWSTEAM online request app=%u opened_client=%d running=%u args=%d", request.app, opened, shell.running_app,
+       !args.empty());
   const auto fail = [&](const std::string& why) {
-    OnlineReply(request.token, "failed " + why);
-    return close_after;
+    if (!why.empty()) StorageMessage("STEAM ONLINE\n" + why);
+    OnlineReply(request.token, "failed");
+    return close_after && !DownloadRunning();
   };
   const Game* game = nullptr;
   for (const auto& g : shell.library.games)
     if (!g.non_steam && g.app == request.app) game = &g;
   if (!game || !orbisdesk::KnownInstalledGame(request.app))
-    return fail("This game is not installed in OrbisDesk's Steam library.");
+    return fail("THIS GAME IS NOT INSTALLED IN ORBISDESK'S STEAM LIBRARY.");
   const std::string root = GameRoot(request.app);
   orbisdesk::InstalledRecord record;
   if (!orbisdesk::ReadInstallRecord(root, &record))
-    return fail("The game's install record could not be read. Verify it in Steam.");
+    return fail(game->name + "\nTHE GAME'S INSTALL RECORD COULD NOT BE READ. VERIFY IT WITH VERIFY AND UPDATE.");
   if (CurrentLaunchMode(root) != kModeOnline) {
     RefreshLaunchPlan(request.app);
-    return fail("This game is not set to Valve Steam (Online) any more. Start it again.");
+    return fail(game->name + "\nTHIS GAME IS NOT SET TO VALVE STEAM (ONLINE) ANY MORE. START IT AGAIN.");
   }
   if (shell.running_app) {
-    // the same game's launcher asking for it again (steam://run): its host is up already
+    // the running game's own launcher asking Steam to start it (steam://run): started beside it, its host is up; the
+    // running game's wait goes on
     if (shell.running_app == request.app && SteamHostInUse()) {
-      OnlineReply(request.token, "ready");
+      auto entry = orbisdesk::ChooseLaunchEntry(record.launches, record.checks, root, record.language, true);
+      if (entry.ok && !args.empty()) entry.arguments += (entry.arguments.empty() ? "" : " ") + args;
+      unsigned token = 0;
+      const bool sent = entry.ok && LaunchThroughExplorer(entry, &token);
+      note("PWSTEAM online request beside_running=1 sent=%d", sent);
+      OnlineReply(request.token, sent ? "ended" : "failed");
+      WaitForGame(shell);
       return false;
     }
-    return fail("Another game started from Steam is still running. Close it first.");
+    return fail(game->name + "\nANOTHER GAME STARTED FROM STEAM IS STILL RUNNING. CLOSE IT FIRST.");
   }
   orbisdesk::LaunchEntry entry;
   if (!PrepareOnline(shell, *game, record, root, &entry)) return fail("");
-  shell.played[request.app] = static_cast<std::uint64_t>(time(nullptr));
-  SavePlayed(shell.played);
-  shell.running_app = request.app;
+  if (!args.empty()) entry.arguments += (entry.arguments.empty() ? "" : " ") + args;
   shell.online_token = request.token;
   shell.online_opened = opened;
-  steam_ui_hide();  // before steam-open starts the game: the game takes the screen and the pad
-  OnlineReply(request.token, "ready");
-  const bool ended = WaitForGame(shell);
-  return ended && close_after && !DownloadRunning();  // a download keeps the client open
+  const auto outcome = LaunchAndWait(shell, *game, entry, false);
+  if (!outcome.started && shell.online_token) {
+    shell.online_token = 0;
+    OnlineReply(request.token, "failed");
+  }
+  AfterPlay(shell, *game, root, record, outcome);
+  return outcome.ended && close_after && !DownloadRunning();  // a download keeps the client open
 }
 
 void PlayGame(Shell& shell, const Game& game) {
@@ -2607,18 +2615,6 @@ bool BigPictureShell(Context& context, const playden::StoredSession& session, Li
     if (ServeOnlineRequest(shell)) {
       exit = kLeave;
       break;
-    }
-    // a game a request started, shown over and gone since: its host stops
-    if (shell.online_token && online_ended.load() == shell.online_token) {
-      note("PWSTEAM online game ended while shown=1");
-      shell.running_app = 0;
-      shell.online_token = 0;
-      ReleaseSteamHost();
-      if (shell.online_opened && !shell.big_picture && !DownloadRunning()) {
-        exit = kLeave;
-        break;
-      }
-      Refresh(shell);
     }
     // the overlay or Start asked for Steam while it was already up: nothing to do
     steam_ui_show_requested();

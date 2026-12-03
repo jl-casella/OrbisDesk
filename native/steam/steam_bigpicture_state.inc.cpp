@@ -201,24 +201,30 @@ SteamHostState steam_host;
 
 // ---- an Online game started from its shortcut, tile or steam://run (docs/STEAM_ONLINE.md) ----
 // C:\orbis\steam-open.exe starts those (the launch plan, RefreshLaunchPlan). For a game in Valve Steam (Online) mode
-// it first asks this client, which holds the signed-in session, to prepare the game as Play does (the Valve client,
-// the account handoff, the host, the splash): "<steam-online> <app> <token>" through native/hw_pad.c
-// (pw_hw_steam_online, steam_client.cpp). The answer goes to kOnlineReply: "<token> ready" (steam-open starts the
-// game), or "<token> failed <why>" (an empty why: the client already said it on its screen). When the game has
-// gone, steam-open sends "<steam-online-end> <token>" and the host stops. The request carries no account data.
+// it hands the start to this client, which holds the signed-in session: "<steam-online> <app> <token>" through
+// native/hw_pad.c (pw_hw_steam_online, steam_client.cpp), with a steam://run's arguments in kOnlineRequest. The
+// client starts the game as Play does (ServeOnlineRequest: the Valve client, the host, the splash, then the game
+// through the title's launch requests) and says why on its own screen when it can't. A desktop shortcut's steam-open
+// ends at once: it is a guest, and the next steam-open the client starts (--register, --prepare-steam-host) would end
+// it anyway (one guest per program, 05.61 run-0194). A tile's steam-open is the title's main program: it answers the
+// launch requests and waits for kOnlineReply, "<token> ended" or "<token> failed". No account data in any of them.
 constexpr char kOnlineReply[] = DATA_DIR "/online-reply.txt";
+constexpr char kOnlineRequest[] = DATA_DIR "/online-request.txt";
+std::atomic<unsigned> online_inflight{0};  // taken, not answered yet: the client's end answers it
 struct OnlineRequest {
   std::uint32_t app = 0;
   unsigned token = 0;
 };
 std::mutex online_lock;
 OnlineRequest online_pending;               // asked, not taken yet (TakeOnlineRequest)
-std::atomic<unsigned> online_ended{0};      // steam-open's word that the game of this token has gone
+std::atomic<unsigned> online_ended{0};      // "<steam-online-end>" from an older steam-open: no longer needed
 std::atomic<bool> online_opened_client{false};  // the client was opened for a request: it closes after the game
 
 void OnlineReply(unsigned token, const std::string& what) {
   const std::string text = std::to_string(token) + " " + what + "\n", temp = std::string(kOnlineReply) + ".tmp";
   const bool written = WriteText(temp, text, 0644) && rename(temp.c_str(), kOnlineReply) == 0;
+  unsigned expected = token;
+  online_inflight.compare_exchange_strong(expected, 0);
   note("PWSTEAM online reply=%s written=%d", what.substr(0, what.find(' ')).c_str(), written);
 }
 
@@ -227,7 +233,24 @@ bool TakeOnlineRequest(OnlineRequest* request) {
   if (!online_pending.token) return false;
   *request = online_pending;
   online_pending = {};
+  online_inflight = request->token;
   return true;
+}
+
+// the steam://run arguments steam-open wrote for this token ("" for a shortcut or tile); the file goes either way
+std::string TakeOnlineArguments(unsigned token) {
+  std::string text;
+  int error = 0;
+  const bool read = ReadAll(kOnlineRequest, &text, &error);
+  unlink(kOnlineRequest);
+  if (!read) return "";
+  unsigned long written_token = 0;
+  if (sscanf(text.c_str(), "token=%lu", &written_token) != 1 || written_token != token) return "";
+  const auto at = text.find("\nargs=");
+  if (at == std::string::npos) return "";
+  std::string args = text.substr(at + 6);
+  while (!args.empty() && (args.back() == '\n' || args.back() == '\r')) args.pop_back();
+  return args.find('\n') == std::string::npos ? args : "";
 }
 
 // a request nobody will take any more (the client closes, or can't sign in): its answer with why

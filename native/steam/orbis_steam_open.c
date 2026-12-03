@@ -371,14 +371,17 @@ static DWORD create_plan_process(const char *image, const char *command, const c
 }
 
 /* ---- Valve Steam (Online) (docs/STEAM_ONLINE.md) ----
- * The plan says "state=online": the title's Steam client holds the signed-in account, so it prepares the game as
- * its Play does (the Valve client, the account handoff, the Valve Steam host) and this program starts it after:
- * "<steam-online> <app> <token>" to the native side (pw_hw_steam_online, native/steam/steam_client.cpp), then the
- * answer in ONLINE_REPLY_FILE: "<token> ready" or "<token> failed <why>" (an empty why: the client's screen said it).
- * When the game and what it started have gone, "<steam-online-end> <token>" stops the host. No account data passes
- * through here. The prefix's Steam registration stays as the host wrote it (no register_steam). */
+ * The plan says "state=online": the title's Steam client holds the signed-in account, so it starts the game as its
+ * Play does (the Valve client, the account handoff, the Valve Steam host, then the game through the title's launch
+ * requests) and says on its own screen why when it can't. This program hands it over: a steam://run's arguments in
+ * ONLINE_REQUEST_FILE, then "<steam-online> <app> <token>" to the native side (pw_hw_steam_online,
+ * native/steam/steam_client.cpp). From the desktop it ends right after: it is a guest, and the next steam-open the
+ * client starts would end it anyway (one guest per program; 05.61 run-0194: the waiting one was ended and its game
+ * never started). From a tile it is the title's main program: it answers the launch requests (serve_title_launch)
+ * and waits for ONLINE_REPLY_FILE, "<token> ended" or "<token> failed". No account data passes through here. The
+ * prefix's Steam registration stays as the host wrote it (no register_steam). */
 #define ONLINE_REPLY_FILE L"Z:\\orbisdesk\\steam\\online-reply.txt"
-#define ONLINE_WAIT_MS (20u * 60u * 1000u)  /* the client's own messages, a sign-in of 120 s and more */
+#define ONLINE_REQUEST_FILE L"Z:\\orbisdesk\\steam\\online-request.txt"
 
 static unsigned long online_token(void)
 {
@@ -390,11 +393,11 @@ static unsigned long online_token(void)
     return value ? value : 1;
 }
 
-/* the client's answer for token into reply ("ready" or "failed <why>"): 1, or 0 when none came in time */
+/* the client's answer for token into reply ("ended" or "failed ..."), answering launch requests while it waits:
+ * 1, or 0 when the client could not be read any more */
 static int wait_online_reply(unsigned long token, char *reply, size_t size)
 {
-    const DWORD start = GetTickCount();
-    while (GetTickCount() - start < ONLINE_WAIT_MS) {
+    for (;;) {
         serve_title_launch();
         char text[700] = {0};
         DWORD got = 0;
@@ -415,23 +418,24 @@ static int wait_online_reply(unsigned long token, char *reply, size_t size)
         }
         wait_pumping(NULL, 250);
     }
-    return 0;
 }
 
-static void online_end(unsigned long token)
-{
-    char request[64], answer[260];
-    snprintf(request, sizeof(request), "<steam-online-end> %lu", token);
-    native_request(request, answer, sizeof(answer));
-}
-
-static int start_online(const char *how, unsigned long app, const char *extra, const char *image, const char *command,
-                        const char *directory)
+static int start_online(const char *how, unsigned long app, const char *extra)
 {
     const int args = extra && extra[0];
     const unsigned long token = online_token();
-    char request[64], answer[260], reply[600];
+    char request[64], answer[260], reply[600], text[4200];
     DeleteFileW(ONLINE_REPLY_FILE);
+    /* the URL's arguments for the client (a shortcut or tile has none): written before the request names its token */
+    {
+        const int n = snprintf(text, sizeof(text), "token=%lu\nargs=%s\n", token, args ? extra : "");
+        DWORD wrote = 0;
+        HANDLE file = CreateFileW(ONLINE_REQUEST_FILE, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+        if (file != INVALID_HANDLE_VALUE) {
+            if (n > 0 && n < (int)sizeof(text)) WriteFile(file, text, (DWORD)n, &wrote, NULL);
+            CloseHandle(file);
+        }
+    }
     snprintf(request, sizeof(request), "<steam-online> %lu %lu", app, token);
     const int rc = native_request(request, answer, sizeof(answer));
     if (rc || strcmp(answer, "accepted")) {
@@ -442,35 +446,17 @@ static int start_online(const char *how, unsigned long app, const char *extra, c
                   MB_ICONWARNING);
         return 1;
     }
-    if (!wait_online_reply(token, reply, sizeof(reply))) {
-        report_run(how, app, args, "online", 0, ERROR_TIMEOUT);
-        show_utf8("Steam did not answer in time, so the game was not started.", MB_ICONWARNING);
-        online_end(token);
-        return 1;
+    /* the desktop: the client starts the game through Explorer and says itself what goes wrong */
+    if (!serve_launches) {
+        report_run(how, app, args, "online", 1, 0);
+        return 0;
     }
-    if (strcmp(reply, "ready")) {
-        report_run(how, app, args, "online", 0, 0);
-        const char *why = !strncmp(reply, "failed", 6) ? reply + 6 : reply;
-        while (*why == ' ') ++why;
-        if (*why) show_utf8(why, MB_ICONWARNING);
-        return 1;
-    }
-    char first[MAX_PATH];
-    const int baseline = game_processes(first, sizeof(first));
-    const DWORD error = create_plan_process(image, command, directory, extra);
-    report_run(how, app, args, "online", !error, error);
-    if (error) {
-        online_end(token);
-        char text[160];
-        snprintf(text, sizeof(text), "Windows could not start the game: error %lu.", error);
-        show_utf8(text, MB_ICONERROR);
-        return 1;
-    }
-    /* the host stays while the game and whatever it started run: the end is said only after them */
-    wait_for_game(app, baseline < 0 ? 0 : baseline);
+    /* a tile: the title ends with this program, so it stays until the client's word that the game has gone */
+    wait_online_reply(token, reply, sizeof(reply));
+    const int ended = !strncmp(reply, "ended", 5);
+    report_run(how, app, args, "online", ended, 0);
     game_waited = 1;
-    online_end(token);
-    return 0;
+    return ended ? 0 : 1;
 }
 
 /* Starts the plan of `app` with `extra` (UTF-8) after its command line. 0 started; 1 not (shown); 3 no plan. */
@@ -499,7 +485,7 @@ static int start_plan(const char *how, unsigned long app, const char *extra)
     plan_value(plan, "directory", directory, sizeof(directory));
     plan_value(plan, "ini", ini, sizeof(ini));
     /* Valve Steam (Online): prepared by the title's Steam client first (start_online) */
-    if (!strcmp(state, "online") && image[0]) return start_online(how, app, extra, image, command, directory);
+    if (!strcmp(state, "online") && image[0]) return start_online(how, app, extra);
     if (strcmp(state, "ok") || !image[0]) {
         report_run(how, app, args, "blocked", 0, 0);
         show_utf8(message[0] ? message : "This game can't be started from here.", MB_ICONWARNING);
