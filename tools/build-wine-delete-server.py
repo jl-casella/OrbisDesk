@@ -852,7 +852,40 @@ with (work/'request-compile.log').open('w') as log:
 diag_units={}
 # 05.12: inproc syncs that the server can wait on, and event/mutex/semaphore requests that accept them
 # (separate processes and mixed waits keep working; tools/wine_inproc_sync.py)
-for name,patch in wine_inproc_sync.SERVER_UNITS:
+# 05.60: free_async_queue released an async that async_terminate had already freed. When the async's thread is gone
+# (its process ended: a game or the separate Valve Steam host closing its sockets), thread_queue_apc cannot queue the
+# APC and calls async_set_result, which takes the async off its queue and drops the queue's reference; async_terminate
+# then drops its temporary one, the last. free_async_queue went on to write async->queue (offset 0x70 of the freed
+# block) and release it again: the stray decrement in musl's free lists behind every CE-34878-0 in musl's malloc/free
+# (05.56 run-0181, 05.58 run-0184: sock_destroy -> free_async_queue). It now holds its own reference across
+# async_terminate, and drops the queue's only if the async is still on it.
+def pw_async_patch(text):
+    old_free = """        async->fd = NULL;
+        async_terminate( async, STATUS_HANDLES_CLOSED );
+        async->queue = NULL;
+        release_object( &async->obj );
+    }
+}"""
+    new_free = """        async->fd = NULL;
+#ifdef __ORBIS__
+        grab_object( async );  /* OrbisDesk 05.60: async_terminate may drop the queue's reference itself */
+        async_terminate( async, STATUS_HANDLES_CLOSED );
+        if (async->queue)
+        {
+            async->queue = NULL;
+            release_object( &async->obj );
+        }
+        release_object( &async->obj );
+#else
+        async_terminate( async, STATUS_HANDLES_CLOSED );
+        async->queue = NULL;
+        release_object( &async->obj );
+#endif
+    }
+}"""
+    if text.count(old_free) != 1: raise SystemExit('05.60: unexpected free_async_queue in server/async.c')
+    return text.replace(old_free, new_free)
+for name,patch in (*wine_inproc_sync.SERVER_UNITS, ('async', pw_async_patch)):
     diag_entry=next(e for e in base['results'] if e['unit']==name)
     diag_source=ROOT/'.deps/wine/source/server'/(name+'.c')
     if sha(diag_source)!=diag_entry['source_sha256']:raise SystemExit('Server '+name+' source changed from proven input')
