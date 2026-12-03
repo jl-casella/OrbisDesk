@@ -751,10 +751,12 @@ void DrawSplash(Painter& p, const std::string& what, int percent) {
     return;
   }
   // a bar that fills, its percentage to its right, as OrbisDesk's own loading screen. Bar, gap and percentage are
-  // one block centred under the logo (its middle is x 960), measured with "100%" so it never moves as the number grows.
-  constexpr float kBarW = 240, kGap = 16;
+  // one block centred under the logo, measured with "100%" so it never moves as the number grows. Centred on x 960 it
+  // still looked left of the logo on the console (05.51, about 8 px at 1080p, mostly a two-digit number being narrower
+  // than "100%"), so the block sits 8 px right of that.
+  constexpr float kBarW = 240, kGap = 16, kNudge = 8;
   const float block = kBarW + kGap + p.Width(20, "100%");
-  const float bar_x = 960 - block / 2;
+  const float bar_x = 960 + kNudge - block / 2;
   sd_round(p.canvas(), bar_x, 676, kBarW, 6, 3, 0xff16202b);
   const int clamped = std::min(100, percent);
   if (clamped > 0) sd_round(p.canvas(), bar_x, 676, std::max(6.0f, kBarW * static_cast<float>(clamped) / 100.0f), 6, 3, kAccent);
