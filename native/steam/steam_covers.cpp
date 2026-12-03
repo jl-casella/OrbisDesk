@@ -129,18 +129,13 @@ void Stretch(const std::uint32_t* small, int sw, int sh, std::uint32_t* out, int
   }
 }
 
-// A PS4 Home tile's square: the image whole and centred over a dark blurred fill of its own colours, as a PNG.
+// A PS4 Home tile's square, as a PNG: the image's centred square, filling the whole tile. (It used to be the whole
+// image centred over a dark blurred fill of its own colours; the user asked for those faded sides to go.)
 bool SquarePng(const Rgb& image, std::vector<std::uint8_t>* png) {
-  constexpr int S = Covers::kIconSize, kSmall = 16;
-  std::uint32_t small[kSmall * kSmall];
+  constexpr int S = Covers::kIconSize;
   const int side = std::min(image.w, image.h);
-  Box(image, (image.w - side) / 2, (image.h - side) / 2, side, side, small, kSmall, 0, 0, kSmall, kSmall, 110);
   std::vector<std::uint32_t> square(static_cast<std::size_t>(S) * S);
-  Stretch(small, kSmall, kSmall, square.data(), S, S);
-  int fw = S, fh = S;
-  if (image.w >= image.h) fh = std::max(1, S * image.h / image.w);
-  else fw = std::max(1, S * image.w / image.h);
-  Box(image, 0, 0, image.w, image.h, square.data(), S, (S - fw) / 2, (S - fh) / 2, fw, fh, 256);
+  Box(image, (image.w - side) / 2, (image.h - side) / 2, side, side, square.data(), S, 0, 0, S, S, 256);
   std::vector<unsigned char> rgb(square.size() * 3);
   for (std::size_t i = 0; i < square.size(); ++i) {
     rgb[i * 3] = static_cast<unsigned char>(square[i] >> 16);
