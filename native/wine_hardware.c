@@ -1585,7 +1585,7 @@ int main(void)
      * (W015 dropped it with the PE64 fixture; W013/W014 passed it). */
     /* W137: phase 5A, 32-bit code runs natively in compatibility mode (wow64native, W135 probe);
      * wow64.dll falls back to wowprospero.dll when wow64native does not start */
-    static char wow64_cpu[40];
+    static char wow64_cpu[40]="--wow64-cpu=wow64native.dll";
     const char *wow64_backend="wow64native.dll",*wow64_source="default";
     int machine=pe_machine(exe_arg+11);
     /* W129: a program started on its own (relaunch or launch.txt) starts in its own folder, as
