@@ -71,7 +71,7 @@ static void pw_title_launch_dispatch(struct pw_shell_launch_request *launch)
             lstrcpyW(launch->image, L"C:\\orbis\\steam-open.exe");
             wsprintfW(launch->command, L"\"C:\\orbis\\steam-open.exe\" \"%s\"", target);
             lstrcpyW(launch->directory, L"C:\\orbis");
-            ERR("PWLAUNCH steam_url handler=orbisdesk rerouted=1\n");
+            fprintf(stderr, "PWLAUNCH steam_url handler=orbisdesk rerouted=1\n");
         }
     }
     /* Hardware 2026-11-16 (run-0174): Warcraft III's war3.exe, handed over by its launcher in the separate
@@ -91,7 +91,7 @@ static void pw_title_launch_dispatch(struct pw_shell_launch_request *launch)
     ok = CreateProcessW(launch->image, launch->command, NULL, NULL, FALSE, 0, NULL,
                         launch->directory[0] ? launch->directory : NULL, &si, &pi);
     error = ok ? 0 : GetLastError();
-    ERR("PWLAUNCH image=%s command=%s dir=%s ok=%d error=%lu pid=%04lx\n", debugstr_w(launch->image),
+    fprintf(stderr, "PWLAUNCH image=%s command=%s dir=%s ok=%d error=%lu pid=%04lx\n", debugstr_w(launch->image),
         debugstr_w(launch->command), debugstr_w(launch->directory), ok, error, pi.dwProcessId);
     if (ok)
     {
@@ -144,7 +144,7 @@ static DWORD WINAPI pw_title_launch_watch(void *arg)
         CloseHandle(file);
         if (!read_ok || !got)
         {
-            ERR("PWLAUNCH request_read ok=%d bytes=%lu error=%lu\n", read_ok, got, read_error);
+            fprintf(stderr, "PWLAUNCH request_read ok=%d bytes=%lu error=%lu\n", read_ok, got, read_error);
             continue;
         }
         DeleteFileW(PW_TITLE_LAUNCH_FILE);
@@ -158,7 +158,7 @@ static DWORD WINAPI pw_title_launch_watch(void *arg)
             MultiByteToWideChar(CP_UTF8, 0, line[1] ? line[1] : line[0], -1, launch->command, 1023);
             if (line[2]) MultiByteToWideChar(CP_UTF8, 0, line[2], -1, launch->directory, MAX_PATH - 1);
             if (line[3]) launch->token = strtoul(line[3], NULL, 10);
-            ERR("PWLAUNCH request token=%lu image=%s bytes=%lu dispatch=watcher\n",
+            fprintf(stderr, "PWLAUNCH request token=%lu image=%s bytes=%lu dispatch=watcher\n",
                 launch->token, debugstr_w(launch->image), got);
             pw_title_launch_dispatch(launch);
         }
