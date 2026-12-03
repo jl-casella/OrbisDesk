@@ -76,25 +76,43 @@ void StartDownload(Context& context, const playden::StoredSession& session, cons
   if (!d->threaded) d->work();  // no thread: in front of the user, as the text client installs
 }
 
-// An ended download: counted, listed under Downloads, and (`show`) its result page until O.
-bool CollectDownload(Installs* installs, bool show) {
+void StartValveClientDownload(Context& context);
+
+// An ended download: counted, listed under Downloads, and (`show`) its result page until O. A Steam client download
+// queued behind it (steam_client_queued) starts then, unless `start_queued` is false (the client is closing).
+bool CollectDownload(Installs* installs, bool show, bool start_queued = true) {
   if (!download || !download->done.load()) return false;
   if (download->threaded) pthread_join(download->runner, nullptr);
   const auto& result = download->result;
-  if (result.ok) ++installs->ok;
+  const bool steam_client = download->steam_client;
+  if (steam_client) {
+    // not a game: Installs counts games
+  } else if (result.ok) ++installs->ok;
   else if (result.canceled) ++installs->paused;
   else ++installs->failed;
   FinishedDownload finished;
   finished.app = download->app;
   finished.name = download->name;
   finished.ok = result.ok;
-  finished.detail = result.ok ? "INSTALLED ON " + download->drive + " \xc2\xb7 SHORTCUTS ON THE DESKTOP AND IN START"
-                    : result.canceled ? "PAUSED \xc2\xb7 THE NEXT INSTALL RESUMES IT"
-                                      : "NOT INSTALLED \xc2\xb7 " + result.failure;
-  if (!result.canceled) finished_downloads.insert(finished_downloads.begin(), finished);
+  if (steam_client)
+    finished.detail = result.ok ? "INSTALLED AND VERIFIED \xc2\xb7 GAMES IN ONLINE MODE CAN START"
+                      : result.canceled ? "STOPPED \xc2\xb7 PLAY ON AN ONLINE GAME DOWNLOADS THE REST"
+                                        : "NOT INSTALLED \xc2\xb7 " + Upper(result.failure);
+  else
+    finished.detail = result.ok ? "INSTALLED ON " + download->drive + " \xc2\xb7 SHORTCUTS ON THE DESKTOP AND IN START"
+                      : result.canceled ? "PAUSED \xc2\xb7 THE NEXT INSTALL RESUMES IT"
+                                        : "NOT INSTALLED \xc2\xb7 " + result.failure;
+  // a paused game is listed under PAUSED from its folder; a stopped client download has no such place
+  if (!result.canceled || steam_client) finished_downloads.insert(finished_downloads.begin(), finished);
   const std::string page = download->page;
   download.reset();
-  if (show) {
+  if (steam_client_queued) {
+    Context* context = steam_client_queued;
+    steam_client_queued = nullptr;
+    if (start_queued) StartValveClientDownload(*context);
+    else note("PWSTEAM valve_client queued_dropped=1");
+  }
+  if (show && !page.empty()) {
     steam_ui_show((page + PAGE_FOOTER "O: BACK").c_str(), nullptr);
     steam_ui_wait(STEAM_UI_CIRCLE);
   }
@@ -107,7 +125,7 @@ void PauseDownload(Installs* installs) {
   download->cancel = true;
   steam_ui_show(("DOWNLOADS\n" + download->name + "\nPAUSING THE DOWNLOAD...").c_str(), nullptr);
   while (!download->done.load()) std::this_thread::sleep_for(std::chrono::milliseconds(100));
-  CollectDownload(installs, false);
+  CollectDownload(installs, false, false);
 }
 
 // ---- the shell ----
@@ -426,28 +444,115 @@ bool WriteSteamAppIdFiles(const orbisdesk::LaunchEntry& entry, std::uint32_t app
   return image_ok && directory_ok;
 }
 
+// ---- Valve's Steam client for Online mode: an entry of its own under Downloads, never fetched by Play ----
+constexpr char kValveClientName[] = "Steam client for Online mode";
+
+bool ValveClientDownloading() { return download && download->steam_client && !download->done.load(); }
+
+// Starts the client's download in the background (one download at a time: the caller checked none runs). It shows
+// under Downloads with its progress; what it fetched stays when it stops, and the next download resumes it.
+void StartValveClientDownload(Context& context) {
+  download = std::make_unique<Download>();
+  Download* d = download.get();
+  d->steam_client = true;
+  d->name = kValveClientName;
+  d->root = kValveClientFolder;
+  d->drive = "INTERNAL";
+  const std::string ca = context.ca;
+  d->work = [d, ca] {
+    // its own HTTP client: one thread owns each (http_client.h), and the screens keep theirs
+    playden::steam::HttpClient http(ca);
+    orbisdesk::steamclient::ValveClientProgress progress;
+    progress.total = &d->progress.total_bytes;
+    progress.done = &d->progress.done_bytes;
+    progress.fetched = &d->progress.fetched_bytes;
+    progress.phase = &d->progress.phase;
+    const auto client = orbisdesk::steamclient::EnsureValveClient(http, d->cancel, kValveClientFolder, kValveHostExe, progress);
+    d->result.ok = client.ok;
+    d->result.canceled = !client.ok && d->cancel.load();
+    d->result.failure = client.error;
+    if (client.ok)
+      d->page = "STEAM CLIENT READY\nVALVE'S STEAM CLIENT " + client.version +
+                " IS INSTALLED AND VERIFIED.\nGAMES SET TO ONLINE MODE CAN START NOW: PRESS PLAY ON THE GAME'S PAGE.";
+    else if (!d->result.canceled)
+      d->page = "STEAM CLIENT NOT INSTALLED\n" + Upper(client.error) +
+                ".\nPLAY ON A GAME IN ONLINE MODE OFFERS THE DOWNLOAD AGAIN. WHAT WAS DOWNLOADED STAYS.";
+    note("PWSTEAM valve_client download end ok=%d installed=%d canceled=%d version=%s", client.ok, client.installed_now,
+         d->result.canceled, client.version.empty() ? "-" : client.version.c_str());
+    d->done = true;
+    steam_ui_poke();
+  };
+  pthread_attr_t attributes;
+  pthread_attr_init(&attributes);
+  pthread_attr_setstacksize(&attributes, 2 << 20);  // as StartDownload's
+  d->threaded = pthread_create(&d->runner, &attributes, DownloadThread, d) == 0;
+  pthread_attr_destroy(&attributes);
+  note("PWSTEAM valve_client download start threaded=%d", d->threaded);
+  if (!d->threaded) {
+    d->result.failure = "the download thread could not be started";
+    d->done = true;
+  }
+}
+
+// Play on a game in Online mode without the client: say why it can't start yet, and put the client's download under
+// Downloads (now, or queued behind the game downloading) when the user agrees. Nothing downloads without that.
+void OfferValveClientDownload(Shell& shell, const Game& game) {
+  if (ValveClientDownloading()) {
+    note("PWSTEAM valve_client play_blocked=downloading");
+    StorageMessage("STEAM ONLINE\n" + game.name + "\nVALVE'S STEAM CLIENT IS STILL DOWNLOADING: " +
+                   Percent(download->Permille()) + ". FOLLOW IT UNDER DOWNLOADS. THE GAME CAN START ONCE IT HAS FINISHED.");
+    return;
+  }
+  if (steam_client_queued) {
+    note("PWSTEAM valve_client play_blocked=queued");
+    StorageMessage("STEAM ONLINE\n" + game.name + "\nVALVE'S STEAM CLIENT IS QUEUED UNDER DOWNLOADS. IT STARTS AFTER " +
+                   Upper(download ? download->name : std::string("THE CURRENT DOWNLOAD")) +
+                   ". THE GAME CAN START ONCE IT HAS FINISHED.");
+    return;
+  }
+  const bool busy = DownloadRunning();
+  const std::string text =
+      game.name + " is set to Steam Online mode, which runs Valve's Steam client beside the game. The client has to "
+      "be downloaded once (about 60 MB) before games in Online mode can start. " +
+      (busy ? download->name + " is downloading now, so the client waits under Downloads and starts after it."
+            : std::string("It downloads under Downloads while you keep using Steam."));
+  note("PWSTEAM valve_client play_blocked=missing busy=%d", busy);
+  if (!Confirm("STEAM ONLINE", "Download the Steam client first", text, busy ? "QUEUE DOWNLOAD" : "DOWNLOAD",
+               "NOT NOW", false)) {
+    note("PWSTEAM valve_client offer=declined");
+    return;
+  }
+  if (busy) {
+    steam_client_queued = &shell.context;
+    note("PWSTEAM valve_client offer=queued");
+  } else {
+    StartValveClientDownload(shell.context);
+    note("PWSTEAM valve_client offer=started");
+  }
+}
+
 bool StartSteamHost(Shell& shell, const Game& game) {
   if (shell.session.steam_id == 0 || shell.session.account_name.empty() || shell.session.refresh_token.empty()) {
     StorageMessage("STEAM ONLINE\nSIGN IN TO STEAM AGAIN BEFORE STARTING THIS GAME.");
     return false;
   }
-  if (!shell.context.http) {
-    StorageMessage("STEAM ONLINE\nTHE NETWORK CLIENT IS NOT READY.");
+  // the client installed and whole, checked on the console only: Play never downloads it
+  if (!orbisdesk::PathExists(kValveHostExe)) {
+    note("PWSTEAM valve_host exe_present=0");
+    StorageMessage("STEAM ONLINE\nORBISDESK'S STEAM HOST IS MISSING FROM C:\\ORBIS\\STEAM. INSTALL ORBISDESK'S RUNTIME AGAIN.");
     return false;
   }
+  const auto client = orbisdesk::steamclient::InstalledValveClient(kValveClientFolder, kValveHostExe);
+  if (!client.ok || ValveClientDownloading()) {
+    OfferValveClientDownload(shell, game);
+    return false;
+  }
+  note("PWSTEAM valve_client ready=1 version=%s", client.version.c_str());
   if (!orbisdesk::steamhost::PrepareStateDir(kSteamHostStateDir)) {
     StorageMessage("STEAM ONLINE\nTHE PRIVATE STEAM SESSION FOLDER COULD NOT BE PREPARED.");
     return false;
   }
-  Splash("PREPARING STEAM ONLINE");
-  std::atomic<bool> cancel{false};
-  const auto client = orbisdesk::steamclient::EnsureValveClient(*shell.context.http, cancel, kValveClientFolder, kValveHostExe);
-  note("PWSTEAM valve_client ok=%d installed=%d version=%s", client.ok, client.installed_now,
-       client.version.empty() ? "-" : client.version.c_str());
-  if (!client.ok) {
-    StorageMessage("STEAM ONLINE\n" + client.error + ".");
-    return false;
-  }
+  Splash("STARTING STEAM ONLINE");
   if (!orbisdesk::steamclient::ClearValveClientSignIn(kValveClientFolder)) {
     note("PWSTEAM valve_client saved_sign_in_remove=0");
     StorageMessage("STEAM ONLINE\nTHE PREVIOUS STEAM CLIENT SIGN-IN COULD NOT BE CLEARED.");
@@ -1865,22 +1970,30 @@ void DrawTab(Shell& shell) {
         for (const auto& game : shell.library.games)
           if (game.app == download->app) view.current.cover = CoverFor(shell, game);
         view.current.name = download->name;
-        view.current.detail = "TO " + download->drive + " \xc2\xb7 " + orbisdesk::StorageWindowsPath(download->root, "");
+        view.current.detail = download->steam_client
+                                  ? std::string("VALVE'S FILES, FROM VALVE'S SERVERS \xc2\xb7 Z:\\orbisdesk\\steam-client")
+                                  : "TO " + download->drive + " \xc2\xb7 " + orbisdesk::StorageWindowsPath(download->root, "");
         view.permille = download->Permille();
         const auto total = download->progress.total_bytes.load(), placed = download->progress.done_bytes.load();
         const int phase = download->progress.phase.load();
-        view.percent_line = phase == 0 ? "PREPARING..." : phase == 2 ? "CHECKING THE EXECUTABLE..."
+        view.percent_line = phase == 0 ? (download->steam_client ? "ASKING VALVE FOR THE CURRENT CLIENT..." : "PREPARING...")
+                            : phase == 2 ? "CHECKING THE EXECUTABLE..."
+                            : phase == 3 ? "CHECKING THE DOWNLOAD AND UNPACKING IT..."
                             : Percent(view.permille) + "  \xc2\xb7  " + Size(placed) + " OF " + Size(total);
         if (download->fetching && download->rate > 0) {
           const auto left = total > placed ? total - placed : 0;
           const auto minutes = static_cast<std::uint64_t>(static_cast<double>(left) / download->rate / 60.0) + 1;
           view.speed_line = Size(static_cast<std::uint64_t>(download->rate)) + "/S  \xc2\xb7  ABOUT " + std::to_string(minutes) +
                             " MIN LEFT";
-        } else if (phase == 1) {
+        } else if (phase == 1 && !download->steam_client) {
           view.speed_line = "VERIFYING WHAT IS ALREADY ON THE CONSOLE";
         }
-        if (download->cancel.load()) view.state_line = "PAUSING...";
+        if (download->cancel.load()) view.state_line = download->steam_client ? "STOPPING..." : "PAUSING...";
         else if (download->done.load()) view.state_line = "FINISHING...";
+      }
+      if (steam_client_queued) {
+        view.paused.push_back({bp::Cover{}, kValveClientName, "QUEUED \xc2\xb7 STARTS AFTER THE CURRENT DOWNLOAD",
+                               "SQUARE REMOVES IT"});
       }
       for (const auto& game : shell.library.games) {
         const auto& info = Info(shell, game);
@@ -1889,7 +2002,8 @@ void DrawTab(Shell& shell) {
         ++paused;
       }
       for (const auto& f : finished_downloads) view.finished.push_back({bp::Cover{}, f.name, f.detail, ""});
-      view.subtitle = std::string(download ? "1 ACTIVE" : "NONE ACTIVE") + " \xc2\xb7 " + std::to_string(paused) + " PAUSED";
+      view.subtitle = std::string(download ? "1 ACTIVE" : "NONE ACTIVE") + " \xc2\xb7 " + std::to_string(paused) + " PAUSED" +
+                      (steam_client_queued ? " \xc2\xb7 1 QUEUED" : "");
       const int rows = (view.active ? 1 : 0) + static_cast<int>(view.paused.size() + view.finished.size());
       if (shell.dl_selected >= rows) shell.dl_selected = rows ? rows - 1 : 0;
       view.selected = shell.dl_selected;
@@ -2084,6 +2198,8 @@ ShellExit TabButton(Shell& shell, unsigned button) {
         for (const auto& game : shell.library.games)
           if (game.app == download->app) rows.push_back(&game);
       if (download && rows.empty()) rows.push_back(nullptr);
+      const int queued_row = steam_client_queued ? static_cast<int>(rows.size()) : -1;  // the Steam client, waiting
+      if (steam_client_queued) rows.push_back(nullptr);
       for (const auto& game : shell.library.games)
         if (Info(shell, game).paused && !DownloadingApp(game.app)) rows.push_back(&game);
       for (const auto& f : finished_downloads) {
@@ -2098,7 +2214,10 @@ ShellExit TabButton(Shell& shell, unsigned button) {
       else if (button == STEAM_UI_DOWN && s + 1 < n) ++s;
       else if (button == STEAM_UI_CROSS && s < n && rows[static_cast<std::size_t>(s)]) GameScreen(shell, *rows[static_cast<std::size_t>(s)]);
       else if (button == STEAM_UI_SQUARE) {
-        if (DownloadRunning()) download->cancel = true;
+        if (s == queued_row) {
+          steam_client_queued = nullptr;
+          note("PWSTEAM valve_client queued_removed=1");
+        } else if (DownloadRunning()) download->cancel = true;
         else if (s < n && rows[static_cast<std::size_t>(s)] && Info(shell, *rows[static_cast<std::size_t>(s)]).paused) {
           InstallGame(shell.context, shell.session, shell.library, *rows[static_cast<std::size_t>(s)], shell.installs, "", false);
           RefreshGame(shell, *rows[static_cast<std::size_t>(s)]);

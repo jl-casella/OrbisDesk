@@ -123,6 +123,9 @@ bool DefaultInstallStorage(orbisdesk::GameStorage* storage) {
 // of its own while the screens stay usable (Big Picture only; the text client kept its progress page). Its
 // result is shown once it ends.
 struct Download {
+  // Valve's Steam client for games in Online mode (docs/STEAM_ONLINE.md), not a game: app stays 0, and plan,
+  // precheck and storage are unused
+  bool steam_client = false;
   std::uint32_t app = 0;
   std::string name, root, drive;
   orbisdesk::GameStorage storage;
@@ -167,6 +170,10 @@ struct FinishedDownload {
   bool ok = false;
 };
 std::vector<FinishedDownload> finished_downloads;
+
+// The Steam client's download, asked for while a game was downloading: it starts when that one ends
+// (CollectDownload), with this client context
+Context* steam_client_queued = nullptr;
 
 bool DownloadRunning() { return download && !download->done.load(); }
 bool DownloadingApp(std::uint32_t app) { return download && download->app == app && !download->done.load(); }

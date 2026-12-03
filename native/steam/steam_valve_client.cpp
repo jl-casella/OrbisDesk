@@ -7,23 +7,37 @@
 
 namespace orbisdesk::steamclient {
 
-ValveClientResult EnsureValveClient(playden::steam::HttpClient& http, const std::atomic<bool>& cancel,
-                                    const std::string& client_folder, const std::string& host_exe) {
-  ValveClientResult result;
+ValveClientResult InstalledValveClient(const std::string& client_folder, const std::string& host_exe) {
+  ValveClientResult current;
   const auto host_hash = playden::runtime::HashArtifactFile(host_exe);
   if (!host_hash) {
-    result.error = "OrbisDesk's Steam host is missing or unreadable";
-    return result;
+    current.error = "OrbisDesk's Steam host is missing or unreadable";
+    return current;
   }
-  ValveClientResult current;
   if (const auto version = playden::runtime::SteamClientInstalled(client_folder, *host_hash)) {
     const auto client_hash = playden::runtime::HashArtifactFile(client_folder + "/steamclient64.dll");
     if (client_hash && playden::runtime::HashArtifactFile(client_folder + "/steamclient.dll")) {
       current.ok = true;
       current.version = *version;
       current.client_sha256 = *client_hash;
+      return current;
     }
   }
+  current.error = "Valve's Steam client is not downloaded yet";
+  return current;
+}
+
+ValveClientResult EnsureValveClient(playden::steam::HttpClient& http, const std::atomic<bool>& cancel,
+                                    const std::string& client_folder, const std::string& host_exe,
+                                    const ValveClientProgress& progress) {
+  ValveClientResult result;
+  const auto host_hash = playden::runtime::HashArtifactFile(host_exe);
+  if (!host_hash) {
+    result.error = "OrbisDesk's Steam host is missing or unreadable";
+    return result;
+  }
+  if (progress.phase) progress.phase->store(0);
+  ValveClientResult current = InstalledValveClient(client_folder, host_exe);
 
   playden::steam::HttpRequest manifest_request;
   manifest_request.url = std::string(playden::runtime::kSteamClientCdn) + playden::runtime::kSteamClientManifest;
@@ -44,6 +58,8 @@ ValveClientResult EnsureValveClient(playden::steam::HttpClient& http, const std:
     return result;
   }
   if (current.ok && current.version == manifest->version) return current;
+  if (progress.total) progress.total->store(manifest->package.bytes);
+  if (progress.phase) progress.phase->store(1);
 
   playden::runtime::RangeFetch fetch = [&](const std::string& url, std::uint64_t offset, std::uint64_t length,
                                            std::string* error) -> std::optional<std::string> {
@@ -67,6 +83,11 @@ ValveClientResult EnsureValveClient(playden::steam::HttpClient& http, const std:
       *error = response.ok() ? "Valve's client CDN returned an incomplete range" : playden::steam::HttpFailureName(response);
       return std::nullopt;
     }
+    // ranges come in order from where the kept part ends: what is in place is the end of this one
+    const std::uint64_t placed = offset + length;
+    if (progress.done) progress.done->store(placed);
+    if (progress.fetched) progress.fetched->fetch_add(length);
+    if (progress.phase && placed >= manifest->package.bytes) progress.phase->store(3);
     return std::string(reinterpret_cast<const char*>(response.body.data()), response.body.size());
   };
 
