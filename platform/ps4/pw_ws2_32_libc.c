@@ -11,10 +11,10 @@
  *
  * Answered here without a name server: numeric addresses, the wildcard and loopback, and
  * "localhost" and the local name (PS4), both loopback. A name with a dot goes to the console's
- * resolver (libSceNet, sceNetResolverStartNtoa / Ntoa6) with a fixed timeout and retries. Any
+ * resolver (libSceNet, sceNetResolverStartNtoa; IPv4 only) with a fixed timeout and retries. Any
  * other single-label name is EAI_NONAME at once (see prospero-win: a home router that answers
  * for DHCP host names made a game believe it was online). A dotted name that was not found is
- * remembered for 5 s. One address per family, IPv4 first. Services: a port number or one of a
+ * remembered for 5 s. One IPv4 address (no AAAA question). Services: a port number or one of a
  * few well-known names; any other name is EAI_SERVICE with a trace line. getnameinfo gives
  * numeric hosts only (and "localhost" for loopback): there is no reverse lookup, and a request
  * that needs one (NI_NAMEREQD) fails with EAI_NONAME. */
@@ -53,8 +53,8 @@ int *pw_ws2_h_errno_location(void) {return &h_errno_value;}
 
 struct address {int family;unsigned char bytes[16];};
 
-/* One question waits 5 s and is asked 2 more times: an A lookup ends within 15 s; AAAA is asked
- * only when IPv6 was requested or there was no A. */
+/* One question waits 5 s and is asked 2 more times: an A lookup ends within 15 s. AAAA is never asked
+ * (console_resolve, 05.64). */
 #define RESOLVE_TIMEOUT_US 5000000
 #define RESOLVE_RETRIES 2
 #define NEGATIVE_SECONDS 5
@@ -77,12 +77,12 @@ static int console_resolve(const char *name,int family,struct address answers[2]
             answers[found].family=AF_INET;memcpy(answers[found].bytes,&address,sizeof(address));found++;
         }
     }
-    if(family!=AF_INET && !found) {
-        struct in6_addr address;
-        if((rc6=sceNetResolverStartNtoa6(resolver,name,&address,RESOLVE_TIMEOUT_US,RESOLVE_RETRIES,0))>=0) {
-            answers[found].family=AF_INET6;memcpy(answers[found].bytes,&address,sizeof(address));found++;
-        }
-    }
+    /* 05.64: no AAAA question to the console's resolver. sceNetResolverStartNtoa6 answered 0x804101e1 for every name
+     * (the console has no IPv6 route), and now and then aborted the process instead of answering: the Valve Steam
+     * host's separate process died before signing in on 4 of 5 starts (05.60 run-0188 to 05.63 run-0199; abort inside
+     * libSceNet under console_resolve, its rdx the same 0x804101e1). An IPv6-only question is answered "no name" here,
+     * as it was in effect; IPv4 answers are unchanged. */
+    if(family==AF_INET6 && !found) rc6=(int)0x804101e1;
     sceNetResolverDestroy(resolver);sceNetPoolDestroy(pool);
     /* alpha-1: a line per lookup (browsers, Steam); failures always, the rest with traces (pw_trace.h) */
     if(!found || pw_trace_on()) fprintf(stderr,"PWNET resolve name=%s family=%d found=%d rc4=0x%08x rc6=0x%08x\n",name,family,found,(unsigned)rc4,(unsigned)rc6);
