@@ -113,6 +113,62 @@ static void delete_value(HKEY root, const WCHAR *path, const WCHAR *name)
     RegCloseKey(key);
 }
 
+/* Ubisoft's launcher (2026-12-03): a game that needs Ubisoft Connect finds it through
+ * HKLM\SOFTWARE\Ubisoft\Launcher InstallDir and loads <InstallDir>\ubiorbitapi_r2.dll or uplay_r1.dll from there.
+ * For the games below the key names OrbisDesk's offline stand-ins in C:\orbis\ubisoft (native/ubisoft,
+ * docs/UBISOFT_STANDIN.md); for any other game, and with no game (app 0), the key is taken out again if it names
+ * them, so a game that carries Ubisoft's loader but starts without the launcher finds none, as before. A real Ubisoft
+ * Connect's key is left alone except for the listed games. Both registry views: 32-bit games read Wow6432Node. */
+#define UBISOFT_DIR L"C:\\orbis\\ubisoft\\"
+static const unsigned long ubisoft_games[] = {
+    33230,   /* Assassin's Creed II: ubiorbitapi_r2.dll */
+    220240,  /* Far Cry 3: uplay_r1.dll */
+    233270,  /* Far Cry 3 Blood Dragon: uplay_r1.dll */
+};
+
+static const char *register_ubisoft(unsigned long app)
+{
+    static const WCHAR *const keys[] = {L"Software\\Ubisoft\\Launcher", L"Software\\Wow6432Node\\Ubisoft\\Launcher"};
+    int listed = 0;
+    for (size_t i = 0; i < sizeof(ubisoft_games) / sizeof(ubisoft_games[0]); ++i)
+        if (ubisoft_games[i] == app) listed = 1;
+    if (listed && GetFileAttributesW(UBISOFT_DIR L"ubiorbitapi_r2.dll") == INVALID_FILE_ATTRIBUTES) return "missing";
+    int ok = 1, cleared = 0;
+    for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); ++i) {
+        if (listed) {
+            ok &= set_string(HKEY_LOCAL_MACHINE, keys[i], L"InstallDir", UBISOFT_DIR);
+            continue;
+        }
+        WCHAR dir[MAX_PATH];
+        dir[0] = 0;
+        read_string(HKEY_LOCAL_MACHINE, keys[i], L"InstallDir", dir, MAX_PATH);
+        if (!_wcsicmp(dir, UBISOFT_DIR)) {
+            delete_value(HKEY_LOCAL_MACHINE, keys[i], L"InstallDir");
+            cleared++;
+        }
+    }
+    return listed ? (ok ? "standin" : "failed") : cleared ? "cleared" : "none";
+}
+
+/* "steam-open.exe --ubisoft <app>": only the Ubisoft key, before a Valve Steam (Online) game, whose Steam registration
+ * stays as the Valve host wrote it */
+static int register_ubisoft_only(const char *args)
+{
+    const unsigned long app = strtoul(args, NULL, 10);
+    const char *ubisoft = register_ubisoft(app);
+    const LONG flushed = RegFlushKey(HKEY_LOCAL_MACHINE);
+    char line[128];
+    const int n = snprintf(line, sizeof(line), "owner=host app=%lu ubisoft=%s flushed=%d\n", app, ubisoft,
+                           flushed == ERROR_SUCCESS);
+    HANDLE file = CreateFileW(RESULT_FILE, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (file != INVALID_HANDLE_VALUE) {
+        DWORD wrote = 0;
+        WriteFile(file, line, (DWORD)(n > 0 ? n : 0), &wrote, NULL);
+        CloseHandle(file);
+    }
+    return !strcmp(ubisoft, "failed") || !strcmp(ubisoft, "missing");
+}
+
 /* "none", "orbisdesk" or "other": who a value named as Steam */
 static const char *owner_of(const WCHAR *value)
 {
@@ -168,6 +224,8 @@ static int register_steam(const char *args)
         }
     }
 
+    const char *ubisoft = register_ubisoft(app);
+
     /* Written to disk now (hardware 2026-11-26): a launcher in the separate process (Rockstar's, for GTA IV) runs
      * its own Wine, which reads the prefix's registry files when it starts; until this title's server saved them,
      * it still found another copy's emulator as Steam (ActiveProcess's SteamClientDll) and loaded it. On the
@@ -179,8 +237,8 @@ static int register_steam(const char *args)
     char line[256];
     const int n = snprintf(line, sizeof(line),
                            "owner=orbisdesk ok=%d app=%lu previous_exe=%s previous_client_dll=%s previous_url=%s "
-                           "env_cleared=%d flushed=%d\n",
-                           ok, app, exe_owner, dll_owner, url_owner, cleared, flushed);
+                           "env_cleared=%d flushed=%d ubisoft=%s\n",
+                           ok, app, exe_owner, dll_owner, url_owner, cleared, flushed, ubisoft);
     HANDLE file = CreateFileW(RESULT_FILE, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
     if (file != INVALID_HANDLE_VALUE) {
         DWORD wrote = 0;
@@ -742,6 +800,7 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE previous, LPSTR runtime_command
     const int matches = runtime_command && !strcmp(runtime_command, command);
     const char *what = !strncmp(command, "--prepare-steam-host", 20) ? "prepare-steam-host"
                        : !strncmp(command, "--register", 10) ? "register"
+                       : !strncmp(command, "--ubisoft", 9) ? "ubisoft"
                        : !strncmp(command, "--play", 6)    ? "play"
                        : _strnicmp(command, "steam://", 8) == 0 || strstr(command, "steam://") ? "url"
                        : command[0]                        ? "other"
@@ -749,6 +808,7 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE previous, LPSTR runtime_command
     report_start(what, how, strlen(command), matches);
     if (!strncmp(command, "--prepare-steam-host", 20)) return prepare_steam_host();
     if (!strncmp(command, "--register", 10)) return register_steam(command + 10);
+    if (!strncmp(command, "--ubisoft", 9)) return register_ubisoft_only(command + 9);
     if (!strncmp(command, "--play", 6)) return play_game(command + 6);
     if (command[0]) {
         const int rc = run_url(command);

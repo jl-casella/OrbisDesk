@@ -758,12 +758,15 @@ int OpenPrograms() { return pw_hw_open_programs ? pw_hw_open_programs() : -1; }
 // Steam client), the Steam variables cleared. Run through Explorer's bridge when the client opens and before Play.
 constexpr char kRegistryResult[] = DATA_DIR "/registry-owner.txt";
 
-void ClaimSteamRegistration(std::uint32_t app, bool wait) {
+// ubisoft_only (2026-12-03): "--ubisoft", for a Valve Steam (Online) game, whose Steam registration is the Valve
+// host's: only Ubisoft's launcher key, which names OrbisDesk's offline stand-ins for the few games that need them
+// (orbis_steam_open.c register_ubisoft) and is taken out for any other. "--register" does the same with the rest.
+void ClaimSteamRegistration(std::uint32_t app, bool wait, bool ubisoft_only = false) {
   if (!InOrbisDesk()) return;
   orbisdesk::LaunchEntry entry;
   entry.ok = true;
   entry.image = "C:\\orbis\\steam-open.exe";
-  entry.arguments = "--register " + std::to_string(app);
+  entry.arguments = (ubisoft_only ? "--ubisoft " : "--register ") + std::to_string(app);
   entry.directory = "C:\\orbis";
   unlink(kRegistryResult);
   unsigned token = 0;
@@ -1406,6 +1409,7 @@ LaunchOutcome LaunchAndWait(Shell& shell, const Game& game, const orbisdesk::Lau
   }
   // the prefix names OrbisDesk as Steam again, whatever a game's emulator wrote since
   if (claim_registration) ClaimSteamRegistration(game.non_steam ? 0 : game.app, true);
+  else ClaimSteamRegistration(game.non_steam ? 0 : game.app, true, true);
   const int baseline = OpenPrograms();
   unsigned token = 0;
   Splash("STARTING " + Upper(game.name));

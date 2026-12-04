@@ -245,6 +245,7 @@ Regenerate both languages: `python3 tools/build-doc-index.py`.
 - [SEAMONKEY_RESPONSIVENESS.md](SEAMONKEY_RESPONSIVENESS.md) — SeaMonkey responsiveness on the console
 - [SERVER_KQUEUE.md](SERVER_KQUEUE.md) — The in-process wineserver waits with kqueue
 - [SHADER_CACHE.md](SHADER_CACHE.md) — Shader compiles, frame time and the disk shader cache
+- [UBISOFT_STANDIN.md](UBISOFT_STANDIN.md) — Ubisoft launcher, offline stand-ins
 - [VCRUNTIME_FALLBACK.md](VCRUNTIME_FALLBACK.md) — Visual C++ runtime DLLs after a redistributable's uninstall (04.92)
 - [WARCRAFT3.md](WARCRAFT3.md) — Warcraft III 1.07: Storm's static imports and the AVI intro movies
 - [WINE_MONO.md](WINE_MONO.md) — Wine Mono: .NET programs

@@ -24,6 +24,7 @@ Outputs, in build/steam-hosted/:
                           gbe-x64-steam_api64.dll and their licence/source notes; coldclient/:
                           gbe's experimental steamclient(64).dll, GameOverlayRenderer(64).dll and loaders
   prefix/orbis/steam-open.exe   the Desktop link's and Start menu's helper (native/steam/orbis_steam_open.c)
+  prefix/orbis/ubisoft/   OrbisDesk's offline stand-ins for Ubisoft's ubiorbitapi_r2.dll and uplay_r1.dll (native/ubisoft)
   manifest.json
 This builder never uploads and never touches the hardware ELF's build."""
 import hashlib,json,os,pathlib,shutil,subprocess
@@ -324,6 +325,15 @@ ico+=b''.join(data for _,data in images)
 run(['x86_64-w64-mingw32-windres','-O','coff','steam-open.rc','-o','steam-open-res.o'])
 run(['x86_64-w64-mingw32-gcc','-O2','-Wall','-Wextra','-Werror','-mwindows','-Wl,--no-insert-timestamp',*PREFIX_MAP,
      ROOT/'native/steam/orbis_steam_open.c',work/'steam-open-res.o','-o',prefix/'steam-open.exe','-lntdll'])
+# Ubisoft's launcher, offline (docs/UBISOFT_STANDIN.md): OrbisDesk's own stand-ins for ubiorbitapi_r2.dll (AC2) and
+# uplay_r1.dll (Far Cry 3, Blood Dragon), 32-bit, in C:\orbis\ubisoft; steam-open.exe names that folder as the launcher's
+# only for those games (register_ubisoft)
+UBISOFT=[('ubiorbitapi_r2.dll','orbit_r2'),('uplay_r1.dll','uplay_r1')]
+ubisoft=prefix/'ubisoft';ubisoft.mkdir()
+for dll,stem in UBISOFT:
+    run(['i686-w64-mingw32-gcc','-O2','-Wall','-Wextra','-Werror','-shared','-static-libgcc','-Wl,--no-insert-timestamp',
+         *PREFIX_MAP,ROOT/'native/ubisoft'/(stem+'.c'),ROOT/'native/ubisoft/ubi_common.c',
+         ROOT/'native/ubisoft'/(stem+'.def'),'-o',ubisoft/dll])
 # the Desktop link, in tools/make-start-menu.py's .lnk format (the Start menu's item is explorer's own,
 # tools/build-explorer-hw.py)
 LINK_CLSID=bytes.fromhex('0114020000000000c000000000000046')
@@ -347,7 +357,9 @@ sources=['native/steam/steam_client.cpp','native/steam/steam_storage_ui.inc.cpp'
          'native/steam/orbis/orbis_clock.c','native/steam/orbis/orbis_net_fix.h','native/steam/orbis/orbis_stat_fix.h','native/steam/orbis/curl_config.h',
          'native/steam/orbis_steam_open.c','native/steam/mbedtls_user_config.h',
          'native/steam/steam_valve_client.cpp','native/steam/steam_valve_client.h','native/steam/steam_valve_host.cpp','native/steam/steam_valve_host.h',
-         'platform/ps4/pw_steamstub_profile.h','tools/build-steamstub-addon.py','LICENSES/Detours-MIT.txt']
+         'platform/ps4/pw_steamstub_profile.h','tools/build-steamstub-addon.py','LICENSES/Detours-MIT.txt',
+         'native/ubisoft/ubi_common.h','native/ubisoft/ubi_common.c','native/ubisoft/orbit_r2.c','native/ubisoft/orbit_r2.def',
+         'native/ubisoft/uplay_r1.c','native/ubisoft/uplay_r1.def']
 manifest={'build':BUILD,'object':str(out.relative_to(ROOT)),'object_sha256':sha(out),'exports':EXPORTS,
     'checked_against':str(wine.relative_to(ROOT)),'new_imports':new,'playden_revision':REVISION,
     'playden_ps4_steam_host_revision':PLAYDEN_PS4_REVISION,
