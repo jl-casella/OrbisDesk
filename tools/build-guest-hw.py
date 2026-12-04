@@ -5699,13 +5699,13 @@ for spanish, english in (
      '''L"To open it, OrbisDesk restarts and runs it on its own, with the same arguments; when you close "
                       L"it, you return to the desktop. Open programs will be closed. Continue?" );'''),
     ('''L"Este es un programa de 32 bits. Para abrirlo, OrbisDesk se reinicia y lo ejecuta solo; "
-                L"al cerrarlo vuelve al escritorio.\\n\\nSe cerrarán los programas abiertos. ¿Continuar?" :''',
+                    L"al cerrarlo vuelve al escritorio.\\n\\nSe cerrarán los programas abiertos. ¿Continuar?" :''',
      '''L"This is a 32-bit program. To open it, OrbisDesk restarts and runs it on its own; "
-                L"when you close it, you return to the desktop.\\n\\nOpen programs will be closed. Continue?" :'''),
+                    L"when you close it, you return to the desktop.\\n\\nOpen programs will be closed. Continue?" :'''),
     ('''L"Este programa se ejecuta solo: OrbisDesk se reinicia para abrirlo y al cerrarlo vuelve al "
-                L"escritorio.\\n\\nSe cerrarán los programas abiertos. ¿Continuar?",''',
+                    L"escritorio.\\n\\nSe cerrarán los programas abiertos. ¿Continuar?",''',
      '''L"This program runs on its own: OrbisDesk restarts to open it, and when you close it, you return "
-                L"to the desktop.\\n\\nOpen programs will be closed. Continue?",'''),
+                    L"to the desktop.\\n\\nOpen programs will be closed. Continue?",'''),
     ('''swprintf( text, ARRAY_SIZE(text), L"Este programa no puede abrirse ahora: usa su propia %s y ya hay otra cargada "
                       L"(%s).\\n\\nReiniciá OrbisDesk y abrilo antes que el otro programa.", clash, loaded );''',
      '''swprintf( text, ARRAY_SIZE(text), L"This program cannot be opened now: it uses its own %s, and another one is "
