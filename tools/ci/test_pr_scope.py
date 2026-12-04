@@ -23,6 +23,15 @@ class PrScopeTests(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertTrue(self.needed('native/hw_install.h', path))
 
+    def test_steam_inputs(self):
+        steam = lambda *paths: pr_scope.needs_steam(list(paths))[0]
+        for path in ('native/steam/steam_bigpicture.inc.cpp', 'native/steam/patches-playden-ps4/0001-x.patch',
+                     'tests/test_steam_valve_host_host.py', 'tools/build-steam-hosted.py', 'dependencies.lock.json'):
+            with self.subTest(path=path):
+                self.assertTrue(steam('docs/STEAM_ONLINE.md', path))
+        self.assertFalse(steam('docs/STEAM_ONLINE.md', 'native/hw_install.h', 'platform/ps4/pw_wine_fs.c'))
+        self.assertTrue(steam())
+
     def test_empty_diff_runs(self):
         self.assertTrue(self.needed())
         self.assertTrue(self.needed('', '  '))

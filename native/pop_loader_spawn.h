@@ -348,6 +348,12 @@ static void *pop_separate_watch(void *arg){
                 pw_wine_resource_snapshot("title-before-child");
             }
 #endif
+            /* 05.46: the console's network settings for the child, which cannot load libSceNetCtl
+             * (platform/ps4/pw_wine_netctl.c NETCTL_SHARED) */
+            {
+                extern int pw_wine_netctl_publish(void);
+                pop_sep_log(log,"netctl_published",pw_wine_netctl_publish());
+            }
             /* D.3: the request is the child's job (it reads and removes it before running Wine) */
             FILE *job=fopen(POP_SEP_JOB ".tmp","wb");
             int job_ok=job&&fwrite(app,1,got,job)==got;if(job)fclose(job);

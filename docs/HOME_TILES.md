@@ -88,7 +88,7 @@ ADD TO PS4 HOME makes the tile's own package on the console. It has the game's n
 ### The start screen from a tile
 
 When OrbisDesk starts from a tile (a valid claim, or a relaunch in that tile's session), its start screen is the game's:
-- the game's picture is where OrbisDesk's logo is, 235x235 pixels (the logo's height), centred on it, over black;
+- the game's picture is where OrbisDesk's logo is, 235x235 pixels (the logo's height), centred on it, over black. Only the art is drawn: the blurred fill around it in the Home tile's picture is black here, like the background. The tile's PNG carries where the art is in a `tEXt` chunk (`OrbisDesk-art`, `x,y,w,h`), which leaves its pixels, and the Home tile, unchanged;
 - "ORBISDESK" and the green bar with its percentage stay;
 - the version, the stage text under the bar and the MANAGE INSTALLATION hint are not shown.
 

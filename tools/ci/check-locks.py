@@ -17,6 +17,11 @@ def main():
     for name, spec in deps['repositories'].items():
         if not re.fullmatch(r'[a-f0-9]{40}', spec['commit']):
             raise SystemExit('Unpinned source: ' + name)
+        # restore-dependencies.py's partial checkout: folders from the repository's root, '/' at both ends
+        for folder in spec.get('sparse', []):
+            if (not re.fullmatch(r'/[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*/', folder)
+                    or '..' in folder.split('/')):
+                raise SystemExit('Invalid sparse folder in ' + name + ': ' + folder)
     actions = json.loads((ROOT / 'tools/ci/actions.lock.json').read_text())
     for name, pin in actions.items():
         if not re.fullmatch(r'[a-f0-9]{40}', pin['sha']):

@@ -118,6 +118,11 @@ extern int pw_hw_overlay_pad(const OrbisPadData *data);
  * while open, and "<steam-open>" (C:\orbis\steam-open.exe) opens it (native/steam/steam_client.cpp) */
 extern int pw_hw_steam_pad(const OrbisPadData *data);
 extern const char *pw_hw_steam_open(void);
+/* an Online-mode game's shortcut, tile or steam://run: "<steam-online> <app> <token>" hands its start to the client
+ * (native/steam/orbis_steam_open.c, docs/STEAM_ONLINE.md); "<steam-online-end> <token>" is no longer sent, and
+ * still answered for an older steam-open */
+extern const char *pw_hw_steam_online(const char *request) __attribute__((weak));
+extern const char *pw_hw_steam_online_end(const char *request) __attribute__((weak));
 
 static void push(uint32_t type,uint32_t code,uint32_t down,const char *source)
 {
@@ -414,6 +419,14 @@ void pw_wine_pad_profile(const char *exe,int load)
 {
     /* Steam: the answer ("opened", "busy" or "error ...") goes back in the call's 260-byte buffer */
     if(exe && !strcmp(exe,"<steam-open>")) {snprintf((char *)exe,260,"%s",pw_hw_steam_open());return;}
+    if(exe && !strncmp(exe,"<steam-online> ",15)) {
+        char request[64];snprintf(request,sizeof(request),"%s",exe+15);
+        snprintf((char *)exe,260,"%s",pw_hw_steam_online?pw_hw_steam_online(request):"error no client");return;
+    }
+    if(exe && !strncmp(exe,"<steam-online-end> ",19)) {
+        char request[64];snprintf(request,sizeof(request),"%s",exe+19);
+        snprintf((char *)exe,260,"%s",pw_hw_steam_online_end?pw_hw_steam_online_end(request):"error no client");return;
+    }
     if(exe && !strcmp(exe,"<mangohud>")) {pw_hw_overlay_mangohud(load);return;}
     /* W292: explorer's "Reset as Root" / "Reset as Sandbox": the mode chosen at start, and the relaunch
      * into the other one, which answers only when it failed (native/wine_hardware.c) */

@@ -94,7 +94,9 @@ def build_wine_prx(command=None, request_writer=None, eboot_sha256=None, perform
              'sceKernelMapFlexibleMemory', 'sceKernelMapDirectMemory', 'pw_wine_poll',
              'virtual_map_user_shared_data', 'virtual_set_large_address_space', 'nl_langinfo', 'sceKernelLoadStartModule',
              'NtCreateUserProcess', 'NtQueryInformationProcess',   # D.5: CreateProcess returns (pop_wine_child_stubs.c)
-             'write']   # D.7: capture simple writes, alongside the Wine request writer above
+             'write',   # D.7: capture simple writes, alongside the Wine request writer above
+             'sceAudioOutInit',   # 05.47: no AudioOut in this process (pop_wine_child.c)
+             'pthread_key_create', 'pthread_setspecific', 'pthread_getspecific']   # 05.54: thread data by TEB (pop_wine_child.c)
     out[1:1] = ['-u', 'aligned_alloc', '-u', '__memalign', '-u', 'memalign', '-u', 'posix_memalign',
                 '--export-dynamic-symbol=pop_wine_child_run', '--export-dynamic-symbol=pop_wine_child_run_job',
                 *('--wrap=' + w for w in wraps), *objects]

@@ -150,7 +150,7 @@ bool MoveGame(const Game& game) {
   std::thread runner([&]{result=orbisdesk::MoveInstalledGame(game.app,source,target,cancel,!target.free.ok,&progress,[&](const std::string& dest){
     if(GameRunning(record))return false;
     orbisdesk::InstallResult installed;installed.ok=true;installed.launches=record.launches;installed.checks=record.checks;
-    auto links=orbisdesk::WriteGameShortcuts(game.app,game.name,installed,dest,record.language,source,ColdClientOn(dest));return links.prefix&&!links.failed;
+    auto links=orbisdesk::WriteGameShortcuts(game.app,game.name,installed,dest,record.language,source,ShortcutThroughLauncher(dest));return links.prefix&&!links.failed;
   },note);done=true;});
   steam_ui_take();const auto began=std::chrono::steady_clock::now();
   move.step=1;move.route=Upper(move.from.letter+" "+move.from.name)+"  \xc2\xbb  "+Upper(move.to.letter+" "+move.to.name);

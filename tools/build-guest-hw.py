@@ -71,6 +71,7 @@ struct ps4_guest
     HANDLE ended;                  /* W210: set when it has ended and unloaded */
     struct ps4_guest_patch *patches[64];  /* W224: pages of system modules it made writable */
     UINT patch_count;
+    UINT patch_refused;  /* pages past the 64 copies: logged at 1, 2, 4, 8... (ps4_guest_code_writable) */
     DWORD mode_width, mode_height;  /* W248: the display mode when it started */
     LONG serial;                    /* W248: launch order */
     DWORD_PTR affinity;             /* W275: the one core its threads run on, or 0 */
@@ -3290,6 +3291,18 @@ void ps4_guest_code_writable( HANDLE process, void *addr, SIZE_T size, DWORD pro
     if (!guest || !addr || !size) return;
     if (!(prot & (PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY))) return;
     if (process != GetCurrentProcess() && GetProcessId( process ) != GetCurrentProcessId()) return;
+    /* 05.60: with every copy slot taken nothing more can be saved, so no page is looked up. Crysis Warhead (Bin32)
+     * changes the protection of the same ~6,000 system pages over and over (05.37 run-0131); each call walked them
+     * one by one through LdrFindEntryForAddress, and the game sat in that loop (05.58 run-0185: 16 million refusals,
+     * the window unresponsive for over a minute). Calls are counted as refusals, logged as before. */
+    if (guest->patch_count == ARRAY_SIZE(guest->patches))
+    {
+        UINT refused = InterlockedIncrement( (LONG *)&guest->patch_refused );
+        if (!(refused & (refused - 1)))
+            ERR( "PWGUEST patch_saved module=%p copies full, call %p+%#lx not looked up (%u refused)\\n", guest->module,
+                 addr, (ULONG)size, refused );
+        return;
+    }
     end = (char *)addr + size;
     for (page = (char *)((ULONG_PTR)addr & ~(ULONG_PTR)0xfff); page < end; page += 0x1000)
     {
@@ -3304,7 +3317,15 @@ void ps4_guest_code_writable( HANDLE process, void *addr, SIZE_T size, DWORD pro
         {
             if (guest->patch_count == ARRAY_SIZE(guest->patches) ||
                 !(patch = RtlAllocateHeap( GetProcessHeap(), 0, sizeof(*patch) )))
-                ERR( "PWGUEST patch_saved module=%p page=%p not copied (%u copies)\\n", guest->module, page, guest->patch_count );
+            {
+                /* 05.37 run-0131: Crysis Warhead (Bin32) changed the protection of the same 6,161 system pages
+                 * over and over; a line for each one wrote 10.7 million lines (1.2 GB) to /data in 20 minutes.
+                 * The 1st, 2nd, 4th, 8th... refusal is logged, with the running count. */
+                UINT refused = ++guest->patch_refused;
+                if (!(refused & (refused - 1)))
+                    ERR( "PWGUEST patch_saved module=%p page=%p not copied (%u copies, %u refused)\\n", guest->module,
+                         page, guest->patch_count, refused );
+            }
             else
             {
                 patch->page = page;
@@ -8136,6 +8157,34 @@ revise('ntdll','loader','''    RtlLeaveCriticalSection( &loader_section );
 
 # 04.78: programs built like the DLLs (their folder and file); 64-bit only, the i386 guests start none of them
 PROGRAMS={'services':('programs/services','services.exe')}
+# 05.48 (Valve Steam host in a separate process, 05.47 run-0152: EXCEPTION_ACCESS_VIOLATION reading NULL+8 at
+# cryptnet+0x6B2A, then the process ended): checking a certificate, Steam asked for a revocation list with no timeout.
+# cryptnet then opens a synchronous wininet session and keeps no InetContext, yet wininet answered ERROR_IO_PENDING
+# (its blocking socket read said WSAEWOULDBLOCK and it went asynchronous), and cryptnet waited on context->event with
+# context NULL. A request with no context cannot be waited on: it fails as a timeout, logged, and the caller sees an
+# offline revocation server instead of a crash.
+revise('cryptnet','cryptnet_main','''static struct InetContext *CRYPT_MakeInetContext(DWORD dwTimeout)
+{''','''/* 05.48: wait for a pending request; one opened without a context (no timeout: synchronous) fails as a timeout */
+static DWORD ps4_cryptnet_wait(struct InetContext *context)
+{
+    if (!context)
+    {
+        ERR("PWNET cryptnet request pending without a context (synchronous session): failed as a timeout\\n");
+        return WAIT_TIMEOUT;
+    }
+    return WaitForSingleObject(context->event, context->timeout);
+}
+
+static struct InetContext *CRYPT_MakeInetContext(DWORD dwTimeout)
+{''','A pending request with no InetContext fails as a timeout instead of dereferencing NULL (05.48).')
+_cryptnet=overlay/'cryptnet/cryptnet_main.c'
+_cryptnet_wait=re.compile(r'WaitForSingleObject\(context->event,\s*context->timeout\)')
+_cryptnet_text,_cryptnet_count=_cryptnet_wait.subn('ps4_cryptnet_wait(context)',_cryptnet.read_text())
+if _cryptnet_count<4:raise SystemExit('cryptnet: expected at least 4 context waits, found %d'%_cryptnet_count)
+_cryptnet.write_text(_cryptnet_text.replace('    return ps4_cryptnet_wait(context);','    return WaitForSingleObject(context->event, context->timeout);'))
+revisions.append({'path':'dlls/cryptnet/cryptnet_main.c','module':'cryptnet',
+                  'why':'Every wait on a pending request goes through ps4_cryptnet_wait (%d sites, 05.48).'%_cryptnet_count})
+
 def build(arch,work,out):
     for folder in (work,out):folder.mkdir(parents=True,exist_ok=True)
     modules={}
