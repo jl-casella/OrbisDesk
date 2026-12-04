@@ -12,6 +12,8 @@ Windows desktop and applications for PS4, based on Wine, WoW64 and native graphi
 Since W283, the interface, packages and project code use the OrbisDesk name.
 See [renaming and compatibility](docs/REBRANDING_ORBISDESK.md).
 
+Community: join the [Playden Discord](https://discord.gg/wd8UjExpPA) and find the OrbisDesk subgroup.
+
 Experimental base for porting prospero-win to PS4 and measuring its requirements in shadPS4.
 **It already runs a PE32 EXE that calls a project DLL through its IAT in the local
 shadPS4 fork**, returning 42 with verified relocations. The ELF incorporates the

@@ -432,6 +432,7 @@ int main(int argc, char** argv) {
     shot("19b-nonsteam-keyboard-shift", [&](Painter& p) { DrawKeyboard(p, k); }, {"Q", "DONE"});
     std::string ch;
     const bool keys = KeyAt(1, 0, false, &ch) == kKeyChar && ch == "q" && KeyAt(1, 0, true, &ch) == kKeyChar && ch == "Q" &&
+                      KeyAt(3, 8, true, &ch) == kKeyChar && ch == "@" &&
                       KeyAt(4, 1, false, &ch) == kKeyShift && KeyAt(4, 3, false, &ch) == kKeySpace &&
                       KeyAt(4, 6, false, &ch) == kKeyDelete && KeyAt(4, 9, false, &ch) == kKeyDone;
     std::cout << (keys ? "PASS" : "FAIL") << " keyboard keys\n";
