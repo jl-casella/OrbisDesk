@@ -2024,6 +2024,10 @@ revise('dlls/win32u/ps5drv.c','''        if (background)
 # mode, while the game kept presenting 640x480 frames into 0x5006c: the desktop showed, as if there were no viewport):
 # the window last full screen at a mode a game set stays full screen while that mode holds and its Vulkan image is
 # at the mode's size, drawn over the whole view whatever its stacking, rect or visibility became.
+revise('dlls/win32u/ps5drv.c','''        for (i = full >= 0 ? (UINT)full : 0; i < (full >= 0 ? (UINT)full + 1 : window_count); i++)
+        {''','''        /* W305: the kept window and the windows above it */
+        for (i = full >= 0 ? (UINT)full : 0; i < (kept >= 0 ? window_count : full >= 0 ? (UINT)full + 1 : window_count); i++)
+        {''','Draw the windows above the kept window (W305).')
 revise('dlls/win32u/ps5drv.c','''        BOOL mode_full = FALSE;  /* PoP D.6: found at the mode a game set */
 ''','''        BOOL mode_full = FALSE;  /* PoP D.6: found at the mode a game set */
         INT kept = -1;  /* W305: the window kept full screen */
@@ -2087,6 +2091,9 @@ revise('dlls/win32u/ps5drv.c','''            if (!window->shown) continue;
                     PS5_LAYER_IMAGE | window->vk_flags, window->vk_width, window->vk_height};
                 continue;
             }
+            /* W305: over it, the game's other windows above it (run-0161: Half-Life's Esc menu stayed invisible);
+             * not the topmost ones, the taskbar left out as for W248 */
+            if (kept >= 0 && window->topmost) continue;
             if (!window->shown) continue;
             if (window->pixels)
                 layers[count++] = (struct ps5_layer){window->pixels, window->visible.left, window->visible.top,
