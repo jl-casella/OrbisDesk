@@ -131,10 +131,10 @@ int main(int argc, char** argv) {
     LibraryView l;
     l.frame = frame(kLibrary);
     l.subtitle = "DUALSHOCK 4 CONNECTED \xc2\xb7 42 GAMES WITH WINDOWS CONTENT";
-    l.views = {{"Steam games", 42}, {"Installed", 6}, {"All games", 42}, {"Not installed", 36}, {"Favorites", 3},
-               {"Z: Internal", 4}, {"E: USB 1", 2}};
-    l.separator = 5;
-    l.view = 2;
+    l.views = {{"Steam Games", 42}, {"Steam Installed", 6}, {"Non-Steam", 0}, {"Favorites", 3}, {"Z: Internal", 4},
+               {"E: USB 1", 2}};
+    l.separator = 4;
+    l.view = 0;
     l.sort = "NAME A\xe2\x80\x93Z";
     const char* names[] = {"Alan Wake", "Borderlands 2", "Counter-Strike: Source", "DOOM 3", "Dishonored", "Fallout: New Vegas",
                            "Grand Theft Auto IV", "Half-Life 2", "Left 4 Dead 2", "Mirror's Edge", "Portal 2",
@@ -146,9 +146,10 @@ int main(int argc, char** argv) {
     }
     l.games[3].favorite = true;
     l.index = 7;
-    shot("02-library", [&](Painter& p) { DrawLibrary(p, l); }, {"LIBRARY", "GAMES 1", "OF 14", "All games", "DRIVE OFFLINE", "SORT"});
+    shot("02-library", [&](Painter& p) { DrawLibrary(p, l); },
+         {"LIBRARY", "GAMES 1", "OF 14", "Steam Games", "Steam Installed", "Favorites", "DRIVE OFFLINE", "SORT"});
     l.views_focus = true;
-    l.view = 5;
+    l.view = 4;
     shot("02b-library-views", [&](Painter& p) { DrawLibrary(p, l); }, {"Z: Internal"});
   }
   {
@@ -354,10 +355,10 @@ int main(int argc, char** argv) {
     LibraryView l;
     l.frame = frame(kLibrary);
     l.subtitle = "48 GAMES WITH WINDOWS CONTENT \xc2\xb7 48 OWNED \xc2\xb7 3 NON-STEAM";
-    l.views = {{"Steam games", 48}, {"Installed", 11}, {"All games", 51}, {"Not installed", 40}, {"Favorites", 0},
-               {"Non-Steam", 3}, {"E: USB 1", 8}};
-    l.separator = 6;
-    l.view = 5;
+    l.views = {{"Steam Games", 48}, {"Steam Installed", 11}, {"Non-Steam", 3}, {"Favorites", 0}, {"Z: Internal", 4},
+               {"E: USB 1", 8}};
+    l.separator = 4;
+    l.view = 2;
     l.sort = "NAME A\xe2\x80\x93Z";
     const char* names[] = {"Grand Theft Auto IV", "Need for Speed\xe2\x84\xa2 Most Wanted", "Worms Armageddon"};
     for (int i = 0; i < 3; ++i) {
@@ -371,7 +372,7 @@ int main(int argc, char** argv) {
          {"Non-Steam", "ADD A", "NON-STEAM", "GAME", "ADD A GAME", "GAMES 1"});
     l.index = 1;
     shot("15b-nonsteam-library-game", [&](Painter& p) { DrawLibrary(p, l); }, {"DETAILS", "Worms Armageddon"});
-    // the Steam games view on top: the library without the non-Steam entries, and no add tile
+    // Steam Games on top: the library without the non-Steam entries, and no add tile; Steam Installed below it
     LibraryView s = l;
     s.view = 0;
     s.views_focus = true;
@@ -380,7 +381,11 @@ int main(int argc, char** argv) {
     s.games = {cover(220, "Half-Life 2", true, "E:", -1, false, true), cover(33230, "Assassin's Creed II", true, "E:"),
                cover(12210, "Grand Theft Auto IV", true), cover(620, "Portal 2", false, "", 620)};
     shot("15c-steam-library", [&](Painter& p) { DrawLibrary(p, s); },
-         {"Steam games", "Non-Steam", "Half-Life 2", "Portal 2", "SHOW"});
+         {"Steam Games", "Steam Installed", "Non-Steam", "Favorites", "Z: Internal", "Half-Life 2", "Portal 2", "SHOW"});
+    s.view = 1;
+    s.games.pop_back();
+    shot("15d-steam-installed-library", [&](Painter& p) { DrawLibrary(p, s); },
+         {"Steam Installed", "GAMES 1\xe2\x80\x93" "3 OF 3"});
 
     FoundView f;
     f.subtitle = "FROM DESKTOP AND START SHORTCUTS, AND GAME FOLDERS ON C: AND THE USB DRIVES \xc2\xb7 STEAM GAMES LEFT OUT";

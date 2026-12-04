@@ -135,8 +135,8 @@ struct GameInfo {
   std::uint64_t bytes = 0;
 };
 
-// the library's fixed views, in order (Views below adds Non-Steam and the drives after them)
-enum LibraryViewIndex { kViewSteam, kViewInstalled, kViewAll, kViewNotInstalled, kViewFavorites, kViewFixed };
+// the library's first views (Views below adds Non-Steam, Favorites and the drives after them)
+enum LibraryViewIndex { kViewSteam, kViewSteamInstalled, kViewFixed };
 
 struct Shell {
   Shell(Context& c, const playden::StoredSession& s, Library& l, Installs* i)
@@ -148,7 +148,7 @@ struct Shell {
   bool big_picture = false;
   int tab = bp::kHome;
   int home_shelf = 0, home_index[2] = {0, 0};
-  int lib_view = kViewAll, lib_index = 0, sort = 0;
+  int lib_view = kViewSteam, lib_index = 0, sort = 0;
   bool lib_views_focus = false;
   int dl_selected = 0;
   int st_drive = 0, st_game = 0;
@@ -278,8 +278,8 @@ std::vector<const Game*> Sorted(Shell& shell, std::vector<const Game*> games) {
 }
 const char* SortName(int sort) { return sort == 1 ? "SIZE" : sort == 2 ? "LAST PLAYED" : "NAME A\xe2\x80\x93Z"; }
 
-// the library's views: Steam games, Installed, All games, Not installed, Favorites, Non-Steam (once one is added),
-// then one per drive holding games
+// the library's views: Steam Games (every Steam app), Steam Installed, Non-Steam (in OrbisDesk, where games can be
+// added, or once one is), Favorites, then one per drive holding games
 struct LibraryViews {
   std::vector<std::string> names;
   std::vector<std::vector<const Game*>> games;
@@ -287,24 +287,24 @@ struct LibraryViews {
 };
 LibraryViews Views(Shell& shell) {
   LibraryViews views;
-  views.names = {"Steam games", "Installed", "All games", "Not installed", "Favorites"};
+  views.names = {"Steam Games", "Steam Installed"};
   views.games.resize(kViewFixed);
   std::map<std::string, std::vector<const Game*>> drives;
-  std::vector<const Game*> non_steam;
+  std::vector<const Game*> non_steam, favorites;
   for (const auto& game : shell.library.games) {
     const auto& info = Info(shell, game);
     if (!game.non_steam) views.games[kViewSteam].push_back(&game);
-    views.games[kViewAll].push_back(&game);
-    views.games[info.installed ? kViewInstalled : kViewNotInstalled].push_back(&game);
-    if (shell.favorites.count(game.app)) views.games[kViewFavorites].push_back(&game);
-    if (info.installed && !info.drive_short.empty()) drives[info.drive_short].push_back(&game);
+    if (!game.non_steam && info.installed) views.games[kViewSteamInstalled].push_back(&game);
     if (game.non_steam) non_steam.push_back(&game);
+    if (shell.favorites.count(game.app)) favorites.push_back(&game);
+    if (info.installed && !info.drive_short.empty()) drives[info.drive_short].push_back(&game);
   }
-  // the Non-Steam view once one game is added
-  if (!non_steam.empty()) {
+  if (InOrbisDesk() || !non_steam.empty()) {
     views.names.push_back("Non-Steam");
     views.games.push_back(non_steam);
   }
+  views.names.push_back("Favorites");
+  views.games.push_back(favorites);
   views.separator = drives.empty() ? -1 : static_cast<int>(views.names.size());
   for (auto& [name, games] : drives) {
     views.names.push_back(name);
@@ -317,7 +317,7 @@ LibraryViews Views(Shell& shell) {
 bool AddTileShown(Shell& shell, const LibraryViews& views) {
   if (!InOrbisDesk() || shell.lib_view >= static_cast<int>(views.names.size())) return false;
   const auto& name = views.names[static_cast<std::size_t>(shell.lib_view)];
-  return shell.lib_view == kViewAll || name == "Non-Steam";
+  return name == "Non-Steam";
 }
 
 // the Home shelves: what was played last (else what is installed, else the library), and what is installed
@@ -2342,7 +2342,7 @@ void DrawTab(Shell& shell) {
     }
     case bp::kLibrary: {
       const auto views = Views(shell);
-      if (shell.lib_view >= static_cast<int>(views.names.size())) shell.lib_view = kViewAll;
+      if (shell.lib_view >= static_cast<int>(views.names.size())) shell.lib_view = kViewSteam;
       bp::LibraryView view;
       view.frame = FrameFor(shell, bp::kLibrary);
       std::size_t non_steam = 0;
@@ -2372,10 +2372,10 @@ void DrawTab(Shell& shell) {
       }
       view.index = shell.lib_index;
       view.sort = SortName(shell.sort);
-      view.empty = shell.lib_view == kViewInstalled      ? "NO GAME IS INSTALLED YET."
-                   : shell.lib_view == kViewFavorites    ? "NO FAVORITES YET. SQUARE ON A GAME MAKES IT ONE."
-                   : shell.lib_view == kViewNotInstalled ? "EVERY GAME IS INSTALLED."
+      const std::string& shown = views.names[static_cast<std::size_t>(shell.lib_view)];
+      view.empty = shell.lib_view == kViewSteamInstalled ? "NO STEAM GAME IS INSTALLED YET."
                    : shell.lib_view == kViewSteam        ? "NO STEAM GAMES WITH WINDOWS CONTENT."
+                   : shown == "Favorites"                ? "NO FAVORITES YET. SQUARE ON A GAME MAKES IT ONE."
                                                          : "NO GAMES WITH WINDOWS CONTENT.";
       Present([&](bp::Painter& p) { bp::DrawLibrary(p, view); });
       break;
