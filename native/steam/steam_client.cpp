@@ -809,6 +809,8 @@ std::string FinishInstall(const Game& game, const orbisdesk::InstallPlan& plan, 
       page += WARN_LINE "STEAMSTUB DRM: DIRECT MODE CANNOT START THIS GAME. CHOOSE VALVE STEAM (ONLINE) IN LAUNCH MODE, "
               "THEN PLAY. THE GAME STILL CHECKS YOUR STEAM ACCOUNT.\n";
     page += "FILES: " + std::to_string(result.verified) + " VERIFIED - " + Size(result.bytes) + "\n";
+    if (orbisdesk::RegistrySeedState(root) == "pending")
+      page += "TITLE REGISTRY SEED: IT WILL BE APPLIED ON THIS GAME'S FIRST START.\n";
     if (!plan.executable.empty())
       page += "EXECUTABLE: " + plan.executable + " - " + (result.arch.empty() ? "NOT READ" : result.arch) + "\n";
     else

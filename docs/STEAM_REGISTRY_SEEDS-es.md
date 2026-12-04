@@ -1,0 +1,61 @@
+# Semillas de registro por título
+
+[English](STEAM_REGISTRY_SEEDS.md) | [Español](STEAM_REGISTRY_SEEDS-es.md)
+
+Los juegos instalados desde Steam comparten el prefijo de Wine de OrbisDesk. Algunos juegos necesitan valores de
+registro específicos del título para completar su primer inicio. Una instalación limpia puede incluir una semilla
+opcional en:
+
+```text
+<carpeta de instalación del juego>/.orbisdesk/registry.seed
+```
+
+Cree el archivo antes de iniciar la instalación. El instalador conserva este archivo auxiliar y lo prepara para el
+primer inicio de ese título. Por ejemplo, si la carpeta seleccionada será `/data/orbisdesk/steam-games/70`, la semilla
+va en `/data/orbisdesk/steam-games/70/.orbisdesk/registry.seed`. OrbisDesk indica cuando una semilla está preparada.
+
+## Formato
+
+La semilla es texto UTF-8. Cada sección selecciona una rama y una clave del registro. Cada línea siguiente escribe un
+valor de cadena o DWORD. Se ignoran las líneas vacías y las que comienzan con `;` o `#`.
+
+```ini
+[HKCU\Software\Valve\Half-Life\Settings]
+"Key"=string:"replace locally with your own CD key"
+
+[HKLM32\Software\Example\Game]
+"Example number"=dword:42
+```
+
+La sección de Half-Life y el nombre del valor coinciden con el prefijo de Wine actual. El valor es solo un marcador de
+posición; no publique ni comparta una clave real.
+
+Se admiten las secciones `HKCU`, `HKLM`, `HKCU32` y `HKLM32`. Las ramas sin sufijo usan la vista de registro de 64 bits;
+el sufijo `32` selecciona la vista de 32 bits. Las cadenas van entre comillas; los escapes permitidos son `\\`, `\"`,
+`\n`, `\r` y `\t`. Los DWORD pueden ser decimales o hexadecimales (`dword:0x2a`). El archivo completo se analiza antes
+de escribir valores; la sintaxis no admitida y los archivos mal formados se rechazan con el número de línea. El
+importador solo crea claves y establece valores; no elimina datos ni ejecuta comandos.
+
+## Cuándo se aplica
+
+- Una instalación nueva queda en estado `pending` solo si el archivo de semilla existe en la carpeta de instalación.
+  Una instalación sin semilla queda registrada como `none`.
+- Una actualización conserva el estado existente. Nunca vuelve a aplicar una semilla que ya se aplicó.
+- Las instalaciones registradas antes de esta función se consideran `legacy` y no se modifican automáticamente.
+- En el primer inicio de un título preparado, `steam-open.exe` aplica los valores mediante la API de registro Win32 de
+  Wine, guarda las ramas afectadas y registra `applied`. Los inicios siguientes usan el flujo normal.
+- Un error de análisis o escritura bloquea ese inicio y registra `failed`. Corrija la semilla y escriba `pending` en
+  `.orbisdesk/registry.seed.state` para reintentar. Los registros incluyen la línea o el índice del valor que falló y
+  el error de Windows, nunca el contenido de los valores.
+- La desinstalación elimina la semilla y su estado junto con la carpeta del juego. Una instalación limpia posterior
+  puede volver a aplicar la semilla.
+
+Esto registra el estado por título, pero no aísla el registro. Los títulos siguen compartiendo un prefijo, por lo que
+una semilla puede afectar a otro título si ambos usan la misma clave. Trate las semillas como datos privados: pueden
+contener claves de CD u otros datos específicos de la cuenta. No publique valores reales en el repositorio, capturas
+de pantalla ni informes de diagnóstico.
+
+Para Half-Life GOTY, use la entrada exacta del registro de una instalación conocida de Windows o de un prefijo válido;
+no adivine el nombre de la clave ni su valor. Valide con una instalación limpia y la semilla, vuelva a iniciar el juego
+y aplique una actualización. La solicitud de la clave de CD no debe regresar y la actualización no debe restaurar un
+valor antiguo sobre un cambio posterior del usuario.

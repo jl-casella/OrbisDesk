@@ -995,10 +995,21 @@ struct LaunchPlan {
   std::string message;           // when the game can't start from its shortcut
   bool chosen = false;           // the executable chosen on the game's page (orbisdesk::LaunchOverride)
   bool online = false;           // Valve Steam (Online): "state=online", prepared by this client before it starts
+  std::string registry_seed;     // validated title-local seed, imported by steam-open before the first game process
+  std::string registry_state;    // title-local one-time state, written by steam-open through Wine's registry API
 };
 
 LaunchPlan PlanLaunch(std::uint32_t app, const orbisdesk::InstalledRecord& record, const std::string& root) {
   LaunchPlan plan;
+  const std::string seed_state = orbisdesk::RegistrySeedState(root);
+  if (seed_state == "pending" || (seed_state == "failed" && orbisdesk::PathExists(orbisdesk::RegistrySeedPath(root)))) {
+    plan.registry_seed = orbisdesk::UnixToWindows(orbisdesk::RegistrySeedPath(root));
+    plan.registry_state = orbisdesk::UnixToWindows(orbisdesk::RegistrySeedStatePath(root));
+    if (plan.registry_seed.empty() || plan.registry_state.empty()) {
+      plan.message = "The title registry seed is on storage that is not available to Wine.";
+      return plan;
+    }
+  }
   std::string selected_mode;
   int selected_mode_error = 0;
   if (ReadAll(root + "/" + kLaunchModeFile, &selected_mode, &selected_mode_error)) {
@@ -1076,7 +1087,8 @@ void RefreshLaunchPlan(std::uint32_t app) {
     const std::string command =
         "\"" + plan.start.image + "\"" + (plan.start.arguments.empty() ? "" : " " + plan.start.arguments);
     text = std::string("state=") + (plan.online ? "online" : "ok") + "\nimage=" + plan.start.image + "\ncommand=" + command + "\ndirectory=" + plan.start.directory +
-           "\nini=" + (ini ? "1" : "0") + "\nchosen=" + (plan.chosen ? "1" : "0") + "\n";  // (steam-open reads by key)
+           "\nini=" + (ini ? "1" : "0") + "\nchosen=" + (plan.chosen ? "1" : "0") + "\n";
+    if (!plan.registry_seed.empty()) text += "registry_seed=" + plan.registry_seed + "\nregistry_state=" + plan.registry_state + "\n";
   } else {
     text = "state=blocked\nmessage=" + (plan.ok ? std::string("The loader settings could not be saved.") : plan.message) + "\n";
   }
@@ -1216,7 +1228,10 @@ std::string LaunchModeUnavailable(int mode, const std::string& root, const orbis
 // for the shortcuts and tiles: the game's mode starts it through steam-open.exe --play, which runs its launch plan
 // (the ColdClient loader, or an Online game prepared by this client first)
 bool ShortcutThroughLauncher(const std::string& root) {
-  return ReadColdClient(root).on || CurrentLaunchMode(root) == kModeOnline;
+  const std::string seed_state = orbisdesk::RegistrySeedState(root);
+  return ReadColdClient(root).on || CurrentLaunchMode(root) == kModeOnline ||
+         seed_state == "pending" ||
+         (seed_state == "failed" && orbisdesk::PathExists(orbisdesk::RegistrySeedPath(root)));
 }
 
 bool LaunchModeMenu(const Game& game, const bp::GameView& page, const orbisdesk::InstalledRecord& record);
@@ -1361,6 +1376,19 @@ void PlayGame(Shell& shell, const Game& game) {
     return;
   }
   RefreshLaunchPlan(game.app);  // its shortcut and steam://run start what this Play does
+  const std::string seed_state = orbisdesk::RegistrySeedState(root);
+  if (seed_state == "pending" ||
+      (seed_state == "failed" && orbisdesk::PathExists(orbisdesk::RegistrySeedPath(root)))) {
+    // The helper is a Wine guest, so it can update the shared prefix with RegSetValueEx before
+    // starting this title. Keep this route limited to the first clean install that carried a seed.
+    orbisdesk::LaunchEntry seeded;
+    seeded.ok = true;
+    seeded.image = "C:\\orbis\\steam-open.exe";
+    seeded.arguments = "--play " + std::to_string(game.app);
+    seeded.directory = "C:\\orbis";
+    AfterPlay(shell, game, root, record, LaunchAndWait(shell, game, seeded));
+    return;
+  }
   if (CurrentLaunchMode(root) == kModeOnline) {
     orbisdesk::LaunchEntry entry;
     if (!PrepareOnline(shell, game, record, root, &entry)) return;
