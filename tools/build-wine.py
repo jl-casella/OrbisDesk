@@ -48,7 +48,16 @@ def main():
         raise SystemExit('Wine source revision mismatch')
     dirty = subprocess.check_output(['git', '-C', str(source), 'status', '--porcelain'], text=True).strip()
     if dirty:
-        raise SystemExit('Wine source must be clean')
+        patch = ROOT / 'patches/wine/0005-quartz-mp3-without-gstreamer.patch'
+        expected = set()
+        for line in patch.read_text().splitlines():
+            if line.startswith('diff --git a/'):
+                expected.add(line.split(' b/', 1)[0][len('diff --git a/'):])
+        actual = {line[3:] for line in dirty.splitlines()}
+        if (not expected or actual != expected or
+                subprocess.run(['git', '-C', str(source), 'apply', '--reverse', '--check', str(patch)],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode):
+            raise SystemExit('Wine source must be clean except for the exact issue #143 MP3 patch')
     upstream = ROOT / 'upstream/prospero-win'
     builder = upstream / 'tools/build_wine_runtime.sh'
     script = builder.read_text().replace('root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)',
@@ -87,6 +96,8 @@ def main():
     report = {'schema_version': 1, 'wine_commit': head, 'status': 'built' if not result.returncode else 'blocked',
               'environment': 'WSL cross-built PE modules; PS4 execution unvalidated',
               'builder_sha256': hashlib.sha256(builder.read_bytes()).hexdigest(),
+              'source_patch': 'patches/wine/0005-quartz-mp3-without-gstreamer.patch',
+              'source_patch_sha256': hashlib.sha256((ROOT / 'patches/wine/0005-quartz-mp3-without-gstreamer.patch').read_bytes()).hexdigest(),
               'driver_sha256': hashlib.sha256(driver.read_bytes()).hexdigest(),
               'exit_code': result.returncode, 'logs': '.deps/wine/runtime/',
               'hardware_status': 'pending', 'debug_symbols': not args.release_build}

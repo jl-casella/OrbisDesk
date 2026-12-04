@@ -25,9 +25,9 @@ registered"). docs/investigacion-gta-vc-base-0x400000.md.
    - devenum's categories (IFilterMapper2::CreateCategory, dlls/devenum/devenum_main.c) and
      quartz's filters (IFilterMapper2::RegisterFilter, dlls/quartz/main.c) under
      CLSID\\{category}\\Instance, FilterData serialized as dlls/quartz/filtermapper.c
-     FM2_WriteFilterData does. quartz's registrations of winegstreamer filters (AVI and MPEG-1
-     splitters, WAVE parser, MPEG audio and video decoders) are left out: nothing here creates
-     those classes, and listing them would offer filters that are not there;
+     FM2_WriteFilterData does. Wine patch 0987 adds a native elementary MPEG-audio splitter
+     and mp3dmod-backed Layer-3 decoder; those filters are registered below. AVI, WAVE,
+     MPEG-video and multiplexed MPEG system-stream filters remain unavailable;
    - pwmpeg1's class and filter, input MEDIATYPE_Stream/MPEG1System, outputs RGB32 and PCM.
 4. alpha-1 (Warcraft III 1.07, run-0187: its movies are AVI, DivX video and MP3 audio, and RenderFile failed, since
    Wine's AVI splitter is in winegstreamer too; Game.dll then read through its NULL graph): an AVI splitter,
@@ -49,7 +49,7 @@ PREFIX_MAP=['-ffile-prefix-map=%s=.'%ROOT,'-ffile-prefix-map=%s=vk-h0'%(pathlib.
 SOURCE=ROOT/'.deps/wine/source';BUILD=ROOT/'.deps/wine/runtime/build';out=ROOT/'out/dshow-i386';work=ROOT/'build/dshow-i386'
 PLMPEG=ROOT/'.deps/downloads/pl_mpeg-c871f2be';PLMPEG_SHA='3a8cb30c83c2a1147719c30fe0c8b93da2987aa43140077c575b39aaa75fc2c9'
 ARCH='i386-windows'
-TARGETS=('quartz.dll','devenum.dll','msdmo.dll','avicap32.dll','msvfw32.dll')
+TARGETS=('quartz.dll','devenum.dll','msdmo.dll','avicap32.dll','msvfw32.dll','l3codecx.ax')
 REGISTER=('quartz.dll','devenum.dll')
 STAMP='1793390636';TIME='#time=1dd68a9cb52bf36'
 def sha(path):return hashlib.sha256(pathlib.Path(path).read_bytes()).hexdigest()
@@ -231,6 +231,13 @@ for name in TARGETS:
             ARCH,name,path,provider.read_bytes(),str(provider.relative_to(ROOT)),entry['sha256']))
     if name in present and name not in verified_overlays:raise SystemExit(name+' has no verified overlap provider')
     found[name]=path
+MP3_PATCH=ROOT/'patches/wine/0005-quartz-mp3-without-gstreamer.patch'
+for module,marker in ((found['quartz.dll'],b"winegstreamer's MPEG-1 splitter is unavailable"),
+                      (found['l3codecx.ax'],b"winegstreamer's MP3 decoder is unavailable")):
+    if marker not in module.read_bytes():
+        raise SystemExit('Missing issue #143 no-GStreamer MP3 marker in '+str(module))
+if 'l3codecx.ax' not in present:
+    raise SystemExit('l3codecx.ax was not staged into the 32-bit Wine view')
 closure={};pending=list(found.values());edges={};unresolved=set()
 while pending:
     module=pending.pop()
@@ -353,6 +360,24 @@ quartz_source=(SOURCE/'dlls/quartz/main.c').read_text()
 for clsid,name,merit,pins in QUARTZ:
     if 'RegisterFilter(mapper, &%s, L"%s"'%(clsid,name) not in quartz_source:raise SystemExit('quartz main.c differs for '+clsid)
     instance('CLSID_LegacyAmFilterCategory',uuids[clsid],name,merit,pins)
+# W303 / Wine patch 0987: this fallback handles elementary MPEG audio only, not multiplexed
+# MPEG system streams. The Layer-3 DMO wrapper filter hosts Wine's bundled mp3dmod decoder.
+def register_class(clsid,name,module):
+    key=['Software','Classes','Wow6432Node','CLSID',guid_text(clsid)]
+    emit(key,'',('sz',name))
+    emit(key+['InprocServer32'],'',('sz','C:\\windows\\system32\\'+module))
+    emit(key+['InprocServer32'],'ThreadingModel',('sz','Both'))
+MPEG1_AUDIO=uuids['MEDIASUBTYPE_MPEG1Audio']
+MPEG1_AUDIO_PAYLOAD=uuids['MEDIASUBTYPE_MPEG1AudioPayload']
+MP3=struct.pack('<IHH',0x55,0,0x10)+bytes([0x80,0x00,0x00,0xaa,0x00,0x38,0x9b,0x71])
+MP3_DECODER=struct.pack('<IHH',0x38be3000,0xdbf4,0x11d0)+bytes([0x86,0x0e,0x00,0xa0,0x24,0xcf,0xef,0x6d])
+register_class(uuids['CLSID_MPEG1Splitter'],'MPEG-I Stream Splitter','quartz.dll')
+instance('CLSID_LegacyAmFilterCategory',uuids['CLSID_MPEG1Splitter'],'MPEG-I Stream Splitter',MERIT_NORMAL,
+         [(0,[(S,MPEG1_AUDIO)]),
+          (REG_PINFLAG_B_OUTPUT,[(A,MP3),(A,MPEG1_AUDIO_PAYLOAD)])])
+register_class(MP3_DECODER,'MPEG Layer-3 Decoder','l3codecx.ax')
+instance('CLSID_LegacyAmFilterCategory',MP3_DECODER,'MPEG Layer-3 Decoder',0x00810000,
+         [(0,[(A,MP3)]),(REG_PINFLAG_B_OUTPUT,[(A,uuids['MEDIASUBTYPE_PCM'])])])
 # pwmpeg1: its class and its filter
 key=['Software','Classes','Wow6432Node','CLSID',guid_text(PWMPEG1)]
 emit(key,'',('sz','PW MPEG-1 Decoder'))
@@ -384,8 +409,14 @@ manifest={'schema_version':1,'wine_commit':commit,'builder_sha256':sha(__file__)
           'registry':{'path':'system.reg.add','sha256':sha(out/'system.reg.add'),'keys':count},
           'pl_mpeg':{'path':str(PLMPEG.relative_to(ROOT)),'commit':'c871f2be022ece7ef4f64230b4fb8e1fb9eb6023',
                      'sha256':PLMPEG_SHA,'license':'MIT'},
-          'not_registered':['CLSID_AviSplitter','CLSID_MPEG1Splitter','CLSID_WAVEParser','CLSID_CMpegAudioCodec',
+          'wine_patch':{'path':str(MP3_PATCH.relative_to(ROOT)),'sha256':sha(MP3_PATCH),
+                        'markers':{'quartz.dll':"winegstreamer's MPEG-1 splitter is unavailable",
+                                   'l3codecx.ax':"winegstreamer's MP3 decoder is unavailable"}},
+          'mp3_fallback':{'splitter':'CLSID_MPEG1Splitter','decoder':'CLSID_MPEGLayer3Decoder',
+                          'decoder_module':'l3codecx.ax','codec':'Wine mp3dmod / bundled mpg123',
+                          'scope':'elementary MPEG audio only'},
+          'not_registered':['CLSID_AviSplitter','CLSID_WAVEParser','CLSID_CMpegAudioCodec',
                             'CLSID_CMpegVideoCodec'],
-          'source_patches':False}
+          'source_patches':True}
 (out/'manifest.json').write_text(json.dumps(manifest,indent=2)+'\n')
 print(json.dumps({'modules':sorted(modules),'registry_keys':count}))
