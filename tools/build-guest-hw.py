@@ -333,6 +333,52 @@ revise('kernelbase','loader','''    if (!module && ps4_guest_current()) module =
 revise('kernelbase','loader','''              ps4_guest_current() ? ps4_guest_current()->module : NtCurrentTeb()->Peb->ImageBaseAddress;''',
        '''              ps4_guest_program() ? ps4_guest_program() : NtCurrentTeb()->Peb->ImageBaseAddress;''',
        'GetModuleHandle(NULL) during a guest image load (W273).')
+
+# W304 (Splinter Cell Conviction, 2026-12-04): a window class registered with no instance is filed by win32u under
+# Peb->ImageBaseAddress (dlls/win32u/class.c, NtUserRegisterClassExWOW), which in this process is explorer's image,
+# not the guest's. Conviction registers its viewport class "convictionUnrealWWindowsViewportWindow" with hInstance
+# NULL and creates the window with its own module; find_class matches a local class only on the instance, so
+# CreateWindowExA failed with ERROR_CLASS_DOES_NOT_EXIST (1411), the game created its D3D9 device with no focus or
+# device window, and DXVK's Present returned D3D_OK without ever making a surface: no window, nothing presented.
+# Windows files a NULL-instance class under the calling program, GetModuleHandle(NULL), which kernelbase answers with
+# the guest's module (above). Outside a guest that is Peb->ImageBaseAddress, as win32u used before. Each guest's
+# NULL-instance classes are thereby its own, not shared under explorer's image.
+revise('user32','class','''ATOM WINAPI RegisterClassExA( const WNDCLASSEXA* wc )
+{
+    struct client_menu_name *menu_name = NULL;
+    WCHAR nameW[MAX_ATOM_LEN + 1];
+    UNICODE_STRING name = RTL_CONSTANT_STRING(nameW), version;
+    ATOM atom;
+''','''ATOM WINAPI RegisterClassExA( const WNDCLASSEXA* wc )
+{
+    struct client_menu_name *menu_name = NULL;
+    WCHAR nameW[MAX_ATOM_LEN + 1];
+    UNICODE_STRING name = RTL_CONSTANT_STRING(nameW), version;
+    WNDCLASSEXA own;  /* W304 */
+    ATOM atom;
+''','A NULL-instance class belongs to the calling program (W304).')
+revise('user32','class','''    atom = NtUserRegisterClassExWOW( (WNDCLASSEXW *)wc, &name, &version, menu_name, 0, 1, NULL );''',
+       '''    if (!wc->hInstance) { own = *wc; own.hInstance = GetModuleHandleW( NULL ); wc = &own; }  /* W304 */
+    atom = NtUserRegisterClassExWOW( (WNDCLASSEXW *)wc, &name, &version, menu_name, 0, 1, NULL );''',
+       'A NULL-instance class belongs to the calling program (W304).')
+revise('user32','class','''ATOM WINAPI RegisterClassExW( const WNDCLASSEXW* wc )
+{
+    struct client_menu_name *menu_name = NULL;
+    WCHAR nameW[MAX_ATOM_LEN + 1];
+    UNICODE_STRING name = RTL_CONSTANT_STRING(nameW), version;
+    ATOM atom;
+''','''ATOM WINAPI RegisterClassExW( const WNDCLASSEXW* wc )
+{
+    struct client_menu_name *menu_name = NULL;
+    WCHAR nameW[MAX_ATOM_LEN + 1];
+    UNICODE_STRING name = RTL_CONSTANT_STRING(nameW), version;
+    WNDCLASSEXW own;  /* W304 */
+    ATOM atom;
+''','A NULL-instance class belongs to the calling program (W304).')
+revise('user32','class','''    atom = NtUserRegisterClassExWOW( wc, &name, &version, menu_name, 0, 0, NULL );''',
+       '''    if (!wc->hInstance) { own = *wc; own.hInstance = GetModuleHandleW( NULL ); wc = &own; }  /* W304 */
+    atom = NtUserRegisterClassExWOW( wc, &name, &version, menu_name, 0, 0, NULL );''',
+       'A NULL-instance class belongs to the calling program (W304).')
 revise('kernelbase','thread','#include "kernelbase.h"','#include "kernelbase.h"\n#include "ps4_guest.h"','Guest state.')
 revise('kernelbase','thread','''    if (actctx)
     {
