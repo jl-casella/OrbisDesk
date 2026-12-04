@@ -107,8 +107,13 @@ static void pw_title_launch_dispatch(struct pw_shell_launch_request *launch)
             debugstr_w(launch->image), debugstr_w(launch->command), debugstr_w(launch->directory), launch->token);
         OutputDebugStringA(log);
     }
+    /* The user has already chosen Play in Steam Big Picture. A 32-bit/translator title may
+     * need the title-level restart below; mark this CreateProcess so kernelbase does not open
+     * a second confirmation dialog behind Big Picture, where it cannot be answered. */
+    SetEnvironmentVariableW(L"PW_PS4_STEAM_PLAY_REQUEST", L"1");
     ok = CreateProcessW(launch->image, launch->command, NULL, NULL, FALSE, 0, NULL,
                         launch->directory[0] ? launch->directory : NULL, &si, &pi);
+    SetEnvironmentVariableW(L"PW_PS4_STEAM_PLAY_REQUEST", NULL);
     error = ok ? 0 : GetLastError();
     {
         char log[2048];

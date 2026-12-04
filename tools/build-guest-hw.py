@@ -1563,20 +1563,32 @@ revise('kernelbase','process','''    info->hThread = info->hProcess = 0;
         }
         if (pe32 || alone)
         {
-            int (WINAPI *message_box)( HWND, const WCHAR *, const WCHAR *, UINT ) =
-                (void *)GetProcAddress( GetModuleHandleW( L"user32.dll" ), "MessageBoxW" );
-            int answer = message_box ? message_box( NULL, world_text[0] ? world_text : pe32 ?
-                L"Este es un programa de 32 bits. Para abrirlo, OrbisDesk se reinicia y lo ejecuta solo; "
-                L"al cerrarlo vuelve al escritorio.\\n\\nSe cerrarán los programas abiertos. ¿Continuar?" :
-                L"Este programa se ejecuta solo: OrbisDesk se reinicia para abrirlo y al cerrarlo vuelve al "
-                L"escritorio.\\n\\nSe cerrarán los programas abiertos. ¿Continuar?",
-                name, 0x41 /* MB_OKCANCEL | MB_ICONINFORMATION */ ) : 0;
-            ERR( "PWOPEN %s image=%s answer=%d\\n", pe32 ? "pe32_relaunch" : "runs_alone_relaunch",
-                 debugstr_w(app_name), answer );
-            if (answer != 1 /* IDOK */)
+            WCHAR steam_play_request[4] = {0};
+            BOOL accepted = GetEnvironmentVariableW( L"PW_PS4_STEAM_PLAY_REQUEST", steam_play_request,
+                                                      ARRAY_SIZE(steam_play_request) ) && steam_play_request[0] == L'1';
+
+            /* Selecting Play in Big Picture is already the user's confirmation. A second modal
+             * here is hidden behind the native Big Picture window and strands its launch request. */
+            if (accepted)
+                ERR( "PWOPEN %s image=%s accepted=steam_play\\n", pe32 ? "pe32_relaunch" : "runs_alone_relaunch",
+                     debugstr_w(app_name) );
+            else
             {
-                status = message_box ? STATUS_CANCELLED : STATUS_NOT_SUPPORTED;
-                goto done;
+                int (WINAPI *message_box)( HWND, const WCHAR *, const WCHAR *, UINT ) =
+                    (void *)GetProcAddress( GetModuleHandleW( L"user32.dll" ), "MessageBoxW" );
+                int answer = message_box ? message_box( NULL, world_text[0] ? world_text : pe32 ?
+                    L"Este es un programa de 32 bits. Para abrirlo, OrbisDesk se reinicia y lo ejecuta solo; "
+                    L"al cerrarlo vuelve al escritorio.\\n\\nSe cerrarán los programas abiertos. ¿Continuar?" :
+                    L"Este programa se ejecuta solo: OrbisDesk se reinicia para abrirlo y al cerrarlo vuelve al "
+                    L"escritorio.\\n\\nSe cerrarán los programas abiertos. ¿Continuar?",
+                    name, 0x41 /* MB_OKCANCEL | MB_ICONINFORMATION */ ) : 0;
+                ERR( "PWOPEN %s image=%s answer=%d\\n", pe32 ? "pe32_relaunch" : "runs_alone_relaunch",
+                     debugstr_w(app_name), answer );
+                if (answer != 1 /* IDOK */)
+                {
+                    status = message_box ? STATUS_CANCELLED : STATUS_NOT_SUPPORTED;
+                    goto done;
+                }
             }
         }
         else if (GetEnvironmentVariableW( L"WINE_PS4_GUESTS", mode, ARRAY_SIZE(mode) ) &&
