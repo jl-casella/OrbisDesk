@@ -87,10 +87,18 @@ bool HostAlive(const std::string& dir, int wait_ms, bool* signed_in) {
   *signed_in = false;
   int logged_on = 0;
   unsigned long long first = 0, tick = 0;
-  if (!ReadAlive(dir, &logged_on, &first)) return false;
+  // A read that finds no whole line (no file yet, or one being rewritten) is not an answer: the first whole one
+  // within wait_ms is the reference the tick must move from.
+  bool have = ReadAlive(dir, &logged_on, &first);
   for (int waited = 0; waited < wait_ms; waited += 100) {
     std::this_thread::sleep_for(std::chrono::milliseconds(100));
-    if (ReadAlive(dir, &logged_on, &tick) && tick != first) {
+    if (!ReadAlive(dir, &logged_on, &tick)) continue;
+    if (!have) {
+      first = tick;
+      have = true;
+      continue;
+    }
+    if (tick != first) {
       *signed_in = logged_on == 1;
       return true;
     }
