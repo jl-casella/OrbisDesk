@@ -2200,12 +2200,50 @@ revise('dlls/win32u/sysparams.c','''        pw_mode_set_width = displays->dmPels
             if (!pinned) continue;
             ERR( "PWSINK W310 present rect hwnd=%p %s -> %s\\n", list[n], wine_dbgstr_rect( &was ),
                  wine_dbgstr_rect( &mode_rect ) );
-            NtUserSetWindowPos( list[n], 0, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE |
-                                SWP_FRAMECHANGED );
+            list[framed++] = list[n];
         }
-        free( list );
+        if (list) list[framed] = 0;
+        w310_frames = list;
     }
 ''',"A mode change moves the pinned full-screen rects of a thread's windows (W310).")
+# W314 (Half-Life froze opening its pause menu, W303 run-0201): W310's SetWindowPos ran with the display devices
+# locked; its WM_NCCALCSIZE reached the game's window procedure, which asked for display information and waited on
+# that lock in the same thread. The frames change once the lock is released and the new mode is announced.
+revise('dlls/win32u/sysparams.c','''    if (ret == DISP_CHANGE_SUCCESSFUL)
+    {
+        RECT mode_rect = {0, 0, (INT)displays->dmPelsWidth, (INT)displays->dmPelsHeight};
+        DWORD tid = GetCurrentThreadId();
+        HWND *list = list_window_children( NtUserGetDesktopWindow() );
+        UINT n;
+''','''    HWND *w310_frames = NULL;  /* W314: given their frames after unlock_display_devices */
+    if (ret == DISP_CHANGE_SUCCESSFUL)
+    {
+        RECT mode_rect = {0, 0, (INT)displays->dmPelsWidth, (INT)displays->dmPelsHeight};
+        DWORD tid = GetCurrentThreadId();
+        HWND *list = list_window_children( NtUserGetDesktopWindow() );
+        UINT n, framed = 0;
+''',"W310's window list is kept for after the display lock (W314).")
+revise('dlls/win32u/sysparams.c','''    display_mode_changed( TRUE );
+    return ret;
+}
+''','''    display_mode_changed( TRUE );
+    if (w310_frames)  /* W314 */
+    {
+        UINT n;
+
+        for (n = 0; w310_frames[n]; n++)
+            NtUserSetWindowPos( w310_frames[n], 0, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER |
+                                SWP_NOACTIVATE | SWP_FRAMECHANGED );
+        free( w310_frames );
+    }
+    return ret;
+}
+''',"Windows whose pinned rects moved get their frames after the display lock is released (W314).")
+# W315 (Half-Life's menu buttons black, W303 run-0201): with the display at 16 bits, CreateCompatibleBitmap makes
+# 16-bit device bitmaps; GetDIBits refused every one (ret=0) as upstream only expects 1 and 32-bit ones, so the
+# button blend read nothing. A 16 or 24-bit device bitmap is stored as plain BI_RGB, which converts like any DIB.
+revise('dlls/win32u/dib.c','''    if (!is_bitmapobj_dib( bmp ) && (src_info->bmiHeader.biBitCount != 1 && src_info->bmiHeader.biBitCount != 32))''','''    if (!is_bitmapobj_dib( bmp ) && (src_info->bmiHeader.biBitCount != 1 && src_info->bmiHeader.biBitCount != 16 &&
+                                     src_info->bmiHeader.biBitCount != 24 && src_info->bmiHeader.biBitCount != 32))''',"GetDIBits reads 16 and 24-bit device bitmaps (W315).")
 # W251 (W249: SuperMarioKart's 64 MiB placed map found no flexible memory next to explorer): the placed range is
 # a reservation until RADV maps its alias there; then it is read/write.
 revise('dlls/win32u/vulkan.c','''        if (NtAllocateVirtualMemory( GetCurrentProcess(), &placed_info.pPlacedAddress, zero_bits,
