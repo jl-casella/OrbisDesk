@@ -24,6 +24,8 @@
 #include <pthread.h>
 #include <time.h>
 #include <errno.h>
+#include <fcntl.h>
+#include <unistd.h>
 #include <sys/types.h>
 #include <sys/socket.h>
 #include <sys/time.h>
@@ -90,6 +92,47 @@ static void read_address(int item,int *rc,unsigned char out[4])
     if(inet_pton(AF_INET,value.text,out)!=1) {memset(out,0,4);*rc=-2;}
 }
 
+/* 05.46: a separate process (native/pop_wine_child.c, started through the payload loader) cannot load
+ * libSceNetCtl: sceKernelLoadStartModule answers 0x80020008 there, so iphlpapi had no adapters and the Valve Steam
+ * host never got past its network check (05.45 run-0147: GetAdaptersAddresses returned 50, no connect). The title
+ * loads it; what it reads is published to this file (pw_wine_netctl_publish, before each separate start, and on
+ * every read that changed it), and a process whose own load failed answers from it. */
+#define NETCTL_SHARED "/data/orbisdesk/process-p014/netctl-info.bin"
+#define NETCTL_SHARED_MAGIC 0x4c54434eu   /* "NCTL" */
+struct netctl_shared_file {unsigned int magic,size;struct pw_netctl_info info;};
+static void netctl_share(const struct pw_netctl_info *info)
+{
+    static struct pw_netctl_info last;
+    static int written;
+    struct netctl_shared_file file;
+    if(written && !memcmp(&last,info,sizeof(last))) return;
+    memset(&file,0,sizeof(file));
+    file.magic=NETCTL_SHARED_MAGIC;file.size=sizeof(file.info);file.info=*info;
+    int fd=open(NETCTL_SHARED ".tmp",O_WRONLY|O_CREAT|O_TRUNC,0644);
+    if(fd<0) return;
+    int ok=write(fd,&file,sizeof(file))==(ssize_t)sizeof(file);
+    close(fd);
+    if(ok && !rename(NETCTL_SHARED ".tmp",NETCTL_SHARED)) {last=*info;written=1;}
+    else unlink(NETCTL_SHARED ".tmp");
+}
+static int netctl_shared(struct pw_netctl_info *info)
+{
+    static int reported;
+    struct netctl_shared_file file;
+    int fd=open(NETCTL_SHARED,O_RDONLY);
+    if(fd<0) return -1;
+    ssize_t got=read(fd,&file,sizeof(file));
+    close(fd);
+    if(got!=(ssize_t)sizeof(file) || file.magic!=NETCTL_SHARED_MAGIC || file.size!=sizeof(file.info)) return -1;
+    *info=file.info;
+    if(!reported++)
+        fprintf(stderr,"PWNET netctl from the title (%s): ip=%u.%u.%u.%u/0x%08x route=%u.%u.%u.%u dns=%u.%u.%u.%u\n",
+                NETCTL_SHARED,info->ip[0],info->ip[1],info->ip[2],info->ip[3],(unsigned)info->ip_rc,
+                info->route[0],info->route[1],info->route[2],info->route[3],
+                info->dns1[0],info->dns1[1],info->dns1[2],info->dns1[3]);
+    return 0;
+}
+
 /* 0 when libSceNetCtl answered; the items each keep their own return code */
 static int netctl_read(struct pw_netctl_info *info)
 {
@@ -97,7 +140,11 @@ static int netctl_read(struct pw_netctl_info *info)
     union netctl_value value;
     memset(info,0,sizeof(*info));
     pthread_once(&netctl_once,netctl_load);
-    if(!netctl_get) {info->init_rc=netctl_load_rc?netctl_load_rc:-1;return -1;}
+    if(!netctl_get) {
+        if(!netctl_shared(info)) return 0;
+        memset(info,0,sizeof(*info));
+        info->init_rc=netctl_load_rc?netctl_load_rc:-1;return -1;
+    }
     info->init_rc=netctl_init();   /* an "already initialised" code leaves GetInfo working */
     memset(&value,0,sizeof(value));if(!(info->device_rc=netctl_get(NETCTL_DEVICE,&value))) info->device=value.number;
     memset(&value,0,sizeof(value));if(!(info->mac_rc=netctl_get(NETCTL_ETHER_ADDR,&value))) memcpy(info->mac,value.ether,6);
@@ -117,7 +164,17 @@ static int netctl_read(struct pw_netctl_info *info)
                 info->route[0],info->route[1],info->route[2],info->route[3],(unsigned)info->route_rc,
                 info->dns1[0],info->dns1[1],info->dns1[2],info->dns1[3],(unsigned)info->dns1_rc,
                 info->dns2[0],info->dns2[1],info->dns2[2],info->dns2[3],(unsigned)info->dns2_rc);
+    netctl_share(info);
     return 0;
+}
+
+/* The title, before it starts a separate process (native/pop_loader_spawn.h): the console's settings now, in
+ * NETCTL_SHARED. 0 when libSceNetCtl answered. */
+EXPORTED int pw_wine_netctl_publish(void);
+EXPORTED int pw_wine_netctl_publish(void)
+{
+    struct pw_netctl_info info;
+    return netctl_read(&info);
 }
 
 /* nsi.so */

@@ -1,0 +1,147 @@
+--- a/tools/steam-host/win/host.c
++++ b/tools/steam-host/win/host.c
+@@ -161,7 +161,7 @@
+ /* A step the title shows while it waits, when the notify file is there (debugging, Logging = Verbose). */
+ static void Step(const char* text) {
+   DWORD written = 0;
+-  HANDLE file = CreateFileW(L"C:\\playden\\steam-host.ready.notify", FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, 0,
++  HANDLE file = CreateFileW(L"Z:\\orbisdesk\\steam\\steam-host.ready.notify", FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, 0,
+                             OPEN_EXISTING, 0, 0);
+   if (file == INVALID_HANDLE) return;
+   WriteFile(file, text, (DWORD)Length(text), &written, 0);
+@@ -176,7 +176,7 @@
+   HANDLE file;
+   if (written) return;
+   written = 1;
+-  file = CreateFileW(L"C:\\playden\\steam-host.ready.tmp", GENERIC_WRITE, 0, 0, CREATE_ALWAYS, 0, 0);
++  file = CreateFileW(L"Z:\\orbisdesk\\steam\\steam-host.ready.tmp", GENERIC_WRITE, 0, 0, CREATE_ALWAYS, 0, 0);
+   if (file == INVALID_HANDLE) {
+     LogValue("ready: cannot write the file, error=", GetLastError());
+     return;
+@@ -184,7 +184,7 @@
+   WriteFile(file, status, (DWORD)Length(status), &count, 0);
+   WriteFile(file, "\n", 1, &count, 0);
+   CloseHandle(file);
+-  MoveFileExW(L"C:\\playden\\steam-host.ready.tmp", L"C:\\playden\\steam-host.ready", MOVEFILE_REPLACE_EXISTING);
++  MoveFileExW(L"Z:\\orbisdesk\\steam\\steam-host.ready.tmp", L"Z:\\orbisdesk\\steam\\steam-host.ready", MOVEFILE_REPLACE_EXISTING);
+   {
+     Line line = {{0}, 0};
+     Put(&line, "ready: ");
+@@ -207,7 +207,7 @@
+ 
+ /* ---- The session file -------------------------------------------------------------------------- */
+ 
+-#define kHandoffPath L"C:\\playden\\online-session.txt"
++#define kHandoffPath L"Z:\\orbisdesk\\steam\\online-session.txt"
+ 
+ static ShcSession g_session;
+ 
+@@ -247,12 +247,12 @@
+ static void TakeLaunchRequest(void) {
+   static char text[4096];
+   DWORD read = 0;
+-  HANDLE file = CreateFileW(L"C:\\playden\\online-launch.txt", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, 0,
++  HANDLE file = CreateFileW(L"Z:\\orbisdesk\\steam\\online-launch.txt", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, 0,
+                             OPEN_EXISTING, 0, 0);
+   if (file == INVALID_HANDLE) return;
+   if (!ReadFile(file, text, sizeof text - 1, &read, 0)) read = 0;
+   CloseHandle(file);
+-  DeleteFileW(L"C:\\playden\\online-launch.txt");
++  DeleteFileW(L"Z:\\orbisdesk\\steam\\online-launch.txt");
+   const int taken = ShcParseLaunch(text, read, UnixNow(), &g_launch);
+   memset(text, 0, sizeof text);
+   if (!taken) {
+@@ -278,7 +278,7 @@
+   DWORD read = 0;
+   HANDLE file;
+   Line line = {{0}, 0};
+-  if (!Join(path, 600, g_dir, L"\\.playden-steam-client")) return;
++  if (!Join(path, 600, g_dir, L"\\.orbisdesk-steam-client")) return;
+   file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, 0, OPEN_EXISTING, 0, 0);
+   if (file == INVALID_HANDLE) {
+     Log("client: version unknown (no marker)");
+@@ -589,10 +589,10 @@
+ 
+ /* The title makes the messages file when it shows them, and the answer file once it can ask the player (L3 + R3). A
+  * title without them gets nothing, and Game invites falls back as its row says. */
+-#define kTitleSay L"C:\\playden\\steam-host.ready.say"
+-#define kTitleAsk L"C:\\playden\\steam-host.ready.ask"
+-#define kTitleAskTemporary L"C:\\playden\\steam-host.ready.ask.tmp"
+-#define kTitleAnswer L"C:\\playden\\steam-host.ready.answer"
++#define kTitleSay L"Z:\\orbisdesk\\steam\\steam-host.ready.say"
++#define kTitleAsk L"Z:\\orbisdesk\\steam\\steam-host.ready.ask"
++#define kTitleAskTemporary L"Z:\\orbisdesk\\steam\\steam-host.ready.ask.tmp"
++#define kTitleAnswer L"Z:\\orbisdesk\\steam\\steam-host.ready.answer"
+ 
+ static int TitleHas(const WCHAR* path) {
+   HANDLE file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, 0, OPEN_EXISTING, 0, 0);
+@@ -876,6 +876,21 @@
+   SetEnvironmentVariableW(L"WINE_NTOSKRNL_HOSTED", 0);
+ }
+ 
++static int StopRequested(void) {
++  HANDLE file = CreateFileW(L"Z:\\orbisdesk\\steam\\steam-host.stop", GENERIC_READ, 0, 0, OPEN_EXISTING, 0, 0);
++  if (file == INVALID_HANDLE) return 0;
++  CloseHandle(file);
++  DeleteFileW(L"Z:\\orbisdesk\\steam\\steam-host.stop");
++  return 1;
++}
++static void Stopped(void) {
++  DWORD written = 0;
++  HANDLE file = CreateFileW(L"Z:\\orbisdesk\\steam\\steam-host.stopped", GENERIC_WRITE, 0, 0, CREATE_ALWAYS, 0, 0);
++  if (file == INVALID_HANDLE) return;
++  WriteFile(file, "ok\n", 3, &written, 0);
++  CloseHandle(file);
++}
++
+ void WINAPI Entry(void) {
+   static WCHAR client_path[600];
+   CreateInterface create;
+@@ -886,15 +901,15 @@
+   const uint64_t started = GetTickCount64();
+   g_started = started;
+ 
+-  g_log = CreateFileW(L"C:\\playden\\steam-host.log", GENERIC_WRITE, FILE_SHARE_READ, 0, CREATE_ALWAYS, 0, 0);
+-  DeleteFileW(L"C:\\playden\\steam-host.ready");
++  g_log = CreateFileW(L"Z:\\orbisdesk\\steam\\steam-host.log", GENERIC_WRITE, FILE_SHARE_READ, 0, CREATE_ALWAYS, 0, 0);
++  DeleteFileW(L"Z:\\orbisdesk\\steam\\steam-host.ready");
+   n = GetModuleFileNameW(0, g_dir, 512);
+   for (DWORD i = 0; i < n; ++i)
+     if (g_dir[i] == '\\' || g_dir[i] == '/') cut = i;
+   g_dir[cut] = 0;
+   {
+     Line line = {{0}, 0};
+-    Put(&line, "start: playden-steam-host pid=");
++    Put(&line, "start: orbisdesk-steam-host pid=");
+     PutNumber(&line, GetCurrentProcessId());
+     Put(&line, " folder=");
+     PutWide(&line, g_dir);
+@@ -947,13 +962,14 @@
+   /* A test switch for console runs that must not sign the account in: the client is loaded and set up, the game
+    * starts, and the token is never used. */
+   {
+-    HANDLE probe = CreateFileW(L"C:\\playden\\steam-host.no-sign-in", GENERIC_READ, FILE_SHARE_READ, 0, OPEN_EXISTING, 0, 0);
++    HANDLE probe = CreateFileW(L"Z:\\orbisdesk\\steam\\steam-host.no-sign-in", GENERIC_READ, FILE_SHARE_READ, 0, OPEN_EXISTING, 0, 0);
+     if (probe != INVALID_HANDLE) {
+       CloseHandle(probe);
+       ShcWipeSession(&g_session);
+       Log("logon: skipped, steam-host.no-sign-in is there");
+       Ready("ok no sign-in");
+       for (;;) {
++        if (StopRequested()) { Stopped(); ExitProcess(0); }
+         Pump();
+         SleepEx(50, 1);
+       }
+@@ -1014,6 +1030,12 @@
+   {
+     uint64_t next_answer = 0;
+     for (;;) {
++      if (StopRequested()) {
++        CALL0(g_user, kUserLogOff);
++        Pump();
++        Stopped();
++        ExitProcess(0);
++      }
+       const uint64_t now = GetTickCount64();
+       Pump();
+       if (g_join_due && now >= g_join_due) {

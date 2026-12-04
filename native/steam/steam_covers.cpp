@@ -149,11 +149,34 @@ bool SquarePng(const Rgb& image, std::vector<std::uint8_t>* png) {
   }
   int length = 0;
   unsigned char* encoded = stbi_write_png_to_mem(rgb.data(), S * 3, S, S, 3, &length);
-  if (!encoded || length <= 0) {
+  if (!encoded || length <= 0 || length < 33) {
     STBIW_FREE(encoded);
     return false;
   }
-  png->assign(encoded, encoded + length);
+  // Where the art is in the square, as a tEXt chunk after IHDR ("OrbisDesk-art" "x,y,w,h"): OrbisDesk's start screen
+  // from the tile shows the art over black without the blurred sides (native/home_link_cover.c). The pixels, and so
+  // the PS4 Home tile, are unchanged.
+  char rect[48];
+  snprintf(rect, sizeof(rect), "%d,%d,%d,%d", (S - fw) / 2, (S - fh) / 2, fw, fh);
+  std::vector<std::uint8_t> data;
+  for (const char* p = "tEXtOrbisDesk-art"; *p; ++p) data.push_back(static_cast<std::uint8_t>(*p));
+  data.push_back(0);
+  for (const char* p = rect; *p; ++p) data.push_back(static_cast<std::uint8_t>(*p));
+  std::uint32_t crc = 0xffffffffu;
+  for (const auto byte : data) {
+    crc ^= byte;
+    for (int bit = 0; bit < 8; ++bit) crc = (crc >> 1) ^ (0xedb88320u & (0u - (crc & 1u)));
+  }
+  crc ^= 0xffffffffu;
+  const auto be32 = [](std::vector<std::uint8_t>* out, std::uint32_t v) {
+    for (int shift = 24; shift >= 0; shift -= 8) out->push_back(static_cast<std::uint8_t>(v >> shift));
+  };
+  constexpr int kAfterIhdr = 8 + 4 + 4 + 13 + 4;  // signature, IHDR's length, type, data and CRC
+  png->assign(encoded, encoded + kAfterIhdr);
+  be32(png, static_cast<std::uint32_t>(data.size() - 4));
+  png->insert(png->end(), data.begin(), data.end());
+  be32(png, crc);
+  png->insert(png->end(), encoded + kAfterIhdr, encoded + length);
   STBIW_FREE(encoded);
   return true;
 }
