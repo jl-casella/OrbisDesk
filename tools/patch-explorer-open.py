@@ -49,7 +49,7 @@ static DWORD WINAPI pw_title_launch_watch(void *arg)
     HWND desktop = arg;
     for (;;)
     {
-        char text[4096], *line[4] = {0}, *p;
+        char text[4096], *line[5] = {0}, *p;
         DWORD got = 0;
         int k;
         HANDLE file;
@@ -60,7 +60,7 @@ static DWORD WINAPI pw_title_launch_watch(void *arg)
         CloseHandle(file);
         DeleteFileW(PW_TITLE_LAUNCH_FILE);
         text[got] = 0;
-        for (p = text, k = 0; k < 4 && p && *p; k++) { line[k] = p; p = strchr(p, '\n'); if (p) *p++ = 0; }
+        for (p = text, k = 0; k < 5 && p && *p; k++) { line[k] = p; p = strchr(p, '\n'); if (p) *p++ = 0; }
         if (line[0] && line[0][0])
         {
             struct pw_shell_launch_request *launch = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*launch));
@@ -69,6 +69,7 @@ static DWORD WINAPI pw_title_launch_watch(void *arg)
             MultiByteToWideChar(CP_UTF8, 0, line[1] ? line[1] : line[0], -1, launch->command, 1023);
             if (line[2]) MultiByteToWideChar(CP_UTF8, 0, line[2], -1, launch->directory, MAX_PATH - 1);
             if (line[3]) launch->token = strtoul(line[3], NULL, 10);
+            if (line[4]) MultiByteToWideChar(CP_UTF8, 0, line[4], -1, launch->environment, PW_LAUNCH_ENV_CHARS - 1);
             if (!PostMessageW(desktop, PW_SHELL_LAUNCH_MESSAGE, 0, (LPARAM)launch))
             {
                 pw_title_launch_reply(launch->token, "failed", GetLastError());
@@ -110,6 +111,7 @@ replacement=r'''    {
             struct pw_shell_launch_request *launch = (void *)lp;
             STARTUPINFOW si = {sizeof(si)};
             PROCESS_INFORMATION pi = {0};
+            struct pw_launch_env_saved saved_env;
             BOOL ok;
             DWORD error;
             /* Hardware 2026-11-26 (run-0214): Rockstar's launcher, in the separate process, opened steam://run/12210//...
@@ -148,9 +150,13 @@ replacement=r'''    {
                     if (slash - launch->image == 2) lstrcatW(launch->directory, L"\\");   /* "E:" is not a root */
                 }
             }
+            /* the request's environment variables (pw_shell_open.h), for this child only */
+            pw_launch_env_set(launch->environment, &saved_env);
             ok = CreateProcessW(launch->image, launch->command, NULL, NULL, FALSE, 0, NULL,
                                 launch->directory[0] ? launch->directory : NULL, &si, &pi);
             error = ok ? 0 : GetLastError();
+            pw_launch_env_restore(&saved_env);
+            if (saved_env.count) ERR("PWLAUNCH environment=%d\n", saved_env.count);
             ERR("PWLAUNCH image=%s command=%s dir=%s ok=%d error=%lu pid=%04lx\n", debugstr_w(launch->image),
                 debugstr_w(launch->command), debugstr_w(launch->directory), ok, error, pi.dwProcessId);
             if (ok)

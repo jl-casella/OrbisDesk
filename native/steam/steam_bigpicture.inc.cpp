@@ -741,9 +741,10 @@ bool LaunchThroughExplorer(const orbisdesk::LaunchEntry& entry, unsigned* token)
   std::string hex;
   if (!RandomHex(4, &hex)) hex = std::to_string(time(nullptr));
   *token = static_cast<unsigned>(strtoul(hex.c_str(), nullptr, 16) & 0x7fffffffu) | 1u;
-  // the lines Explorer reads: image, command line, folder, token (UTF-8)
+  // the lines Explorer reads: image, command line, folder, token (UTF-8), and the environment line when there is one
   const std::string command = "\"" + entry.image + "\"" + (entry.arguments.empty() ? "" : " " + entry.arguments);
-  const std::string text = entry.image + "\n" + command + "\n" + entry.directory + "\n" + std::to_string(*token) + "\n";
+  const std::string text = entry.image + "\n" + command + "\n" + entry.directory + "\n" + std::to_string(*token) + "\n" +
+                           (entry.environment.empty() ? std::string() : entry.environment + "\n");
   const std::string temp = dir + "/title-launch.tmp";
   const int fd = open(temp.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0666);
   if (fd < 0) return false;
@@ -1452,6 +1453,9 @@ bool PrepareOnline(Shell& shell, const Game& game, const orbisdesk::InstalledRec
     StorageMessage("PLAY\n" + game.name + "\nTHE STEAM APP ID OR STARTUP PROFILE COULD NOT BE PREPARED.");
     return false;
   }
+  // what Steam gives a game it starts on a PC: steam_api's RestartAppIfNecessary reads SteamAppId first (2026-12-04:
+  // Silksong, with its steam_appid.txt in place, still asked Steam to start it again and quit)
+  entry->environment = "SteamAppId=" + std::to_string(game.app) + "\tSteamGameId=" + std::to_string(game.app);
   return StartSteamHost(shell, game);
 }
 
@@ -1508,6 +1512,7 @@ bool ServeOnlineRequest(Shell& shell) {
     if (shell.running_app == request.app && SteamHostInUse()) {
       auto entry = orbisdesk::ChooseLaunchEntry(record.launches, record.checks, root, record.language, true);
       if (entry.ok && !args.empty()) entry.arguments += (entry.arguments.empty() ? "" : " ") + args;
+      entry.environment = "SteamAppId=" + std::to_string(request.app) + "\tSteamGameId=" + std::to_string(request.app);
       unsigned token = 0;
       const bool sent = entry.ok && LaunchThroughExplorer(entry, &token);
       note("PWSTEAM online request beside_running=1 sent=%d", sent);

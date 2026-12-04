@@ -54,6 +54,7 @@ struct LaunchEntry {
   std::string skipped;    // why there is none: "steamstub", "non-ASCII path", "no usable launch entry"
   bool chosen = false;    // the user's executable (LaunchOverride), not one of Steam's entries
   bool chosen_missing = false;  // the user chose one that is gone: Steam's entry is used meanwhile
+  std::string environment;  // NAME=VALUE pairs, tab-separated, for the started program only (platform/ps4/pw_shell_open.h)
 };
 
 // The executable the user chose for an installed Steam game on its Big Picture page (2026-11-29: GTA IV's Steam

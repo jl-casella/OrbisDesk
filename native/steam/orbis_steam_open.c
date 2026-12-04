@@ -27,6 +27,8 @@
 #include <wchar.h>
 #include "steam_computer_name.h"
 
+#include "../../platform/ps4/pw_shell_open.h"  /* the launch requests' environment line */
+
 /* Wine's MemoryWineLoadUnixLibByName (include/winternl.h), and the pad profile call's parameters
  * (tools/build-xinput-hw.py, struct xinput_profile_params) */
 #define MEMORY_WINE_LOAD_UNIX_LIB_BY_NAME 1002
@@ -345,7 +347,7 @@ static DWORD WINAPI title_launch_waiter(void *arg)
 static void serve_title_launch(void)
 {
     if (!serve_launches) return;
-    char text[4096], *line[4] = {0}, *p;
+    char text[4096], *line[5] = {0}, *p;
     DWORD got = 0;
     HANDLE file = CreateFileW(TITLE_LAUNCH_FILE, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0,
                               NULL);
@@ -355,13 +357,15 @@ static void serve_title_launch(void)
     DeleteFileW(TITLE_LAUNCH_FILE);
     text[got] = 0;
     int k = 0;
-    for (p = text; k < 4 && p && *p; k++) {
+    for (p = text; k < 5 && p && *p; k++) {
         line[k] = p;
         p = strchr(p, '\n');
         if (p) *p++ = 0;
     }
     if (!line[0] || !line[0][0]) return;
-    static WCHAR image[MAX_PATH], command[1024], directory[MAX_PATH];
+    static WCHAR image[MAX_PATH], command[1024], directory[MAX_PATH], environment[PW_LAUNCH_ENV_CHARS];
+    environment[0] = 0;
+    if (line[4]) MultiByteToWideChar(CP_UTF8, 0, line[4], -1, environment, PW_LAUNCH_ENV_CHARS - 1);
     image[0] = command[0] = directory[0] = 0;
     MultiByteToWideChar(CP_UTF8, 0, line[0], -1, image, MAX_PATH - 1);
     MultiByteToWideChar(CP_UTF8, 0, line[1] ? line[1] : line[0], -1, command, 1023);
@@ -379,8 +383,13 @@ static void serve_title_launch(void)
     si.cb = sizeof(si);
     PROCESS_INFORMATION pi;
     memset(&pi, 0, sizeof(pi));
-    if (!CreateProcessW(image, command, NULL, NULL, FALSE, 0, NULL, directory[0] ? directory : NULL, &si, &pi)) {
-        title_launch_reply(token, "failed", GetLastError());
+    struct pw_launch_env_saved saved_env;
+    pw_launch_env_set(environment, &saved_env);  /* the request's variables (pw_shell_open.h), for this child only */
+    const BOOL started = CreateProcessW(image, command, NULL, NULL, FALSE, 0, NULL, directory[0] ? directory : NULL, &si, &pi);
+    const DWORD error = started ? 0 : GetLastError();
+    pw_launch_env_restore(&saved_env);
+    if (!started) {
+        title_launch_reply(token, "failed", error);
         return;
     }
     CloseHandle(pi.hThread);
