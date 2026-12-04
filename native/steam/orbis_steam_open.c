@@ -328,13 +328,14 @@ static void title_launch_reply(DWORD token, const char *what, DWORD value)
     CloseHandle(file);
 }
 
-struct title_launch_wait { HANDLE process; DWORD token; };
+struct title_launch_wait { HANDLE process; DWORD token; struct pw_launch_env_saved env; };
 
 static DWORD WINAPI title_launch_waiter(void *arg)
 {
     struct title_launch_wait *wait = arg;
     DWORD code = 0;
     WaitForSingleObject(wait->process, INFINITE);
+    pw_launch_env_restore(&wait->env);  /* the request's variables stay while the program runs */
     if (!GetExitCodeProcess(wait->process, &code) || code == STILL_ACTIVE) code = 0;
     title_launch_reply(wait->token, "ended", code);
     CloseHandle(wait->process);
@@ -384,11 +385,13 @@ static void serve_title_launch(void)
     PROCESS_INFORMATION pi;
     memset(&pi, 0, sizeof(pi));
     struct pw_launch_env_saved saved_env;
-    pw_launch_env_set(environment, &saved_env);  /* the request's variables (pw_shell_open.h), for this child only */
+    /* the request's variables (pw_shell_open.h): guests share this process's environment, so they stay until the
+     * program has ended (title_launch_waiter puts the previous values back) */
+    pw_launch_env_set(environment, &saved_env);
     const BOOL started = CreateProcessW(image, command, NULL, NULL, FALSE, 0, NULL, directory[0] ? directory : NULL, &si, &pi);
     const DWORD error = started ? 0 : GetLastError();
-    pw_launch_env_restore(&saved_env);
     if (!started) {
+        pw_launch_env_restore(&saved_env);
         title_launch_reply(token, "failed", error);
         return;
     }
@@ -399,10 +402,12 @@ static void serve_title_launch(void)
     if (wait) {
         wait->process = pi.hProcess;
         wait->token = token;
+        wait->env = saved_env;
         thread = CreateThread(NULL, 0, title_launch_waiter, wait, 0, NULL);
     }
     if (thread) CloseHandle(thread);
     else {
+        pw_launch_env_restore(&saved_env);
         if (wait) HeapFree(GetProcessHeap(), 0, wait);
         CloseHandle(pi.hProcess);  /* no end reply: the requester's own wait ends it */
     }

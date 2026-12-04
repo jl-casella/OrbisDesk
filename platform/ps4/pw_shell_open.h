@@ -16,8 +16,9 @@ struct pw_shell_open_request { WCHAR path[MAX_PATH]; WCHAR directory[MAX_PATH]; 
 #define PW_TITLE_LAUNCH_REPLY_FILE L"Z:\\orbisdesk\\process-p014\\title-launch-reply"
 /* An optional fifth line: variables the program gets in its environment, NAME=VALUE separated by tabs (2026-12-04:
  * the title's Steam client starts a Valve Steam (Online) game with SteamAppId and SteamGameId, as Steam does on a PC;
- * without them Silksong's steam_api asked Steam to start it again and quit). The starter sets them around its
- * CreateProcessW and puts the previous values back, so only that child inherits them. */
+ * without them Silksong's steam_api asked Steam to start it again and quit). Guests share the title process's
+ * environment, so the starter sets them before its CreateProcessW and puts the previous values back when that program
+ * has ended (05.67: restored right after CreateProcessW, the game read none). */
 #define PW_LAUNCH_ENV_CHARS 256
 #define PW_LAUNCH_ENV_MAX 4
 struct pw_launch_env_saved { int count; WCHAR name[PW_LAUNCH_ENV_MAX][64]; WCHAR value[PW_LAUNCH_ENV_MAX][128]; BOOL had[PW_LAUNCH_ENV_MAX]; };
