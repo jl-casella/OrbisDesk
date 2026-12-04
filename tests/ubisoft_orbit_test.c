@@ -102,6 +102,17 @@ int main(int argc, char **argv)
     MgOrbitdllGetOrbitServer(s, 8, &server, 0, 1);
     CHECK(server.calls == 1 && server.object == INVALID_HANDLE_VALUE);
 
+    /* Subservice 7 must deliver a real connected server endpoint from Update,
+     * without interfering with the save operations checked below. */
+    listener offline_server = {server_vtbl};
+    MgOrbitdllGetOrbitServer(s, 100, &offline_server, 4, 7);
+    CHECK(offline_server.calls == 0);
+    MgOrbitdllUpdate(s);
+    CHECK(offline_server.calls == 1 && offline_server.object != INVALID_HANDLE_VALUE);
+    DWORD pipe_mode=0;
+    CHECK(GetNamedPipeInfo((HANDLE)offline_server.object,&pipe_mode,NULL,NULL,NULL));
+    CHECK((pipe_mode&PIPE_SERVER_END)==PIPE_SERVER_END);
+
     /* missing save: failure at once with 3 and no reader */
     listener reader = {object_vtbl};
     MgOrbitdllGetSavegameReader(s, 9, &reader, 4, 2);
@@ -170,6 +181,14 @@ int main(int argc, char **argv)
     MgOrbitdllGetSavegameList(s, 18, &empty, 4);
     MgOrbitdllUpdate(s);
     CHECK(empty.calls == 1 && empty.count == 0);
+
+    CHECK(offline_server.calls == 1);
+    CHECK(CloseHandle((HANDLE)offline_server.object));
+    MgOrbitdllUpdate(s);
+    CHECK(MgOrbitdllStartLauncher(s, 5, 0, "en-US", "") == 0);
+    listener other_server = {server_vtbl};
+    MgOrbitdllGetOrbitServer(s, 42, &other_server, 5, 7);
+    CHECK(other_server.calls == 1 && other_server.object == INVALID_HANDLE_VALUE);
 
     printf(failures ? "FAILED %d\n" : "OK\n", failures);
     return failures != 0;
