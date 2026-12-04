@@ -499,7 +499,7 @@ static int start_online(const char *how, unsigned long app, const char *extra)
     const int rc = native_request(request, answer, sizeof(answer));
     if (rc || strcmp(answer, "accepted")) {
         report_run(how, app, args, "online", 0, rc ? (DWORD)rc : ERROR_BUSY);
-        show_utf8(rc ? "OrbisDesk's Steam client can't be reached here, so this Valve Steam (Online) game can't start."
+        show_utf8(rc ? "OrbisDesk's Steam client can't be reached here, so this game can't start."
                   : !strcmp(answer, "busy") ? "Steam is preparing another game. Try again in a moment."
                                             : "Steam could not take this game's start.",
                   MB_ICONWARNING);
@@ -544,7 +544,8 @@ static int start_plan(const char *how, unsigned long app, const char *extra)
     plan_value(plan, "directory", directory, sizeof(directory));
     plan_value(plan, "ini", ini, sizeof(ini));
     /* Valve Steam (Online): prepared by the title's Steam client first (start_online) */
-    if (!strcmp(state, "online") && image[0]) return start_online(how, app, extra);
+    /* a Steam Cloud game in the other modes ("state=client"): the same hand-over, for its Cloud check and sync */
+    if ((!strcmp(state, "online") || !strcmp(state, "client")) && image[0]) return start_online(how, app, extra);
     if (strcmp(state, "ok") || !image[0]) {
         report_run(how, app, args, "blocked", 0, 0);
         show_utf8(message[0] ? message : "This game can't be started from here.", MB_ICONWARNING);

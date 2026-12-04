@@ -1051,16 +1051,19 @@ LaunchPlan PlanLaunch(std::uint32_t app, const orbisdesk::InstalledRecord& recor
   return plan;
 }
 
-void RefreshLaunchPlan(std::uint32_t app) {
+bool RefreshLaunchPlan(std::uint32_t app) {
   const std::string base = std::string(kLaunchPlanDir) + "/" + std::to_string(app);
   const std::string root = GameRoot(app);
   orbisdesk::InstalledRecord record;
   if (root.empty() || !orbisdesk::ReadInstallRecord(root, &record)) {
     unlink((base + ".plan").c_str());
     unlink((base + ".ini").c_str());
-    return;
+    return false;
   }
   const auto plan = PlanLaunch(app, record, root);
+  // a Cloud game in the other modes: steam-open hands it to this client too (ServeOnlineRequest), for its Cloud sync
+  const bool client = plan.ok && !plan.online && CloudRouted(app);
+  const char* state = plan.ok ? (plan.online ? "online" : client ? "client" : "ok") : "blocked";
   mkdir(kLaunchPlanDir, 0777);
   // written only when it differs: the client writes every game's at each open
   auto same = [](const std::string& path, const std::string& text) {
@@ -1075,27 +1078,45 @@ void RefreshLaunchPlan(std::uint32_t app) {
   if (plan.ok && (plan.ini.empty() || ini)) {
     const std::string command =
         "\"" + plan.start.image + "\"" + (plan.start.arguments.empty() ? "" : " " + plan.start.arguments);
-    text = std::string("state=") + (plan.online ? "online" : "ok") + "\nimage=" + plan.start.image + "\ncommand=" + command + "\ndirectory=" + plan.start.directory +
+    text = std::string("state=") + state + "\nimage=" + plan.start.image + "\ncommand=" + command + "\ndirectory=" + plan.start.directory +
            "\nini=" + (ini ? "1" : "0") + "\nchosen=" + (plan.chosen ? "1" : "0") + "\n";  // (steam-open reads by key)
   } else {
     text = "state=blocked\nmessage=" + (plan.ok ? std::string("The loader settings could not be saved.") : plan.message) + "\n";
   }
-  if (same(base + ".plan", text)) return;
+  if (same(base + ".plan", text)) return false;
   const bool saved = WriteText(base + ".plan", text, 0644);
-  note("PWSTEAM launch_plan app=%u state=%s coldclient=%d chosen=%d saved=%d", app,
-       plan.ok ? (plan.online ? "online" : "ok") : "blocked", !plan.ini.empty(),
+  note("PWSTEAM launch_plan app=%u state=%s coldclient=%d chosen=%d saved=%d", app, state, !plan.ini.empty(),
        plan.chosen, saved);
+  return true;
 }
+
+bool ShortcutThroughLauncher(std::uint32_t app, const std::string& root);
+bool PlayGame(Shell& shell, const Game& game, const std::string& extra_arguments = "");
 
 void RefreshAllLaunchPlans(const Library& library) {
   if (!InOrbisDesk()) return;
-  int installed = 0;
+  std::set<std::uint32_t> cloud;
+  for (const auto& game : library.games)
+    if (!game.non_steam && game.info.cloud.declared) cloud.insert(game.app);
+  RememberCloudApps(cloud);
+  int installed = 0, relinked = 0;
   for (const auto& game : library.games) {
     if (game.non_steam || !orbisdesk::KnownInstalledGame(game.app)) continue;
     ++installed;
-    RefreshLaunchPlan(game.app);
+    if (!RefreshLaunchPlan(game.app)) continue;
+    // the plan changed (a Cloud game now goes through steam-open, or no longer): its shortcuts follow
+    const std::string root = GameRoot(game.app);
+    orbisdesk::InstalledRecord record;
+    if (root.empty() || !orbisdesk::ReadInstallRecord(root, &record)) continue;
+    orbisdesk::InstallResult links;
+    links.ok = true;
+    links.launches = record.launches;
+    links.checks = record.checks;
+    orbisdesk::WriteGameShortcuts(game.app, game.name, links, root, record.language, "",
+                                  ShortcutThroughLauncher(game.app, root));
+    ++relinked;
   }
-  trace_note("PWSTEAM launch_plans installed=%d", installed);
+  trace_note("PWSTEAM launch_plans installed=%d relinked=%d", installed, relinked);
 }
 
 // ---- Settings: Create shortcuts (2026-11-26) ----
@@ -1122,7 +1143,7 @@ void CreateAllShortcuts(Shell& shell) {
     installed.launches = record.launches;
     installed.checks = record.checks;
     const auto links = orbisdesk::WriteGameShortcuts(game.app, game.name, installed, root, record.language, "",
-                                                     ShortcutThroughLauncher(root));
+                                                     ShortcutThroughLauncher(game.app, root));
     if (!links.prefix) {
       prefix = false;
       break;
@@ -1215,8 +1236,8 @@ std::string LaunchModeUnavailable(int mode, const std::string& root, const orbis
 
 // for the shortcuts and tiles: the game's mode starts it through steam-open.exe --play, which runs its launch plan
 // (the ColdClient loader, or an Online game prepared by this client first)
-bool ShortcutThroughLauncher(const std::string& root) {
-  return ReadColdClient(root).on || CurrentLaunchMode(root) == kModeOnline;
+bool ShortcutThroughLauncher(std::uint32_t app, const std::string& root) {
+  return ReadColdClient(root).on || CurrentLaunchMode(root) == kModeOnline || CloudRouted(app);
 }
 
 bool LaunchModeMenu(const Game& game, const bp::GameView& page, const orbisdesk::InstalledRecord& record);
@@ -1260,6 +1281,9 @@ void CloudNotice(const std::string& title, const std::string& text, bool warning
 // (not a bottle per game), and CloudSync's mapping patch maps Windows saves to its `orbis` user.
 // A game has a private persistent baseline/backup directory even if its files live on USB.
 bool SyncCloudGame(Shell& shell, const Game& game, bool before_play, bool notify_success, bool notify_errors = true) {
+  // gbe_fork plays as this account, so the emulator modes' saves are where Cloud (and the game on a PC) look
+  if (!game.non_steam)
+    orbisdesk::SetEmulatorAccount("/data/wine-prefix/drive_c/users/orbis", shell.session.steam_id, note);
   if (game.non_steam || !game.info.cloud.declared) {
     if (!game.non_steam) note("PWSTEAM cloud skip app=%u reason=no-declaration", game.app);
     return true;
@@ -1454,9 +1478,24 @@ bool ServeOnlineRequest(Shell& shell) {
   orbisdesk::InstalledRecord record;
   if (!orbisdesk::ReadInstallRecord(root, &record))
     return fail(game->name + "\nTHE GAME'S INSTALL RECORD COULD NOT BE READ. VERIFY IT WITH VERIFY AND UPDATE.");
-  if (CurrentLaunchMode(root) != kModeOnline) {
+  // a Cloud game in another mode (launch plan "state=client"): started as its Play starts it, Cloud check and sync
+  // included, with a steam://run's arguments; the reply comes from WaitForGame's end
+  const bool cloud_start = CurrentLaunchMode(root) != kModeOnline && CloudRouted(request.app);
+  if (CurrentLaunchMode(root) != kModeOnline && !cloud_start) {
     RefreshLaunchPlan(request.app);
     return fail(game->name + "\nTHIS GAME IS NOT SET TO VALVE STEAM (ONLINE) ANY MORE. START IT AGAIN.");
+  }
+  if (cloud_start) {
+    if (shell.running_app) return fail(game->name + "\nANOTHER GAME STARTED FROM STEAM IS STILL RUNNING. CLOSE IT FIRST.");
+    note("PWSTEAM cloud request app=%u args=%d", request.app, !args.empty());
+    shell.online_token = request.token;
+    shell.online_opened = opened;
+    const bool ended = PlayGame(shell, *game, args);
+    if (shell.online_token) {  // it never started (or was canceled): the tile's steam-open must not wait on
+      shell.online_token = 0;
+      OnlineReply(request.token, "failed");
+    }
+    return ended && close_after && !DownloadRunning();
   }
   if (shell.running_app) {
     // the running game's own launcher asking Steam to start it (steam://run): started beside it, its host is up; the
@@ -1491,73 +1530,82 @@ bool ServeOnlineRequest(Shell& shell) {
   return outcome.ended && close_after && !DownloadRunning();  // a download keeps the client open
 }
 
-void PlayGame(Shell& shell, const Game& game) {
+// Play, and a Cloud game's shortcut, tile or steam://run (ServeOnlineRequest, with its arguments): true once the game
+// started and ended.
+bool PlayGame(Shell& shell, const Game& game, const std::string& extra_arguments) {
+  const auto with_arguments = [&](orbisdesk::LaunchEntry entry) {
+    if (!extra_arguments.empty()) entry.arguments += (entry.arguments.empty() ? "" : " ") + extra_arguments;
+    return entry;
+  };
   if (game.non_steam) {
     const std::string program = orbisdesk::WindowsToUnix(game.ns.program);
     if (program.empty() || !orbisdesk::PathExists(program)) {
       StorageMessage("PLAY\n" + game.name + "\nTHE PROGRAM IS NOT ON THE CONSOLE NOW. RECONNECT ITS DRIVE, OR EDIT THE GAME.");
-      return;
+      return false;
     }
     orbisdesk::LaunchEntry entry;
     entry.ok = true;
     entry.image = game.ns.program;
     entry.arguments = game.ns.options;
     entry.directory = game.ns.folder.empty() ? orbisdesk::WindowsFolder(game.ns.program) : game.ns.folder;
-    LaunchAndWait(shell, game, entry);
-    return;
+    return LaunchAndWait(shell, game, entry).ended;
   }
   const std::string root = GameRoot(game.app);
   orbisdesk::InstalledRecord record;
   if (!orbisdesk::ReadInstallRecord(root, &record)) {
     StorageMessage("PLAY\n" + game.name + "\nTHE GAME'S INSTALL RECORD COULD NOT BE READ. VERIFY IT WITH VERIFY AND UPDATE.");
-    return;
+    return false;
   }
   RefreshLaunchPlan(game.app);  // its shortcut and steam://run start what this Play does
   if (CurrentLaunchMode(root) == kModeOnline) {
     // the same Cloud check as the other modes, before the host signs in (AfterPlay syncs again once it ends)
     if (!SyncCloudGame(shell, game, true, false)) {
       note("PWSTEAM play canceled app=%u reason=cloud-gate mode=online", game.app);
-      return;
+      return false;
     }
     orbisdesk::LaunchEntry entry;
-    if (!PrepareOnline(shell, game, record, root, &entry)) return;
-    AfterPlay(shell, game, root, record, LaunchAndWait(shell, game, entry, false));
-    return;
+    if (!PrepareOnline(shell, game, record, root, &entry)) return false;
+    const auto outcome = LaunchAndWait(shell, game, with_arguments(entry), false);
+    AfterPlay(shell, game, root, record, outcome);
+    return outcome.ended;
   }
   const bool full_emulation = ReadColdClient(root).on;  // the game's launch mode
   if (record.steamstub && !full_emulation && !orbisdesk::ReadLaunchOverride(root).set) {
     StorageMessage("PLAY\n" + game.name + "\n" WARN_LINE "STEAMSTUB DRM: DIRECT MODE CANNOT PASS THIS CHECK. PRESS "
                    "TRIANGLE AND CHOOSE VALVE STEAM (ONLINE).");
-    return;
+    return false;
   }
   const auto entry = orbisdesk::ChooseLaunchEntry(record.launches, record.checks, root, record.language, full_emulation);
   if (!entry.ok) {
     note("PWSTEAM play no_entry reason=%s", entry.skipped.c_str());
     StorageMessage("PLAY\n" + game.name + "\nTHERE IS NO WINDOWS EXECUTABLE TO START: " + Upper(entry.skipped) + ".");
-    return;
+    return false;
   }
   // whether Play starts the executable chosen on the page (EXECUTABLE) or Steam's entry
   note("PWSTEAM play entry app=%u chosen=%d chosen_missing=%d coldclient=%d", game.app, entry.chosen, entry.chosen_missing,
        full_emulation);
   if (!SyncCloudGame(shell, game, true, false)) {
     note("PWSTEAM play canceled app=%u reason=cloud-gate", game.app);
-    return;
+    return false;
   }
   if (!full_emulation) {
     if (!ColdClientCompatibilityProfile(entry, false)) {
       StorageMessage("PLAY\nTHE PREVIOUS STARTUP COMPATIBILITY PROFILE COULD NOT BE REMOVED.");
-      return;
+      return false;
     }
-    AfterPlay(shell, game, root, record, LaunchAndWait(shell, game, entry));
-    return;
+    const auto outcome = LaunchAndWait(shell, game, with_arguments(entry));
+    AfterPlay(shell, game, root, record, outcome);
+    return outcome.ended;
   }
   orbisdesk::LaunchEntry loader;
-  if (!SetUpColdClient(game, record, entry, &loader)) {
+  if (!SetUpColdClient(game, record, with_arguments(entry), &loader)) {
     StorageMessage("PLAY\n" + game.name + "\nFULL EMULATION COULD NOT BE SET UP: ITS FILES ARE MISSING, OR THE EXECUTABLE'S "
                    "STARTUP PROFILE COULD NOT BE SAVED.");
-    return;
+    return false;
   }
-  AfterPlay(shell, game, root, record, LaunchAndWait(shell, game, loader));
+  const auto outcome = LaunchAndWait(shell, game, loader);
+  AfterPlay(shell, game, root, record, outcome);
+  return outcome.ended;
 }
 
 // Starts `entry` through Explorer and stays out of the way until the game ends.
@@ -1711,7 +1759,7 @@ void HomeTileAction(Shell& shell, const Game& game, const orbisdesk::InstalledRe
   orbisdesk::LaunchEntry icon;
   bool launcher = false;
   const auto entry = orbisdesk::ShortcutLaunchEntry(game.app, record.launches, record.checks, root, record.language,
-                                                    ShortcutThroughLauncher(root), &icon, &launcher);
+                                                    ShortcutThroughLauncher(game.app, root), &icon, &launcher);
   note("PWSTEAM home_tile entry app=%u launcher=%d", game.app, launcher);
   // steam-open --play runs the plan: make it current
   HomeTileAdd(shell, game, entry, [&] { if (launcher) RefreshLaunchPlan(game.app); });
@@ -1888,7 +1936,7 @@ bool LaunchModeMenu(const Game& game, const bp::GameView& page, const orbisdesk:
     installed.launches = record.launches;
     installed.checks = record.checks;
     const auto links =
-        orbisdesk::WriteGameShortcuts(game.app, game.name, installed, root, record.language, "", ShortcutThroughLauncher(root));
+        orbisdesk::WriteGameShortcuts(game.app, game.name, installed, root, record.language, "", ShortcutThroughLauncher(game.app, root));
     note("PWSTEAM launch_mode set app=%u mode=%s saved=%d shortcut_launcher=%d", game.app, kModeNames[selected], written,
          links.launcher);
     NoteLaunchMode(game.app, root, record);
