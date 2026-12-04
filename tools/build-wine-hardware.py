@@ -1737,7 +1737,7 @@ manifest['mangohud']={'library_sha256':vulkan_files['libMangoHud.dll'],
     'fix':'shared UI protected; joins and downstream teardown outside UI lock; service synchronous sent messages while joining',
     'build_proof':overlay_proof,
     'hardware_validation':'pending','cpu_gpu_telemetry_changed':True,'metric_labels':['CPU','GPU'],
-    'excluded_programs':['seamonkey.exe'],  # 04.26: no MangoHud layer (tools/build-guest-hw.py ps4_guest_no_hud)
+    'excluded_programs':['seamonkey.exe','mdkd3d.exe'],  # 04.26; MDK's i386 MangoHud AV: run-0147
     'show_hide':'Shift+F12 held until a Vulkan present (0.25-3 s); in front while the window in front last presented',
     'framegen_fps_row':{'telemetry_version':2,'value':'frames on screen, real plus generated','superscript':'FG',
                         'match':'swapchain size equals the followed image','frametime_graph_limiter_logs':'MangoHud own',

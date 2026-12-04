@@ -122,7 +122,7 @@ Hardware, app version 04.08 (run-0158): d3d9test32 ran as a 32-bit guest with Ma
 
 ### Programs that never show MangoHud (04.26)
 
-The user decided on 2026-11-18 that MangoHud is never shown for `seamonkey.exe`. Every other program keeps it, with MangoJuice's settings and the overlay's show/hide.
+MangoHud is excluded for `seamonkey.exe` and `mdkd3d.exe`; other programs keep it, with MangoJuice's settings and the overlay's show/hide. The MDK exception follows run-0147: `MDKD3D.EXE` presented frames, then faulted at `0x782f9352`, inside the 32-bit `libMangoHud.dll` loaded at `0x782f0000`. The next console run should confirm `PWGUEST mangohud excluded` for MDK and check whether it stays open.
 - [build-guest-hw.py](../tools/build-guest-hw.py) keeps the list (`ps4_guest_no_hud`), by the guest EXE's file name.
 - The Vulkan loader reads MangoHud's `disable_environment`, `DISABLE_MANGOHUD`, at each `vkCreateInstance`. Every guest shares explorer's environment, so kernelbase's `GetEnvironmentVariableW` answers `1` to a thread of a listed guest, and only to it. The loader then leaves the layer out of that program's chain. `libMangoHud.dll` may already be loaded for another program, but it hooks and draws nothing for this one. The first time, the log has `PWGUEST mangohud excluded module=…`.
 - The closer reports no MangoHud in front for a listed program (`PWOVERLAY mangohud in_front=0 … excluded=1`). So the overlay's ESTADISTICAS turns on its own readout there and sends no Shift+F12.

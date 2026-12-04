@@ -5126,7 +5126,8 @@ revise('kernelbase','process','''        for (k = 0; k < live_dir_count; k++)
         }
 ''','A module loaded by its 8.3 path counts in the folder of a live guest (04.28).')
 
-# 04.26 (2026-11-18, the user's decision after run-0234): MangoHud is never shown for seamonkey.exe. A program on this
+# 04.26 (2026-11-18): MangoHud is never shown for seamonkey.exe. MDK's 32-bit libMangoHud faults at +0x9352 on PS4
+# (run-0147, 04.97); exclude its Vulkan layer for MDKD3D.EXE. A program on this
 # list gets no MangoHud layer: the Vulkan loader (vulkan-1.dll, tools/vk-h0/build-vulkan-loader.sh) reads the layer's
 # disable_environment, DISABLE_MANGOHUD (MangoHud.x86_64.json), with GetEnvironmentVariableW at each vkCreateInstance,
 # and a thread of such a guest reads "1" there. Every guest shares the process environment, so the answer is the
@@ -5143,7 +5144,7 @@ revise('kernelbase','process','''#ifdef _WIN64
 /* W242: MangoHud counts for the program in front only (W240: one 64-bit program loaded it, and the''','''/* 04.26: the programs for which MangoHud is never shown (tools/build-guest-hw.py), by the guest EXE's file name */
 static BOOL ps4_guest_no_hud( struct ps4_guest *guest )
 {
-    static const WCHAR *const excluded[] = { L"seamonkey.exe" };
+    static const WCHAR *const excluded[] = { L"seamonkey.exe", L"mdkd3d.exe" };
     LDR_DATA_TABLE_ENTRY *mod;
     UINT i;
 
@@ -5211,7 +5212,7 @@ revise('kernelbase','process','''    TRACE( "(%s %p %lu)\\n", debugstr_w(name), 
     us_value.Length = 0;
     us_value.MaximumLength = (size ? size - 1 : 0) * sizeof(WCHAR);
     us_value.Buffer = val;
-''','MangoHud is never shown for seamonkey.exe (04.26).')
+''','MangoHud is excluded for SeaMonkey and MDK (04.26, run-0147).')
 
 # 04.24 (run-0224: SeaMonkey with GPU compositing ended 10 s in, after the title ran out of descriptors at open=798:
 # pipes=435 of them, a Wine thread's seven pipe ends with the in-process server, about 62 live threads in the title).
