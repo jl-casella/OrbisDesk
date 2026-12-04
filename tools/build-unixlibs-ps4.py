@@ -54,6 +54,20 @@ DEFINES={'ws2_32':['-DHAVE_GETADDRINFO=1','-Dgetaddrinfo=pw_ws2_getaddrinfo','-D
          'dwrite':['-DHAVE_FT2BUILD_H=1','-DSONAME_LIBFREETYPE="static-orbis-freetype"','-Ddlopen=pw_dwrite_dlopen',
                    '-Ddlsym=pw_dwrite_dlsym','-Ddlclose=pw_dwrite_dlclose',*FREETYPE_INCLUDE]}
 work.mkdir(parents=True,exist_ok=True)
+# 05.58: crypt32's root certificates. Wine reads CA bundles at fixed Unix paths (CRYPT_knownLocations), none of
+# which exists on the console, so its root store kept only the Microsoft roots built into rootstore.c. The Valve
+# Steam client checks its TLS servers through crypt32: with no trusted root for api.steampowered.com it finished
+# each handshake, dropped the connection and tried again (05.57 run-0183: 135 connects, no CM list, sign-in timed
+# out). The CA bundle OrbisDesk already installs for its own Steam client (tools/build-steam-hosted.py,
+# C:\orbis\steam\cacert.pem) comes first; Wine's own paths follow unchanged.
+_crypt32_source=SOURCE/'dlls/crypt32/unixlib.c'
+_crypt32_text=_crypt32_source.read_text()
+_crypt32_list='static const char * const CRYPT_knownLocations[] = {\n'
+if _crypt32_text.count(_crypt32_list)!=1:raise SystemExit('crypt32: CRYPT_knownLocations not found once')
+_crypt32_selected=work/'crypt32_unixlib.c'
+_crypt32_selected.write_text(_crypt32_text.replace(_crypt32_list,_crypt32_list+
+    ' "/data/wine-prefix/drive_c/orbis/steam/cacert.pem",  /* OrbisDesk 05.58: the bundle build-steam-hosted.py installs */\n'))
+LIBS['crypt32'][0]=('dlls/crypt32/unixlib',str(_crypt32_selected.relative_to(ROOT)))
 def sha(path):return hashlib.sha256(pathlib.Path(path).read_bytes()).hexdigest()
 commit=subprocess.check_output(['git','-C',str(SOURCE),'rev-parse','HEAD'],text=True).strip()
 if commit!=json.loads((ROOT/'sources.lock.json').read_text())['sources']['wine']['commit']:

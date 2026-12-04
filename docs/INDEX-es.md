@@ -32,6 +32,7 @@ Regenerar ambos idiomas: `python3 tools/build-doc-index.py`.
 - [GAMES-es.md](GAMES-es.md) — W114: juegos en Start → Programs → Games
 - [STEAM_BIG_PICTURE-es.md](STEAM_BIG_PICTURE-es.md) — Steam Big Picture
 - [STEAM_HOSTED-es.md](STEAM_HOSTED-es.md) — El cliente de Steam dentro de OrbisDesk
+- [STEAM_ONLINE-es.md](STEAM_ONLINE-es.md) — Modo de lanzamiento de Steam Online nativo
 - [STEAM_S1-es.md](STEAM_S1-es.md) — S1: HTTPS nativo para el cliente de Steam (ORBS00001)
 - [STEAM_S2-es.md](STEAM_S2-es.md) — S2: descarga anónima de un depot de Steam
 - [STEAM_S3-es.md](STEAM_S3-es.md) — S3: login del usuario por QR y biblioteca
@@ -244,6 +245,7 @@ Regenerar ambos idiomas: `python3 tools/build-doc-index.py`.
 - [SEAMONKEY_RESPONSIVENESS-es.md](SEAMONKEY_RESPONSIVENESS-es.md) — La respuesta de SeaMonkey en la consola
 - [SERVER_KQUEUE-es.md](SERVER_KQUEUE-es.md) — El wineserver en proceso espera con kqueue
 - [SHADER_CACHE-es.md](SHADER_CACHE-es.md) — Compilación de shaders, tiempo de cuadro y la caché de shaders en disco
+- [UBISOFT_STANDIN-es.md](UBISOFT_STANDIN-es.md) — Launcher de Ubisoft: reemplazos sin conexión
 - [VCRUNTIME_FALLBACK-es.md](VCRUNTIME_FALLBACK-es.md) — Las DLL del runtime de Visual C++ después de desinstalar un redistribuible (04.92)
 - [WARCRAFT3-es.md](WARCRAFT3-es.md) — Warcraft III 1.07: las importaciones estáticas de Storm y los videos AVI de introducción
 - [WINE_MONO-es.md](WINE_MONO-es.md) — Wine Mono: programas .NET

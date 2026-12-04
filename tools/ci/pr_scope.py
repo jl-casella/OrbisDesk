@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: LGPL-2.1-or-later
-"""Decide whether a pull request needs the platform matrix.
+"""Decide whether a pull request needs the platform matrix, and the Steam client host tests.
 
 The matrix builds the diagnostic ELF (tools/build.py), the own Windows fixtures and the emulator, then runs
 the platform-v1 cases. Files that none of those read cannot change its result. A PR whose every changed file
 is in OUTSIDE_MATRIX skips the matrix. Any other file, an empty diff, or a git failure runs it.
+
+The Steam job builds the Big Picture client's launch modes and the Valve-client host handshake on the host
+(tests/test_steamstub_launch_mode_host.py, tests/test_steam_valve_host_host.py, tests/test_orbis_stat_fix_host.py).
+It runs when a file in STEAM_INPUTS changed, or the change list is unknown.
 """
 import argparse
 import fnmatch
@@ -24,6 +28,23 @@ OUTSIDE_MATRIX = (
     # product package builders
     'tools/build-wine-hardware.py', 'tools/build-pop-wine-child.py',
 )
+
+# What the Steam host tests read, and what decides how they run. When in doubt, add a path: it then runs.
+STEAM_INPUTS = (
+    'native/steam/*', 'tests/test_steam*', 'tests/test_orbis_stat_fix_host.py', 'tools/build-steam-hosted.py',
+    'dependencies.lock.json',
+    '.github/workflows/ci-pr.yml', 'tools/ci/pr_scope.py', 'tools/ci/install-steam-tests.sh',
+)
+
+
+def needs_steam(paths):
+    paths = [p.strip() for p in paths if p.strip()]
+    if not paths:
+        return True, 'no changed files listed'
+    inside = [p for p in paths if any(fnmatch.fnmatchcase(p, pattern) for pattern in STEAM_INPUTS)]
+    if inside:
+        return True, 'Steam client inputs changed: ' + ', '.join(inside[:5]) + (' ...' if len(inside) > 5 else '')
+    return False, 'no Steam client input changed'
 
 
 def needs_matrix(paths):
@@ -49,15 +70,19 @@ def main():
     try:
         paths = changed_paths(args.base, args.head)
         needed, why = needs_matrix(paths)
+        steam, steam_why = needs_steam(paths)
     except (subprocess.CalledProcessError, OSError) as error:
         paths, needed, why = [], True, 'cannot list changes (%s)' % error
+        steam, steam_why = True, why
     for path in paths:
         print(path)
     print(('matrix needed: ' if needed else 'matrix skipped: ') + why)
+    print(('steam tests needed: ' if steam else 'steam tests skipped: ') + steam_why)
     output = os.environ.get('GITHUB_OUTPUT')
     if output:
         with open(output, 'a') as stream:
             stream.write('matrix=%s\n' % ('true' if needed else 'false'))
+            stream.write('steam=%s\n' % ('true' if steam else 'false'))
     return 0
 
 

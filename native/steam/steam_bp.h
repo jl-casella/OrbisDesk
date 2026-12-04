@@ -266,7 +266,8 @@ struct ChoiceView {
 void DrawChoice(Painter& p, const ChoiceView& view);
 
 // A loading screen (starting, restarting into the desktop)
-void DrawSplash(Painter& p, const std::string& what);
+// percent < 0: the still accent mark under the text; 0..100: a bar that fills, with its percentage at its right
+void DrawSplash(Painter& p, const std::string& what, int percent = -1);
 
 // ---- adding a non-Steam game (the approved review, 2026-11-25) ----
 struct FoundRow {

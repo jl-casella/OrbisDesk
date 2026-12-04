@@ -716,10 +716,12 @@ void DrawChoice(Painter& p, const ChoiceView& view) {
   backdrop.hints.clear();
   DrawGame(p, backdrop);
   p.Scrim();
-  p.Modal(300, 190, 1320, 690);
-  p.Text(370, 236, 22, kAccent, view.label);
-  p.TextFit(370, 276, 40, kInk, view.title, 1180);
-  float y = 350;
+  // the panel runs from y 140 to 900, above the hint bar (950); the text under the rows gets the lines left inside it
+  constexpr float kTop = 140, kBottom = 900, kLine = 27;
+  p.Modal(300, kTop, 1320, kBottom - kTop);
+  p.Text(370, kTop + 46, 22, kAccent, view.label);
+  p.TextFit(370, kTop + 86, 40, kInk, view.title, 1180);
+  float y = kTop + 156;
   for (std::size_t i = 0; i < view.rows.size(); ++i, y += 84) {
     const auto& row = view.rows[i];
     const bool sel = static_cast<int>(i) == view.selected;
@@ -735,18 +737,35 @@ void DrawChoice(Painter& p, const ChoiceView& view) {
     if (row.warn && !row.value.empty()) p.Chip(right - p.ChipWidth(row.value), y + 24, row.value, true);
     else if (noted && !row.value.empty()) p.TextRight(right - 4, y + 26, 16, row.disabled ? 0x7397a4b2 : kDim, row.value);
   }
-  p.Wrap(372, y + 16, 1180, 18, 27, kDim, view.text, 5);
+  const int lines = static_cast<int>((kBottom - 20 - (y + 16)) / kLine);
+  if (lines > 0) p.Wrap(372, y + 16, 1180, 18, kLine, kDim, view.text, lines);
   p.HintBar(view.hints);
 }
 
-void DrawSplash(Painter& p, const std::string& what) {
+void DrawSplash(Painter& p, const std::string& what, int percent) {
   sd_rect(p.canvas(), 0, 0, 1920, 1080, 0xff05080c);
   sd_icon(p.canvas(), SD_ICON_LOGO, 865, 330, 190, 0);
   const std::string who = "ORBISDESK";
   p.Text((1920 - p.Width(40, who, true)) / 2, 548, 40, kInk, who, true);
   p.Text((1920 - p.Width(22, what)) / 2, 612, 22, 0xff8fa0b2, what);
-  sd_round(p.canvas(), 840, 676, 240, 6, 3, 0xff16202b);
-  sd_round(p.canvas(), 900, 676, 96, 6, 3, kAccent);
+  if (percent < 0) {
+    sd_round(p.canvas(), 840, 676, 240, 6, 3, 0xff16202b);
+    sd_round(p.canvas(), 900, 676, 96, 6, 3, kAccent);
+    return;
+  }
+  // a bar that fills, its percentage to its right, as OrbisDesk's own loading screen. Bar, gap and percentage are
+  // one block centred under the logo, measured with "100%" so it never moves as the number grows. Centred on x 960 it
+  // still looked left of the logo on the console (05.51, about 8 px at 1080p, mostly a two-digit number being narrower
+  // than "100%"), so the block sits 8 px right of that.
+  constexpr float kBarW = 240, kGap = 16, kNudge = 8;
+  const float block = kBarW + kGap + p.Width(20, "100%");
+  const float bar_x = 960 + kNudge - block / 2;
+  sd_round(p.canvas(), bar_x, 676, kBarW, 6, 3, 0xff16202b);
+  const int clamped = std::min(100, percent);
+  if (clamped > 0) sd_round(p.canvas(), bar_x, 676, std::max(6.0f, kBarW * static_cast<float>(clamped) / 100.0f), 6, 3, kAccent);
+  // y is the top of the text's 1.25 em line box: at 666 Tahoma's digits (cap height ~0.73 em, baseline ~20.4 below
+  // the top at 20 px) have their middle at 679, the bar's middle (676 + 6 / 2)
+  p.Text(bar_x + kBarW + kGap, 666, 20, 0xff8fa0b2, std::to_string(clamped) + "%");
 }
 
 // ---- adding a non-Steam game ----
