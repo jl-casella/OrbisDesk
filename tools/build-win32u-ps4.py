@@ -2019,6 +2019,80 @@ revise('dlls/win32u/ps5drv.c','''        if (background)
                                                  0, screen_width, screen_height};
         for (i = full >= 0 ? (UINT)full : 0; i < (full >= 0 ? (UINT)full + 1 : window_count); i++)
         {''','Show a window covering the monitor full screen (W248).')
+# W305 (run-0143: Half-Life set 640x480 and its window 0x5006c was full screen; when a game started, focus went to
+# another of its windows and the full screen window was lost, PoP D.6 finding no shown window at 0,0 covering the
+# mode, while the game kept presenting 640x480 frames into 0x5006c: the desktop showed, as if there were no viewport):
+# the window last full screen at a mode a game set stays full screen while that mode holds and its Vulkan image is
+# at the mode's size, drawn over the whole view whatever its stacking, rect or visibility became.
+revise('dlls/win32u/ps5drv.c','''        BOOL mode_full = FALSE;  /* PoP D.6: found at the mode a game set */
+''','''        BOOL mode_full = FALSE;  /* PoP D.6: found at the mode a game set */
+        INT kept = -1;  /* W305: the window kept full screen */
+''','The window kept full screen (W305).')
+revise('dlls/win32u/ps5drv.c','''        if (full >= 0)
+        {
+            view_width = min( (UINT)monitor_rect.right, screen_width );''','''        {
+            extern UINT pw_mode_set_width, pw_mode_set_height;
+            static HWND last_full;  /* W305: the window last full screen at a mode a game set */
+            static HWND traced;
+
+            if (!fit && full < 0 && last_full && pw_mode_set_width && pw_mode_set_height &&
+                (pw_mode_set_width < screen_width || pw_mode_set_height < screen_height))
+                for (i = 0; i < window_count; i++)
+                {
+                    const struct ps5_window *window = &windows[i];
+
+                    if (window->hwnd != last_full) continue;
+                    if (window->vk_pixels && window->vk_width == pw_mode_set_width &&
+                        window->vk_height == pw_mode_set_height)
+                    {
+                        full = kept = i;
+                        mode_full = TRUE;
+                    }
+                    /* why D.6 lost it: once per window */
+                    if (traced != window->hwnd)
+                    {
+                        traced = window->hwnd;
+                        fprintf( stderr, "PWSINK W305 kept=%d hwnd=%p shown=%d topmost=%d index=%u/%u visible %d,%d-%d,%d "
+                                 "client %d,%d-%d,%d vk=%ux%u mode %ux%u monitor %d,%d-%d,%d\\n", kept >= 0, window->hwnd,
+                                 (int)window->shown, (int)window->topmost, i, window_count, (int)window->visible.left,
+                                 (int)window->visible.top, (int)window->visible.right, (int)window->visible.bottom,
+                                 (int)window->client.left, (int)window->client.top, (int)window->client.right,
+                                 (int)window->client.bottom, window->vk_pixels ? window->vk_width : 0,
+                                 window->vk_pixels ? window->vk_height : 0, pw_mode_set_width, pw_mode_set_height,
+                                 (int)monitor_rect.left, (int)monitor_rect.top, (int)monitor_rect.right,
+                                 (int)monitor_rect.bottom );
+                    }
+                    break;
+                }
+            if (!fit && full >= 0 && kept < 0)
+            {
+                if (pw_mode_set_width && (pw_mode_set_width < screen_width || pw_mode_set_height < screen_height))
+                    last_full = windows[full].hwnd;
+                else last_full = NULL;
+                traced = NULL;
+            }
+        }
+        if (full >= 0)
+        {
+            view_width = min( (UINT)monitor_rect.right, screen_width );''','Keep the full screen window while its game presents at the mode (W305).')
+revise('dlls/win32u/ps5drv.c','''            if (!window->shown) continue;
+            if (window->pixels)
+                layers[count++] = (struct ps5_layer){window->pixels, window->visible.left, window->visible.top,
+                    right, bottom, window->pixels_width, 0, right - window->visible.left, bottom - window->visible.top};
+            /* W152: its Vulkan frame over the client area, right above the window */
+            if (window->vk_pixels)''','''            if ((INT)i == kept)
+            {
+                /* W305: its image over the whole view, as the game set the mode */
+                layers[count++] = (struct ps5_layer){window->vk_pixels, 0, 0, view_width, view_height, window->vk_stride,
+                    PS5_LAYER_IMAGE | window->vk_flags, window->vk_width, window->vk_height};
+                continue;
+            }
+            if (!window->shown) continue;
+            if (window->pixels)
+                layers[count++] = (struct ps5_layer){window->pixels, window->visible.left, window->visible.top,
+                    right, bottom, window->pixels_width, 0, right - window->visible.left, bottom - window->visible.top};
+            /* W152: its Vulkan frame over the client area, right above the window */
+            if (window->vk_pixels)''','Draw the kept window over the view (W305).')
 # W248: every display mode change, with its thread (the guests share explorer's process; kernelbase's PWGUEST
 # lines name their threads and it restores the mode when the guest ends).
 revise('dlls/win32u/sysparams.c','''    if (is_virtual_desktop() || emulate_modeset) ret = DISP_CHANGE_SUCCESSFUL;
