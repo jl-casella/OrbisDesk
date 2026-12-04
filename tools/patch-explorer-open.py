@@ -101,6 +101,12 @@ static void pw_title_launch_dispatch(struct pw_shell_launch_request *launch)
             if (slash - launch->image == 2) lstrcatW(launch->directory, L"\\");   /* "E:" is not a root */
         }
     }
+    {
+        char log[2048];
+        snprintf(log, sizeof(log), "PWLAUNCH create_begin image=%s command=%s dir=%s token=%lu",
+            debugstr_w(launch->image), debugstr_w(launch->command), debugstr_w(launch->directory), launch->token);
+        OutputDebugStringA(log);
+    }
     ok = CreateProcessW(launch->image, launch->command, NULL, NULL, FALSE, 0, NULL,
                         launch->directory[0] ? launch->directory : NULL, &si, &pi);
     error = ok ? 0 : GetLastError();
