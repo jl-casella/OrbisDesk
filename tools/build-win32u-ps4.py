@@ -2522,10 +2522,12 @@ revise('dlls/win32u/sysparams.c','''    static SIZE default_sizes[] =
         {1280, 1024},
         /* 5:3 */
         {1280,  768},
-    };''','''    /* OrbisDesk W265: the sizes a game may choose; ps5drv shows the one set full screen, scaled (W248) */
+    };''','''    /* OrbisDesk W265: the sizes a game may choose; ps5drv shows the one set full screen, scaled (W248).
+     * W306 (run-0161: Half-Life's saved 400x300 was refused, DISP_CHANGE_BADMODE, and it drew 400x300 in the corner of
+     * the 640x480 it had set before): the small 4:3 modes Windows drivers offer too */
     static SIZE default_sizes[] =
     {
-        { 640,  480}, { 800,  600}, {1024,  768}, {1152,  864}, {1280,  720},
+        { 320,  240}, { 400,  300}, { 512,  384}, { 640,  480}, { 800,  600}, {1024,  768}, {1152,  864}, {1280,  720},
         {1280,  960}, {1280, 1024}, {1366,  768}, {1600,  900}, {1920, 1080},
     };''','The display mode sizes offered (W265).')
 revise('dlls/win32u/sysparams.c','''static DEVMODEW *get_virtual_modes( const DEVMODEW *initial, const DEVMODEW *maximum,
