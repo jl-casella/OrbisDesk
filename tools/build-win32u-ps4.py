@@ -2100,6 +2100,30 @@ revise('dlls/win32u/ps5drv.c','''            if (!window->shown) continue;
                     right, bottom, window->pixels_width, 0, right - window->visible.left, bottom - window->visible.top};
             /* W152: its Vulkan frame over the client area, right above the window */
             if (window->vk_pixels)''','Draw the kept window over the view (W305).')
+# W307 (run-0165: Half-Life's Esc menu showed its last game frame full screen instead of the menu): one window holds
+# both its OpenGL (Vulkan through Zink) frames and its GDI menu. Its last Vulkan image stayed a layer over the client
+# area after the game stopped presenting, hiding what GDI painted there. On Windows GDI painting into the window replaces
+# the stopped frame. A GDI flush into a window whose Vulkan frames stopped 250 ms ago or more drops the image layer;
+# the next frame brings it back.
+revise('dlls/win32u/ps5drv.c','''    UINT64 vk_swapchain;
+''','''    UINT64 vk_swapchain;
+    DWORD vk_time;          /* W307: NtGetTickCount of its last Vulkan frame */
+''','When the window last presented a Vulkan frame (W307).')
+revise('dlls/win32u/ps5drv.c','''        window->vk_swapchain = swapchain;
+        present_screen();''','''        window->vk_swapchain = swapchain;
+        window->vk_time = NtGetTickCount();  /* W307 */
+        present_screen();''','When the window last presented a Vulkan frame (W307).')
+revise('dlls/win32u/ps5drv.c','''            if (shape_bits && gpu_layers) apply_shape( window, rect, &target, shape_info, shape_bits );
+''','''            if (shape_bits && gpu_layers) apply_shape( window, rect, &target, shape_info, shape_bits );
+            /* W307: GDI paints over a Vulkan image the program no longer presents */
+            if (window->vk_pixels && NtGetTickCount() - window->vk_time >= 250)
+            {
+                if (pw_trace_enabled())
+                    fprintf( stderr, "PWSINK W307 stale image dropped hwnd=%p %ux%u idle_ms=%u\\n", window->hwnd,
+                             window->vk_width, window->vk_height, (UINT)(NtGetTickCount() - window->vk_time) );
+                window->vk_pixels = NULL;
+            }
+''','A GDI paint replaces a stopped Vulkan image (W307).')
 # W248: every display mode change, with its thread (the guests share explorer's process; kernelbase's PWGUEST
 # lines name their threads and it restores the mode when the guest ends).
 revise('dlls/win32u/sysparams.c','''    if (is_virtual_desktop() || emulate_modeset) ret = DISP_CHANGE_SUCCESSFUL;
