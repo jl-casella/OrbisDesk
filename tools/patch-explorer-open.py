@@ -14,13 +14,26 @@ t=t.replace('#include "explorer-dos.h"','#include "explorer-dos.h"\n'+r'''
 static void pw_title_launch_reply(DWORD token, const char *what, DWORD value)
 {
     char text[64];
+    char log[160];
     DWORD done = 0;
     int n = snprintf(text, sizeof(text), "%lu %s %lu\n", token, what, value);
     HANDLE file = CreateFileW(PW_TITLE_LAUNCH_REPLY_FILE, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_DELETE, NULL,
                               CREATE_ALWAYS, 0, NULL);
-    if (file == INVALID_HANDLE_VALUE) return;
-    WriteFile(file, text, n, &done, NULL);
+    if (file == INVALID_HANDLE_VALUE)
+    {
+        snprintf(log, sizeof(log), "PWLAUNCH reply open_failed token=%lu action=%s error=%lu", token, what, GetLastError());
+        OutputDebugStringA(log);
+        return;
+    }
+    if (!WriteFile(file, text, n, &done, NULL))
+    {
+        snprintf(log, sizeof(log), "PWLAUNCH reply write_failed token=%lu action=%s error=%lu", token, what, GetLastError());
+        OutputDebugStringA(log);
+    }
     CloseHandle(file);
+    snprintf(log, sizeof(log), "PWLAUNCH reply token=%lu action=%s value=%lu bytes=%lu/%d",
+             token, what, value, done, n);
+    OutputDebugStringA(log);
 }
 
 struct pw_title_launch_wait { HANDLE handles[2]; HANDLE done; DWORD token; };
@@ -71,7 +84,7 @@ static void pw_title_launch_dispatch(struct pw_shell_launch_request *launch)
             lstrcpyW(launch->image, L"C:\\orbis\\steam-open.exe");
             wsprintfW(launch->command, L"\"C:\\orbis\\steam-open.exe\" \"%s\"", target);
             lstrcpyW(launch->directory, L"C:\\orbis");
-            fprintf(stderr, "PWLAUNCH steam_url handler=orbisdesk rerouted=1\n");
+            OutputDebugStringA("PWLAUNCH steam_url handler=orbisdesk rerouted=1");
         }
     }
     /* Hardware 2026-11-16 (run-0174): Warcraft III's war3.exe, handed over by its launcher in the separate
@@ -91,8 +104,13 @@ static void pw_title_launch_dispatch(struct pw_shell_launch_request *launch)
     ok = CreateProcessW(launch->image, launch->command, NULL, NULL, FALSE, 0, NULL,
                         launch->directory[0] ? launch->directory : NULL, &si, &pi);
     error = ok ? 0 : GetLastError();
-    fprintf(stderr, "PWLAUNCH image=%s command=%s dir=%s ok=%d error=%lu pid=%04lx\n", debugstr_w(launch->image),
-        debugstr_w(launch->command), debugstr_w(launch->directory), ok, error, pi.dwProcessId);
+    {
+        char log[2048];
+        snprintf(log, sizeof(log), "PWLAUNCH create image=%s command=%s dir=%s ok=%d error=%lu pid=%04lx token=%lu",
+            debugstr_w(launch->image), debugstr_w(launch->command), debugstr_w(launch->directory), ok, error,
+            pi.dwProcessId, launch->token);
+        OutputDebugStringA(log);
+    }
     if (ok)
     {
         struct pw_title_launch_wait *wait = HeapAlloc(GetProcessHeap(), 0, sizeof(*wait));
@@ -102,6 +120,12 @@ static void pw_title_launch_dispatch(struct pw_shell_launch_request *launch)
          * (native/pop_wine_child_stubs.c); it is created before the reply that lets that process open it */
         wsprintfW(done_name, L"Global\\PWTitleLaunch_%lu", launch->token);
         done = CreateEventW(NULL, TRUE, FALSE, done_name);
+        if (!done)
+        {
+            char log[128];
+            snprintf(log, sizeof(log), "PWLAUNCH done_event create_failed token=%lu error=%lu", launch->token, GetLastError());
+            OutputDebugStringA(log);
+        }
         pw_title_launch_reply(launch->token, "started", pi.dwProcessId);
         if (wait)
         {
@@ -114,6 +138,10 @@ static void pw_title_launch_dispatch(struct pw_shell_launch_request *launch)
         if (thread) CloseHandle(thread);
         else
         {
+            char log[160];
+            snprintf(log, sizeof(log), "PWLAUNCH waiter unavailable token=%lu allocated=%d error=%lu",
+                     launch->token, wait != NULL, GetLastError());
+            OutputDebugStringA(log);
             /* nothing to wait with: the separate process ends now, as before */
             pw_title_launch_reply(launch->token, "ended", 0);
             if (done) { SetEvent(done); CloseHandle(done); }
@@ -144,10 +172,17 @@ static DWORD WINAPI pw_title_launch_watch(void *arg)
         CloseHandle(file);
         if (!read_ok || !got)
         {
-            fprintf(stderr, "PWLAUNCH request_read ok=%d bytes=%lu error=%lu\n", read_ok, got, read_error);
+            char log[160];
+            snprintf(log, sizeof(log), "PWLAUNCH request read_failed ok=%d bytes=%lu error=%lu", read_ok, got, read_error);
+            OutputDebugStringA(log);
             continue;
         }
-        DeleteFileW(PW_TITLE_LAUNCH_FILE);
+        if (!DeleteFileW(PW_TITLE_LAUNCH_FILE))
+        {
+            char log[128];
+            snprintf(log, sizeof(log), "PWLAUNCH request delete_failed error=%lu", GetLastError());
+            OutputDebugStringA(log);
+        }
         text[got] = 0;
         for (p = text, k = 0; k < 4 && p && *p; k++) { line[k] = p; p = strchr(p, '\n'); if (p) *p++ = 0; }
         if (line[0] && line[0][0])
@@ -158,8 +193,13 @@ static DWORD WINAPI pw_title_launch_watch(void *arg)
             MultiByteToWideChar(CP_UTF8, 0, line[1] ? line[1] : line[0], -1, launch->command, 1023);
             if (line[2]) MultiByteToWideChar(CP_UTF8, 0, line[2], -1, launch->directory, MAX_PATH - 1);
             if (line[3]) launch->token = strtoul(line[3], NULL, 10);
-            fprintf(stderr, "PWLAUNCH request token=%lu image=%s bytes=%lu dispatch=watcher\n",
-                launch->token, debugstr_w(launch->image), got);
+            {
+                char log[1200];
+                snprintf(log, sizeof(log), "PWLAUNCH request token=%lu image=%s command=%s dir=%s bytes=%lu dispatch=watcher",
+                    launch->token, debugstr_w(launch->image), debugstr_w(launch->command),
+                    debugstr_w(launch->directory), got);
+                OutputDebugStringA(log);
+            }
             pw_title_launch_dispatch(launch);
         }
     }
@@ -178,7 +218,17 @@ replacement=r'''    {
             STARTUPINFOW si = {sizeof(si)};
             PROCESS_INFORMATION pi = {0};
             WCHAR register_command[] = L"\"C:\\orbis\\steam-open.exe\" --register 0";
-            if (thread) CloseHandle(thread);
+            if (thread)
+            {
+                OutputDebugStringA("PWLAUNCH watcher started");
+                CloseHandle(thread);
+            }
+            else
+            {
+                char log[128];
+                snprintf(log, sizeof(log), "PWLAUNCH watcher create_failed error=%lu", GetLastError());
+                OutputDebugStringA(log);
+            }
             /* Steam's registration in the prefix back to OrbisDesk once at each start (2026-11-26): a game's own Steam
              * emulator names itself as Steam there and stays named after it closed (native/steam/orbis_steam_open.c) */
             if (CreateProcessW(L"C:\\orbis\\steam-open.exe", register_command, NULL, NULL, FALSE, 0, NULL, L"C:\\orbis",
