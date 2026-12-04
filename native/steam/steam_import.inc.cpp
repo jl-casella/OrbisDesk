@@ -2,7 +2,6 @@
 // Explicit staging roots. Never remove source data or overwrite an existing install.
 #include <string.h>
 #include <fcntl.h>
-#include <limits.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #include <algorithm>
@@ -15,7 +14,6 @@ struct ImportFolder {
   std::string name, root;
   std::vector<ImportFile> files;
   std::vector<std::string> dirs, programs;
-  unsigned program_depth = UINT_MAX;
 };
 
 struct ImportEntryInfo { unsigned mode = 0; std::uint64_t size = 0; };
@@ -147,13 +145,7 @@ bool ScanImport(ImportFolder& game, const std::string& rel, unsigned depth) {
       game.files.push_back({child, st.size});
       const auto lower = orbisdesk::LowerAscii(name);
       if (lower.size() > 4 && lower.substr(lower.size()-4) == ".exe" && !orbisdesk::ExcludedProgram(name) &&
-          depth <= 3 && orbisdesk::ReadExeInfo(game.root + "/" + child).pe) {
-        if (depth < game.program_depth) {
-          game.program_depth = depth;
-          game.programs.clear();
-        }
-        if (depth == game.program_depth) game.programs.push_back(child);
-      }
+          depth <= 3 && orbisdesk::ReadExeInfo(game.root + "/" + child).pe) game.programs.push_back(child);
     } else { ok = false; break; }
     if (game.files.size() + game.dirs.size() > 100000) { ok = false; break; }
   }
@@ -213,18 +205,46 @@ void ImportGames(Shell& shell) {
     if(b==STEAM_UI_DOWN&&selected+1<static_cast<int>(games.size()))++selected;
     if(b!=STEAM_UI_CROSS||games.empty())continue;
     auto game=games[selected]; Splash("SCANNING GAME FILES");
-    if(!ScanImport(game,"",0)||game.programs.empty()){StorageMessage("IMPORT\nCOULD NOT SCAN THE FOLDER OR FIND A GAME EXECUTABLE WITHIN THREE FOLDERS.");continue;}
-    std::sort(game.programs.begin(), game.programs.end());
+    if(!ScanImport(game,"",0)){StorageMessage("IMPORT\nCOULD NOT SCAN THE FOLDER.");continue;}
+    std::sort(game.programs.begin(), game.programs.end(), [](const std::string& a, const std::string& b) {
+      const auto a_depth = std::count(a.begin(), a.end(), '/');
+      const auto b_depth = std::count(b.begin(), b.end(), '/');
+      return a_depth != b_depth ? a_depth < b_depth : orbisdesk::LowerAscii(a) < orbisdesk::LowerAscii(b);
+    });
     int exe=0;
     for (;;) {
       bp::FoundView choice; choice.subtitle="CHOOSE THE GAME EXECUTABLE"; choice.selected=exe;
       for(const auto& program:game.programs)choice.rows.push_back({program,"","",false,false});
+      choice.rows.push_back({"SEARCH FOR EXE","Browse this game folder for another executable","",false,false});
       choice.hints={{bp::kNoButton,bp::kUpDown,"CHOOSE"},{bp::kCross,"","CONTINUE"},{bp::kCircle,"","CANCEL"}};
       Present([&](bp::Painter& p){bp::DrawFound(p,choice);});
       b=steam_ui_wait(STEAM_UI_UP|STEAM_UI_DOWN|STEAM_UI_CROSS|STEAM_UI_CIRCLE);
       if(b==STEAM_UI_UP&&exe>0)--exe;
-      if(b==STEAM_UI_DOWN&&exe+1<static_cast<int>(game.programs.size()))++exe;
+      if(b==STEAM_UI_DOWN&&exe<static_cast<int>(game.programs.size()))++exe;
       if(b==STEAM_UI_CIRCLE)break;
+      if(b==STEAM_UI_CROSS&&exe==static_cast<int>(game.programs.size())) {
+        const auto program=BrowseFor("SEARCH FOR EXE",{".exe"},
+            "The game folder opens first. Choose a Windows executable in this game folder or a subfolder.",game.root);
+        if(program.empty())continue;
+        const auto unix_path=orbisdesk::WindowsToUnix(program);
+        std::string relative;
+        if(unix_path.empty()||!InGameFolder(game.root,unix_path,&relative)||relative.empty()||
+           std::count(relative.begin(),relative.end(),'/')>3) {
+          StorageMessage("IMPORT\nCHOOSE AN EXECUTABLE IN THIS GAME FOLDER, WITHIN THREE FOLDERS.");
+          continue;
+        }
+        if(!orbisdesk::ReadExeInfo(unix_path).pe) {
+          StorageMessage("IMPORT\nTHE SELECTED FILE IS NOT A WINDOWS EXECUTABLE.");
+          continue;
+        }
+        auto found=std::find(game.programs.begin(),game.programs.end(),relative);
+        if(found==game.programs.end()) {
+          game.programs.push_back(relative);
+          found=game.programs.end()-1;
+        }
+        exe=static_cast<int>(std::distance(game.programs.begin(),found));
+        continue;
+      }
       if(b!=STEAM_UI_CROSS)continue;
       int mode=0; bool canceled=false;
       for (;;) {

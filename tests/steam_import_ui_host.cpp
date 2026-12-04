@@ -36,8 +36,9 @@ struct FoundView {
   std::vector<Row> rows;
   std::vector<Hint> hints;
 };
+std::vector<FoundView> rendered_found_views;
 struct Painter {};
-void DrawFound(Painter&, const FoundView&) {}
+void DrawFound(Painter&, const FoundView& view) { rendered_found_views.push_back(view); }
 }  // namespace bp
 
 constexpr unsigned STEAM_UI_UP = 1u << 0;
@@ -70,6 +71,8 @@ static std::vector<unsigned> buttons;
 static std::vector<AddedGame> added;
 static std::vector<std::string> messages;
 static std::uint32_t next_id = 0x8000002a;
+static std::string browse_selection, browse_label, browse_start;
+static int browse_calls = 0;
 
 namespace orbisdesk {
 NonSteamRoots& Roots() { return ::roots; }
@@ -114,11 +117,34 @@ std::string UnixToWindows(const std::string& path) {
     if (auto result = map(roots.usb[i], static_cast<char>('D' + i)); !result.empty()) return result;
   return {};
 }
+std::string WindowsToUnix(const std::string& path) {
+  if (path.size() < 2 || LowerAscii(path.substr(0, 2)) != "z:") return {};
+  std::string tail = path.substr(2);
+  for (char& c : tail)
+    if (c == '\\') c = '/';
+  return roots.z + tail;
+}
 std::string WindowsFolder(const std::string& path) {
   const auto slash = path.find_last_of("\\/");
   return slash == std::string::npos ? path : path.substr(0, slash);
 }
 }  // namespace orbisdesk
+
+bool InGameFolder(const std::string& root, const std::string& path, std::string* relative) {
+  const auto a = orbisdesk::LowerAscii(path), b = orbisdesk::LowerAscii(root);
+  if (a == b) { relative->clear(); return true; }
+  if (a.size() <= b.size() + 1 || a.compare(0, b.size(), b) != 0 || a[b.size()] != '/') return false;
+  *relative = path.substr(root.size() + 1);
+  return true;
+}
+
+std::string BrowseFor(const std::string& label, const std::vector<std::string>&,
+                      const std::string&, const std::string& start) {
+  ++browse_calls;
+  browse_label = label;
+  browse_start = start;
+  return browse_selection;
+}
 
 template <typename Fn>
 static void Present(Fn draw) {
@@ -204,6 +230,41 @@ int main(int argc, char** argv) {
   too_deep.root = (base / "deep-only").string();
   assert(ScanImport(too_deep, "", 0) && too_deep.programs.empty());
   std::cout << "PASS excludes executables beyond three nested folders while scanning the full tree\n";
+
+  // Alice has a shallow launcher and a deeper game executable. Keep the shallow launcher as the default,
+  // expose both detected programs, and make SEARCH FOR EXE open a browser rooted at this game's folder.
+  const fs::path alice_root = base / "alice-console";
+  roots.z = alice_root.string();
+  roots.usb.clear();
+  fs::create_directories(alice_root / "orbisdesk/import/American McGee's Alice Madness Returns/Alice2/Binaries");
+  Write(alice_root / "orbisdesk/import/American McGee's Alice Madness Returns/alice1.exe", "launcher executable bytes");
+  Write(alice_root / "orbisdesk/import/American McGee's Alice Madness Returns/Alice2/Binaries/alice2.exe",
+        "game executable bytes");
+  const std::string game_root = (alice_root / "orbisdesk/import/American McGee's Alice Madness Returns").string();
+  browse_selection = orbisdesk::UnixToWindows(game_root + "/Alice2/Binaries/alice2.exe");
+  browse_label.clear();
+  browse_start.clear();
+  browse_calls = 0;
+  bp::rendered_found_views.clear();
+  added.clear();
+  messages.clear();
+  ++next_id;
+  buttons = {STEAM_UI_CROSS, STEAM_UI_DOWN, STEAM_UI_DOWN, STEAM_UI_CROSS, STEAM_UI_CROSS, STEAM_UI_CROSS};
+  ImportGames(shell);
+  assert(buttons.empty() && messages.empty() && added.size() == 1);
+  assert(browse_calls == 1 && browse_label == "SEARCH FOR EXE" && browse_start == game_root);
+  assert(added[0].name == "American McGee's Alice Madness Returns");
+  assert(added[0].program.find("Alice2\\Binaries\\alice2.exe") != std::string::npos);
+  bool shallow_first = false, search_selectable = false;
+  for (const auto& view : bp::rendered_found_views) {
+    if (view.subtitle != "CHOOSE THE GAME EXECUTABLE") continue;
+    if (view.rows.size() == 3 && view.rows[0].title == "alice1.exe" &&
+        view.rows[1].title == "Alice2/Binaries/alice2.exe") shallow_first = true;
+    if (view.rows.size() == 3 && view.rows[2].title == "SEARCH FOR EXE" && view.selected == 2)
+      search_selectable = true;
+  }
+  assert(shallow_first && search_selectable);
+  std::cout << "PASS Alice-style imports keep the shallow default and browse to a deeper executable\n";
 
   fs::remove_all(base);
 }
