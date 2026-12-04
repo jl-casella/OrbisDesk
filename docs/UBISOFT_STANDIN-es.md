@@ -2,7 +2,7 @@
 
 [English](UBISOFT_STANDIN.md) | [Español](UBISOFT_STANDIN-es.md)
 
-**Estado:** candidato de implementación. La compilación y las pruebas con Wine en la PC pasan. Todavía no se corrió en la consola.
+**Estado:** el candidato con transporte local de AC2 llegó a Historia y al laboratorio en una PS4 Pro Baikal física, firmware 12.50. La primera transición al Animus sigue en blanco. El candidato de API de productos de FC3 llegó al logo, y se verificó y corrigió en una sesión la falta de inicialización del nombre del equipo; un cierre posterior del título completo sigue sin resolver. Son resultados parciales, no aceptación del juego completo. Blood Dragon sigue sin verificar.
 
 ## Por qué, y el límite
 
@@ -44,7 +44,7 @@ Un juego busca el launcher en `HKLM\SOFTWARE\Ubisoft\Launcher` `InstallDir`; un 
 - Todas las exportaciones son `__cdecl`. Un listener es un objeto del juego cuyo slot 0 de la vtable es su único callback (`__thiscall`, el llamado saca los argumentos).
 - `StartLauncher` devuelve false, que significa conectado, seguí corriendo. Toma el id de Uplay del juego para la carpeta de partidas.
 - `GetLoginDetails` contesta en el `Update` siguiente con el nombre del usuario de Windows, contraseña vacía y sin clave de producto.
-- `GetOrbitServer` contesta enseguida que no hay servidor (`INVALID_HANDLE_VALUE`). `GetNetworkTraffic` nunca contesta, como la DLL del launcher. `GetLocText` devuelve una cadena vacía.
+- Para el producto Uplay 4 de AC2 y el subservicio 7, `GetOrbitServer` encola una conexión local real por named pipe, entregada desde el siguiente `Update`. El juego es dueño del extremo servidor con E/S superpuesta; la DLL posee el otro extremo y lo atiende desde `Update`, sin un worker ni un servidor remoto. El analizador acotado de bytes procesa tramas fragmentadas y agrupadas, y cierra ante entradas inválidas. Las solicitudes de aplicación siguen sin implementar y no reciben respuestas inventadas. Los demás productos y subservicios siguen recibiendo `INVALID_HANDLE_VALUE` enseguida. `GetNetworkTraffic` nunca contesta, como la DLL del launcher. `GetLocText` devuelve una cadena vacía.
 - Las partidas funcionan como en el launcher: los éxitos se entregan desde `Update`, los fallos enseguida con error 3. El array `SavegameInfo` de la lista tiene elementos de 4 bytes y se libera justo después del callback.
 
 **Uplay API r1 (Far Cry 3):**
@@ -53,6 +53,7 @@ Un juego busca el launcher en `HKLM\SOFTWARE\Ubisoft\Launcher` `InstallDir`; un 
 - `UPLAY_USER_IsOwned` devuelve 1 e `IsInOfflineMode` devuelve 1. `IsConnected` devuelve 0.
 - El usuario es el de Windows. El id de cuenta es un valor fijo de relleno, y el e-mail, la contraseña, el ticket y las claves de producto están vacíos.
 - Las partidas se completan enseguida (la DLL del launcher también las hace localmente). Se escribe el resultado del overlapped y después la marca de completado.
+- Se exportan `UPLAY_PRODUCT_GetProductList` y `UPLAY_PRODUCT_ReleaseProductList` para el cargador del FC3 instalado. El catálogo sigue sin implementar: la consulta limpia el resultado, devuelve 0 y completa con error de conexión 2, o error de argumento inválido 1 si falta el puntero de salida. No inventa una lista exitosa de productos.
 - **Lo que necesita los servidores de Ubisoft** (amigos, grupo, overlay, lista de logros, avatares, chat, tienda, partes del instalador): se contesta como la DLL del launcher cuando no llega al launcher. El overlapped termina con 2 y la llamada devuelve 0.
 - **Lo que no espera respuesta** (ganar un logro, metadatos, presencia): sale bien y queda en el log.
 
@@ -72,21 +73,35 @@ Una escritura va a `<slot>.save.tmp`, que reemplaza a `<slot>.save` cuando el ju
 
 Los reemplazos agregan una línea por cada llamada de interés a `Z:\orbisdesk\ubisoft-standin.log` (`/data/orbisdesk/ubisoft-standin.log` en la consola), hasta 1 MiB: `PWUBI orbit_r2 StartLauncher uplay_id=... -> attached (offline)`, `PWUBI uplay_r1 Start ...`, `save open ...`, y cada llamada que solo funciona con conexión, por nombre. Nunca se escriben datos de la cuenta.
 
+El transporte de AC2 no registra contenido de paquetes ni captura memoria del ejecutable. Este arreglo no incluye probes gráficos, DLL proxy ni cambios al volcado de hilos.
+
+El 2026-12-04, el usuario informó que pudo entrar a Historia, ver el laboratorio y llegar al Animus con el candidato de transporte en OrbisDesk W303/05.64. El SHA-256 de la DLL Orbit probada fue `44fe2d648352ff280519294e6200fd119956d590ed53b48af63e01518e9fe5ef`; los logs correspondientes también registraron lecturas y escrituras de partidas locales. Ese candidato incluía capturas de diagnóstico, retiradas del cambio de producción. La implementación limpia requiere su propia aceptación del paquete y en consola; el resultado anterior no demuestra que supere la transición al Animus, el cierre ni otros juegos.
+
+## Requisitos de arranque de FC3
+
+La copia de Steam probada inicia `bin/FC3UpdaterSteam.exe` por defecto; ese actualizador no puede cargar porque falta `mfc100.dll`. En el [ajuste EXECUTABLE del juego](STEAM_BIG_PICTURE-es.md#elegir-el-ejecutable), elegir `bin/farcry3.exe`, iniciar en `bin` y dejar vacías las opciones de lanzamiento. Es una preferencia del usuario, no un reemplazo automático del ejecutable. El `upc_r1_loader.dll` del juego carga entonces `uplay_r1.dll` desde el directorio de Ubisoft registrado. La evidencia física identifica el producto Uplay 46 y una llamada nula a la exportación de lista de productos que faltaba. Agregar esas dos exportaciones permitió avanzar hasta el logo del juego.
+
+`GetComputerNameW` de Wine lee `ActiveComputerName`, una clave volátil que wineboot normalmente inicializa desde el `ComputerName` configurado. El prefix empaquetado no conserva esa clave volátil. En consola, la API falló con error 2 y la inicialización de DxDiag falló con `E_FAIL`, sin devolver un contenedor raíz. Copiar el nombre ya configurado a una nueva clave activa volátil hizo que funcionaran la llamada real al nombre del equipo y las consultas de inicialización y contenedor raíz de DxDiag. No se inventaron valores de hardware ni resultados exitosos de APIs.
+
+`steam-open.exe` ahora realiza esa inicialización antes de despachar sus comandos, incluidos el registro del escritorio y el registro previo al juego. El [inicializador](../native/steam/steam_computer_name.h) conserva un nombre activo existente, valida el valor configurado y no reemplaza un cambio de nombre pendiente. El header fuente está incluido en el manifiesto del build de Steam. Esto integra la inicialización sin un programa de diagnóstico separado; sigue pendiente la aceptación de un paquete con la integración final de arranque. FC3 después cerró el título completo con `0xc0000005` durante un arranque posterior; ese fallo no se corrige aquí. El soporte de MP3 sin GStreamer es un [cambio separado](OBLIVION_MP3-es.md) ya presente en el código de `dev`, no evidencia de que el runtime de esta consola esté actualizado ni de que FC3 sea jugable.
+
 ## Pruebas
 
 `python3 tools/test-ubisoft-standin.py` (en WSL; `--wine` indica el Wine de la PC cuando el `.deps` del checkout no lo tiene):
 
 1. compila las dos DLLs como lo hace el builder del paquete;
-2. comprueba que sus exportaciones coincidan con los `.def` (24 nombres de Orbit y 113 de Uplay, los de las DLLs del launcher);
-3. corre [tests/ubisoft_orbit_test.c](../tests/ubisoft_orbit_test.c) y [tests/ubisoft_uplay_test.c](../tests/ubisoft_uplay_test.c) bajo Wine.
+2. comprueba que sus exportaciones coincidan con los `.def` (24 nombres de Orbit y 115 de Uplay);
+3. corre [la prueba de la API Orbit](../tests/ubisoft_orbit_test.c), [la API Uplay](../tests/ubisoft_uplay_test.c), [el transporte local](../tests/ubisoft_osi_test.c) y las [pruebas del registro del nombre del equipo](../tests/steam_computer_name.c) en 32 y 64 bits bajo Wine.
 
-Las pruebas cubren el momento de los callbacks, el inicio de sesión, la ida y vuelta de una partida con offset, el encabezado del archivo, la lista, el borrado, las reglas de slots y una llamada que solo funciona con conexión.
+Las pruebas cubren el momento de los callbacks, el inicio de sesión, la ida y vuelta de una partida con offset, el encabezado del archivo, la lista, el borrado, las reglas de slots y una llamada que solo funciona con conexión. También comprueban el extremo servidor real, los productos y subservicios no compatibles, las tramas cortadas en cada posición, los límites del contenido, 32 ciclos de conexión y desconexión y el cierre, sin generar respuestas de aplicación.
+
+La regresión de la lista de productos comprueba que se limpie el resultado y se complete con un error real. Las pruebas del registro usan solo un subárbol de prueba único en HKCU; verifican la inicialización, la conservación del nombre activo cuando cambia el configurado, datos configurados inválidos y claves ausentes. Nunca modifican las claves del nombre del equipo de la PC.
 
 El comportamiento del registro con `--ubisoft` / `--register` se probó a mano con Wine en la PC: se escribe para 33230, se borra para otro juego, se conserva el valor de un launcher real y no se escribe nada sin las DLLs.
 
 ## Falta verificar
 
-- En la consola: AC2 en modo Valve Steam (Online) llegando a su menú y guardando, y el log de arriba. Es la primera prueba.
-- El id de Uplay de AC2, y si chequea los valores del inicio de sesión (su código está cifrado por SteamStub).
-- Far Cry 3 y Blood Dragon no están instalados en la consola de prueba. Qué DLL importan (se espera un `uplay_r1_loader.dll` del juego que carga `<InstallDir>\uplay_r1.dll`) no está confirmado.
+- La primera transición al Animus y el juego posterior de AC2. El resultado físico actual sigue siendo una pantalla blanca después del laboratorio.
+- La DLL de producción limpia y un paquete compilado desde la revisión final del PR en consola. El candidato instrumentado anterior solo demuestra el avance limitado descrito arriba.
+- FC3 llegando al menú, juego y cierre seguro después de los requisitos de arranque. Blood Dragon no está instalado en la consola de prueba y sigue sin verificar.
 - Un arranque Online desde un tile de PS4 corre un `steam-open.exe` más (`--ubisoft`) por los pedidos de lanzamiento del título, como ya hace `--prepare-steam-host`.
