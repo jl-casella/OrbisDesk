@@ -1739,12 +1739,17 @@ int main(void)
      * Wine's builtin, and opengl32native.txt is no longer read. */
     {
         /* W267 (W266: Call of Duty alone stopped in zink's screen: the Khronos loader loaded DXVK's dxgi, which started
-         * DXVK inside it): Wine's builtin dxgi, as explorer's world (AppDefaults\\explorer.exe, W190) */
+         * DXVK inside it): Wine's builtin dxgi, as explorer's world (AppDefaults\\explorer.exe, W190).
+         * MDKD3D.EXE is a separate 32-bit title process: its Direct3D 11 device comes from DXVK, so pair it with
+         * DXVK's 32-bit dxgi rather than sending that device to Wine's factory (MDK 04.99 run-0155). */
         static char gl32_native[]="--env=WINEDLLOVERRIDES=opengl32=n,b;dxgi=b";
+        static char gl32_mdk[]="--env=WINEDLLOVERRIDES=opengl32=n,b;dxgi=n,b";
         OrbisKernelStat gl32_marker;
         if(sceKernelStat("/data/wine-prefix/drive_c/orbis/opengl32builtin.txt",&gl32_marker)!=0) {
-            args[argc++]=gl32_native;
-            note(HW_BUILD " PWGL opengl32 native (default; opengl32builtin.txt turns it off)\n");
+            int mdk_d3d11=!strcasecmp(program_base,"MDKD3D.EXE");
+            args[argc++]=mdk_d3d11?gl32_mdk:gl32_native;
+            note(HW_BUILD " PWGL opengl32 native (default; opengl32builtin.txt turns it off) dxgi=%s\n",
+                 mdk_d3d11?"native,builtin":"builtin");
         }
     }
     if(pw_perf_level>0) {
