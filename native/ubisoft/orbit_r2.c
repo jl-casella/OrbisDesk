@@ -7,11 +7,12 @@
  *  - successes are delivered from MgOrbitdllUpdate on the game's thread, failures at once, as the
  *    launcher's DLL does;
  *  - StartLauncher answers "attached, keep running" (false); GetLoginDetails gives the Windows user,
- *    an empty password and no CD key; GetOrbitServer has no server (-1); savegames are the launcher's
+ *    an empty password and no CD key; AC2 has an experimental local OSI transport; savegames are the launcher's
  *    .save files under %APPDATA%\OrbisDesk\Ubisoft\savegames\<uplay id>. */
 #include "ubi_common.h"
 #include <stdlib.h>
 #include <string.h>
+#include "orbit_osi.h"
 
 const char ubi_dll_name[] = "orbit_r2";
 
@@ -31,7 +32,7 @@ enum { ORBIT_OK = 0, ORBIT_FAILED = 3 };
 typedef struct orbit_object { int handle; } orbit_object;   /* a SavegameReader or SavegameWriter */
 typedef struct orbit_info { WCHAR name[257]; uint product, id, size; } orbit_info;
 
-enum kind { K_LOGIN, K_READER, K_WRITER, K_LIST, K_REMOVE, K_READ, K_WRITE };
+enum kind { K_LOGIN, K_READER, K_WRITER, K_LIST, K_REMOVE, K_READ, K_WRITE, K_SERVER };
 typedef struct pending {
     struct pending *next;
     enum kind kind;
@@ -66,6 +67,7 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, void *reserved)
     (void)instance;
     (void)reserved;
     if (reason == DLL_PROCESS_ATTACH) InitializeCriticalSection(&queue_lock);
+    if (reason == DLL_PROCESS_DETACH) osi_stop();
     return TRUE;
 }
 
@@ -85,6 +87,7 @@ int __cdecl MgOrbitdllStartLauncher(void *session, uint id, uint arg2, const cha
 {
     (void)session;
     uplay_id = id;
+    osi_stop();
     ubi_save_set_game(id);
     ubi_log("StartLauncher uplay_id=%u arg2=%u language=%s extra=%s -> attached (offline)", id, arg2,
             language ? language : "-", extra ? extra : "-");
@@ -127,6 +130,14 @@ void __cdecl MgOrbitdllGetOrbitServer(void *session, uint request, void *listene
 {
     (void)session;
     (void)unused;
+    /* The Windows AC2 listener constructs a connection around a genuine
+     * OVERLAPPED pipe server handle. Ownership passes to the game in Update.
+     * No connected status is manufactured; osi_open must create both ends. */
+    if (uplay_id == 4 && sub_id == 7) {
+        ubi_log("GetOrbitServer request=%u sub_id=%u -> queued local", request, sub_id);
+        if (listener) push(K_SERVER, request, listener, 0, -1);
+        return;
+    }
     ubi_log("GetOrbitServer request=%u sub_id=%u -> none", request, sub_id);
     if (listener) ((server_cb)slot0(listener))(listener, request, INVALID_HANDLE_VALUE);
 }
@@ -268,6 +279,12 @@ static void deliver_list(pending *p)
 static void deliver(pending *p)
 {
     switch (p->kind) {
+    case K_SERVER: {
+        HANDLE pipe = osi_open();
+        if (p->listener) ((server_cb)slot0(p->listener))(p->listener, p->request, pipe);
+        else if (pipe != INVALID_HANDLE_VALUE) CloseHandle(pipe);
+        break;
+    }
     case K_LOGIN:
         ubi_log("GetLoginDetails request=%u -> user=%s (offline)", p->request, ubi_user_name());
         if (p->listener) ((login_cb)slot0(p->listener))(p->listener, p->request, ubi_user_name(), L"", "");
@@ -298,6 +315,7 @@ static void deliver(pending *p)
 void __cdecl MgOrbitdllUpdate(void *session)
 {
     (void)session;
+    osi_tick();
     /* only what was queued before this call: a callback may queue more for the next Update */
     EnterCriticalSection(&queue_lock);
     pending *p = queue_head;
@@ -309,6 +327,7 @@ void __cdecl MgOrbitdllUpdate(void *session)
         free(p);
         p = next;
     }
+    osi_tick();
 }
 
 int __cdecl MgOrbitdllCheckUpdate(void *session)
