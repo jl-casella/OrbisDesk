@@ -49,7 +49,7 @@ PREFIX_MAP=['-ffile-prefix-map=%s=.'%ROOT,'-ffile-prefix-map=%s=vk-h0'%(pathlib.
 SOURCE=ROOT/'.deps/wine/source';BUILD=ROOT/'.deps/wine/runtime/build';out=ROOT/'out/dshow-i386';work=ROOT/'build/dshow-i386'
 PLMPEG=ROOT/'.deps/downloads/pl_mpeg-c871f2be';PLMPEG_SHA='3a8cb30c83c2a1147719c30fe0c8b93da2987aa43140077c575b39aaa75fc2c9'
 ARCH='i386-windows'
-TARGETS=('quartz.dll','devenum.dll','msdmo.dll','avicap32.dll','msvfw32.dll','l3codecx.ax')
+TARGETS=('quartz.dll','devenum.dll','msdmo.dll','avicap32.dll','msvfw32.dll')
 REGISTER=('quartz.dll','devenum.dll')
 STAMP='1793390636';TIME='#time=1dd68a9cb52bf36'
 def sha(path):return hashlib.sha256(pathlib.Path(path).read_bytes()).hexdigest()
@@ -232,12 +232,14 @@ for name in TARGETS:
     if name in present and name not in verified_overlays:raise SystemExit(name+' has no verified overlap provider')
     found[name]=path
 MP3_PATCH=ROOT/'patches/wine/0005-quartz-mp3-without-gstreamer.patch'
-for module,marker in ((found['quartz.dll'],b"winegstreamer's MPEG-1 splitter is unavailable"),
-                      (found['l3codecx.ax'],b"winegstreamer's MP3 decoder is unavailable")):
-    if marker not in module.read_bytes():
-        raise SystemExit('Missing issue #143 no-GStreamer MP3 marker in '+str(module))
-if 'l3codecx.ax' not in present:
-    raise SystemExit('l3codecx.ax was not staged into the 32-bit Wine view')
+if b"winegstreamer's MPEG-1 splitter is unavailable" not in found['quartz.dll'].read_bytes():
+    raise SystemExit('Missing issue #143 no-GStreamer MP3 marker in '+str(found['quartz.dll']))
+wine_i386=json.loads((ROOT/'out/wine-i386/manifest.json').read_text())
+l3_entry=wine_i386.get('w261',{}).get(ARCH,{}).get('l3codecx.ax')
+if not l3_entry:raise SystemExit('l3codecx.ax is missing from W261 32-bit module staging')
+l3_module=ROOT/'out/wine-i386'/l3_entry['path']
+if sha(l3_module)!=l3_entry['sha256'] or b"winegstreamer's MP3 decoder is unavailable" not in l3_module.read_bytes():
+    raise SystemExit('Missing issue #143 no-GStreamer MP3 marker in W261 '+str(l3_module))
 closure={};pending=list(found.values());edges={};unresolved=set()
 while pending:
     module=pending.pop()
@@ -411,7 +413,8 @@ manifest={'schema_version':1,'wine_commit':commit,'builder_sha256':sha(__file__)
                      'sha256':PLMPEG_SHA,'license':'MIT'},
           'wine_patch':{'path':str(MP3_PATCH.relative_to(ROOT)),'sha256':sha(MP3_PATCH),
                         'markers':{'quartz.dll':"winegstreamer's MPEG-1 splitter is unavailable",
-                                   'l3codecx.ax':"winegstreamer's MP3 decoder is unavailable"}},
+                                   'l3codecx.ax':"winegstreamer's MP3 decoder is unavailable"},
+                        'decoder_module_sha256':l3_entry['sha256']},
           'mp3_fallback':{'splitter':'CLSID_MPEG1Splitter','decoder':'CLSID_MPEGLayer3Decoder',
                           'decoder_module':'l3codecx.ax','codec':'Wine mp3dmod / bundled mpg123',
                           'scope':'elementary MPEG audio only'},
