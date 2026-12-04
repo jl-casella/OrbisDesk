@@ -2165,6 +2165,47 @@ revise('dlls/win32u/sysparams.c','''    if (is_virtual_desktop() || emulate_mode
         pw_mode_set_height = displays->dmPelsHeight;
     }
 ''','Log display mode changes (W248).')
+# W310 (Half-Life's Esc menu, W303 run-0172: cut to 512x384 at 640x480): wined3d pins a full-screen window's visible rect
+# to the mode it set (D3DKMT_ESCAPE_SET_PRESENT_RECT_WINE). Half-Life grew its window to 640x480 while 400x300 held,
+# then set 640x480 with ChangeDisplaySettings; the rect kept 400x300 and the surface stayed 512x384. Each mode a
+# thread sets moves its windows' pinned rects to the new mode and gives them their surfaces again.
+revise('dlls/win32u/sysparams.c','''        pw_mode_set_width = displays->dmPelsWidth;
+        pw_mode_set_height = displays->dmPelsHeight;
+    }
+''','''        pw_mode_set_width = displays->dmPelsWidth;
+        pw_mode_set_height = displays->dmPelsHeight;
+    }
+    if (ret == DISP_CHANGE_SUCCESSFUL)
+    {
+        RECT mode_rect = {0, 0, (INT)displays->dmPelsWidth, (INT)displays->dmPelsHeight};
+        DWORD tid = GetCurrentThreadId();
+        HWND *list = list_window_children( NtUserGetDesktopWindow() );
+        UINT n;
+
+        for (n = 0; list && list[n]; n++)
+        {
+            WND *win;
+            BOOL pinned = FALSE;
+            RECT was = {0};
+
+            if (get_window_thread( list[n], NULL ) != tid) continue;
+            if (!(win = get_win_ptr( list[n] )) || win == WND_OTHER_PROCESS || win == WND_DESKTOP) continue;
+            if (!IsRectEmpty( &win->present_rect ) && !EqualRect( &win->present_rect, &mode_rect ))
+            {
+                was = win->present_rect;
+                win->present_rect = mode_rect;
+                pinned = TRUE;
+            }
+            release_win_ptr( win );
+            if (!pinned) continue;
+            ERR( "PWSINK W310 present rect hwnd=%p %s -> %s\\n", list[n], wine_dbgstr_rect( &was ),
+                 wine_dbgstr_rect( &mode_rect ) );
+            NtUserSetWindowPos( list[n], 0, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE |
+                                SWP_FRAMECHANGED );
+        }
+        free( list );
+    }
+''',"A mode change moves the pinned full-screen rects of a thread's windows (W310).")
 # W251 (W249: SuperMarioKart's 64 MiB placed map found no flexible memory next to explorer): the placed range is
 # a reservation until RADV maps its alias there; then it is read/write.
 revise('dlls/win32u/vulkan.c','''        if (NtAllocateVirtualMemory( GetCurrentProcess(), &placed_info.pPlacedAddress, zero_bits,
