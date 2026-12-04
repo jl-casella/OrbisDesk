@@ -5127,14 +5127,9 @@ revise('kernelbase','process','''        for (k = 0; k < live_dir_count; k++)
 ''','A module loaded by its 8.3 path counts in the folder of a live guest (04.28).')
 
 # 04.26 (2026-11-18): MangoHud is never shown for seamonkey.exe. MDK's 32-bit libMangoHud faults at +0x9352 on PS4
-# (run-0147, 04.97); exclude its Vulkan layer for MDKD3D.EXE. A program on this
-# list gets no MangoHud layer: the Vulkan loader (vulkan-1.dll, tools/vk-h0/build-vulkan-loader.sh) reads the layer's
-# disable_environment, DISABLE_MANGOHUD (MangoHud.x86_64.json), with GetEnvironmentVariableW at each vkCreateInstance,
-# and a thread of such a guest reads "1" there. Every guest shares the process environment, so the answer is the
-# guest's, not a variable set for all. libMangoHud.dll may already be loaded for another program; the loader then
-# leaves it out of this program's chain, so it hooks and draws nothing for it. The closer reports no MangoHud in front
-# for it either ("PWOVERLAY mangohud in_front=0 ... excluded=1"), so ESTADISTICAS turns on the overlay's own readout and
-# Shift+F12 is not sent. Every other program keeps MangoHud, MangoJuice's settings and the show/hide.
+# (run-0147, 04.97); native/wine_hardware.c omits MANGOHUD=1 when starting MDKD3D.EXE, so the Vulkan loader never
+# enables the implicit layer for it. Keep it excluded from front-of-game overlay state too: libMangoHud.dll may
+# already be loaded for another guest in this Wine process. Every other program keeps MangoHud and its show/hide.
 # 04.26 (run-0234, every MangoHud program that stops presenting): the closer counted MangoHud in front only while a
 # Vulkan swapchain had presented to the window in front in the last 2 s. A page that does not change presents nothing,
 # so with SeaMonkey in front the report went 0 and 1 (window=0x900ba presented=0) and ESTADISTICAS toggled the
@@ -5196,23 +5191,11 @@ revise('kernelbase','process','''    TRACE( "(%s %p %lu)\\n", debugstr_w(name), 
     us_value.Buffer = val;
 ''','''    TRACE( "(%s %p %lu)\\n", debugstr_w(name), val, size );
 
-    /* 04.26: the Vulkan loader leaves MangoHud's layer out for a guest that never shows it (ps4_guest_no_hud) */
-    if (name && !wcsicmp( name, L"DISABLE_MANGOHUD" ) && ps4_guest_no_hud( ps4_guest_or_loading() ))
-    {
-        static LONG logged;
-
-        if (!InterlockedExchange( &logged, 1 ))
-            if (ps4_pw_traced()) ERR( "PWGUEST mangohud excluded module=%p: DISABLE_MANGOHUD=1 for its threads\\n", ps4_guest_or_loading()->module );
-        if (size < 2) return 2;
-        val[0] = '1';
-        val[1] = 0;
-        return 1;
-    }
     RtlInitUnicodeString( &us_name, name );
     us_value.Length = 0;
     us_value.MaximumLength = (size ? size - 1 : 0) * sizeof(WCHAR);
     us_value.Buffer = val;
-''','MangoHud is excluded for SeaMonkey and MDK (04.26, run-0147).')
+''','MangoHud front-of-game state excludes SeaMonkey and MDK (04.26, run-0147).')
 
 # 04.24 (run-0224: SeaMonkey with GPU compositing ended 10 s in, after the title ran out of descriptors at open=798:
 # pipes=435 of them, a Wine thread's seven pipe ends with the in-process server, about 62 live threads in the title).

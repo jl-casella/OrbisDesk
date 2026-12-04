@@ -1556,10 +1556,8 @@ int main(void)
     args[argc++]=dxvk_path;
     args[argc++]=dxvk_worker_trace?dxvk_info:pw_trace_on()?dxvk_warn:dxvk_error;
     if(dxvk_worker_trace)args[argc++]=dxvk_workers;
-    /* W086: the MangoHud Vulkan layer (implicit, registered in the prefix) is on for every
-     * Vulkan and OpenGL (Zink) program */
+    /* W086: MangoHud is on for Vulkan and OpenGL (Zink), except programs with a known layer fault. */
     static char mangohud[]="--env=MANGOHUD=1";
-    args[argc++]=mangohud;
     /* Hardware 2026-11-16: MangoJuice saved the HUD options and MangoHud ignored every one of them, drawing
      * its own defaults (fps, frametime, frame_timing, cpu_stats, gpu_stats). MangoHud looks for
      * $XDG_CONFIG_HOME, or $HOME/.config, plus /MangoHud/MangoHud.conf (src/config.cpp
@@ -1571,7 +1569,16 @@ int main(void)
      * C:\\mangohud\\MangoHud.conf exists MangoHud still reads that one first (its own Windows candidate, tried
      * before this variable): an escape hatch, and not a path anything here writes. */
     static char mangohud_conf[]="--env=MANGOHUD_CONFIGFILE=C:\\users\\orbis\\AppData\\Roaming\\MangoHud\\MangoHud.conf";
-    args[argc++]=mangohud_conf;
+    const char *program_name=exe_arg+11, *program_base=strrchr(program_name,'\\');
+    if(!program_base) program_base=strrchr(program_name,'/');
+    program_base=program_base?program_base+1:program_name;
+    /* 04.98: the i386 MangoHud layer faults in MDK at libMangoHud.dll+0x9352
+     * (run-0152). The Vulkan loader enables the implicit layer from MANGOHUD=1;
+     * do not set that variable for this executable, so it never loads the layer. */
+    if(strcasecmp(program_base,"MDKD3D.EXE")) {
+        args[argc++]=mangohud;
+        args[argc++]=mangohud_conf;
+    } else note(HW_BUILD " mangohud disabled program=%s reason=guest_fault\\n",program_base);
     /* W087: wined3d without 3D, so dxgi only enumerates (the Khronos loader verifies registry
      * drivers with a DXGI factory, and MangoHud asks it for the GPU); its OpenGL init failed
      * and left no adapter (W086: VK_ERROR_INCOMPATIBLE_DRIVER).
