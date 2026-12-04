@@ -358,7 +358,7 @@ sources=['native/steam/steam_client.cpp','native/steam/steam_storage_ui.inc.cpp'
          'native/steam/orbis_steam_open.c','native/steam/mbedtls_user_config.h',
          'native/steam/steam_valve_client.cpp','native/steam/steam_valve_client.h','native/steam/steam_valve_host.cpp','native/steam/steam_valve_host.h',
          'platform/ps4/pw_steamstub_profile.h','tools/build-steamstub-addon.py','LICENSES/Detours-MIT.txt',
-         'native/ubisoft/ubi_common.h','native/ubisoft/ubi_common.c','native/ubisoft/orbit_r2.c','native/ubisoft/orbit_r2.def',
+         'native/ubisoft/ubi_common.h','native/ubisoft/ubi_common.c','native/ubisoft/orbit_r2.c','native/ubisoft/orbit_r2.def','native/ubisoft/orbit_osi.h','native/ubisoft/orbit_osi_frame.h',
          'native/ubisoft/uplay_r1.c','native/ubisoft/uplay_r1.def']
 manifest={'build':BUILD,'object':str(out.relative_to(ROOT)),'object_sha256':sha(out),'exports':EXPORTS,
     'checked_against':str(wine.relative_to(ROOT)),'new_imports':new,'playden_revision':REVISION,

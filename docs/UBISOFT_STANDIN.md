@@ -2,7 +2,7 @@
 
 [English](UBISOFT_STANDIN.md) | [Español](UBISOFT_STANDIN-es.md)
 
-**Status:** implementation candidate. Host build and host Wine tests pass. Not yet run on the console.
+**Status:** AC2's local transport candidate reached Story and the laboratory on a physical PS4 Pro Baikal, firmware 12.50. The first Animus transition remains white. This is partial progress, not full-game acceptance. Far Cry 3 and Blood Dragon remain unverified on this console.
 
 ## Why, and the boundary
 
@@ -44,7 +44,7 @@ A game looks for the launcher in `HKLM\SOFTWARE\Ubisoft\Launcher` `InstallDir`, 
 - Every export is `__cdecl`. A listener is a game object whose vtable slot 0 is its one callback (`__thiscall`, the callee pops the arguments).
 - `StartLauncher` returns false, which means attached, keep running. It takes the game's Uplay id for the save folder.
 - `GetLoginDetails` answers in the next `Update` with the Windows user name, an empty password and no CD key.
-- `GetOrbitServer` answers at once with no server (`INVALID_HANDLE_VALUE`). `GetNetworkTraffic` never answers, as the launcher's DLL does. `GetLocText` returns an empty string.
+- For AC2's Uplay product 4 and subservice 7, `GetOrbitServer` queues a real local named-pipe connection, delivered from the next `Update`. The game owns the overlapped server endpoint; the DLL owns the peer and pumps it from `Update`, without a worker or remote server. The bounded byte-stream parser handles fragmented and coalesced frames and closes malformed input. Application requests remain unsupported and receive no invented replies. Other products and subservices still get `INVALID_HANDLE_VALUE` immediately. `GetNetworkTraffic` never answers, as the launcher's DLL does. `GetLocText` returns an empty string.
 - Savegames work like the launcher's: successes are delivered from `Update`, failures at once with error 3. The list's `SavegameInfo` array has 4-byte elements and is freed right after the callback.
 
 **Uplay API r1 (Far Cry 3):**
@@ -72,21 +72,25 @@ A write goes to `<slot>.save.tmp`, which replaces `<slot>.save` when the game cl
 
 The stand-ins append one line per call of interest to `Z:\orbisdesk\ubisoft-standin.log` (`/data/orbisdesk/ubisoft-standin.log` on the console), at most 1 MiB: `PWUBI orbit_r2 StartLauncher uplay_id=... -> attached (offline)`, `PWUBI uplay_r1 Start ...`, `save open ...`, and each offline-only call by name. Account data is never written there.
 
+The AC2 transport does not record packet payloads or capture executable memory. No graphics probes, proxy DLLs or thread-dump changes are part of this fix.
+
+On 2026-12-04, the user reported entering Story, seeing the laboratory and reaching the Animus with the transport candidate on OrbisDesk W303/05.64. The tested Orbit DLL SHA-256 was `44fe2d648352ff280519294e6200fd119956d590ed53b48af63e01518e9fe5ef`; matching logs also recorded local save reads and writes. That candidate included diagnostic capture, removed from the production change. The cleaned implementation requires its own package/console acceptance; the earlier result does not establish that it passes the Animus transition, shutdown or other games.
+
 ## Tests
 
 `python3 tools/test-ubisoft-standin.py` (WSL, `--wine` names the host Wine when the checkout's `.deps` has none):
 
 1. builds both DLLs as the hardware builder does;
 2. checks that their exports match the `.def` files (24 Orbit names, 113 Uplay names, the launcher DLLs' own);
-3. runs [tests/ubisoft_orbit_test.c](../tests/ubisoft_orbit_test.c) and [tests/ubisoft_uplay_test.c](../tests/ubisoft_uplay_test.c) under Wine.
+3. runs [the Orbit API test](../tests/ubisoft_orbit_test.c), [Uplay API test](../tests/ubisoft_uplay_test.c) and [local transport test](../tests/ubisoft_osi_test.c) under Wine.
 
-The tests cover the callback timing, sign-in, the save round trip at an offset, the file header, the list, removal, slot rules and an offline-only call.
+The tests cover callback timing, sign-in, the save round trip at an offset, the file header, the list, removal, slot rules and an offline-only call. They also check the real server endpoint, unsupported products/subservices, byte framing at every split, payload bounds, 32 connection/disconnection cycles and teardown, without generating application replies.
 
 The `--ubisoft` / `--register` registry behaviour was checked by hand under the host Wine: set for 33230, removed for another game, a real launcher's value kept, nothing written without the DLLs.
 
 ## Not verified yet
 
-- On the console: AC2 in Valve Steam (Online) mode reaching its menu and saving, and the log above. This is the first test.
-- AC2's Uplay id, and whether it checks the sign-in values (its code is encrypted by SteamStub).
+- AC2's first Animus transition and later gameplay. The current physical result remains a white screen after the laboratory.
+- The cleaned production DLL and a package built from the final PR revision on the console. The earlier instrumented candidate establishes only the limited progress described above.
 - Far Cry 3 and Blood Dragon are not installed on the test console. Which DLL they import (a game-shipped `uplay_r1_loader.dll` that loads `<InstallDir>\uplay_r1.dll` is expected) is unconfirmed.
 - An Online start from a PS4 Home tile runs one more `steam-open.exe` (`--ubisoft`) through the title's launch requests, as `--prepare-steam-host` does.

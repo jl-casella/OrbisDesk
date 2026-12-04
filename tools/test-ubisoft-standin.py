@@ -3,7 +3,8 @@
 """Host check of OrbisDesk's offline Ubisoft stand-ins (native/ubisoft, docs/UBISOFT_STANDIN.md).
 Builds ubiorbitapi_r2.dll and uplay_r1.dll as tools/build-steam-hosted.py does (i686-w64-mingw32-gcc), checks that
 their export names are the launcher DLLs' (the lists below), builds tests/ubisoft_orbit_test.c and
-tests/ubisoft_uplay_test.c, and runs both under the host Wine (.deps/wine/runtime/build/wine, or --wine) in a private
+tests/ubisoft_uplay_test.c and tests/ubisoft_osi_test.c, and runs them under the host Wine
+(.deps/wine/runtime/build/wine, or --wine) in a private
 prefix under the work folder. Each test prints OK. Never touches the console or a shared build folder.
 Run in WSL: python3 tools/test-ubisoft-standin.py"""
 import argparse,os,pathlib,shutil,subprocess,sys,tempfile
@@ -46,9 +47,10 @@ def main():
             print('%s: %d exports'%(dll,len(have)))
         env=dict(os.environ,WINEPREFIX=str(work/'prefix'),WINEDEBUG='-all')
         failed=0
-        for test,dll in (('ubisoft_orbit_test','ubiorbitapi_r2.dll'),('ubisoft_uplay_test','uplay_r1.dll')):
+        for test,dll in (('ubisoft_orbit_test','ubiorbitapi_r2.dll'),('ubisoft_uplay_test','uplay_r1.dll'),
+                         ('ubisoft_osi_test','ubiorbitapi_r2.dll')):
             subprocess.run([CC,*FLAGS,'-Wno-cast-function-type','-Wno-missing-field-initializers',
-                            str(ROOT/'tests'/(test+'.c')),'-o',str(work/(test+'.exe'))],check=True)
+                            '-I'+str(src),str(ROOT/'tests'/(test+'.c')),'-o',str(work/(test+'.exe'))],check=True)
             result=subprocess.run([args.wine,test+'.exe',dll],cwd=work,env=env,capture_output=True,text=True,timeout=600)
             lines=[l for l in result.stdout.splitlines() if l.strip()]
             ok=result.returncode==0 and lines and lines[-1]=='OK'
