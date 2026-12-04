@@ -2124,6 +2124,28 @@ revise('dlls/win32u/ps5drv.c','''            if (shape_bits && gpu_layers) apply
                 window->vk_pixels = NULL;
             }
 ''','A GDI paint replaces a stopped Vulkan image (W307).')
+# W308 (run-0167: Half-Life went black once a game started): it renders its OpenGL in its menu window and shows the
+# engine's own window, a popup it never paints (no background brush), over it. On Windows a window that never paints
+# leaves the screen as it was, so the game shows through it; here W248 chose the popup as the full screen window and
+# drew it alone: black. A window that never had a GDI paint or a Vulkan image is see-through for the full screen choice.
+revise('dlls/win32u/ps5drv.c','''    DWORD vk_time;          /* W307: NtGetTickCount of its last Vulkan frame */
+''','''    DWORD vk_time;          /* W307: NtGetTickCount of its last Vulkan frame */
+    BOOL painted;           /* W308: a GDI flush reached it */
+''','Whether a window ever painted (W308).')
+revise('dlls/win32u/ps5drv.c','''            if (shape_bits && gpu_layers) apply_shape( window, rect, &target, shape_info, shape_bits );
+            /* W307: GDI paints over a Vulkan image the program no longer presents */''','''            window->painted = TRUE;  /* W308 */
+            if (shape_bits && gpu_layers) apply_shape( window, rect, &target, shape_info, shape_bits );
+            /* W307: GDI paints over a Vulkan image the program no longer presents */''','Whether a window ever painted (W308).')
+revise('dlls/win32u/ps5drv.c','''                if (!window->shown) continue;
+                if (window->visible.left <= 0 && window->visible.top <= 0 && window->visible.right >= monitor_rect.right &&''','''                if (!window->shown) continue;
+                if (!window->painted && !window->vk_pixels) continue;  /* W308: never painted, see-through */
+                if (window->visible.left <= 0 && window->visible.top <= 0 && window->visible.right >= monitor_rect.right &&''',
+       'A window that never painted is not the full screen window (W308).')
+revise('dlls/win32u/ps5drv.c','''                    /* topmost ones too (d23 on hardware: Prince of Persia's window under DXVK is topmost) */
+                    if (!window->shown) continue;''','''                    /* topmost ones too (d23 on hardware: Prince of Persia's window under DXVK is topmost) */
+                    if (!window->shown) continue;
+                    if (!window->painted && !window->vk_pixels) continue;  /* W308 */''',
+       'A window that never painted is not the full screen window (W308).')
 # W248: every display mode change, with its thread (the guests share explorer's process; kernelbase's PWGUEST
 # lines name their threads and it restores the mode when the guest ends).
 revise('dlls/win32u/sysparams.c','''    if (is_virtual_desktop() || emulate_modeset) ret = DISP_CHANGE_SUCCESSFUL;
