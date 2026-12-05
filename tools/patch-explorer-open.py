@@ -7,7 +7,8 @@ shutil.copy2(project/'platform/ps4/pw_shell_open.h',root/'pw_shell_open.h')
 shutil.copy2(project/'tools/explorer-dos.h',root/'explorer-dos.h')
 p=root/'desktop.c';t=p.read_text();t=t.replace('#include "resource.h"','#include "resource.h"\n#include "pw_shell_open.h"',1)
 t=t.replace('#include "pw_shell_open.h"','#include "pw_shell_open.h"\n#include "explorer-dos.h"',1)
-t=t.replace('#include "explorer-dos.h"','#include "explorer-dos.h"\n'+r'''
+t=t.replace('WINE_DEFAULT_DEBUG_CHANNEL(explorer);\n','',1)
+t=t.replace('#include "explorer-dos.h"','#include "explorer-dos.h"\nWINE_DEFAULT_DEBUG_CHANNEL(explorer);\n'+r'''
 /* PoP D.4: programs a separate Windows process starts run here, as guests. It writes PW_TITLE_LAUNCH_FILE and
  * waits; this thread reads and removes it, starts the process, and writes the reply in
  * PW_TITLE_LAUNCH_REPLY_FILE (platform/ps4/pw_shell_open.h). */
