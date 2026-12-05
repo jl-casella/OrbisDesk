@@ -1049,7 +1049,7 @@ static BOOL ps4_guest_launch( const WCHAR *app_name, const WCHAR *cmd_line, DWOR
 
         if ((ULONG_PTR)guest->module != (ULONG_PTR)nt->OptionalHeader.ImageBase && dot && !wcsicmp( dot, L".tmp" ))
         {
-            ERR( "PWWOW guest32 tmp_moved app=%s module=%p preferred=%#lx: refused, relaunched alone\n",
+            ERR( "PWWOW guest32 tmp_moved app=%s module=%p preferred=%#lx: refused, relaunched alone\\n",
                  debugstr_w(app_name), guest->module, (unsigned long)nt->OptionalHeader.ImageBase );
             FreeLibrary( guest->module );
             guest->module = NULL;
