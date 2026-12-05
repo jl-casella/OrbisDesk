@@ -12,6 +12,14 @@ no image is committed. Writes only under --out, which must be empty or absent.
 use their own numbering (05.xx), which is not comparable with public releases, so the page never tells a visitor to
 update to a version that is not a public release. Without --releases, compat/versions.json {"releases": [...]} is read;
 with neither, every reported version counts as released.
+
+--covers steam resolves each game's cover on Steam's store (tools/compat_covers.py): the app id a report gives, else
+the game's name searched as Big Picture searches a non-Steam game. The page links to Steam's art; nothing is copied.
+Without it (the default, and in the tests) every game shows its initials. A name search can find a remake or another
+game with the same name (Need for Speed Most Wanted 2005 and 2012), so compat/covers.json, beside the reports on the
+compat-data branch, corrects a game by its slug: {"speed2": "none"} for its initials, {"speed2": 12345} for that app,
+or {"speed2": "https://cdn2.steamgriddb.com/grid/....png"} for an image of a game Steam does not sell (https, an
+allowed host, an image; linked like Steam's art, never copied).
 """
 import argparse
 import datetime
@@ -22,6 +30,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import compat_covers  # noqa: E402
 import compat_report as cr  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -33,6 +42,8 @@ def main(argv=None):
     parser.add_argument('--site', default=str(ROOT / 'site'), help='static page sources')
     parser.add_argument('--out', required=True)
     parser.add_argument('--releases', help='comma-separated public versions, e.g. 04.30,04.42')
+    parser.add_argument('--covers', choices=('none', 'steam'), default='none',
+                        help='steam: look each game\'s cover up on Steam\'s store (network)')
     args = parser.parse_args(argv)
     root, out = Path(args.root), Path(args.out)
     if out.exists() and any(out.iterdir()) and not (out / 'compat.json').exists():
@@ -48,6 +59,15 @@ def main(argv=None):
         if not isinstance(version, str) or not cr.VERSION_RE.match(version):
             raise SystemExit('release versions must look like 04.42: %r' % (version,))
     reported = set()
+    overrides = {}
+    covers_file = root / 'compat' / 'covers.json'
+    if covers_file.exists():
+        overrides = json.loads(covers_file.read_text(encoding='utf-8'))
+        for slug, value in (overrides.items() if isinstance(overrides, dict) else [(None, None)]):
+            if not isinstance(slug, str) or not (value == 'none' or (isinstance(value, int) and 0 < value < 2 ** 31)
+                                                  or (isinstance(value, str) and compat_covers.image_url_ok(value))):
+                raise SystemExit('compat/covers.json: "%s": each entry is "<slug>": "none", a Steam app id, or an https '
+                                 'image URL (.jpg, .png, .webp) on %s' % (slug, ', '.join(compat_covers.IMAGE_HOSTS)))
     for path in sorted((root / 'compat' / 'reports').glob('*/*.json')):
         try:
             report = json.loads(path.read_text(encoding='utf-8'))
@@ -70,8 +90,20 @@ def main(argv=None):
         game['reports'].sort(key=lambda r: (cr.version_key(r['orbisdesk']['version']), r['date'], r['source_issue']))
         newest = game['reports'][-1]
         game.update({'game': newest['game'], 'exe': newest['exe'], 'source': newest['source']})
-        if 'steam_app_id' in newest:
-            game['steam_app_id'] = newest['steam_app_id']
+        apps = [r['steam_app_id'] for r in game['reports'] if r.get('steam_app_id')]
+        if apps:
+            game['steam_app_id'] = apps[-1]  # the newest report that names one
+        override = overrides.get(game['slug'])
+        if isinstance(override, str) and override != 'none':  # an image URL: no lookup, no network
+            game['cover'] = {'source': 'override', 'url': override}
+            print('cover %s: image %s' % (game['slug'], override))
+        elif args.covers == 'steam' and override != 'none':
+            cover = compat_covers.cover_for(game['game'], override or game.get('steam_app_id'))
+            if cover and override:
+                cover['source'] = 'override'
+            if cover:
+                game['cover'] = cover
+            print('cover %s: %s' % (game['slug'], '%s app %d' % (cover['source'], cover['app']) if cover else 'initials'))
         listing.append(game)
     listing.sort(key=lambda g: g['game'].lower())
     if out.exists():

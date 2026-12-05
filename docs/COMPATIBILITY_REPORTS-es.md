@@ -89,6 +89,23 @@ uno es inválido, y la página anterior queda publicada.
 El texto del issue nunca llega a un comando de shell: los workflows le pasan el archivo del evento a la herramienta de
 Python.
 
+### El board de compatibilidad
+
+Los reportes se siguen en su propio board público, [OrbisDesk compatibility](https://github.com/users/jl-casella/projects/2),
+aparte del board de desarrollo. El board es para ordenar (nuevo, revisado, aceptado); el sitio sigue leyendo los
+reportes aceptados de `compat-data`.
+
+- El `projects: ["jl-casella/2"]` del formulario agrega un reporte nuevo al board solo cuando quien lo manda tiene
+  permiso de escritura en él: la regla de GitHub es que quien abre el issue tiene que tener permiso de escritura en los
+  proyectos indicados.
+- Los reportes de todos los demás llegan al board por el workflow **Auto-add** del board, con el filtro
+  `is:issue label:compatibility` en `jl-casella/OrbisDesk`. GitHub Free permite un workflow de auto-add por proyecto,
+  no necesita token y no agrega los issues que existían antes de activarlo (esos se agregan a mano). Se configura en
+  los ajustes del board, no por la API.
+- Que el sitio lea el board en vez de `compat-data` necesitaría un token personal fine-grained con lectura de
+  Projects, guardado como secret del repo, y una consulta GraphQL en la construcción del sitio. El board tendría
+  además texto de issues sin validar; `compat-data` guarda solo reportes que pasaron los controles. No está hecho.
+
 ## El sitio
 
 [site/](../site/) es HTML, CSS y JavaScript plano, sin bibliotecas externas.
@@ -96,6 +113,46 @@ Python.
 y español, búsqueda y filtros por estado y fuente. El texto de los reportes se inserta como texto, nunca como HTML.
 Cada juego abre su configuración, tomada del reporte más nuevo que funciona (así un reporte de regresión no tapa la
 configuración que andaba), y su historial por versión con enlaces a los issues.
+
+### Portadas
+
+Cada juego muestra una portada a su izquierda, resuelta al construir el sitio (`--covers steam`,
+[compat_covers.py](../tools/compat_covers.py)), en este orden:
+
+1. el app id de Steam que da un reporte (el campo **Steam app id** del formulario, o `app=` en la línea de
+   configuración);
+2. si no, el nombre del juego buscado en la tienda de Steam como Big Picture busca un juego que no es de Steam
+   ([steam_nonsteam.cpp](../native/steam/steam_nonsteam.cpp)): sin palabras de edición ni partes entre paréntesis,
+   solo un juego completo cuyo nombre en la tienda es el mismo juego (los números de secuela tienen que coincidir);
+3. si no, las iniciales del nombre.
+
+La página enlaza al arte de Steam (`shared.akamai.steamstatic.com`, cápsula vertical y después el header) sin
+referrer, y no copia ninguna imagen al repositorio ni al sitio; el pie dice que el arte pertenece a sus editoras y
+autores. Las
+portadas de Wikipedia que usa Big Picture no se usan: esas imágenes en su mayoría no son libres. El navegador del
+visitante carga el arte desde Steam.
+
+Un nombre puede coincidir con un remake del mismo nombre: Need for Speed Most Wanted (2005, `speed2.exe`) encuentra el
+juego de 2012. `compat/covers.json` en `compat-data` corrige un juego por su slug, una entrada por juego:
+
+```json
+{
+  "speed2": "https://cdn2.steamgriddb.com/grid/<file>.png",
+  "mdk": 38450,
+  "somegame": "none"
+}
+```
+
+- la URL de una imagen, para un juego que Steam no vende: solo `https://`, en `cdn2.steamgriddb.com` (SteamGridDB) o
+  en uno de los hosts de arte de Steam (`shared.akamai.steamstatic.com`, `cdn.akamai.steamstatic.com`,
+  `cdn.cloudflare.steamstatic.com`, `steamcdn-a.akamaihd.net`), con una ruta de letras, dígitos y `/_.-` que termina
+  en `.jpg`, `.jpeg`, `.png` o `.webp`, sin puerto, usuario ni `..`, y sin otra query que el `?t=<dígitos>` de Steam.
+  Se enlaza como el arte de Steam, nunca se copia, y no necesita buscar en Steam;
+- un app id de Steam: el arte de esa app;
+- `"none"`: las iniciales.
+
+Cualquier otra cosa hace fallar la construcción con el slug y las formas permitidas, y la página anterior queda
+publicada. La página controla la URL de una imagen con el mismo patrón antes de cargarla.
 
 ### Tu versión
 
@@ -156,13 +213,17 @@ jugador todavía elige el nombre del juego, el resultado, el modelo y el firmwar
 - Settings → Pages → Source: **GitHub Actions**.
 - El workflow de ingesta pushea a `compat-data` con el token del workflow. Si alguna vez protegés esa rama, permití que
   GitHub Actions pushee a ella.
-- El workflow de control crea las etiquetas `compat:valid`, `compat:needs-fix` y `compat:accepted` en su primera
-  corrida; el formulario agrega `compatibility`.
+- Las etiquetas `compatibility`, `compat:valid`, `compat:needs-fix` y `compat:accepted` tienen que existir: GitHub solo
+  aplica las etiquetas de una plantilla que ya existen, y el control corre solo sobre issues con `compatibility`
+  (creadas el 2026-12-05).
+- En el [board de compatibilidad](https://github.com/users/jl-casella/projects/2): Workflows → **Auto-add to
+  project** → repositorio `jl-casella/OrbisDesk`, filtro `is:issue label:compatibility`, y activarlo.
 
 ## Tests
 
 ```sh
 python3 tests/test_compat_report.py
+python3 tests/test_compat_covers.py
 python3 -m unittest tools/ci/test_pr_scope.py
 ```
 

@@ -10,6 +10,7 @@ on:
       - 'site/**'
       - 'tools/compat_report.py'
       - 'tools/build-compat-site.py'
+      - 'tools/compat_covers.py'
       - 'tools/make-app-icon.py'
       - 'tests/test_compat_report.py'
       - '.github/workflows/compat-pages.yml'
@@ -50,7 +51,7 @@ jobs:
         run: |
           releases=$(gh release list --limit 200 --json tagName \
             --jq '[.[].tagName | select(test("^orbisdesk-[0-9]{2}\\.[0-9]{2}-")) | capture("^orbisdesk-(?<v>[0-9]{2}\\.[0-9]{2})-").v] | unique | join(",")')
-          python3 tools/build-compat-site.py --root "$RUNNER_TEMP/data" --out "$RUNNER_TEMP/site" --releases "$releases"
+          python3 tools/build-compat-site.py --root "$RUNNER_TEMP/data" --out "$RUNNER_TEMP/site" --releases "$releases" --covers steam
       - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9
         with:

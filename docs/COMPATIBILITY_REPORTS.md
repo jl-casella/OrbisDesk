@@ -87,6 +87,22 @@ leaving the previous page online.
 
 The issue text never reaches a shell command: the workflows hand the event file to the Python tool.
 
+### The compatibility board
+
+Reports are tracked on their own public board, [OrbisDesk compatibility](https://github.com/users/jl-casella/projects/2),
+apart from the development board. The board is for triage (new, checked, accepted); the site still reads the accepted
+reports from `compat-data`.
+
+- The form's `projects: ["jl-casella/2"]` adds a new report to the board only when the reporter has write access to
+  it: GitHub's rule is "The person opening the issue must have write permissions for the specified projects".
+- Everyone else's reports reach the board through the board's **Auto-add** workflow, filtered on
+  `is:issue label:compatibility` in `jl-casella/OrbisDesk`. GitHub Free allows one auto-add workflow per project, it
+  needs no token, and it does not add issues that existed before it was turned on (add those by hand). It is set in
+  the board's settings, not through the API.
+- Reading the board instead of `compat-data` would need a fine-grained personal access token with Projects read
+  access, stored as a repository secret, and a GraphQL query in the site build. The board would then hold unvalidated
+  issue text; `compat-data` keeps only reports that passed the checks. Not done.
+
 ## The site
 
 [site/](../site/) is plain HTML, CSS and JavaScript with no external libraries.
@@ -94,6 +110,43 @@ The issue text never reaches a shell command: the workflows hand the event file 
 Spanish text, search, and filters by status and source. Report text is inserted as text, never as HTML. Each game opens
 its settings, taken from the newest report that works (so a regression report doesn't hide the setup that worked), and
 its history by version with links to the issues.
+
+### Covers
+
+Each game shows a cover at its left, resolved when the site is built (`--covers steam`,
+[compat_covers.py](../tools/compat_covers.py)), in this order:
+
+1. the Steam app id a report gives (the form's **Steam app id**, or `app=` in the settings snippet);
+2. else the game's name searched on Steam's store the way Big Picture searches a non-Steam game
+   ([steam_nonsteam.cpp](../native/steam/steam_nonsteam.cpp)): edition words and bracketed parts dropped, only a full
+   game whose store name is the same game (sequel numbers must match);
+3. else the name's initials.
+
+The page links to Steam's art (`shared.akamai.steamstatic.com`, portrait capsule then header) with no referrer, and
+copies no image into the repository or the site; the footer says the art belongs to its publishers and creators. Big Picture's
+Wikipedia covers are not used: those images are mostly non-free. A visitor's browser loads the art from Steam.
+
+A name can match a remake with the same name: Need for Speed Most Wanted (2005, `speed2.exe`) finds the 2012 game.
+`compat/covers.json` on `compat-data` corrects a game by its slug, one entry per game:
+
+```json
+{
+  "speed2": "https://cdn2.steamgriddb.com/grid/<file>.png",
+  "mdk": 38450,
+  "somegame": "none"
+}
+```
+
+- an image URL, for a game Steam does not sell: `https://` only, on `cdn2.steamgriddb.com` (SteamGridDB) or one of
+  Steam's art hosts (`shared.akamai.steamstatic.com`, `cdn.akamai.steamstatic.com`, `cdn.cloudflare.steamstatic.com`,
+  `steamcdn-a.akamaihd.net`), a path of letters, digits and `/_.-` ending in `.jpg`, `.jpeg`, `.png` or `.webp`, no
+  port, user or `..`, and no query other than Steam's `?t=<digits>`. It is linked like Steam's art, never copied, and
+  needs no Steam lookup;
+- a Steam app id: that app's art;
+- `"none"`: the initials.
+
+Anything else fails the build with the slug and the allowed forms, leaving the previous page online. The page checks
+an image URL against the same pattern before loading it.
 
 ### Your version
 
@@ -152,13 +205,17 @@ result, the console model and firmware. See [the overlay menu](OVERLAY_MENU.md#s
 - Settings → Pages → Source: **GitHub Actions**.
 - The ingest workflow pushes to `compat-data` with the workflow token. If that branch is ever protected, allow
   GitHub Actions to push to it.
-- The check workflow creates the `compat:valid`, `compat:needs-fix` and `compat:accepted` labels on its first run; the
-  form adds `compatibility`.
+- The labels `compatibility`, `compat:valid`, `compat:needs-fix` and `compat:accepted` must exist: GitHub only applies
+  a template's labels that already exist, and the check runs only on issues labelled `compatibility` (created
+  2026-12-05).
+- On the [compatibility board](https://github.com/users/jl-casella/projects/2): Workflows → **Auto-add to project** →
+  repository `jl-casella/OrbisDesk`, filter `is:issue label:compatibility`, then turn it on.
 
 ## Tests
 
 ```sh
 python3 tests/test_compat_report.py
+python3 tests/test_compat_covers.py
 python3 -m unittest tools/ci/test_pr_scope.py
 ```
 
