@@ -8361,7 +8361,9 @@ def build(arch,work,out):
         for line in dry.splitlines():
             if f'{base}/' not in line:continue
             for u in units:
-                line=line.replace(f'../../source/{sources[module][u]}',str(overlay/module/(u+'.c')))
+                # the unit's path only, not a longer one it begins (dlls/appwiz.cpl/appwiz.c and appwiz.cpl.spec)
+                line=re.sub(re.escape(f'../../source/{sources[module][u]}')+r'(?![\w.])',
+                            lambda _:str(overlay/module/(u+'.c')),line)
                 line=re.sub(r'(?<![\w/.])%s/%s-windows/%s\.o\b'%(re.escape(base),arch,u),str(work/module/(u+'.o')),line)
             line=re.sub(r'(?<![\w/.])%s(?![\w.])'%re.escape(target),str(work/module/name),line)
             commands.append(line)
