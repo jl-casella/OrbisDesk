@@ -164,7 +164,6 @@ Regenerar ambos idiomas: `python3 tools/build-doc-index.py`.
 - [HARDWARE_W228-es.md](HARDWARE_W228-es.md) — W228: modo ROOT y discos USB como unidades
 - [HARDWARE_W284-es.md](HARDWARE_W284-es.md) — OrbisDesk: paquete con nombre limpio (W284)
 - [HARDWARE_W285_W288-es.md](HARDWARE_W285_W288-es.md) — W285–W288: streams de audio de invitados, carpeta de logs de GPU, menú GRÁFICOS y MangoHud en wined3d
-- [TITAN_QUEST_DX11-es.md](TITAN_QUEST_DX11-es.md) — Titan Quest con DX11: DXVK y la anulación heredada de DXGI de Wine
 - [HARDWARE_guest-gpu-memory-es.md](HARDWARE_guest-gpu-memory-es.md) — Memoria de GPU de los invitados que terminan dentro de explorer
 - [HARDWARE_mando-hid-es.md](HARDWARE_mando-hid-es.md) — Mando como gamepad HID (stack HID de Wine dentro del proceso)
 - [HARDWARE_mando-juegos-analisis-es.md](HARDWARE_mando-juegos-analisis-es.md) — Mando para juegos después de W195: análisis (borrador, sin cambios de código)
@@ -247,6 +246,7 @@ Regenerar ambos idiomas: `python3 tools/build-doc-index.py`.
 - [SEAMONKEY_RESPONSIVENESS-es.md](SEAMONKEY_RESPONSIVENESS-es.md) — La respuesta de SeaMonkey en la consola
 - [SERVER_KQUEUE-es.md](SERVER_KQUEUE-es.md) — El wineserver en proceso espera con kqueue
 - [SHADER_CACHE-es.md](SHADER_CACHE-es.md) — Compilación de shaders, tiempo de cuadro y la caché de shaders en disco
+- [TITAN_QUEST_DX11-es.md](TITAN_QUEST_DX11-es.md) — Investigación del inicio de Titan Quest con DX11
 - [UBISOFT_STANDIN-es.md](UBISOFT_STANDIN-es.md) — Launcher de Ubisoft: reemplazos sin conexión
 - [VCRUNTIME_FALLBACK-es.md](VCRUNTIME_FALLBACK-es.md) — Las DLL del runtime de Visual C++ después de desinstalar un redistribuible (04.92)
 - [WARCRAFT3-es.md](WARCRAFT3-es.md) — Warcraft III 1.07: las importaciones estáticas de Storm y los videos AVI de introducción
