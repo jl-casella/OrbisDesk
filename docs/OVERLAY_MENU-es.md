@@ -68,6 +68,7 @@ Los colores son los del cliente de Steam: página `#1b2838`, franja `#171a21`, r
 | | MAPEO DE TECLAS (04.36) | acción: una pantalla con los botones del mando y sus teclas | por programa, `C:\orbis\padmaps\<exe>.ini` |
 | | TECLADO | acción: el teclado en pantalla | no |
 | SISTEMA | IDIOMA: español, inglés | deslizador | `lang=` |
+| | COMPARTIR AJUSTES | acción: un código QR con los ajustes del perfil elegido para un reporte de compatibilidad | `C:\orbis\compat\<exe>.txt` (solo lectura) |
 | SALIR | CERRAR EL PROGRAMA (VOLVER AL ESCRITORIO para un programa que corre solo) | acción | no |
 
 `overlay.ini`, `padtype.txt` y los valores del registro se escriben igual que antes. Los archivos existentes no necesitan cambios.
@@ -95,6 +96,30 @@ RENDERIZADO sólo se aplica a programas de 32 bits, así que queda en gris para 
 - El teclado y sus botones no cambian. O en el teclado sigue cerrando todo el menú.
 
 SALIR pide dos pulsaciones: X en la barra entra a la sección, y X en CERRAR EL PROGRAMA lo cierra. La ayuda avisa que el programa no pregunta y que lo no guardado se pierde.
+
+## COMPARTIR AJUSTES
+
+SISTEMA → COMPARTIR AJUSTES (X) abre una pantalla sobre toda la salida para el perfil de EXE elegido, como MAPEO DE
+TECLAS. Le pide al worker de registro de Explorer el modo de ejecución y los DLL overrides, espera hasta tres segundos
+(`LEYENDO EL REGISTRO...`) y después muestra:
+
+- a la izquierda, un código QR sobre blanco del formulario de reporte de compatibilidad con los ajustes de este perfil
+  ya completos ([reportes de compatibilidad](COMPATIBILITY_REPORTS-es.md#exportar-la-configuración-compartir-ajustes));
+- a la derecha, los valores que contiene: versión, arquitectura, modo de ejecución, renderizado, límite de FPS,
+  generación de cuadros, estirar, control, cursor, los intercambios, mouse en el stick derecho, mapeo de teclas y los
+  DLL overrides, y después dónde se guardó el archivo de texto, `C:\orbis\compat\<exe>.txt`.
+
+X vuelve a leer todo y reescribe el archivo; O vuelve a SISTEMA. Solo lee ajustes, así que la banda dice
+`PERFIL ELEGIDO: SOLO LECTURA`. Sin respuesta del registro, la pantalla lo dice y deja afuera el modo y los DLL
+overrides. El intercambio con el registro es `<overlay-share-poll>` / `<overlay-share-result>` (native/hw_pad.c,
+platform/ps4/pw_overlay_registry_guest.inc.c); la línea de configuración, el link y el texto del archivo los arma
+[hw_share.h](../native/hw_share.h). Log: `PWOVERLAY share exe=… registry=0|1 mode=… dlls=… render=… url=…
+qr=<versión> saved=0|1`.
+
+Validación: `tests/test_overlay_share_host.py` maneja el overlay real en el host (el ítem, un pedido, su respuesta,
+una respuesta equivocada o tardía, el vencimiento, el archivo, un perfil de 64 bits, sin perfil), decodifica el QR con
+un lector independiente y controla la línea de configuración con `tools/compat_report.py`. Todavía no está en un
+paquete ni se probó en una consola.
 
 ## MAPEO DE TECLAS (04.36)
 

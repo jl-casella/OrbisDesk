@@ -474,6 +474,17 @@ void pw_wine_pad_profile(const char *exe,int load)
         pw_hw_overlay_render_result(exe+23);
         return;
     }
+    /* SHARE SETTINGS (native/hw_overlay.c): Explorer's registry worker reads the execution mode and DLL overrides */
+    if(exe && !strcmp(exe,"<overlay-share-poll>")) {
+        extern void pw_hw_overlay_share_poll(char *reply,size_t size);
+        pw_hw_overlay_share_poll((char *)exe,260);  /* xinput_profile_params.exe: 260 bytes */
+        return;
+    }
+    if(exe && !strncmp(exe,"<overlay-share-result>",22)) {
+        extern void pw_hw_overlay_share_result(const char *result);
+        pw_hw_overlay_share_result(exe+22);
+        return;
+    }
     if(exe && !strncmp(exe,"<overlay-result>",16)) {pw_hw_overlay_exit_result(exe+16);return;}
     const char *base=exe;
     for(const char *at=exe;at && *at;at++) if(*at=='\\' || *at=='/') base=at+1;

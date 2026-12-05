@@ -45,7 +45,7 @@ A registry seed entry records **where** a value goes, never the value. Some valu
 
 The **OrbisDesk settings snippet** field takes a line such as
 `odc1;exe=mdk.exe;bits=32;mode=translator;dll=dxgi:native,builtin;fps=30;fg=0` and overrides the matching fields. The
-site's **Copy settings** button produces it. OrbisDesk does not export it yet (see the planned exporter below).
+site's **Copy settings** button and OrbisDesk's [SHARE SETTINGS](#exporting-settings-share-settings) produce it.
 
 ## What is checked
 
@@ -122,14 +122,30 @@ numbering (for example 05.73), so the page never asks a visitor to update to a v
 and marks such versions as development builds in the selector. Versions are still compared as numbers, so a report on
 a development build counts as newer than every lower public release.
 
-## Planned: exporting settings from OrbisDesk
+## Exporting settings: SHARE SETTINGS
 
-Not implemented. The idea: an overlay action, L3+R3 → SYSTEM → SHARE SETTINGS, for the selected EXE profile. It would
-read the overlay's `overlay.ini` keys, the architecture it already tracks, and, through Explorer's registry worker,
-`AppDefaults\<exe>\DllOverrides` and the execution mode. It would then show a QR code of the form's URL with
-`orbisdesk_settings` already filled in, and write the same snippet to `C:\orbis\compat\<exe>.txt`. Big Picture would
-add the Steam launch mode. It would never export full paths, registry seed values, account data, tokens, IPs or console
-ids.
+**Status, 2026-12-05: implemented, tested on the host only; not built into a package and not tried on a console.**
+
+L3+R3 → SYSTEM → **SHARE SETTINGS** shows the selected EXE profile's settings as a QR code of this form, and writes
+the same text to `C:\orbis\compat\<exe>.txt`. Scan it with a phone: the form opens with the EXE, the OrbisDesk
+version and release, and the **OrbisDesk settings snippet** filled in. The player still chooses the game's name, the
+result, the console model and firmware. See [the overlay menu](OVERLAY_MENU.md#share-settings) for the screen.
+
+- **What it contains:** the EXE name (left out when the form would refuse it), the architecture the overlay knows,
+  the execution mode, the DLL overrides, the renderer (32-bit programs), FPS limit, frame generation, stretch,
+  controller, cursor, the stick and button swaps, right stick mouse, whether a key mapping file exists
+  (`custom` or `none`), and the version and release.
+- **Where the registry values come from:** Explorer's registry worker, the one RENDERER uses, reads the execution mode
+  as winecfg does (a per-path profile under `HKCU\Software\OrbisDesk\Execution` whose path ends in the EXE name, then
+  `AppDefaults\<exe>\OrbisExecutionMode`, then `OrbisRunsAlone`) and the values of `AppDefaults\<exe>\DllOverrides`.
+  `d3d8` and `d3d9` are left out: RENDERER owns them. Two paths with the same EXE name and different modes give no
+  mode. With no answer within three seconds, the screen and file say the mode and DLL overrides were not read.
+- **What it never contains:** paths, registry seed values, account names, tokens, IP addresses or console ids.
+- **The QR code:** OrbisDesk's own encoder ([hw_qr.h](../native/hw_qr.h)), byte mode, level M (L when M does not
+  fit), up to version 20. A typical form link is about 210 characters, version 15. A link too long for version 20
+  falls back to a QR code of the snippet alone; the file always has both.
+- **Steam titles:** the Steam launch mode lives in the game's folder, which the overlay does not read; choose it in
+  the form.
 
 ## Enabling it (maintainer, once)
 
