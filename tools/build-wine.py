@@ -92,17 +92,6 @@ def main():
     # Incremental bring-up: upstream -B also reruns configure and makedep for
     # every DLL. Reproducibility rebuilds are a separate, explicit validation.
     script = script.replace('make -B -j', 'make -j')
-    # The driver refuses any modified checkout, the block's own source patches too (prebuilt-blocks run
-    # 47362327560: "Wine checkout is dirty" right after the MP3 patch was applied). wine_source_patches.apply()
-    # above already stops on anything but exactly those patches, so the driver's own check is dropped.
-    dirty = ('    if [ -n "$(git -C "$source_dir" status --porcelain)" ]; then\n'
-             '        fail "Wine checkout is dirty: $source_dir"\n'
-             '    fi\n')
-    if script.count(dirty) != 1:
-        raise SystemExit('Unexpected clean-source check in ' + str(builder))
-    if wine_source_patches.state() != 'applied':
-        raise SystemExit('Wine source is not exactly the pin plus ' + ', '.join(p.name for p in wine_source_patches.PATCHES))
-    script = script.replace(dirty, '')
     runtime = ROOT / '.deps/wine/runtime'
     # Configure through the relative path (srcdir = ../../source in the Makefile), as the tree was first made:
     # the module builders' "make -n -W ../../source/..." recipes match source paths textually (W303 found
