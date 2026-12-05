@@ -68,6 +68,7 @@ The colours are the Steam client's: page `#1b2838`, band `#171a21`, highlight `#
 | | KEY MAPPING (04.36) | action: a screen of the pad's buttons and their keys | per program, `C:\orbis\padmaps\<exe>.ini` |
 | | KEYBOARD | action: the on-screen keyboard | no |
 | SYSTEM | LANGUAGE: Spanish, English | slider | `lang=` |
+| | SHARE SETTINGS | action: a QR code of the selected profile's settings for a compatibility report | `C:\orbis\compat\<exe>.txt` (read only) |
 | EXIT | CLOSE THE PROGRAM (BACK TO THE DESKTOP for a program that runs alone) | action | no |
 
 `overlay.ini`, `padtype.txt` and the registry values are written exactly as before. Existing files need no change.
@@ -95,6 +96,30 @@ RENDERER only applies to 32-bit programs, so it is greyed out for a 64-bit one:
 - The keyboard and its buttons are unchanged. O on the keyboard still closes the whole menu.
 
 EXIT takes two presses: X on the rail enters the section, then X on CLOSE THE PROGRAM closes it. The help explains that the program is not asked and unsaved work is lost.
+
+## SHARE SETTINGS
+
+SYSTEM → SHARE SETTINGS (X) opens a screen over the whole output for the selected EXE profile, as KEY MAPPING does.
+It asks Explorer's registry worker for the execution mode and DLL overrides, waits up to three seconds
+(`READING THE REGISTRY...`), then shows:
+
+- at the left, a QR code on white of the compatibility report form with this profile's settings filled in
+  ([compatibility reports](COMPATIBILITY_REPORTS.md#exporting-settings-share-settings));
+- at the right, the values it holds: version, architecture, execution mode, renderer, FPS limit, frame generation,
+  stretch, controller, cursor, the swaps, right stick mouse, key mapping and the DLL overrides, then where the text
+  file was saved, `C:\orbis\compat\<exe>.txt`.
+
+X reads everything again and rewrites the file; O goes back to SYSTEM. It only reads settings, so the band says
+`SELECTED PROFILE: READ ONLY`. Without a registry answer the screen says so and leaves the mode and DLL overrides out.
+The registry exchange is `<overlay-share-poll>` / `<overlay-share-result>` (native/hw_pad.c,
+platform/ps4/pw_overlay_registry_guest.inc.c); the snippet, link and file text are built by
+[hw_share.h](../native/hw_share.h). Log: `PWOVERLAY share exe=… registry=0|1 mode=… dlls=… render=… url=… qr=<version>
+saved=0|1`.
+
+Validation: `tests/test_overlay_share_host.py` drives the real overlay on the host (the item, one request, its
+answer, a wrong or late answer, the timeout, the file, a 64-bit profile, no profile), decodes the QR code with an
+independent reader and checks the snippet with `tools/compat_report.py`. Not yet built into a package or tried on a
+console.
 
 ## KEY MAPPING (04.36)
 

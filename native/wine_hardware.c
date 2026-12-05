@@ -44,6 +44,11 @@
 #ifndef HW_VERSION
 #define HW_VERSION "04.02"
 #endif
+/* the overlay's SHARE SETTINGS puts them in a compatibility report (native/hw_overlay.c, weak references) */
+const char *pw_hw_app_version(void);
+const char *pw_hw_app_version(void) {return HW_VERSION;}
+const char *pw_hw_app_release(void);
+const char *pw_hw_app_release(void) {return HW_RELEASE;}
 #define HW_DIR "/data/orbisdesk/w303"
 #define HW_EXE "C:\\windows\\explorer.exe"
 #define HW_RESULT "text-result.txt"

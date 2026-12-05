@@ -44,8 +44,8 @@ Una entrada de registry seed guarda **dónde** va un valor, nunca el valor. Algu
 
 El campo **OrbisDesk settings snippet** acepta una línea como
 `odc1;exe=mdk.exe;bits=32;mode=translator;dll=dxgi:native,builtin;fps=30;fg=0` y reemplaza los campos que coinciden.
-El botón **Copiar configuración** del sitio la genera. OrbisDesk todavía no la exporta (ver el exportador previsto más
-abajo).
+La generan el botón **Copiar configuración** del sitio y [COMPARTIR AJUSTES](#exportar-la-configuración-compartir-ajustes)
+de OrbisDesk.
 
 ## Qué se controla
 
@@ -124,14 +124,32 @@ su propia numeración (por ejemplo 05.73), así que la página nunca le pide a u
 que no es un release público, y en el selector las marca como builds de desarrollo. Las versiones se siguen comparando
 como números, así que un reporte de una build de desarrollo cuenta como más nuevo que cualquier release público menor.
 
-## Previsto: exportar la configuración desde OrbisDesk
+## Exportar la configuración: COMPARTIR AJUSTES
 
-No está implementado. La idea: una acción del overlay, L3+R3 → SYSTEM → SHARE SETTINGS, para el perfil de EXE
-elegido. Leería las claves de `overlay.ini` del overlay, la arquitectura que ya registra y, por el worker de registro de
-Explorer, `AppDefaults\<exe>\DllOverrides` y el modo de ejecución. Después mostraría un código QR con la URL del
-formulario y `orbisdesk_settings` ya completo, y escribiría la misma línea en `C:\orbis\compat\<exe>.txt`. Big Picture
-agregaría el modo de lanzamiento de Steam. Nunca exportaría rutas completas, valores de registry seed, datos de
-cuentas, tokens, IPs ni IDs de consola.
+**Estado, 2026-12-05: implementado y probado solo en el host; no está en un paquete ni se probó en una consola.**
+
+L3+R3 → SISTEMA → **COMPARTIR AJUSTES** muestra los ajustes del perfil de EXE elegido como un código QR de este
+formulario, y escribe el mismo texto en `C:\orbis\compat\<exe>.txt`. Se escanea con el teléfono: el formulario se
+abre con el EXE, la versión y el release de OrbisDesk, y el campo **OrbisDesk settings snippet** ya completos. El
+jugador todavía elige el nombre del juego, el resultado, el modelo y el firmware de la consola. La pantalla está en
+[el menú del overlay](OVERLAY_MENU-es.md#compartir-ajustes).
+
+- **Qué contiene:** el nombre del EXE (se omite cuando el formulario lo rechazaría), la arquitectura que conoce el
+  overlay, el modo de ejecución, los DLL overrides, el renderizado (programas de 32 bits), el límite de FPS, la
+  generación de cuadros, estirar, el control, el cursor, los intercambios de sticks y botones, el mouse en el stick
+  derecho, si existe un archivo de mapeo de teclas (`custom` o `none`), y la versión y el release.
+- **De dónde salen los valores del registro:** el worker de registro de Explorer, el mismo que usa RENDERIZADO, lee el
+  modo de ejecución como lo lee winecfg (un perfil por ruta bajo `HKCU\Software\OrbisDesk\Execution` cuya ruta
+  termina en el nombre del EXE, después `AppDefaults\<exe>\OrbisExecutionMode`, después `OrbisRunsAlone`) y los
+  valores de `AppDefaults\<exe>\DllOverrides`. `d3d8` y `d3d9` quedan afuera: son de RENDERIZADO. Dos rutas con el
+  mismo nombre de EXE y distinto modo no dan modo. Sin respuesta en tres segundos, la pantalla y el archivo dicen que
+  el modo y los DLL overrides no se leyeron.
+- **Qué nunca contiene:** rutas, valores de registry seed, nombres de cuenta, tokens, direcciones IP ni IDs de consola.
+- **El código QR:** el codificador propio de OrbisDesk ([hw_qr.h](../native/hw_qr.h)), modo byte, nivel M (L cuando
+  M no alcanza), hasta la versión 20. Un link típico del formulario tiene unos 210 caracteres, versión 15. Un link
+  demasiado largo para la versión 20 pasa a un QR de la línea de configuración sola; el archivo siempre tiene las dos.
+- **Juegos de Steam:** el modo de lanzamiento de Steam está en la carpeta del juego, que el overlay no lee; se elige
+  en el formulario.
 
 ## Activarlo (maintainer, una vez)
 
