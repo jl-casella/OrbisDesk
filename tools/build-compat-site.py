@@ -1,0 +1,91 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: LGPL-2.1-or-later
+"""Build the compatibility site: copy site/ and write compat.json from compat/reports/**.json.
+
+Every report is validated again (tools/compat_report.py), so a bad hand-edited file fails the build instead of the
+page. The header and tab icon (icon.png) is the app's own PKG icon, drawn by tools/make-app-icon.py at build time, so
+no image is committed. Writes only under --out, which must be empty or absent.
+
+  python3 tools/build-compat-site.py --out build/compat-site --releases 04.30,04.37,04.42
+
+--releases lists the public product versions (the orbisdesk-NN.NN-<sha> release tags). Local and hardware test builds
+use their own numbering (05.xx), which is not comparable with public releases, so the page never tells a visitor to
+update to a version that is not a public release. Without --releases, compat/versions.json {"releases": [...]} is read;
+with neither, every reported version counts as released.
+"""
+import argparse
+import datetime
+import json
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import compat_report as cr  # noqa: E402
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument('--root', default=str(ROOT), help='repository root holding compat/')
+    parser.add_argument('--site', default=str(ROOT / 'site'), help='static page sources')
+    parser.add_argument('--out', required=True)
+    parser.add_argument('--releases', help='comma-separated public versions, e.g. 04.30,04.42')
+    args = parser.parse_args(argv)
+    root, out = Path(args.root), Path(args.out)
+    if out.exists() and any(out.iterdir()) and not (out / 'compat.json').exists():
+        raise SystemExit('refusing to write into a non-empty directory that is not a previous site build: %s' % out)
+    games, failed = {}, 0
+    releases = None
+    versions_file = root / 'compat' / 'versions.json'
+    if args.releases is not None:
+        releases = [v.strip() for v in args.releases.split(',') if v.strip()]
+    elif versions_file.exists():
+        releases = json.loads(versions_file.read_text(encoding='utf-8')).get('releases')
+    for version in releases or []:
+        if not isinstance(version, str) or not cr.VERSION_RE.match(version):
+            raise SystemExit('release versions must look like 04.42: %r' % (version,))
+    reported = set()
+    for path in sorted((root / 'compat' / 'reports').glob('*/*.json')):
+        try:
+            report = json.loads(path.read_text(encoding='utf-8'))
+            cr.validate_report(report)
+            if path.parent.name != cr.slug(report) or path.stem != str(report['source_issue']):
+                raise cr.Invalid('file must be at %s' % cr.report_path('', report).as_posix())
+        except (cr.Invalid, ValueError) as error:
+            failed += 1
+            print('%s: %s' % (path.relative_to(root).as_posix(), str(error).replace('\n', '; ')), file=sys.stderr)
+            continue
+        game = games.setdefault(cr.slug(report), {'slug': cr.slug(report), 'reports': []})
+        game['reports'].append(report)
+        reported.add(report['orbisdesk']['version'])
+    if failed:
+        raise SystemExit('%d invalid report(s)' % failed)
+    released = sorted(set(releases) if releases else reported, key=cr.version_key)
+    latest = released[-1] if released else None
+    listing = []
+    for game in games.values():
+        game['reports'].sort(key=lambda r: (cr.version_key(r['orbisdesk']['version']), r['date'], r['source_issue']))
+        newest = game['reports'][-1]
+        game.update({'game': newest['game'], 'exe': newest['exe'], 'source': newest['source']})
+        if 'steam_app_id' in newest:
+            game['steam_app_id'] = newest['steam_app_id']
+        listing.append(game)
+    listing.sort(key=lambda g: g['game'].lower())
+    if out.exists():
+        shutil.rmtree(out)
+    shutil.copytree(args.site, out)
+    subprocess.run([sys.executable, str(ROOT / 'tools' / 'make-app-icon.py'), str(out / 'icon.png')], check=True,
+                   stdout=subprocess.DEVNULL)
+    data = {'schema': cr.SCHEMA_VERSION, 'generated': datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%d'),
+            'latest_version': latest, 'releases': released, 'games': listing}
+    (out / 'compat.json').write_text(json.dumps(data, ensure_ascii=False, separators=(',', ':')) + '\n', encoding='utf-8')
+    print('compat site: %d game(s), %d report(s), latest %s -> %s'
+          % (len(listing), sum(len(g['reports']) for g in listing), latest, out))
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
