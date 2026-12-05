@@ -1086,25 +1086,33 @@ static int windows_unix_path(const char *windows_path,char *out,size_t size)
     out[n]=0;return 1;
 }
 
-/* Imported games carry an optional WoW64 CPU choice in a sidecar next to the executable.
- * Keep native WoW64 as the default; only the exact translator marker selects wowprospero. */
-static const char *pw_hw_guest_cpu(const char *windows_exe,char *argument,size_t argument_size,const char **source)
+/* A relaunch's own settings, which kernelbase writes right before the switch (tools/build-guest-hw.py, the program
+ * reads them from its registry; this launcher reads none): "cpu=wowprospero.dll" for a 32-bit program set to
+ * "Exclusive, x86 translator" in winecfg (platform/ps4/pw_execution_mode.h), "dxgi=<order>" for a program with its
+ * own winecfg Libraries override of dxgi. Read once, only by the switch it was written for, and removed in any case. */
+#define HW_NEXT_PROFILE "/data/orbisdesk/next-profile.txt"
+static char profile_cpu[32],profile_dxgi[32];
+static void relaunch_profile_read(int switched)
 {
-    char unix_exe[1024],sidecar[1100],value[64];
-    const char *backend="wow64native.dll",*slash;
-    *source="default";
-    if(!windows_unix_path(windows_exe,unix_exe,sizeof(unix_exe)) || !(slash=strrchr(unix_exe,'/'))) goto done;
-    int n=snprintf(sidecar,sizeof(sidecar),"%.*s/orbisdesk-wow64-cpu.txt",(int)(slash-unix_exe),unix_exe);
-    if(n<0 || (size_t)n>=sizeof(sidecar)) goto done;
-    FILE *fp=fopen(sidecar,"r");
-    if(!fp) goto done;
-    *source="sidecar-invalid";
-    if(!fgets(value,sizeof(value),fp)){fclose(fp);goto done;}
-    fclose(fp);
-    value[strcspn(value,"\r\n")]=0;
-    if(!strcmp(value,"wowprospero.dll")){backend="wowprospero.dll";*source="sidecar";}
-    else if(!strcmp(value,"wow64native.dll"))*source="sidecar";
-done:
+    char line[96];
+    FILE *fp=switched?fopen(HW_NEXT_PROFILE,"r"):NULL;
+    profile_cpu[0]=profile_dxgi[0]=0;
+    if(fp) {
+        while(fgets(line,sizeof(line),fp)) {
+            line[strcspn(line,"\r\n")]=0;
+            if(!strcmp(line,"cpu=wowprospero.dll")) snprintf(profile_cpu,sizeof(profile_cpu),"%s",line+4);
+            else if(!strncmp(line,"dxgi=",5) && line[5] && strspn(line+5,"abcdefghijklmnopqrstuvwxyz,")==strlen(line+5))
+                snprintf(profile_dxgi,sizeof(profile_dxgi),"%s",line+5);
+        }
+        fclose(fp);
+        note(HW_BUILD " relaunch_profile cpu=%s dxgi=%s\n",profile_cpu[0]?profile_cpu:"-",profile_dxgi[0]?profile_dxgi:"-");
+    }
+    unlink(HW_NEXT_PROFILE);
+}
+static const char *pw_hw_guest_cpu(char *argument,size_t argument_size,const char **source)
+{
+    const char *backend=profile_cpu[0]?profile_cpu:"wow64native.dll";
+    *source=profile_cpu[0]?"winecfg":"default";
     snprintf(argument,argument_size,"--wow64-cpu=%s",backend);
     return backend;
 }
@@ -1577,8 +1585,10 @@ int main(void)
     args[argc++]=dxvk_path;
     args[argc++]=dxvk_worker_trace?dxvk_info:pw_trace_on()?dxvk_warn:dxvk_error;
     if(dxvk_worker_trace)args[argc++]=dxvk_workers;
-    /* W086: MangoHud is on for Vulkan and OpenGL (Zink), except programs with a known layer fault. */
+    /* W086: the MangoHud Vulkan layer (implicit, registered in the prefix) is on for every
+     * Vulkan and OpenGL (Zink) program */
     static char mangohud[]="--env=MANGOHUD=1";
+    args[argc++]=mangohud;
     /* Hardware 2026-11-16: MangoJuice saved the HUD options and MangoHud ignored every one of them, drawing
      * its own defaults (fps, frametime, frame_timing, cpu_stats, gpu_stats). MangoHud looks for
      * $XDG_CONFIG_HOME, or $HOME/.config, plus /MangoHud/MangoHud.conf (src/config.cpp
@@ -1590,16 +1600,7 @@ int main(void)
      * C:\\mangohud\\MangoHud.conf exists MangoHud still reads that one first (its own Windows candidate, tried
      * before this variable): an escape hatch, and not a path anything here writes. */
     static char mangohud_conf[]="--env=MANGOHUD_CONFIGFILE=C:\\users\\orbis\\AppData\\Roaming\\MangoHud\\MangoHud.conf";
-    const char *program_name=exe_arg+11, *program_base=strrchr(program_name,'\\');
-    if(!program_base) program_base=strrchr(program_name,'/');
-    program_base=program_base?program_base+1:program_name;
-    /* 04.98: the i386 MangoHud layer faults in MDK at libMangoHud.dll+0x9352
-     * (run-0152). The Vulkan loader enables the implicit layer from MANGOHUD=1;
-     * do not set that variable for this executable, so it never loads the layer. */
-    if(strcasecmp(program_base,"MDKD3D.EXE")) {
-        args[argc++]=mangohud;
-        args[argc++]=mangohud_conf;
-    } else note(HW_BUILD " mangohud disabled program=%s reason=guest_fault\\n",program_base);
+    args[argc++]=mangohud_conf;
     /* W087: wined3d without 3D, so dxgi only enumerates (the Khronos loader verifies registry
      * drivers with a DXGI factory, and MangoHud asks it for the GPU); its OpenGL init failed
      * and left no adapter (W086: VK_ERROR_INCOMPATIBLE_DRIVER).
@@ -1614,7 +1615,7 @@ int main(void)
     /* W137: phase 5A, 32-bit code runs natively in compatibility mode (wow64native, W135 probe);
      * wow64.dll falls back to wowprospero.dll when wow64native does not start */
     static char wow64_cpu[40]="--wow64-cpu=wow64native.dll";
-    const char *wow64_backend="wow64native.dll",*wow64_source="default";
+    relaunch_profile_read(switched);
     int machine=pe_machine(exe_arg+11);
     /* W129: a program started on its own (relaunch or launch.txt) starts in its own folder, as
      * Explorer would open it; Wine takes the process's current directory from the Unix one.
@@ -1669,14 +1670,15 @@ int main(void)
      * wow64native's profiler (PW_NATIVE_PROFILE, PW_QPC_TSC_HZ), which measured the W159-W167 work. */
     static char vk_batch[]="--env=PW_VK_BATCH=1";
     if(machine==0x14c) {
-        wow64_backend=pw_hw_guest_cpu(exe_arg+11,wow64_cpu,sizeof(wow64_cpu),&wow64_source);
-        args[argc++]=wow64_cpu;
-        cpu=!strcmp(wow64_backend,"wowprospero.dll")?"wowprospero":"wow64native";
-        note(HW_BUILD " wow64_cpu image=%s backend=%s source=%s\n",exe_arg+11,wow64_backend,wow64_source);
-        if(pw_trace_on()) args[debug_arg]=pe32_log;
-        args[d3d_arg]=d3d_vulkan;
-        if(!strcmp(wow64_backend,"wow64native.dll")) args[argc++]=native_signals;
-        else unsetenv("PW_NATIVE_SIGNALS");
+        /* PR 147: wowprospero.dll for a relaunch set to "Exclusive, x86 translator" (relaunch_profile_read); its
+         * signals are prospero-win's own, so PW_NATIVE_SIGNALS (wow64native's) is not set for it */
+        const char *source;
+        const char *backend=pw_hw_guest_cpu(wow64_cpu,sizeof(wow64_cpu),&source);
+        int translator=!strcmp(backend,"wowprospero.dll");
+        args[argc++]=wow64_cpu;cpu=translator?"wowprospero":"wow64native";
+        note(HW_BUILD " wow64_cpu backend=%s source=%s\n",backend,source);
+        if(pw_trace_on()) args[debug_arg]=pe32_log;args[d3d_arg]=d3d_vulkan;
+        if(!translator) args[argc++]=native_signals;
         args[argc++]=fit;args[argc++]=vk_batch;
     }
     /* B0 of the plan for 32-bit guests of explorer (pe32-en-explorer-plan.md): explorer with the raw
@@ -1760,17 +1762,27 @@ int main(void)
      * Wine's builtin, and opengl32native.txt is no longer read. */
     {
         /* W267 (W266: Call of Duty alone stopped in zink's screen: the Khronos loader loaded DXVK's dxgi, which started
-         * DXVK inside it): Wine's builtin dxgi, as explorer's world (AppDefaults\\explorer.exe, W190).
-         * MDKD3D.EXE is a separate 32-bit title process: its Direct3D 11 device comes from DXVK, so pair it with
-         * DXVK's 32-bit dxgi rather than sending that device to Wine's factory (MDK 04.99 run-0155). */
+         * DXVK inside it): Wine's builtin dxgi, as explorer's world (AppDefaults\\explorer.exe, W190) */
         static char gl32_native[]="--env=WINEDLLOVERRIDES=opengl32=n,b;dxgi=b";
-        static char gl32_mdk[]="--env=WINEDLLOVERRIDES=opengl32=n,b;dxgi=n,b";
         OrbisKernelStat gl32_marker;
+        /* PR 147: a relaunch with its own winecfg Libraries override of dxgi keeps it (relaunch_profile_read; MDK's
+         * Direct3D 11 device is DXVK's and needs DXVK's dxgi, run-0155): each mode by its first letter (n, b) */
+        static char gl32_profile[80];
         if(sceKernelStat("/data/wine-prefix/drive_c/orbis/opengl32builtin.txt",&gl32_marker)!=0) {
-            int mdk_d3d11=!strcasecmp(program_base,"MDKD3D.EXE");
-            args[argc++]=mdk_d3d11?gl32_mdk:gl32_native;
+            if(profile_dxgi[0]) {
+                char order[16];size_t n=0;
+                for(const char *at=profile_dxgi;*at && n<sizeof(order)-2;) {
+                    if(n) order[n++]=',';
+                    order[n++]=*at;
+                    while(*at && *at!=',') ++at;
+                    if(*at==',') ++at;
+                }
+                order[n]=0;
+                snprintf(gl32_profile,sizeof(gl32_profile),"--env=WINEDLLOVERRIDES=opengl32=n,b;dxgi=%s",order);
+                args[argc++]=gl32_profile;
+            } else args[argc++]=gl32_native;
             note(HW_BUILD " PWGL opengl32 native (default; opengl32builtin.txt turns it off) dxgi=%s\n",
-                 mdk_d3d11?"native,builtin":"builtin");
+                 profile_dxgi[0]?profile_dxgi:"b");
         }
     }
     if(pw_perf_level>0) {

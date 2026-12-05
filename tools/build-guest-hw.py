@@ -1610,14 +1610,21 @@ revise('kernelbase','process','''    info->hThread = info->hProcess = 0;
         }
         if (pe32 || alone)
         {
-            WCHAR steam_play_request[4] = {0};
-            BOOL accepted = GetEnvironmentVariableW( L"PW_PS4_STEAM_PLAY_REQUEST", steam_play_request,
-                                                      ARRAY_SIZE(steam_play_request) ) && steam_play_request[0] == L'1';
+            WCHAR play_thread[12] = {0};
+            BOOL accepted = FALSE;
 
-            /* Selecting Play in Big Picture is already the user's confirmation. A second modal
-             * here is hidden behind the native Big Picture window and strands its launch request. */
+            /* Play in Big Picture (or a shortcut or tile through it) is already the user's confirmation; this dialog
+             * would sit behind Big Picture's window, where nobody answers it (MDK, run-0126). The starter names the
+             * thread of its CreateProcessW (platform/ps4/pw_shell_open.h, title-launch's "play" line): only that
+             * thread skips it, once, so another guest's CreateProcess at the same moment still asks. */
+            if (GetEnvironmentVariableW( L"PW_PS4_PLAY_CONFIRMED_THREAD", play_thread, ARRAY_SIZE(play_thread) ) &&
+                wcstoul( play_thread, NULL, 10 ) == GetCurrentThreadId())
+            {
+                accepted = TRUE;
+                SetEnvironmentVariableW( L"PW_PS4_PLAY_CONFIRMED_THREAD", NULL );
+            }
             if (accepted)
-                ERR( "PWOPEN %s image=%s accepted=steam_play\\n", pe32 ? "pe32_relaunch" : "runs_alone_relaunch",
+                ERR( "PWOPEN %s image=%s accepted=play\\n", pe32 ? "pe32_relaunch" : "runs_alone_relaunch",
                      debugstr_w(app_name) );
             else
             {
@@ -1635,6 +1642,53 @@ revise('kernelbase','process','''    info->hThread = info->hProcess = 0;
                 {
                     status = message_box ? STATUS_CANCELLED : STATUS_NOT_SUPPORTED;
                     goto done;
+                }
+            }
+            /* What the relaunch needs from this program's settings, for the launcher (native/wine_hardware.c), which
+             * reads no registry: Z:\\\\orbisdesk\\\\next-profile.txt, read once at the relaunch.
+             * - cpu=wowprospero.dll: a 32-bit program set to "Exclusive, x86 translator" in winecfg
+             *   (platform/ps4/pw_execution_mode.h; MDK: wow64native faulted in its initialization, run-0093).
+             * - dxgi=<order>: its own winecfg Libraries override (AppDefaults\\\\<exe>\\\\DllOverrides "dxgi"). The launcher
+             *   otherwise gives a program that runs alone Wine's builtin dxgi (W267); MDK's Direct3D 11 device is
+             *   DXVK's and needs DXVK's dxgi (run-0155). */
+            {
+                static const WCHAR profile_file[] = L"Z:\\\\orbisdesk\\\\next-profile.txt";
+                const WCHAR *leaf = wcsrchr( app_name, '\\\\' );
+                WCHAR key[MAX_PATH + 64], dxgi[32];
+                DWORD bytes = sizeof(dxgi), n;
+                char text[96];
+                int used = 0;
+
+                DeleteFileW( profile_file );
+                if (pe32 && ps4_execution_mode( app_name ) == PW_EXEC_TRANSLATOR)
+                    used += snprintf( text + used, sizeof(text) - used, "cpu=wowprospero.dll\\n" );
+                leaf = leaf ? leaf + 1 : app_name;
+                swprintf( key, ARRAY_SIZE(key), L"Software\\\\Wine\\\\AppDefaults\\\\%s\\\\DllOverrides", leaf );
+                if (lstrlenW( leaf ) < MAX_PATH &&
+                    !RegGetValueW( HKEY_CURRENT_USER, key, L"dxgi", RRF_RT_REG_SZ, NULL, dxgi, &bytes ))
+                {
+                    /* a load order is letters and commas; anything else stays out of the launcher's command line */
+                    for (n = 0; dxgi[n] && ((dxgi[n] >= 'a' && dxgi[n] <= 'z') || dxgi[n] == ','); n++);
+                    if (n && !dxgi[n] && used < (int)sizeof(text) - 40)
+                    {
+                        used += snprintf( text + used, sizeof(text) - used, "dxgi=" );
+                        for (n = 0; dxgi[n]; n++) text[used++] = (char)dxgi[n];
+                        text[used++] = '\\n';
+                        text[used] = 0;
+                    }
+                }
+                if (used)
+                {
+                    HANDLE file = CreateFileW( profile_file, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL );
+                    DWORD wrote = 0;
+
+                    if (file != INVALID_HANDLE_VALUE)
+                    {
+                        WriteFile( file, text, used, &wrote, NULL );
+                        CloseHandle( file );
+                    }
+                    ERR( "PWOPEN relaunch_profile image=%s %s written=%d\\n", debugstr_w(app_name),
+                         debugstr_an( text, used ), wrote == (DWORD)used );
                 }
             }
         }
@@ -5172,10 +5226,17 @@ revise('kernelbase','process','''        for (k = 0; k < live_dir_count; k++)
         }
 ''','A module loaded by its 8.3 path counts in the folder of a live guest (04.28).')
 
-# 04.26 (2026-11-18): MangoHud is never shown for seamonkey.exe. MDK's 32-bit libMangoHud faults at +0x9352 on PS4
-# (run-0147, 04.97); native/wine_hardware.c omits MANGOHUD=1 when starting MDKD3D.EXE, so the Vulkan loader never
-# enables the implicit layer for it. Keep it excluded from front-of-game overlay state too: libMangoHud.dll may
-# already be loaded for another guest in this Wine process. Every other program keeps MangoHud and its show/hide.
+# 04.26 (2026-11-18, the user's decision after run-0234): MangoHud is never shown for seamonkey.exe. A program on this
+# list gets no MangoHud layer: the Vulkan loader (vulkan-1.dll, tools/vk-h0/build-vulkan-loader.sh) reads the layer's
+# disable_environment, DISABLE_MANGOHUD (MangoHud.x86_64.json), with GetEnvironmentVariableW at each vkCreateInstance,
+# and a thread of such a guest reads "1" there. Every guest shares the process environment, so the answer is the
+# guest's, not a variable set for all. libMangoHud.dll may already be loaded for another program; the loader then
+# leaves it out of this program's chain, so it hooks and draws nothing for it. The closer reports no MangoHud in front
+# for it either ("PWOVERLAY mangohud in_front=0 ... excluded=1"), so ESTADISTICAS turns on the overlay's own readout and
+# Shift+F12 is not sent. Every other program keeps MangoHud, MangoJuice's settings and the show/hide.
+# 05.71 (PR 147, MDK run-0147, 04.97): MDKD3D.EXE presented frames, then faulted at libMangoHud.dll+0x9352 in the 32-bit
+# layer; it is on the list too. A program that runs alone (a relaunch) is the title's main program, not a guest: the
+# list is then checked against the main image, so the same answer reaches its Vulkan loader.
 # 04.26 (run-0234, every MangoHud program that stops presenting): the closer counted MangoHud in front only while a
 # Vulkan swapchain had presented to the window in front in the last 2 s. A page that does not change presents nothing,
 # so with SeaMonkey in front the report went 0 and 1 (window=0x900ba presented=0) and ESTADISTICAS toggled the
@@ -5186,10 +5247,11 @@ revise('kernelbase','process','''#ifdef _WIN64
 static BOOL ps4_guest_no_hud( struct ps4_guest *guest )
 {
     static const WCHAR *const excluded[] = { L"seamonkey.exe", L"mdkd3d.exe" };
+    void *module = guest ? guest->module : NtCurrentTeb()->Peb->ImageBaseAddress;  /* alone: the main program */
     LDR_DATA_TABLE_ENTRY *mod;
     UINT i;
 
-    if (!guest || !guest->module || LdrFindEntryForAddress( guest->module, &mod ) || !mod->BaseDllName.Buffer)
+    if (!module || LdrFindEntryForAddress( module, &mod ) || !mod->BaseDllName.Buffer)
         return FALSE;
     for (i = 0; i < ARRAY_SIZE(excluded); i++)
         if (!wcsicmp( mod->BaseDllName.Buffer, excluded[i] )) return TRUE;
@@ -5197,7 +5259,7 @@ static BOOL ps4_guest_no_hud( struct ps4_guest *guest )
 }
 
 #ifdef _WIN64
-/* W242: MangoHud counts for the program in front only (W240: one 64-bit program loaded it, and the''','MangoHud is never shown for seamonkey.exe (04.26).')
+/* W242: MangoHud counts for the program in front only (W240: one 64-bit program loaded it, and the''','MangoHud is never shown for seamonkey.exe or mdkd3d.exe (04.26, 05.71).')
 revise('kernelbase','process','''    HWND hwnd = front ? front() : NULL, presented = NULL;
     const char *at = reply;
     int loaded = ps4_overlay_mangohud_loaded(), guest64 = 0, loaded32, hud;
@@ -5237,11 +5299,23 @@ revise('kernelbase','process','''    TRACE( "(%s %p %lu)\\n", debugstr_w(name), 
     us_value.Buffer = val;
 ''','''    TRACE( "(%s %p %lu)\\n", debugstr_w(name), val, size );
 
+    /* 04.26: the Vulkan loader leaves MangoHud's layer out for a guest that never shows it (ps4_guest_no_hud) */
+    if (name && !wcsicmp( name, L"DISABLE_MANGOHUD" ) && ps4_guest_no_hud( ps4_guest_or_loading() ))
+    {
+        static LONG logged;
+
+        if (!InterlockedExchange( &logged, 1 ))
+            if (ps4_pw_traced()) ERR( "PWGUEST mangohud excluded module=%p: DISABLE_MANGOHUD=1 for its threads\\n", ps4_guest_or_loading()->module );
+        if (size < 2) return 2;
+        val[0] = '1';
+        val[1] = 0;
+        return 1;
+    }
     RtlInitUnicodeString( &us_name, name );
     us_value.Length = 0;
     us_value.MaximumLength = (size ? size - 1 : 0) * sizeof(WCHAR);
     us_value.Buffer = val;
-''','MangoHud front-of-game state excludes SeaMonkey and MDK (04.26, run-0147).')
+''','MangoHud is never shown for seamonkey.exe (04.26).')
 
 # 04.24 (run-0224: SeaMonkey with GPU compositing ended 10 s in, after the title ran out of descriptors at open=798:
 # pipes=435 of them, a Wine thread's seven pipe ends with the in-process server, about 62 live threads in the title).

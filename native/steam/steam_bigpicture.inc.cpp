@@ -741,10 +741,12 @@ bool LaunchThroughExplorer(const orbisdesk::LaunchEntry& entry, unsigned* token)
   std::string hex;
   if (!RandomHex(4, &hex)) hex = std::to_string(time(nullptr));
   *token = static_cast<unsigned>(strtoul(hex.c_str(), nullptr, 16) & 0x7fffffffu) | 1u;
-  // the lines Explorer reads: image, command line, folder, token (UTF-8), and the environment line when there is one
+  // the lines Explorer reads: image, command line, folder, token (UTF-8), the environment line (empty when none) and
+  // "play": the user chose Play, so a program that must run on its own relaunches without a second dialog
+  // (platform/ps4/pw_shell_open.h; that dialog sat behind this window, MDK run-0126)
   const std::string command = "\"" + entry.image + "\"" + (entry.arguments.empty() ? "" : " " + entry.arguments);
   const std::string text = entry.image + "\n" + command + "\n" + entry.directory + "\n" + std::to_string(*token) + "\n" +
-                           (entry.environment.empty() ? std::string() : entry.environment + "\n");
+                           entry.environment + "\nplay\n";
   const std::string temp = dir + "/title-launch.tmp";
   const int fd = open(temp.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0666);
   if (fd < 0) {

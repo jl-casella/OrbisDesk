@@ -50,7 +50,7 @@ static DWORD WINAPI pw_title_launch_watch(void *arg)
     HWND desktop = arg;
     for (;;)
     {
-        char text[4096], *line[5] = {0}, *p;
+        char text[4096], *line[6] = {0}, *p;
         DWORD got = 0;
         int k;
         HANDLE file;
@@ -71,6 +71,7 @@ static DWORD WINAPI pw_title_launch_watch(void *arg)
             if (line[2]) MultiByteToWideChar(CP_UTF8, 0, line[2], -1, launch->directory, MAX_PATH - 1);
             if (line[3]) launch->token = strtoul(line[3], NULL, 10);
             if (line[4]) MultiByteToWideChar(CP_UTF8, 0, line[4], -1, launch->environment, PW_LAUNCH_ENV_CHARS - 1);
+            launch->play = line[5] && !strcmp(line[5], "play");  /* pw_shell_open.h: started with Play */
             if (!PostMessageW(desktop, PW_SHELL_LAUNCH_MESSAGE, 0, (LPARAM)launch))
             {
                 pw_title_launch_reply(launch->token, "failed", GetLastError());
@@ -155,9 +156,12 @@ replacement=r'''    {
              * they stay until the program has ended (its waiter puts the previous values back), not only around
              * CreateProcessW (05.67: Silksong and a probe's cmd read none) */
             pw_launch_env_set(launch->environment, &saved_env);
+            pw_play_confirmed_set(launch->play);  /* a relaunch needs no second confirmation (pw_shell_open.h) */
             ok = CreateProcessW(launch->image, launch->command, NULL, NULL, FALSE, 0, NULL,
                                 launch->directory[0] ? launch->directory : NULL, &si, &pi);
             error = ok ? 0 : GetLastError();
+            pw_play_confirmed_set(FALSE);
+            if (launch->play) ERR("PWLAUNCH play=1 ok=%d\n", ok);
             if (!ok) pw_launch_env_restore(&saved_env);
             if (saved_env.count) ERR("PWLAUNCH environment=%d\n", saved_env.count);
             ERR("PWLAUNCH image=%s command=%s dir=%s ok=%d error=%lu pid=%04lx\n", debugstr_w(launch->image),
