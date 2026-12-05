@@ -93,6 +93,7 @@ jobs:
       - name: Generate own fixtures and run sanitized host tests
         run: |
           python3 tools/ci/bootstrap.py --fixtures
+          python3 tests/test_disc_image_host.py
           bash tools/test-vm.sh
           bash tools/test-pe32.sh
       - name: Host failure evidence
