@@ -10,6 +10,7 @@ Estado: agregado el 2026-12-05. El lector se comprobó en la PC (`tests/test_dis
 - **Montar un `.iso`** (desde Install..., abriéndolo en File Manager o con Inicio → System Tools → **Mount Disc Image**): sus archivos pasan a ser la unidad **M:**, un CD-ROM con la etiqueta del propio disco. Si el disco tiene un programa de instalación (`open=` de `autorun.inf`, o `setup.exe`, `install.exe`, `autorun.exe` en su raíz), OrbisDesk ofrece iniciarlo.
 - **Expulsar** (Inicio → System Tools → **Eject Disc Image**): M: desaparece y se borran sus archivos copiados. El archivo `.iso` se conserva.
 - Una imagen a la vez. Montar otra pregunta antes de reemplazar la actual.
+- **Big Picture** (2026-12-05): Ajustes → **Install a program or disc image** hace lo que hace Install..., desde la interfaz para mando, y **Eject disc image** está ahí mientras M: tiene un disco. Los juegos instalados de cualquiera de las dos formas se suman solos a la biblioteca de Big Picture, por sus accesos directos del Escritorio y de Inicio ([Steam Big Picture](STEAM_BIG_PICTURE-es.md#juegos-no-steam)).
 
 ## Cómo funciona
 
