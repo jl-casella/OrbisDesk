@@ -1610,20 +1610,86 @@ revise('kernelbase','process','''    info->hThread = info->hProcess = 0;
         }
         if (pe32 || alone)
         {
-            int (WINAPI *message_box)( HWND, const WCHAR *, const WCHAR *, UINT ) =
-                (void *)GetProcAddress( GetModuleHandleW( L"user32.dll" ), "MessageBoxW" );
-            int answer = message_box ? message_box( NULL, world_text[0] ? world_text : pe32 ?
-                L"Este es un programa de 32 bits. Para abrirlo, OrbisDesk se reinicia y lo ejecuta solo; "
-                L"al cerrarlo vuelve al escritorio.\\n\\nSe cerrarán los programas abiertos. ¿Continuar?" :
-                L"Este programa se ejecuta solo: OrbisDesk se reinicia para abrirlo y al cerrarlo vuelve al "
-                L"escritorio.\\n\\nSe cerrarán los programas abiertos. ¿Continuar?",
-                name, 0x41 /* MB_OKCANCEL | MB_ICONINFORMATION */ ) : 0;
-            ERR( "PWOPEN %s image=%s answer=%d\\n", pe32 ? "pe32_relaunch" : "runs_alone_relaunch",
-                 debugstr_w(app_name), answer );
-            if (answer != 1 /* IDOK */)
+            WCHAR play_thread[12] = {0};
+            BOOL accepted = FALSE;
+
+            /* Play in Big Picture (or a shortcut or tile through it) is already the user's confirmation; this dialog
+             * would sit behind Big Picture's window, where nobody answers it (MDK, run-0126). The starter names the
+             * thread of its CreateProcessW (platform/ps4/pw_shell_open.h, title-launch's "play" line): only that
+             * thread skips it, once, so another guest's CreateProcess at the same moment still asks. */
+            if (GetEnvironmentVariableW( L"PW_PS4_PLAY_CONFIRMED_THREAD", play_thread, ARRAY_SIZE(play_thread) ) &&
+                wcstoul( play_thread, NULL, 10 ) == GetCurrentThreadId())
             {
-                status = message_box ? STATUS_CANCELLED : STATUS_NOT_SUPPORTED;
-                goto done;
+                accepted = TRUE;
+                SetEnvironmentVariableW( L"PW_PS4_PLAY_CONFIRMED_THREAD", NULL );
+            }
+            if (accepted)
+                ERR( "PWOPEN %s image=%s accepted=play\\n", pe32 ? "pe32_relaunch" : "runs_alone_relaunch",
+                     debugstr_w(app_name) );
+            else
+            {
+                int (WINAPI *message_box)( HWND, const WCHAR *, const WCHAR *, UINT ) =
+                    (void *)GetProcAddress( GetModuleHandleW( L"user32.dll" ), "MessageBoxW" );
+                int answer = message_box ? message_box( NULL, world_text[0] ? world_text : pe32 ?
+                    L"Este es un programa de 32 bits. Para abrirlo, OrbisDesk se reinicia y lo ejecuta solo; "
+                    L"al cerrarlo vuelve al escritorio.\\n\\nSe cerrarán los programas abiertos. ¿Continuar?" :
+                    L"Este programa se ejecuta solo: OrbisDesk se reinicia para abrirlo y al cerrarlo vuelve al "
+                    L"escritorio.\\n\\nSe cerrarán los programas abiertos. ¿Continuar?",
+                    name, 0x41 /* MB_OKCANCEL | MB_ICONINFORMATION */ ) : 0;
+                ERR( "PWOPEN %s image=%s answer=%d\\n", pe32 ? "pe32_relaunch" : "runs_alone_relaunch",
+                     debugstr_w(app_name), answer );
+                if (answer != 1 /* IDOK */)
+                {
+                    status = message_box ? STATUS_CANCELLED : STATUS_NOT_SUPPORTED;
+                    goto done;
+                }
+            }
+            /* What the relaunch needs from this program's settings, for the launcher (native/wine_hardware.c), which
+             * reads no registry: Z:\\\\orbisdesk\\\\next-profile.txt, read once at the relaunch.
+             * - cpu=wowprospero.dll: a 32-bit program set to "Exclusive, x86 translator" in winecfg
+             *   (platform/ps4/pw_execution_mode.h; MDK: wow64native faulted in its initialization, run-0093).
+             * - dxgi=<order>: its own winecfg Libraries override (AppDefaults\\\\<exe>\\\\DllOverrides "dxgi"). The launcher
+             *   otherwise gives a program that runs alone Wine's builtin dxgi (W267); MDK's Direct3D 11 device is
+             *   DXVK's and needs DXVK's dxgi (run-0155). */
+            {
+                static const WCHAR profile_file[] = L"Z:\\\\orbisdesk\\\\next-profile.txt";
+                const WCHAR *leaf = wcsrchr( app_name, '\\\\' );
+                WCHAR key[MAX_PATH + 64], dxgi[32];
+                DWORD bytes = sizeof(dxgi), n;
+                char text[96];
+                int used = 0;
+
+                DeleteFileW( profile_file );
+                if (pe32 && ps4_execution_mode( app_name ) == PW_EXEC_TRANSLATOR)
+                    used += snprintf( text + used, sizeof(text) - used, "cpu=wowprospero.dll\\n" );
+                leaf = leaf ? leaf + 1 : app_name;
+                swprintf( key, ARRAY_SIZE(key), L"Software\\\\Wine\\\\AppDefaults\\\\%s\\\\DllOverrides", leaf );
+                if (lstrlenW( leaf ) < MAX_PATH &&
+                    !RegGetValueW( HKEY_CURRENT_USER, key, L"dxgi", RRF_RT_REG_SZ, NULL, dxgi, &bytes ))
+                {
+                    /* a load order is letters and commas; anything else stays out of the launcher's command line */
+                    for (n = 0; dxgi[n] && ((dxgi[n] >= 'a' && dxgi[n] <= 'z') || dxgi[n] == ','); n++);
+                    if (n && !dxgi[n] && used < (int)sizeof(text) - 40)
+                    {
+                        used += snprintf( text + used, sizeof(text) - used, "dxgi=" );
+                        for (n = 0; dxgi[n]; n++) text[used++] = (char)dxgi[n];
+                        text[used++] = '\\n';
+                        text[used] = 0;
+                    }
+                }
+                if (used)
+                {
+                    HANDLE file = CreateFileW( profile_file, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL );
+                    DWORD wrote = 0;
+
+                    if (file != INVALID_HANDLE_VALUE)
+                    {
+                        WriteFile( file, text, used, &wrote, NULL );
+                        CloseHandle( file );
+                    }
+                    ERR( "PWOPEN relaunch_profile image=%s %s written=%d\\n", debugstr_w(app_name),
+                         debugstr_an( text, used ), wrote == (DWORD)used );
+                }
             }
         }
         else if (GetEnvironmentVariableW( L"WINE_PS4_GUESTS", mode, ARRAY_SIZE(mode) ) &&
@@ -5168,6 +5234,9 @@ revise('kernelbase','process','''        for (k = 0; k < live_dir_count; k++)
 # leaves it out of this program's chain, so it hooks and draws nothing for it. The closer reports no MangoHud in front
 # for it either ("PWOVERLAY mangohud in_front=0 ... excluded=1"), so ESTADISTICAS turns on the overlay's own readout and
 # Shift+F12 is not sent. Every other program keeps MangoHud, MangoJuice's settings and the show/hide.
+# 05.71 (PR 147, MDK run-0147, 04.97): MDKD3D.EXE presented frames, then faulted at libMangoHud.dll+0x9352 in the 32-bit
+# layer; it is on the list too. A program that runs alone (a relaunch) is the title's main program, not a guest: the
+# list is then checked against the main image, so the same answer reaches its Vulkan loader.
 # 04.26 (run-0234, every MangoHud program that stops presenting): the closer counted MangoHud in front only while a
 # Vulkan swapchain had presented to the window in front in the last 2 s. A page that does not change presents nothing,
 # so with SeaMonkey in front the report went 0 and 1 (window=0x900ba presented=0) and ESTADISTICAS toggled the
@@ -5177,11 +5246,12 @@ revise('kernelbase','process','''#ifdef _WIN64
 /* W242: MangoHud counts for the program in front only (W240: one 64-bit program loaded it, and the''','''/* 04.26: the programs for which MangoHud is never shown (tools/build-guest-hw.py), by the guest EXE's file name */
 static BOOL ps4_guest_no_hud( struct ps4_guest *guest )
 {
-    static const WCHAR *const excluded[] = { L"seamonkey.exe" };
+    static const WCHAR *const excluded[] = { L"seamonkey.exe", L"mdkd3d.exe" };
+    void *module = guest ? guest->module : NtCurrentTeb()->Peb->ImageBaseAddress;  /* alone: the main program */
     LDR_DATA_TABLE_ENTRY *mod;
     UINT i;
 
-    if (!guest || !guest->module || LdrFindEntryForAddress( guest->module, &mod ) || !mod->BaseDllName.Buffer)
+    if (!module || LdrFindEntryForAddress( module, &mod ) || !mod->BaseDllName.Buffer)
         return FALSE;
     for (i = 0; i < ARRAY_SIZE(excluded); i++)
         if (!wcsicmp( mod->BaseDllName.Buffer, excluded[i] )) return TRUE;
@@ -5189,7 +5259,7 @@ static BOOL ps4_guest_no_hud( struct ps4_guest *guest )
 }
 
 #ifdef _WIN64
-/* W242: MangoHud counts for the program in front only (W240: one 64-bit program loaded it, and the''','MangoHud is never shown for seamonkey.exe (04.26).')
+/* W242: MangoHud counts for the program in front only (W240: one 64-bit program loaded it, and the''','MangoHud is never shown for seamonkey.exe or mdkd3d.exe (04.26, 05.71).')
 revise('kernelbase','process','''    HWND hwnd = front ? front() : NULL, presented = NULL;
     const char *at = reply;
     int loaded = ps4_overlay_mangohud_loaded(), guest64 = 0, loaded32, hud;
@@ -5733,13 +5803,13 @@ for spanish, english in (
      '''L"To open it, OrbisDesk restarts and runs it on its own, with the same arguments; when you close "
                       L"it, you return to the desktop. Open programs will be closed. Continue?" );'''),
     ('''L"Este es un programa de 32 bits. Para abrirlo, OrbisDesk se reinicia y lo ejecuta solo; "
-                L"al cerrarlo vuelve al escritorio.\\n\\nSe cerrarán los programas abiertos. ¿Continuar?" :''',
+                    L"al cerrarlo vuelve al escritorio.\\n\\nSe cerrarán los programas abiertos. ¿Continuar?" :''',
      '''L"This is a 32-bit program. To open it, OrbisDesk restarts and runs it on its own; "
-                L"when you close it, you return to the desktop.\\n\\nOpen programs will be closed. Continue?" :'''),
+                    L"when you close it, you return to the desktop.\\n\\nOpen programs will be closed. Continue?" :'''),
     ('''L"Este programa se ejecuta solo: OrbisDesk se reinicia para abrirlo y al cerrarlo vuelve al "
-                L"escritorio.\\n\\nSe cerrarán los programas abiertos. ¿Continuar?",''',
+                    L"escritorio.\\n\\nSe cerrarán los programas abiertos. ¿Continuar?",''',
      '''L"This program runs on its own: OrbisDesk restarts to open it, and when you close it, you return "
-                L"to the desktop.\\n\\nOpen programs will be closed. Continue?",'''),
+                    L"to the desktop.\\n\\nOpen programs will be closed. Continue?",'''),
     ('''swprintf( text, ARRAY_SIZE(text), L"Este programa no puede abrirse ahora: usa su propia %s y ya hay otra cargada "
                       L"(%s).\\n\\nReiniciá OrbisDesk y abrilo antes que el otro programa.", clash, loaded );''',
      '''swprintf( text, ARRAY_SIZE(text), L"This program cannot be opened now: it uses its own %s, and another one is "

@@ -250,3 +250,4 @@ Regenerate both languages: `python3 tools/build-doc-index.py`.
 - [VCRUNTIME_FALLBACK.md](VCRUNTIME_FALLBACK.md) — Visual C++ runtime DLLs after a redistributable's uninstall (04.92)
 - [WARCRAFT3.md](WARCRAFT3.md) — Warcraft III 1.07: Storm's static imports and the AVI intro movies
 - [WINE_MONO.md](WINE_MONO.md) — Wine Mono: .NET programs
+- [WOW64_TRANSLATOR_MODE.md](WOW64_TRANSLATOR_MODE.md) — 32-bit translator mode and relaunch settings

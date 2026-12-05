@@ -348,7 +348,7 @@ static DWORD WINAPI title_launch_waiter(void *arg)
 static void serve_title_launch(void)
 {
     if (!serve_launches) return;
-    char text[4096], *line[5] = {0}, *p;
+    char text[4096], *line[6] = {0}, *p;
     DWORD got = 0;
     HANDLE file = CreateFileW(TITLE_LAUNCH_FILE, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0,
                               NULL);
@@ -358,7 +358,7 @@ static void serve_title_launch(void)
     DeleteFileW(TITLE_LAUNCH_FILE);
     text[got] = 0;
     int k = 0;
-    for (p = text; k < 5 && p && *p; k++) {
+    for (p = text; k < 6 && p && *p; k++) {
         line[k] = p;
         p = strchr(p, '\n');
         if (p) *p++ = 0;
@@ -388,8 +388,10 @@ static void serve_title_launch(void)
     /* the request's variables (pw_shell_open.h): guests share this process's environment, so they stay until the
      * program has ended (title_launch_waiter puts the previous values back) */
     pw_launch_env_set(environment, &saved_env);
+    pw_play_confirmed_set(line[5] && !strcmp(line[5], "play"));  /* started with Play: no second dialog (pw_shell_open.h) */
     const BOOL started = CreateProcessW(image, command, NULL, NULL, FALSE, 0, NULL, directory[0] ? directory : NULL, &si, &pi);
     const DWORD error = started ? 0 : GetLastError();
+    pw_play_confirmed_set(FALSE);
     if (!started) {
         pw_launch_env_restore(&saved_env);
         title_launch_reply(token, "failed", error);

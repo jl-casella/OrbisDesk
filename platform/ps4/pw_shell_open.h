@@ -52,6 +52,23 @@ static inline void pw_launch_env_restore(const struct pw_launch_env_saved *saved
     for (n = saved->count - 1; n >= 0; --n)
         SetEnvironmentVariableW(saved->name[n], saved->had[n] ? saved->value[n] : NULL);
 }
+/* An optional sixth line, "play": the user started this program with Play (Steam Big Picture, a shortcut or a tile
+ * through it), which already is the confirmation that a program that must run on its own (a relaunch) asks for.
+ * kernelbase's relaunch dialog would sit behind Big Picture's window, where nobody can answer it (MDK, run-0126).
+ * The starter names its own thread in PW_PLAY_CONFIRMED_VAR around its CreateProcessW: kernelbase skips the dialog
+ * only for the thread named there, and clears it, so another guest's CreateProcess at the same time still asks. */
+#define PW_PLAY_CONFIRMED_VAR L"PW_PS4_PLAY_CONFIRMED_THREAD"
+static inline void pw_play_confirmed_set(BOOL play)
+{
+    WCHAR digits[12], text[12];
+    DWORD id = GetCurrentThreadId();
+    int n = 0, k = 0;
+    if (!play) { SetEnvironmentVariableW(PW_PLAY_CONFIRMED_VAR, NULL); return; }
+    do { digits[n++] = (WCHAR)('0' + id % 10); id /= 10; } while (id && n < 11);
+    while (n) text[k++] = digits[--n];
+    text[k] = 0;
+    SetEnvironmentVariableW(PW_PLAY_CONFIRMED_VAR, text);
+}
 struct pw_shell_launch_request { WCHAR image[MAX_PATH]; WCHAR command[1024]; WCHAR directory[MAX_PATH]; DWORD token;
-                                 WCHAR environment[PW_LAUNCH_ENV_CHARS]; };
+                                 WCHAR environment[PW_LAUNCH_ENV_CHARS]; BOOL play; };
 #endif

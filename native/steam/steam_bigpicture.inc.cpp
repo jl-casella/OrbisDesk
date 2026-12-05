@@ -741,17 +741,27 @@ bool LaunchThroughExplorer(const orbisdesk::LaunchEntry& entry, unsigned* token)
   std::string hex;
   if (!RandomHex(4, &hex)) hex = std::to_string(time(nullptr));
   *token = static_cast<unsigned>(strtoul(hex.c_str(), nullptr, 16) & 0x7fffffffu) | 1u;
-  // the lines Explorer reads: image, command line, folder, token (UTF-8), and the environment line when there is one
+  // the lines Explorer reads: image, command line, folder, token (UTF-8), the environment line (empty when none) and
+  // "play": the user chose Play, so a program that must run on its own relaunches without a second dialog
+  // (platform/ps4/pw_shell_open.h; that dialog sat behind this window, MDK run-0126)
   const std::string command = "\"" + entry.image + "\"" + (entry.arguments.empty() ? "" : " " + entry.arguments);
   const std::string text = entry.image + "\n" + command + "\n" + entry.directory + "\n" + std::to_string(*token) + "\n" +
-                           (entry.environment.empty() ? std::string() : entry.environment + "\n");
+                           entry.environment + "\nplay\n";
   const std::string temp = dir + "/title-launch.tmp";
   const int fd = open(temp.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0666);
-  if (fd < 0) return false;
+  if (fd < 0) {
+    note("PWSTEAM launch request_open=0 token=%u errno=%d", *token, errno);
+    return false;
+  }
   const bool written = write(fd, text.data(), text.size()) == static_cast<ssize_t>(text.size()) && fsync(fd) == 0;
+  const int write_error = written ? 0 : errno;
   close(fd);
   chmod(temp.c_str(), 0666);
-  return written && !rename(temp.c_str(), (dir + "/title-launch").c_str());
+  const int renamed = written ? rename(temp.c_str(), (dir + "/title-launch").c_str()) : -1;
+  const int rename_error = renamed ? errno : 0;
+  note("PWSTEAM launch request token=%u written=%d write_errno=%d renamed=%d rename_errno=%d image=%s",
+       *token, written, write_error, renamed == 0, rename_error, entry.image.c_str());
+  return written && renamed == 0;
 }
 
 int OpenPrograms() { return pw_hw_open_programs ? pw_hw_open_programs() : -1; }
