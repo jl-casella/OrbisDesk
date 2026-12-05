@@ -165,7 +165,7 @@ body:
     id: key_mapping
     attributes:
       label: Key mapping
-      options: [none, default (OrbisDesk's profile), custom (my own)]
+      options: [none (no key mapping), default (OrbisDesk's profile), custom (my own)]
       default: 0
   - type: textarea
     id: registry_seed
