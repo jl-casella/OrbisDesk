@@ -136,7 +136,7 @@ static int iso_open(struct di_image *image)
         /* the label's and serial's descriptor: the highest type in sectors 16-19, as mountmgr */
         if(sector<20 && s[0]>best_type) {best_type=s[0];memcpy(best,s,SECTOR);have_best=1;}
         if(s[0]==1 && !have_tree) {memcpy(tree,s,SECTOR);have_tree=1;}
-        if(joliet(s) && (!have_tree || tree[0]==1)) {memcpy(tree,s,SECTOR);have_tree=2;}
+        if(joliet(s) && have_tree!=2) {memcpy(tree,s,SECTOR);have_tree=2;}
     }
     if(!have_tree) return fail(image,"no ISO 9660 or UDF file system was found (is it a disc image?)");
     const unsigned char *root=tree+156;
