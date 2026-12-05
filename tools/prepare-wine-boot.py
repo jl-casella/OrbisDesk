@@ -8,6 +8,7 @@ import pathlib
 import re
 import subprocess
 from wine_thread_alert import patch_thread_alerts
+from wine_cpu_topology import patch_cpu_topology
 
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 subprocess.run(['python3',str(ROOT/'tools/prepare-wine-ps4.py')],check=True)
@@ -54,6 +55,7 @@ static int pw_wine_socket_query( int fd, int query, int *value )
 #endif''')
 
 p=edit('system')
+changes[p][1] = patch_cpu_topology(changes[p][1])
 # A false performance response is worse than an explicit unsupported service.
 # W080: the memory figures come from the kernel (platform/ps4/pw_wine_memory.c); without
 # them GlobalMemoryStatusEx failed and Mesa's Zink would not start. Idle time and swap
