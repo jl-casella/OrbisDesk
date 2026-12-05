@@ -240,7 +240,7 @@ Acá cada juego tiene su propia carpeta. Antes del plan, el cliente ahora lee el
 
 Steam Guard mostraba los inicios de sesión del cliente como "Playden (PS5)". El parche de Playden `0004-device-name-steamdesk.patch` cambia todos los nombres que se le mandan a Steam:
 - el nombre del dispositivo en el inicio de sesión por QR y por contraseña (`device_friendly_name`) es "SteamDesk (PS4)";
-- el nombre de la máquina en el logon del CM, y el del lote de Steam Cloud (que este cliente no usa), es "SteamDesk";
+- el nombre de la máquina del inicio de sesión del CM es "SteamDesk"; los lotes de carga de Steam Cloud identifican esta consola como "OrbisDesk";
 - el `User-Agent` de HTTP es "SteamDesk/1.0".
 
 El id de la máquina no cambia, así que una sesión guardada sigue andando. Para una sesión hecha antes de este cambio, Steam puede seguir mostrando el nombre viejo hasta el próximo inicio de sesión.

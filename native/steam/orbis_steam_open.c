@@ -27,6 +27,8 @@
 #include <wchar.h>
 #include "steam_computer_name.h"
 
+#include "../../platform/ps4/pw_shell_open.h"  /* the launch requests' environment line */
+
 /* Wine's MemoryWineLoadUnixLibByName (include/winternl.h), and the pad profile call's parameters
  * (tools/build-xinput-hw.py, struct xinput_profile_params) */
 #define MEMORY_WINE_LOAD_UNIX_LIB_BY_NAME 1002
@@ -326,13 +328,14 @@ static void title_launch_reply(DWORD token, const char *what, DWORD value)
     CloseHandle(file);
 }
 
-struct title_launch_wait { HANDLE process; DWORD token; };
+struct title_launch_wait { HANDLE process; DWORD token; struct pw_launch_env_saved env; };
 
 static DWORD WINAPI title_launch_waiter(void *arg)
 {
     struct title_launch_wait *wait = arg;
     DWORD code = 0;
     WaitForSingleObject(wait->process, INFINITE);
+    pw_launch_env_restore(&wait->env);  /* the request's variables stay while the program runs */
     if (!GetExitCodeProcess(wait->process, &code) || code == STILL_ACTIVE) code = 0;
     title_launch_reply(wait->token, "ended", code);
     CloseHandle(wait->process);
@@ -345,7 +348,7 @@ static DWORD WINAPI title_launch_waiter(void *arg)
 static void serve_title_launch(void)
 {
     if (!serve_launches) return;
-    char text[4096], *line[4] = {0}, *p;
+    char text[4096], *line[5] = {0}, *p;
     DWORD got = 0;
     HANDLE file = CreateFileW(TITLE_LAUNCH_FILE, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0,
                               NULL);
@@ -355,13 +358,15 @@ static void serve_title_launch(void)
     DeleteFileW(TITLE_LAUNCH_FILE);
     text[got] = 0;
     int k = 0;
-    for (p = text; k < 4 && p && *p; k++) {
+    for (p = text; k < 5 && p && *p; k++) {
         line[k] = p;
         p = strchr(p, '\n');
         if (p) *p++ = 0;
     }
     if (!line[0] || !line[0][0]) return;
-    static WCHAR image[MAX_PATH], command[1024], directory[MAX_PATH];
+    static WCHAR image[MAX_PATH], command[1024], directory[MAX_PATH], environment[PW_LAUNCH_ENV_CHARS];
+    environment[0] = 0;
+    if (line[4]) MultiByteToWideChar(CP_UTF8, 0, line[4], -1, environment, PW_LAUNCH_ENV_CHARS - 1);
     image[0] = command[0] = directory[0] = 0;
     MultiByteToWideChar(CP_UTF8, 0, line[0], -1, image, MAX_PATH - 1);
     MultiByteToWideChar(CP_UTF8, 0, line[1] ? line[1] : line[0], -1, command, 1023);
@@ -379,8 +384,15 @@ static void serve_title_launch(void)
     si.cb = sizeof(si);
     PROCESS_INFORMATION pi;
     memset(&pi, 0, sizeof(pi));
-    if (!CreateProcessW(image, command, NULL, NULL, FALSE, 0, NULL, directory[0] ? directory : NULL, &si, &pi)) {
-        title_launch_reply(token, "failed", GetLastError());
+    struct pw_launch_env_saved saved_env;
+    /* the request's variables (pw_shell_open.h): guests share this process's environment, so they stay until the
+     * program has ended (title_launch_waiter puts the previous values back) */
+    pw_launch_env_set(environment, &saved_env);
+    const BOOL started = CreateProcessW(image, command, NULL, NULL, FALSE, 0, NULL, directory[0] ? directory : NULL, &si, &pi);
+    const DWORD error = started ? 0 : GetLastError();
+    if (!started) {
+        pw_launch_env_restore(&saved_env);
+        title_launch_reply(token, "failed", error);
         return;
     }
     CloseHandle(pi.hThread);
@@ -390,10 +402,12 @@ static void serve_title_launch(void)
     if (wait) {
         wait->process = pi.hProcess;
         wait->token = token;
+        wait->env = saved_env;
         thread = CreateThread(NULL, 0, title_launch_waiter, wait, 0, NULL);
     }
     if (thread) CloseHandle(thread);
     else {
+        pw_launch_env_restore(&saved_env);
         if (wait) HeapFree(GetProcessHeap(), 0, wait);
         CloseHandle(pi.hProcess);  /* no end reply: the requester's own wait ends it */
     }
@@ -499,7 +513,7 @@ static int start_online(const char *how, unsigned long app, const char *extra)
     const int rc = native_request(request, answer, sizeof(answer));
     if (rc || strcmp(answer, "accepted")) {
         report_run(how, app, args, "online", 0, rc ? (DWORD)rc : ERROR_BUSY);
-        show_utf8(rc ? "OrbisDesk's Steam client can't be reached here, so this Valve Steam (Online) game can't start."
+        show_utf8(rc ? "OrbisDesk's Steam client can't be reached here, so this game can't start."
                   : !strcmp(answer, "busy") ? "Steam is preparing another game. Try again in a moment."
                                             : "Steam could not take this game's start.",
                   MB_ICONWARNING);
@@ -544,7 +558,8 @@ static int start_plan(const char *how, unsigned long app, const char *extra)
     plan_value(plan, "directory", directory, sizeof(directory));
     plan_value(plan, "ini", ini, sizeof(ini));
     /* Valve Steam (Online): prepared by the title's Steam client first (start_online) */
-    if (!strcmp(state, "online") && image[0]) return start_online(how, app, extra);
+    /* a Steam Cloud game in the other modes ("state=client"): the same hand-over, for its Cloud check and sync */
+    if ((!strcmp(state, "online") || !strcmp(state, "client")) && image[0]) return start_online(how, app, extra);
     if (strcmp(state, "ok") || !image[0]) {
         report_run(how, app, args, "blocked", 0, 0);
         show_utf8(message[0] ? message : "This game can't be started from here.", MB_ICONWARNING);

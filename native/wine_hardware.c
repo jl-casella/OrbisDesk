@@ -555,6 +555,18 @@ static void home_link_write(const char *path,const char *text,int *ok)
     if(written&&!rename(tmp,path)) return;
     unlink(tmp);*ok=0;
 }
+/* the Steam client's launch plan of `appid` (Z:\orbisdesk\steam\launch\<id>.plan, RefreshLaunchPlan) says the client
+ * starts it: state=online or state=client, or a ColdClient loader (ini=1) */
+static int home_link_steam_via_launcher(unsigned long appid)
+{
+    char path[96],text[2048];
+    snprintf(path,sizeof(path),HL_PLAN_DIR "/%lu.plan",appid);
+    int fd=open(path,O_RDONLY);ssize_t got=fd>=0?read(fd,text,sizeof(text)-1):-1;
+    if(fd>=0) close(fd);
+    if(got<=0) return 0;
+    text[got]=0;
+    return !strncmp(text,"state=online\n",13) || !strncmp(text,"state=client\n",13) || strstr(text,"\nini=1\n")!=NULL;
+}
 static void home_link_claim(void)
 {
     static const char claimed[]=HL_REQUEST ".claimed";
@@ -581,6 +593,15 @@ static void home_link_claim(void)
     if(status==HL_OK) status=hl_next_files(&tile,next,sizeof(next),context,sizeof(context));
     if(status!=HL_OK) {note(HW_BUILD " PWHOMELINK request=%s tile=%s record=%s\n",request.id,request.tile,hl_status_name(status));return;}
     unlink(HW_NEXT_CONTEXT);
+    if(tile.kind==HL_KIND_STEAM && home_link_steam_via_launcher(tile.appid)) {
+        /* 05.71: a Steam game the client starts (Valve Steam (Online), a Steam Cloud game, a ColdClient loader) goes
+         * through steam-open as its Desktop shortcut does (ShortcutThroughLauncher); run directly it had no Steam
+         * client and no SteamAppId (Alan Wake's American Nightmare ended with status 1, Silksong without its Cloud) */
+        int n=snprintf(next,sizeof(next),HL_LAUNCHER "\n--play\n%lu\n--wait\n",tile.appid);
+        int m=snprintf(context,sizeof(context),"dir=" HL_LAUNCHER_DIR "\n");
+        if(n<0||(size_t)n>=sizeof(next)||m<0||(size_t)m>=sizeof(context)) ok=0;
+        note(HW_BUILD " PWHOMELINK claim tile=%s steam_launcher=1 ok=%d\n",request.tile,ok);
+    }
     if(tile.kind==HL_KIND_NON_STEAM) {
         /* a non-Steam tile runs steam-open --play <id> --wait (native/home_link.h hl_next_files): its plan, from the record */
         char plan[2048],plan_path[96];
