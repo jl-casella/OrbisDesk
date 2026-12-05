@@ -1037,6 +1037,33 @@ static BOOL ps4_guest_launch( const WCHAR *app_name, const WCHAR *cmd_line, DWOR
         if (allocated) FreeConsole();
         return FALSE;
     }
+#ifndef _WIN64
+    /* 05.13 (run-0261: Vampire - Bloodlines' GOG installer, "Access violation ... in module 'ntdll.dll'", then
+     * EAccessViolation in the setup itself reading 0x006C006F, UTF-16 text): Inno Setup's second stage, setup_*.tmp,
+     * wants 0x400000, which its own setup_*.exe holds here. It has relocations, so it was moved (0x08D50000) and ran,
+     * and both heaps went bad. On Windows it always gets its base in a process of its own, so that relocated run is
+     * never tried. Moved, it is refused as a program without relocations is (W262): ERROR_INVALID_ADDRESS, and the
+     * starter relaunches it alone, as Far Cry's (run-0250, which has none) was. */
+    {
+        const WCHAR *dot = wcsrchr( app_name, '.' );
+
+        if ((ULONG_PTR)guest->module != (ULONG_PTR)nt->OptionalHeader.ImageBase && dot && !wcsicmp( dot, L".tmp" ))
+        {
+            ERR( "PWWOW guest32 tmp_moved app=%s module=%p preferred=%#lx: refused, relaunched alone\\n",
+                 debugstr_w(app_name), guest->module, (unsigned long)nt->OptionalHeader.ImageBase );
+            FreeLibrary( guest->module );
+            guest->module = NULL;
+            if (guest_actctx != INVALID_HANDLE_VALUE)
+            {
+                DeactivateActCtx( 0, guest_actctx_cookie );
+                ReleaseActCtx( guest_actctx );
+            }
+            if (allocated) FreeConsole();
+            SetLastError( ERROR_INVALID_ADDRESS );
+            return FALSE;
+        }
+    }
+#endif
     guest->entry = (char *)guest->module + nt->OptionalHeader.AddressOfEntryPoint;
     /* W184: CreateThread gives a new thread the guest of the thread creating it. A guest started
      * from a guest thread (winecfg from rundll32's applet) is not a thread of that guest: in W179
@@ -5235,7 +5262,10 @@ revise('kernelbase','process','''        for (k = 0; k < live_dir_count; k++)
 # for it either ("PWOVERLAY mangohud in_front=0 ... excluded=1"), so ESTADISTICAS turns on the overlay's own readout and
 # Shift+F12 is not sent. Every other program keeps MangoHud, MangoJuice's settings and the show/hide.
 # 05.71 (PR 147, MDK run-0147, 04.97): MDKD3D.EXE presented frames, then faulted at libMangoHud.dll+0x9352 in the 32-bit
-# layer; it is on the list too. A program that runs alone (a relaunch) is the title's main program, not a guest: the
+# layer; it is on the list too. Inno Setup's second stage, setup_*.tmp, is too (Far Cry's GOG installer, run-0251): a
+# Delphi program, which unmasks x87 exceptions; GOG's get_hw_caps.dll creates a Vulkan instance in it, and the 32-bit
+# layer's parse_overlay_config converted 1/0 to an integer there: "Invalid floating point operation", setup ended.
+# A program that runs alone (a relaunch) is the title's main program, not a guest: the
 # list is then checked against the main image, so the same answer reaches its Vulkan loader.
 # 04.26 (run-0234, every MangoHud program that stops presenting): the closer counted MangoHud in front only while a
 # Vulkan swapchain had presented to the window in front in the last 2 s. A page that does not change presents nothing,
@@ -5249,17 +5279,21 @@ static BOOL ps4_guest_no_hud( struct ps4_guest *guest )
     static const WCHAR *const excluded[] = { L"seamonkey.exe", L"mdkd3d.exe" };
     void *module = guest ? guest->module : NtCurrentTeb()->Peb->ImageBaseAddress;  /* alone: the main program */
     LDR_DATA_TABLE_ENTRY *mod;
+    const WCHAR *dot;
     UINT i;
 
     if (!module || LdrFindEntryForAddress( module, &mod ) || !mod->BaseDllName.Buffer)
         return FALSE;
     for (i = 0; i < ARRAY_SIZE(excluded); i++)
         if (!wcsicmp( mod->BaseDllName.Buffer, excluded[i] )) return TRUE;
-    return FALSE;
+    /* Inno Setup's second stage (setup_*.tmp, a Delphi program: x87 exceptions unmasked); GOG's get_hw_caps.dll
+     * makes a Vulkan instance in it, and the 32-bit layer's config parse trapped there (Far Cry, run-0251) */
+    dot = wcsrchr( mod->BaseDllName.Buffer, '.' );
+    return dot && !wcsicmp( dot, L".tmp" );
 }
 
 #ifdef _WIN64
-/* W242: MangoHud counts for the program in front only (W240: one 64-bit program loaded it, and the''','MangoHud is never shown for seamonkey.exe or mdkd3d.exe (04.26, 05.71).')
+/* W242: MangoHud counts for the program in front only (W240: one 64-bit program loaded it, and the''','MangoHud is never shown for seamonkey.exe, mdkd3d.exe or an Inno Setup .tmp (04.26, 05.71).')
 revise('kernelbase','process','''    HWND hwnd = front ? front() : NULL, presented = NULL;
     const char *at = reply;
     int loaded = ps4_overlay_mangohud_loaded(), guest64 = 0, loaded32, hud;
@@ -8309,8 +8343,15 @@ revise('ntdll','loader','''    RtlLeaveCriticalSection( &loader_section );
 /***********************************************************************
  *           RtlImageDirectoryEntryToData''', 'Load the process startup addon after releasing the loader lock.')
 
-# 04.78: programs built like the DLLs (their folder and file); 64-bit only, the i386 guests start none of them
-PROGRAMS={'services':('programs/services','services.exe')}
+# 04.78: programs built like the DLLs (their folder and file); 64-bit only, the i386 guests start none of them.
+# Disc images: also Add/Remove Programs (appwiz.cpl), which the Control Panel runs in the 64-bit rundll32.
+PROGRAMS={'services':('programs/services','services.exe'),'appwiz.cpl':('dlls/appwiz.cpl','appwiz.cpl')}
+# Disc images (docs/DISC_IMAGES.md): Add/Remove Programs' Install... lists disc images with the installers. An
+# .iso it is given opens like any file, through its association: C:\orbis\disc-image.exe mounts it as drive M:
+# and offers the disc's setup program (tools/build-wine-hardware.py).
+revise('appwiz.cpl','appwiz','''L"%s%c*instal*.exe;*setup*.exe;*.msi%c%s%c*.exe%c%s%c*.*%c"''',
+       '''L"%s%c*instal*.exe;*setup*.exe;*.msi;*.iso%c%s%c*.exe%c%s%c*.*%c"''',
+       'Install... lists disc images (.iso), which open as drive M:.')
 # 05.48 (Valve Steam host in a separate process, 05.47 run-0152: EXCEPTION_ACCESS_VIOLATION reading NULL+8 at
 # cryptnet+0x6B2A, then the process ended): checking a certificate, Steam asked for a revocation list with no timeout.
 # cryptnet then opens a synchronous wininet session and keeps no InetContext, yet wininet answered ERROR_IO_PENDING
@@ -8354,7 +8395,9 @@ def build(arch,work,out):
         for line in dry.splitlines():
             if f'{base}/' not in line:continue
             for u in units:
-                line=line.replace(f'../../source/{sources[module][u]}',str(overlay/module/(u+'.c')))
+                # the unit's path only, not a longer one it begins (dlls/appwiz.cpl/appwiz.c and appwiz.cpl.spec)
+                line=re.sub(re.escape(f'../../source/{sources[module][u]}')+r'(?![\w.])',
+                            lambda _:str(overlay/module/(u+'.c')),line)
                 line=re.sub(r'(?<![\w/.])%s/%s-windows/%s\.o\b'%(re.escape(base),arch,u),str(work/module/(u+'.o')),line)
             line=re.sub(r'(?<![\w/.])%s(?![\w.])'%re.escape(target),str(work/module/name),line)
             commands.append(line)

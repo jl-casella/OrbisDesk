@@ -76,7 +76,9 @@ struct Candidate {
   std::string name, program, folder, options, arch;
   bool shortcut = false;
 };
-std::vector<Candidate> FindNonSteamGames(const std::set<std::string>& known, const std::vector<std::string>& skip_unix);
+// `shortcuts_only` (2026-12-05, games installed from the desktop: docs/DISC_IMAGES.md): the shortcuts alone, no folder walk.
+std::vector<Candidate> FindNonSteamGames(const std::set<std::string>& known, const std::vector<std::string>& skip_unix,
+                                         bool shortcuts_only = false);
 // folders the last FindNonSteamGames looked at (for its log line)
 int LastSearchFolders();
 
@@ -140,6 +142,11 @@ std::vector<WikiCover> ParseWikipediaCovers(const std::string& body, const std::
                                             bool named, const std::string& term = "");
 // Wikimedia asks automated clients to name themselves
 constexpr char kWikimediaUserAgent[] = "OrbisDesk/1.0 (PlayStation 4 homebrew; non-Steam game covers)";
+
+// A set of programs (lower-case Windows paths), one per line (0600, written to a temporary file and renamed): the
+// ones the user removed from the library, which a shortcut doesn't add again. A missing file is an empty set.
+std::set<std::string> LoadProgramSet(const std::string& path);
+bool SaveProgramSet(const std::string& path, const std::set<std::string>& programs);
 
 // a name that has no characters the list or the screens can't carry (tabs, line breaks, the UI's marks)
 std::string CleanName(const std::string& name);

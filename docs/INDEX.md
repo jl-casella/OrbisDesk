@@ -226,6 +226,7 @@ Regenerate both languages: `python3 tools/build-doc-index.py`.
 - [CI.md](CI.md) — Running CI and measuring the platform matrix
 - [COMPATIBILITY_REPORTS.md](COMPATIBILITY_REPORTS.md) — Compatibility reports and site
 - [DESKTOP_BACKGROUND.md](DESKTOP_BACKGROUND.md) — Desktop background dialog: your own pictures as wallpaper (draft)
+- [DISC_IMAGES.md](DISC_IMAGES.md) — Disc images and Add/Remove Programs
 - [FPS_LIMIT.md](FPS_LIMIT.md) — FPS limit (per program)
 - [FRAME_GENERATION.md](FRAME_GENERATION.md) — Frame generation (experimental)
 - [GUEST_COMPATIBILITY.md](GUEST_COMPATIBILITY.md) — Guest launch compatibility: 04.59 candidate

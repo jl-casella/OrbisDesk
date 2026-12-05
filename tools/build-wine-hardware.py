@@ -518,6 +518,13 @@ gui32=work/'gui-window32.exe'
 subprocess.run(['i686-w64-mingw32-gcc','-O2','-mwindows','-Wl,--no-insert-timestamp',str(ROOT/'fixtures/win32/gui_window.c'),
                 '-o',str(gui32)],check=True)
 shutil.copyfile(gui32,prefix/'drive_c/orbis/gui-window32.exe')
+# Disc images (docs/DISC_IMAGES.md): C:\orbis\disc-image.exe mounts an .iso as drive M: (its files copied out
+# to Z:\orbisdesk\discs\mounted, platform/ps4/pw_wine_fs.c) and ejects it; .iso files open with it (below).
+subprocess.run(['x86_64-w64-mingw32-gcc','-O2','-Wall','-Wextra','-Werror','-mwindows','-Wl,--no-insert-timestamp',
+                '-ffile-prefix-map='+str(ROOT)+'=.','-I'+str(ROOT/'native/disc_image'),
+                str(ROOT/'native/disc_image/orbis_disc_image.c'),str(ROOT/'native/disc_image/disc_image.c'),
+                '-o',str(work/'disc-image.exe'),'-lcomctl32','-lcomdlg32','-lshell32'],check=True)
+shutil.copyfile(work/'disc-image.exe',prefix/'drive_c/orbis/disc-image.exe')
 # W120: a two-second tone through winmm, 64-bit (a guest) and 32-bit (relaunch), for phase 3.
 for compiler,name in (('x86_64-w64-mingw32-gcc','sound64.exe'),('i686-w64-mingw32-gcc','sound32.exe')):
     subprocess.run([compiler,'-O2','-mwindows','-Wl,--no-insert-timestamp',str(ROOT/'fixtures/win32/sound_test.c'),
@@ -950,6 +957,16 @@ for key,value in [('Software\\Classes\\OrbisDesk.Text\\shell\\open\\command',
         # Preserve existing Wine associations, e.g. .ini -> inifile -> Notepad.
         if key.rsplit('\\',1)[-1].startswith('.'):continue
         raise SystemExit('text association class already exists: '+key)
+    system_text+='\n['+escaped+']\n@='+json.dumps(value)+'\n'
+# Disc images (docs/DISC_IMAGES.md): an .iso opens with C:\orbis\disc-image.exe, which mounts it as drive M:
+# (File Manager, and Add/Remove Programs' Install..., which ShellExecutes the file it is given).
+for key,value in (('Software\\Classes\\OrbisDesk.DiscImage','Disc Image'),
+                  ('Software\\Classes\\OrbisDesk.DiscImage\\DefaultIcon','C:\\windows\\system32\\shell32.dll,-12'),
+                  ('Software\\Classes\\OrbisDesk.DiscImage\\shell\\open','&Mount'),
+                  ('Software\\Classes\\OrbisDesk.DiscImage\\shell\\open\\command','"C:\\orbis\\disc-image.exe" "%1"'),
+                  ('Software\\Classes\\.iso','OrbisDesk.DiscImage')):
+    escaped=key.replace('\\','\\\\')
+    if '['+escaped+']' in system_text:raise SystemExit('disc image association already exists: '+key)
     system_text+='\n['+escaped+']\n@='+json.dumps(value)+'\n'
 # W121: COM classes of the audio DLLs added in W120, as their DllRegisterServer would write them
 # (dlls/mmdevapi/mmdevapi_classes.idl, dlls/dsound/dsound_classes.idl). The sealed prefix was
@@ -1743,7 +1760,7 @@ manifest['mangohud']={'library_sha256':vulkan_files['libMangoHud.dll'],
     'fix':'shared UI protected; joins and downstream teardown outside UI lock; service synchronous sent messages while joining',
     'build_proof':overlay_proof,
     'hardware_validation':'pending','cpu_gpu_telemetry_changed':True,'metric_labels':['CPU','GPU'],
-    'excluded_programs':['seamonkey.exe','mdkd3d.exe'],  # 04.26; MDK's i386 MangoHud AV: run-0147
+    'excluded_programs':['seamonkey.exe','mdkd3d.exe','*.tmp'],  # 04.26; MDK's i386 MangoHud AV: run-0147; Inno Setup's second stage: run-0251
     'show_hide':'Shift+F12 held until a Vulkan present (0.25-3 s); in front while the window in front last presented',
     'framegen_fps_row':{'telemetry_version':2,'value':'frames on screen, real plus generated','superscript':'FG',
                         'match':'swapchain size equals the followed image','frametime_graph_limiter_logs':'MangoHud own',

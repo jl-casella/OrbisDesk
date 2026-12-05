@@ -205,6 +205,20 @@ int main(int argc, char** argv) {
   // what is already in the list is not offered again
   auto again = FindNonSteamGames({LowerAscii("E:\\Games\\NFS Most Wanted\\speed.exe")}, {roots.usb[1] + "/Steam Games"});
   CHECK(again.size() == 1);
+  // 2026-12-05 (games installed from the desktop): the shortcuts alone, no game folder
+  auto links = FindNonSteamGames({}, {roots.usb[1] + "/Steam Games"}, true);
+  CHECK(links.size() == 1 && links[0].shortcut && links[0].name == "Grand Theft Auto IV");
+  CHECK(FindNonSteamGames({LowerAscii(links[0].program)}, {roots.usb[1] + "/Steam Games"}, true).empty());
+  {
+    // the programs removed from the library: lower-case, 0600, a missing file is empty
+    const std::string removed = root + "/data/non-steam-removed.txt";
+    CHECK(LoadProgramSet(removed).empty());
+    CHECK(SaveProgramSet(removed, {LowerAscii(links[0].program), "e:\\games\\x\\x.exe"}));
+    struct stat removed_st{};
+    CHECK(stat(removed.c_str(), &removed_st) == 0 && (removed_st.st_mode & 0777) == 0600);
+    const auto set = LoadProgramSet(removed);
+    CHECK(set.size() == 2 && set.count(LowerAscii(links[0].program)) && set.count("e:\\games\\x\\x.exe"));
+  }
 
   // the list: saved, read back, ids from the program, odd characters survive, duplicates dropped
   NonSteamGame a;

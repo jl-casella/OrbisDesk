@@ -376,6 +376,56 @@ bool SaveNonSteamGames(const std::string& path, const std::vector<NonSteamGame>&
   return true;
 }
 
+namespace {
+// `text` to `path` through `path`.tmp, 0600
+bool WritePrivate(const std::string& path, const std::string& text) {
+  const std::string temp = path + ".tmp";
+  const int fd = open(temp.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
+  if (fd < 0) return false;
+  std::size_t done = 0;
+  bool ok = true;
+  while (ok && done < text.size()) {
+    const ssize_t wrote = write(fd, text.data() + done, text.size() - done);
+    if (wrote <= 0) ok = false;
+    else done += static_cast<std::size_t>(wrote);
+  }
+  ok = ok && fsync(fd) == 0;
+  close(fd);
+  if (!ok || rename(temp.c_str(), path.c_str()) != 0) {
+    unlink(temp.c_str());
+    return false;
+  }
+  return true;
+}
+}  // namespace
+
+std::set<std::string> LoadProgramSet(const std::string& path) {
+  std::set<std::string> programs;
+  FILE* file = fopen(path.c_str(), "rb");
+  if (!file) return programs;
+  std::string text;
+  char chunk[4096];
+  for (std::size_t got; (got = fread(chunk, 1, sizeof(chunk), file)) > 0 && text.size() < (1u << 20);) text.append(chunk, got);
+  fclose(file);
+  std::size_t start = 0;
+  while (start < text.size()) {
+    auto end = text.find('\n', start);
+    if (end == std::string::npos) end = text.size();
+    std::string line = text.substr(start, end - start);
+    start = end + 1;
+    while (!line.empty() && line.back() == '\r') line.pop_back();
+    if (line.size() >= 4 && line[0] != '#') programs.insert(LowerAscii(line));
+  }
+  return programs;
+}
+
+bool SaveProgramSet(const std::string& path, const std::set<std::string>& programs) {
+  std::string text = "# OrbisDesk: programs removed from the library, never added again from a shortcut\n";
+  for (const auto& program : programs)
+    if (program.find('\n') == std::string::npos) text += program + "\n";
+  return WritePrivate(path, text);
+}
+
 NonSteamRoots& Roots() {
   static NonSteamRoots roots = [] {
     NonSteamRoots r;
@@ -546,7 +596,8 @@ bool ExcludedProgram(const std::string& file_name) {
   return false;
 }
 
-std::vector<Candidate> FindNonSteamGames(const std::set<std::string>& known, const std::vector<std::string>& skip_unix) {
+std::vector<Candidate> FindNonSteamGames(const std::set<std::string>& known, const std::vector<std::string>& skip_unix,
+                                         bool shortcuts_only) {
   std::vector<Candidate> found;
   std::set<std::string> seen = known;
   std::set<std::string> shortcut_folders;  // a game a shortcut already found is not offered again by its folder
@@ -594,6 +645,10 @@ std::vector<Candidate> FindNonSteamGames(const std::set<std::string>& known, con
       shortcut_folders.insert(LowerAscii(WindowsFolder(c.program)));
       take(std::move(c), program);
     }
+  }
+  if (shortcuts_only) {
+    last_search_folders = looked;
+    return found;
   }
   // 2: game folders, looked for recursively (2026-11-29: games in E:\PC\<group>\<game>\ were missed by the old
   // one-or-two-folders search). Under Program Files, Program Files (x86), C:\Games and each USB drive's top,

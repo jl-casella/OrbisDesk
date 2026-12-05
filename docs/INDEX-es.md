@@ -226,6 +226,7 @@ Regenerar ambos idiomas: `python3 tools/build-doc-index.py`.
 - [CI-es.md](CI-es.md) — Ejecutar CI y medir la matriz de plataforma
 - [COMPATIBILITY_REPORTS-es.md](COMPATIBILITY_REPORTS-es.md) — Reportes y sitio de compatibilidad
 - [DESKTOP_BACKGROUND-es.md](DESKTOP_BACKGROUND-es.md) — Diálogo de fondo de escritorio: tus propias imágenes como fondo (borrador)
+- [DISC_IMAGES-es.md](DISC_IMAGES-es.md) — Imágenes de disco y Agregar o quitar programas
 - [FPS_LIMIT-es.md](FPS_LIMIT-es.md) — Límite de FPS (por programa)
 - [FRAME_GENERATION-es.md](FRAME_GENERATION-es.md) — Generación de fotogramas (experimental)
 - [GUEST_COMPATIBILITY-es.md](GUEST_COMPATIBILITY-es.md) — Compatibilidad al iniciar guests: candidata 04.59

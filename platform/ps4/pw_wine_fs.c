@@ -31,8 +31,9 @@ static int directory_path(int fd,const struct stat *st,char *out);
  * path through <prefix>/dosdevices/c: or z: is rewritten to its target directory,
  * and pw_wine_readlink reports the link text Wine's own prefix would hold. A
  * missing target fails with the real error of the target path. */
-/* phase 10: plus D:..K:, the USB disks at /mnt/usb0..7; DVD (J002): L:, the disc at /mnt/disc */
-enum {DRIVE_MOUNTS=11,USB_SLOTS=9};
+/* phase 10: plus D:..K:, the USB disks at /mnt/usb0..7; DVD (J002): L:, the disc at /mnt/disc;
+ * disc images (docs/DISC_IMAGES.md): M:, image_dir */
+enum {DRIVE_MOUNTS=12,USB_SLOTS=9};
 static struct {size_t length;char link[PATH_BYTES],target[PATH_BYTES];const char *text;} mounts[DRIVE_MOUNTS];
 static unsigned mount_count;
 /* Separate from `lock`: pw_wine_open resolves paths while holding it. */
@@ -53,6 +54,11 @@ static const char *disc_kind(void)
     return "data";
 }
 static char mount_prefix[PATH_BYTES];  /* the prefix of the table, for the hot-plug refresh */
+/* Disc images (docs/DISC_IMAGES.md): M: is the folder C:\orbis\disc-image.exe copies an image's files
+ * to, <the prefix's parent>/orbisdesk/discs/mounted (Z:\orbisdesk\discs\mounted); always in the table,
+ * so the letter is there while the folder exists (GetLogicalDrives tests each root, W105) and goes when
+ * it is ejected. image_info describes the disc (label, serial, file system) for ntdll. Set once. */
+static char image_dir[PATH_BYTES],image_info[PATH_BYTES];
 static unsigned usb_mask;              /* the slots in the table */
 /* The slots with a disk (J001: /mnt/usbN is seen only after GoldHEN's jailbreak,
  * native/wine_hardware.c; an empty slot is a directory on /mnt's own device). No lock held. */
@@ -78,6 +84,12 @@ static void usb_apply_locked(unsigned mask)
         mounts[count].length=strlen(mounts[count].link);
         ++count;
     }
+    if(image_dir[0]) {
+        snprintf(mounts[count].link,PATH_BYTES,"%s/dosdevices/m:",mount_prefix);
+        snprintf(mounts[count].target,PATH_BYTES,"%s",image_dir);mounts[count].text=image_dir;
+        mounts[count].length=strlen(mounts[count].link);
+        ++count;
+    }
     mount_count=count;usb_mask=mask;
 }
 int pw_wine_fs_drive_mounts(const char *prefix)
@@ -96,9 +108,26 @@ int pw_wine_fs_drive_mounts(const char *prefix)
     memcpy(mounts[1].target,prefix,parent);mounts[1].target[parent]=0;mounts[1].text="../..";
     for(unsigned i=0;i<2;++i) mounts[i].length=strlen(mounts[i].link);
     memcpy(mount_prefix,prefix,n+1);
+    snprintf(image_dir,PATH_BYTES,"%.*s/orbisdesk/discs/mounted",(int)(parent>1?parent:0),prefix);
+    snprintf(image_info,PATH_BYTES,"%s.txt",image_dir);
     usb_apply_locked(mask);
     pthread_mutex_unlock(&mount_lock);
     return 0;
+}
+/* Disc images: 1 when fd is a file or folder of M: (its record's path is under image_dir), with the
+ * description file's path in info; for ntdll's CD-ROM answers (tools/build-wine-directory-ps4.py) */
+int pw_wine_fs_disc_image_fd(int fd,char *info,size_t size)
+{
+    size_t n=strlen(image_dir);int found=0;
+    if(!n || fd<0) return 0;
+    pthread_mutex_lock(&lock);
+    for(unsigned i=0;i<FD_RECORDS;++i) if(records[i].used && records[i].fd==fd) {
+        found=!strncmp(records[i].path,image_dir,n) && (!records[i].path[n] || records[i].path[n]=='/');
+        break;
+    }
+    pthread_mutex_unlock(&lock);
+    if(found && info && size) snprintf(info,size,"%s",image_info);
+    return found;
 }
 /* Phase 10 hot plug: the slots again, while Wine runs (the launcher's watcher, every 2 s in ROOT).
  * Returns the slot mask; before the table is built it changes nothing. */
