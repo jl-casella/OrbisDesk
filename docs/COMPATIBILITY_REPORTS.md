@@ -2,8 +2,8 @@
 
 [English](COMPATIBILITY_REPORTS.md) | [Español](COMPATIBILITY_REPORTS-es.md)
 
-**Status, 2026-12-05: implemented in the working tree, not deployed.** GitHub Pages is not enabled, the workflows have
-not run on GitHub, and there are no reports yet. The tests below pass on the host.
+**Status, 2026-12-05: deployed.** The site is at <https://jl-casella.github.io/OrbisDesk/>, published by GitHub
+Pages from GitHub Actions. There are no accepted reports yet. The tests below pass on the host.
 
 Players report which Windows games work on OrbisDesk and with which settings. Reports arrive as GitHub issues, a
 maintainer accepts them, and a static page on GitHub Pages lists them with the version each one was tested on.

@@ -45,7 +45,8 @@ on physical PS4 hardware is detailed below.
 Games reported running on physical PS4. Results depend on the game and build;
 this list does not imply complete compatibility or a completed playthrough.
 Players can also report games, with the settings they used, through the
-[compatibility reports](docs/COMPATIBILITY_REPORTS.md) form.
+[compatibility reports](docs/COMPATIBILITY_REPORTS.md) form; accepted reports are listed on the
+[compatibility site](https://jl-casella.github.io/OrbisDesk/).
 
 - Age of Empires 2
 - Alan Wake's American Nightmare — downloaded using the included unofficial Steam client, with its Steam emulator (gbe_fork) turned on from the game's page and the overlay's Graphics set to wined3d + OpenGL (DXVK and wined3d + Vulkan hang).
