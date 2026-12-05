@@ -65,6 +65,15 @@ El cliente Valve corre como un proceso propio de la PS4 (native/pop_wine_child.c
 - Datos de hilo: algunos de sus hilos encontraban por pthread_getspecific los datos Unix de otro hilo mientras su TEB y su pila eran propios, así que una espera del server iba al hilo equivocado y nunca despertaba. Una búsqueda cuya pila está dentro del bloque de datos del hilo del TEB devuelve los datos de ese hilo (`P036 thread_data_by_teb`, una vez por proceso).
 - `C:\orbis\winedebug-separate.txt` agrega canales de debug de Wine solo a este proceso, como `C:\orbis\winedebug.txt` hace con el título.
 
+## El juego cargando steamclient64.dll de Valve
+
+En modo Online el juego es un guest del título, y su `steam_api64.dll` carga `steamclient64.dll`, `tier0_s64.dll` y `vstdlib_s64.dll` desde la carpeta del cliente Valve (`Z:\orbisdesk\steam-client\client`). Hasta 05.68 esa carga fallaba siempre (W303 run-0277 y run-0279, Hollow Knight: Silksong: "Steam failed to initialize"):
+
+- `steamclient64.dll` importa `Secur32.dll`, cuyo DllMain le pide a LSA sus paquetes de seguridad; sin lsass llama a `OpenSCManager` (`start_samss`). El OpenSCManager de OrbisDesk iniciaba `services.exe` como guest, pero el hilo de ese guest espera el lock del loader que tiene el hilo del juego, así que el inicio vencía a los 30 s (`PWSCM started wait=258`), dos veces.
+- Lanzar ese guest barría los "restos de guests terminados": módulos fuera de la carpeta de todo guest vivo, que incluían las DLL de Valve en plena carga y los módulos de sistema que solo ellas usaban. El hilo del juego volvía a código desmapeado (`PWFAULT ... access=8`), `Initialization of "Secur32.dll" failed`, y `steamclient64.dll` no cargaba.
+
+Desde 05.69 OpenSCManager no inicia el administrador mientras el hilo que llama tiene el lock del loader (`PWSCM not started: the loader lock is held`; Secur32 sigue sin paquetes LSA, como antes de 04.78), y un módulo que cargó otro guest vivo se deja en el lanzamiento o la salida de cualquier guest, esté donde esté su archivo (`PWGUEST kept ... outside its folder`). Todavía no se observó si después el juego llega al host por el IPC de Steam entre los dos procesos de la PS4.
+
 ## Validación pendiente
 
 - Compilar el objeto hosted completo y el paquete de hardware OrbisDesk con las fuentes fijadas.

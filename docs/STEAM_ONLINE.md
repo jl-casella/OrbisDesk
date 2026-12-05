@@ -65,6 +65,15 @@ The Valve client runs as its own PS4 process (native/pop_wine_child.c), a client
 - Thread data: some of its threads found another thread's Unix thread data through pthread_getspecific while their TEB and stack were their own, so a server wait went to the wrong thread and never woke up. A lookup whose stack lies inside the TEB thread's data block returns that thread's data (`P036 thread_data_by_teb`, once per process).
 - `C:\orbis\winedebug-separate.txt` adds Wine debug channels to this process only, as `C:\orbis\winedebug.txt` does for the title.
 
+## The game loading Valve's steamclient64.dll
+
+In Online mode the game is a guest of the title, and its `steam_api64.dll` loads `steamclient64.dll`, `tier0_s64.dll` and `vstdlib_s64.dll` from the Valve client's folder (`Z:\orbisdesk\steam-client\client`). Up to 05.68 that load failed every time (W303 run-0277 and run-0279, Hollow Knight: Silksong: "Steam failed to initialize"):
+
+- `steamclient64.dll` imports `Secur32.dll`, whose DllMain asks LSA for its security packages; with no lsass it calls `OpenSCManager` (`start_samss`). OrbisDesk's OpenSCManager started `services.exe` as a guest, but that guest's thread waits for the loader lock the game's thread holds, so the start timed out after 30 s (`PWSCM started wait=258`), twice.
+- Launching that guest swept the "leftovers of ended guests": modules outside every live guest's folder, which included the Valve DLLs being loaded and the system modules only they used. The game's thread returned into unmapped code (`PWFAULT ... access=8`), `Initialization of "Secur32.dll" failed`, and `steamclient64.dll` did not load.
+
+Since 05.69 OpenSCManager does not start the manager while the calling thread holds the loader lock (`PWSCM not started: the loader lock is held`; Secur32 continues without LSA packages, as before 04.78), and a module another live guest loaded is left at any guest's launch or exit wherever its file is (`PWGUEST kept ... outside its folder`). Whether the game then reaches the host through Steam's IPC across the two PS4 processes has not been observed yet.
+
 ## Validation still required
 
 - Build the full hosted OrbisDesk object and hardware package with the pinned sources.

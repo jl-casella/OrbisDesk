@@ -7646,6 +7646,31 @@ revise('kernelbase','process','''            if (leftovers || !guest->modules_at
                 }
             }
 ''',"A module another live guest loaded is not taken by a guest's exit (05.24, The Lost Forest).")
+# 05.69 (W303 run-0277/run-0279, Steam Online): Hollow Knight Silksong's SteamAPI_Init loads Valve's steamclient64.dll,
+# tier0_s64.dll and vstdlib_s64.dll from the Steam client's folder (Z:\orbisdesk\steam-client\client), not from the
+# game's. A guest launched meanwhile (services.exe, started from Secur32's DllMain in the middle of that load) swept them
+# as leftovers of ended guests (W209: outside every live guest's folder), together with the system modules only they
+# used: the loading thread returned into unmapped code (c0000005, access=8), "Initialization of Secur32.dll failed",
+# steamclient64.dll did not load and the game said "Steam failed to initialize". A module that another live guest
+# loaded is now left at any launch or exit, wherever its file is (05.24 left it only inside that guest's folder).
+revise('kernelbase','process','''                ERR( "PWGUEST own %s: by its 8.3 path in a live guest's folder, %s\\n", debugstr_w( mod->FullDllName.Buffer ),
+                     debugstr_w( long_name ) );
+        }
+''','''                ERR( "PWGUEST own %s: by its 8.3 path in a live guest's folder, %s\\n", debugstr_w( mod->FullDllName.Buffer ),
+                     debugstr_w( long_name ) );
+        }
+        if (k == live_dir_count)
+        {
+            struct ps4_guest *loader = ps4_guest_loaded_by_other( mod->DllBase, guest );  /* 05.69 */
+
+            if (loader)
+            {
+                ERR( "PWGUEST kept %s: loaded by the live guest of module %p, outside its folder\\n",
+                     debugstr_w( mod->FullDllName.Buffer ), loader->module );
+                continue;
+            }
+        }
+''',"A module another live guest loaded is not taken by a launch or exit, wherever it is (05.69, Steam Online).")
 
 # alpha-1 (run-0215, 2026-11-17, 04.17: GTA San Andreas, exit status 0, lost 0.47 and 0.39 GB of direct memory that
 # was not Wine's own commits after its device memory was freed): a guest that ended by itself (not terminated by the
@@ -8047,6 +8072,17 @@ static BOOL ps4_scm_caller_is( void *address, const WCHAR *name )
 
     return module && RtlPcToFileHeader( address, (void **)&caller ) && caller == module;
 }
+
+/* 05.69 (W303 run-0277/run-0279, Steam Online: Hollow Knight Silksong's SteamAPI_Init loads Valve's
+ * steamclient64.dll, which imports Secur32.dll; Secur32's DllMain asks LSA for its packages and, with no lsass,
+ * calls OpenSCManager through start_samss): services.exe, a guest of this process, cannot start while this thread
+ * holds the loader lock (its thread waits for it: "PWSCM started wait=258" after 30 s), and its launch reclaimed
+ * the loading guest's modules. Under the loader lock no manager is started: the caller gets
+ * RPC_S_SERVER_UNAVAILABLE, as before 04.78 */
+static BOOL ps4_scm_loader_locked( void )
+{
+    return RtlIsCriticalSectionLockedByThread( (RTL_CRITICAL_SECTION *)NtCurrentTeb()->Peb->LoaderLock );
+}
 #endif
 
 SC_HANDLE WINAPI DECLSPEC_HOTPATCH OpenSCManagerW( const WCHAR *machine, const WCHAR *database, DWORD access )
@@ -8071,8 +8107,10 @@ revise('sechost','service','''        err = svcctl_OpenSCManagerW( machine, data
     /* 04.78: no manager yet: start it once, then ask again.
      * 04.79 (run-0122 of 20261125T182114Z: explorer's COM start_rpcss started it at every boot): not for combase,
      * whose RpcSs the title has always run without */
-    if (err == RPC_S_SERVER_UNAVAILABLE && !machine && !ps4_scm_caller_is( __builtin_return_address(0), L"combase.dll" ) &&
-        !ps4_scm_start())
+    if (err == RPC_S_SERVER_UNAVAILABLE && !machine && ps4_scm_loader_locked())
+        ERR( "PWSCM not started: the loader lock is held (a DllMain)\\n" );  /* 05.69 */
+    else if (err == RPC_S_SERVER_UNAVAILABLE && !machine &&
+             !ps4_scm_caller_is( __builtin_return_address(0), L"combase.dll" ) && !ps4_scm_start())
     {
         handle = NULL;
         __TRY

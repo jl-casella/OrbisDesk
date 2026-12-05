@@ -102,11 +102,14 @@ void Painter::Row(float x, float y, float w, float h, const std::string& label, 
   if (!value.empty()) TextRight(x + w - 24, ty, size, Alpha(value_color, alpha), value);
 }
 
+float Painter::ButtonWidth(const std::string& label, bool primary, int icon) const {
+  return 56 + Width(20, label, primary) + (icon >= 0 ? 32 : 0);
+}
+
 float Painter::ButtonAt(float x, float y, const std::string& label, bool primary, bool focus, bool disabled, int icon) {
   const float size = 20, h = 60;
-  const float text_w = Width(size, label, primary);
   const float icon_w = icon >= 0 ? 32 : 0;
-  const float w = 56 + text_w + icon_w;
+  const float w = ButtonWidth(label, primary, icon);
   const unsigned alpha = disabled ? 0x66 : 0xff;
   if (focus) {
     sd_round(c_, x - 7, y - 7, w + 14, h + 14, 14, Alpha(primary ? kAccent : kHi, alpha));
@@ -387,19 +390,22 @@ void DrawGame(Painter& p, const GameView& view) {
                                                                                                                  : kAccent;
   const float status_w = p.TextFit(532, 330, 21, status_color, view.status, view.status_chip.empty() ? 1170 : 900);
   if (!view.status_chip.empty()) p.Chip(532 + status_w + 14, 330, view.status_chip, true);
-  float x = 530;
+  // the actions: a button that would pass the panel's text edge (1700, its focus ring included) starts a second line
+  float x = 530, row_y = 384;
   for (std::size_t i = 0; i < view.buttons.size(); ++i) {
     const bool disabled = i < view.disabled.size() && view.disabled[i];
     int icon = -1;
     if (i == 0 && (view.state == kInstalled || view.state == kRunning)) icon = SD_ICON_PLAY;
     if (i == 0 && (view.state == kNotInstalled || view.state == kPaused)) icon = SD_ICON_DOWNLOAD;
     if (i == 0 && (view.state == kOffline || view.state == kMovePending)) icon = SD_ICON_REFRESH;
-    x += p.ButtonAt(x, 384, view.buttons[i], i == 0, static_cast<int>(i) == view.focus, disabled, icon) + 16;
+    if (i > 0 && x + p.ButtonWidth(view.buttons[i], false, icon) + 7 > 1700) x = 530, row_y += 80;
+    x += p.ButtonAt(x, row_y, view.buttons[i], i == 0, static_cast<int>(i) == view.focus, disabled, icon) + 16;
   }
-  float y = 492;
+  const float below = row_y - 384;  // a second line of actions pushes the rest down
+  float y = 492 + below;
   if (view.progress >= 0) {
-    p.Bar(532, 486, 1150, 20, view.progress);
-    y = 530;
+    p.Bar(532, 486 + below, 1150, 20, view.progress);
+    y = 530 + below;
   }
   for (const auto& [label, value] : view.facts) {
     p.Text(532, y + 2, 16, kDim, label);
@@ -407,7 +413,8 @@ void DrawGame(Painter& p, const GameView& view) {
     if (label == "LOCATION" && !view.chip.empty()) p.Chip(812 + w + 10, y, view.chip);
     y += 36;
   }
-  p.Wrap(532, 810, 1150, 17, 25, view.note_warn ? kWarn : kDim, view.note, 3);
+  // the note stays under the facts when a second line of actions pushed them down
+  p.Wrap(532, std::max(810.0f, y + 14), 1150, 17, 25, view.note_warn ? kWarn : kDim, view.note, 3);
   p.HintBar(view.hints);
 }
 

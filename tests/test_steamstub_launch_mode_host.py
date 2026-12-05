@@ -80,10 +80,11 @@ static void ToggleEmulator(const Game&,const std::string&,const orbisdesk::Insta
 template<class F>static void Present(F){} // rendering has its own gallery; exercise the actual menu's state transitions
 extern "C" unsigned steam_ui_wait(unsigned mask){assert(!pad.empty());unsigned b=pad.front();pad.pop_front();assert(mask&b);return b;}
 extern "C" int steam_ui_show(const char*,const char*){return 0;}
-static void RefreshLaunchPlan(uint32_t){++refreshed;}
+static bool RefreshLaunchPlan(uint32_t){++refreshed;return true;}
+static bool CloudRouted(uint32_t){return false;}  // steam_bigpicture_state.inc.cpp: no Steam Cloud game here
 ''' + part('struct ColdClientState {','// a second launcher') + part('bool ColdClientFilesReady(',"// The loader's ini")
 code += part("// The loader's ini",'// ---- each installed game')
-code += part('struct LaunchPlan {','void RefreshLaunchPlan(')
+code += part('struct LaunchPlan {','bool RefreshLaunchPlan(')
 code += part('enum LaunchMode {','bool LaunchModeMenu(const Game& game, const bp::GameView& page, const orbisdesk::InstalledRecord& record);')
 code += part('std::string LaunchModeText(', '// Triangle on an installed')
 code += part('bool LaunchModeMenu(const Game& game, const bp::GameView& page, const orbisdesk::InstalledRecord& record) {',
@@ -121,11 +122,11 @@ int main(int argc,char** argv){
  pad={STEAM_UI_UP,STEAM_UI_CROSS};assert(LaunchModeMenu(game,page,record));
  assert(CurrentLaunchMode(game_root)==kModeOnline);
  assert(LaunchModeUnavailable(kModeOnline,game_root,record).empty());
- assert(ShortcutThroughLauncher(game_root));  // its shortcuts and tile: steam-open --play, which asks Big Picture
+ assert(ShortcutThroughLauncher(game.app,game_root));  // its shortcuts and tile: steam-open --play, which asks Big Picture
  auto online_plan=PlanLaunch(game.app,record,game_root);
  assert(online_plan.ok&&online_plan.online&&online_plan.start.image==game_root+"/game.exe"&&online_plan.ini.empty());
  pad={STEAM_UI_DOWN,STEAM_UI_CROSS};assert(LaunchModeMenu(game,page,record));
- assert(CurrentLaunchMode(game_root)==kModeDirect&&!ShortcutThroughLauncher(game_root));
+ assert(CurrentLaunchMode(game_root)==kModeDirect&&!ShortcutThroughLauncher(game.app,game_root));
  orbisdesk::emulated=true;orbisdesk::restore_fail=true;
  pad={STEAM_UI_DOWN,STEAM_UI_DOWN,STEAM_UI_DOWN,STEAM_UI_CROSS};
  assert(!LaunchModeMenu(game,page,record));
