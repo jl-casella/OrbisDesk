@@ -27,5 +27,6 @@ int pw_wine_closedir(DIR *);
 void pw_wine_rewinddir(DIR *);
 int pw_wine_dirfd(DIR *);
 int pw_wine_fs_drive_mounts(const char *);
+int pw_wine_fs_disc_image_fd(int,char *,size_t);
 ssize_t pw_wine_readlink(int,const char *,char *,size_t);
 #endif
