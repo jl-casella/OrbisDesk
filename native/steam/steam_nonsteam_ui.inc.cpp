@@ -676,16 +676,184 @@ void AddBrowsed(Shell& shell) {
   AddGames(shell, {game}, {cover}, {chosen});
 }
 
-// The add flow from the Library's tile or Settings: the games found on the console, or the browser.
-void AddNonSteam(Shell& shell) {
-  Splash("LOOKING FOR GAMES ON THIS CONSOLE");
-  std::set<std::string> known;
-  for (const auto& g : orbisdesk::LoadNonSteamGames(NONSTEAM_FILE)) known.insert(orbisdesk::LowerAscii(g.program));
+// Where no game is looked for: OrbisDesk's and Windows' own programs, and the Steam games' folders.
+std::vector<std::string> NonSteamSkip(Shell& shell) {
   std::vector<std::string> skip = {orbisdesk::Roots().drive_c + "/orbis", orbisdesk::Roots().drive_c + "/windows",
                                    orbisdesk::Roots().z + "/orbisdesk"};
   for (const auto& game : shell.library.games)
     if (!game.non_steam && Info(shell, game).installed) skip.push_back(GameRoot(game.app));
   for (const auto& usb : orbisdesk::Roots().usb) skip.push_back(usb + "/Steam Games");
+  return skip;
+}
+
+// ---- Games installed from the desktop, and installing from here (2026-12-05, docs/DISC_IMAGES.md) ----
+// The programs the user removed from the library: a shortcut never adds them again
+#define NONSTEAM_REMOVED_FILE DATA_DIR "/non-steam-removed.txt"
+
+void ForgetFromShortcuts(const std::string& program) {
+  auto removed = orbisdesk::LoadProgramSet(NONSTEAM_REMOVED_FILE);
+  if (!removed.insert(orbisdesk::LowerAscii(program)).second) return;
+  if (!orbisdesk::SaveProgramSet(NONSTEAM_REMOVED_FILE, removed)) note("PWSTEAM nonsteam removed_list save=0 errno=%d", errno);
+}
+
+// A game installed from the desktop (Add/Remove Programs' Install..., a disc's setup, an installer opened in File
+// Manager) or from INSTALL A PROGRAM below joins the library by itself: each Desktop and Start shortcut to a game
+// (as ADD A NON-STEAM GAME finds them) that is not in the library, not in a listed game's folder and not removed
+// from it by the user is added, with a cover found as ADD's. One game per folder: of the shortcuts into one folder,
+// the shortest name ("Far Cry", not "Far Cry Sandbox Editor"). Run when the client opens and after an install.
+// How many were added.
+int AddInstalledGames(Shell& shell) {
+  const auto games = orbisdesk::LoadNonSteamGames(NONSTEAM_FILE);
+  const auto removed = orbisdesk::LoadProgramSet(NONSTEAM_REMOVED_FILE);
+  std::set<std::string> known = removed, folders;
+  for (const auto& g : games) known.insert(orbisdesk::LowerAscii(g.program));
+  for (const auto& program : known) folders.insert(orbisdesk::LowerAscii(orbisdesk::WindowsFolder(program)));
+  const auto start = std::chrono::steady_clock::now();
+  const auto found = orbisdesk::FindNonSteamGames(known, NonSteamSkip(shell), true);
+  std::map<std::string, const orbisdesk::Candidate*> best;  // lower-case folder -> its shortcut
+  for (const auto& c : found) {
+    const std::string folder = orbisdesk::LowerAscii(orbisdesk::WindowsFolder(c.program));
+    if (folders.count(folder)) continue;
+    auto& slot = best[folder];
+    if (!slot || c.name.size() < slot->name.size()) slot = &c;
+  }
+  std::vector<orbisdesk::NonSteamGame> adds;
+  for (const auto& [folder, c] : best) adds.push_back(NewGame(*c));
+  note("PWSTEAM nonsteam installed shortcuts=%zu looked=%d new=%zu removed=%zu ms=%lld", found.size(),
+       orbisdesk::LastSearchFolders(), adds.size(), removed.size(),
+       static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count()));
+  if (adds.empty()) return 0;
+  const std::size_t count = adds.size();
+  if (!AddGames(shell, std::move(adds), std::vector<CoverPick>(count), std::vector<bool>(count, false))) return 0;
+  return static_cast<int>(count);
+}
+
+// The copied disc behind drive M: (disc-image.exe, docs/DISC_IMAGES.md): its label, "" when none is mounted.
+bool DiscMounted(std::string* label) {
+  const std::string discs = orbisdesk::Roots().z + "/orbisdesk/discs";
+  if (!orbisdesk::PathExists(discs + "/mounted")) return false;
+  std::string text;
+  int error = 0;
+  label->clear();
+  if (ReadAll(discs + "/mounted.txt", &text, &error)) {
+    const auto at = text.find("label=");
+    if (at != std::string::npos) *label = text.substr(at + 6, text.find('\n', at) - at - 6);
+  }
+  return true;
+}
+
+// Starts `entry` through Explorer for INSTALL A PROGRAM and EJECT; true once Explorer started it.
+bool StartTool(const std::string& label, const orbisdesk::LaunchEntry& entry, unsigned* token) {
+  if (!LaunchThroughExplorer(entry, token)) {
+    StorageMessage(label + "\nTHE START REQUEST COULD NOT BE WRITTEN.");
+    return false;
+  }
+  int state = 0;
+  unsigned value = 0;
+  for (int waited = 0; waited < 150 && !(state = LaunchReply(*token, &value)); ++waited)
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  note("PWSTEAM install reply state=%d value=%u", state, value);
+  if (state == 0) StorageMessage(label + "\nTHE DESKTOP DID NOT ANSWER THE START REQUEST. TRY AGAIN IN A MOMENT.");
+  else if (state < 0) StorageMessage(label + "\nWINDOWS COULD NOT START IT: ERROR " + std::to_string(value) + ".");
+  return state > 0;
+}
+
+// While an installer started here runs: Play's wait, under an id no game has
+constexpr std::uint32_t kInstallerApp = 0xffffffffu;
+
+// INSTALL A PROGRAM (Settings, and TRIANGLE in ADD A NON-STEAM GAME): what Add/Remove Programs' Install... does on
+// the desktop. An installer (.exe, .msi) runs; a disc image (.iso) is mounted as drive M: by disc-image.exe, which
+// offers the disc's setup. The client stays out of the way until it all ends, then the installed games' shortcuts
+// join the library (AddInstalledGames).
+void InstallProgram(Shell& shell) {
+  const std::string label = "INSTALL A PROGRAM";
+  if (!InOrbisDesk()) {
+    StorageMessage(label + "\nPROGRAMS ARE INSTALLED INSIDE ORBISDESK.");
+    return;
+  }
+  if (shell.running_app) {
+    StorageMessage(label + "\nA GAME STARTED FROM STEAM IS STILL RUNNING. CLOSE IT FIRST.");
+    return;
+  }
+  const std::string file = BrowseFor(label, {".exe", ".msi", ".iso"},
+                                     "An installer (setup.exe, install.exe, a .msi) or a disc image (.iso). A disc image "
+                                     "becomes drive M:, and its setup is offered. Games it installs join the library.");
+  if (file.empty()) return;
+  const auto dot = file.find_last_of('.');
+  const std::string kind = dot == std::string::npos ? "" : orbisdesk::LowerAscii(file.substr(dot));
+  orbisdesk::LaunchEntry entry;
+  entry.ok = true;
+  if (kind == ".iso") {
+    std::string mounted;
+    if (DiscMounted(&mounted) &&
+        !Confirm(label, mounted.empty() ? "Drive M:" : mounted,
+                 "A disc image is already drive M:. The new one replaces it: its copied files are deleted.", "REPLACE",
+                 "CANCEL", true, 1))
+      return;
+    entry.image = "C:\\orbis\\disc-image.exe";
+    entry.arguments = "\"" + file + "\"";
+    entry.directory = "C:\\orbis";
+  } else if (kind == ".msi") {
+    entry.image = "C:\\windows\\system32\\msiexec.exe";
+    entry.arguments = "/i \"" + file + "\"";
+    entry.directory = orbisdesk::WindowsFolder(file);
+  } else {
+    entry.image = file;
+    entry.directory = orbisdesk::WindowsFolder(file);
+  }
+  const int baseline = OpenPrograms();
+  unsigned token = 0;
+  Splash(kind == ".iso" ? "MOUNTING THE DISC IMAGE" : "STARTING THE INSTALLER");
+  note("PWSTEAM install start kind=%s", kind.empty() ? "none" : kind.c_str() + 1);
+  if (!StartTool(label, entry, &token)) return;
+  shell.running_app = kInstallerApp;
+  shell.running_token = token;
+  shell.running_baseline = baseline < 0 ? 0 : baseline;
+  const bool ended = WaitForGame(shell);
+  // shown over it: it runs on, untracked; the next start of the client adds what it installed
+  shell.running_app = 0;
+  note("PWSTEAM install ended=%d", ended);
+  if (!ended) return;
+  Splash("LOOKING FOR WHAT WAS INSTALLED");
+  const int added = AddInstalledGames(shell);
+  if (added)
+    StorageMessage(label + "\n" + std::to_string(added) + (added == 1 ? " GAME WAS" : " GAMES WERE") +
+                   " ADDED TO THE LIBRARY (NON-STEAM).");
+  else
+    StorageMessage(label + "\nNO NEW GAME SHORTCUT WAS FOUND. ADD A NON-STEAM GAME ALSO LOOKS IN GAME FOLDERS, OR "
+                   "BROWSES FOR ITS EXE.");
+}
+
+// EJECT DISC IMAGE (Settings, while drive M: is there): disc-image.exe /eject
+void EjectDiscImage(Shell& shell) {
+  std::string mounted;
+  if (!DiscMounted(&mounted)) return;
+  if (!Confirm("EJECT DISC IMAGE", mounted.empty() ? "Drive M:" : mounted,
+               "Drive M: goes away and its copied files are deleted. The .iso file is kept.", "EJECT", "CANCEL", true, 1))
+    return;
+  orbisdesk::LaunchEntry entry;
+  entry.ok = true;
+  entry.image = "C:\\orbis\\disc-image.exe";
+  entry.arguments = "/eject";
+  entry.directory = "C:\\orbis";
+  unsigned token = 0;
+  Splash("EJECTING");
+  if (!StartTool("EJECT DISC IMAGE", entry, &token)) return;
+  // its folder is renamed away first, then deleted: M: is gone once the rename is done
+  for (int waited = 0; waited < 100 && DiscMounted(&mounted); ++waited)
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  const bool gone = !DiscMounted(&mounted);
+  note("PWSTEAM disc eject gone=%d", gone);
+  if (!gone) StorageMessage("EJECT DISC IMAGE\nDRIVE M: IS STILL THERE. CLOSE THE PROGRAMS USING IT AND TRY AGAIN.");
+  (void)shell;
+}
+
+// The add flow from the Library's tile or Settings: the games found on the console, or the browser.
+void AddNonSteam(Shell& shell) {
+  Splash("LOOKING FOR GAMES ON THIS CONSOLE");
+  std::set<std::string> known;
+  for (const auto& g : orbisdesk::LoadNonSteamGames(NONSTEAM_FILE)) known.insert(orbisdesk::LowerAscii(g.program));
+  const auto skip = NonSteamSkip(shell);
   const auto start = std::chrono::steady_clock::now();
   const auto found = orbisdesk::FindNonSteamGames(known, skip);
   int shortcuts = 0;
@@ -704,10 +872,10 @@ void AddNonSteam(Shell& shell) {
     view.note = "Setup, uninstall, update and crash-report programs are left out. A game already in the library is not listed "
                 "again. Names and covers can be changed later on the game's page.";
     view.hints = {{bp::kNoButton, bp::kUpDown, "CHOOSE"}, {bp::kCross, "", "TICK"}, {bp::kSquare, "", "BROWSE"},
-                  {bp::kNoButton, "OPTIONS", "ADD TICKED"}, {bp::kCircle, "", "CANCEL"}};
+                  {bp::kTriangle, "", "INSTALL"}, {bp::kNoButton, "OPTIONS", "ADD TICKED"}, {bp::kCircle, "", "CANCEL"}};
     Present([&](bp::Painter& p) { bp::DrawFound(p, view); });
     const unsigned button = steam_ui_wait(STEAM_UI_UP | STEAM_UI_DOWN | STEAM_UI_CROSS | STEAM_UI_CIRCLE | STEAM_UI_SQUARE |
-                                          STEAM_UI_OPTIONS);
+                                          STEAM_UI_TRIANGLE | STEAM_UI_OPTIONS);
     const int n = static_cast<int>(found.size());
     if (button == STEAM_UI_CIRCLE) return;
     if (button == STEAM_UI_UP && selected > 0) --selected;
@@ -715,6 +883,9 @@ void AddNonSteam(Shell& shell) {
     else if (button == STEAM_UI_CROSS && selected < n) ticked[static_cast<std::size_t>(selected)] = !ticked[static_cast<std::size_t>(selected)];
     else if (button == STEAM_UI_SQUARE) {
       AddBrowsed(shell);
+      return;
+    } else if (button == STEAM_UI_TRIANGLE) {
+      InstallProgram(shell);
       return;
     } else if (button == STEAM_UI_OPTIONS) {
       std::vector<orbisdesk::NonSteamGame> adds;
@@ -827,6 +998,7 @@ bool RemoveNonSteam(Shell& shell, const Game& game) {
     StorageMessage("REMOVE FROM LIBRARY\nTHE LIST OF GAMES COULD NOT BE SAVED ON THE CONSOLE.");
     return false;
   }
+  ForgetFromShortcuts(game.ns.program);  // its shortcut doesn't bring it back (AddInstalledGames)
   unlink((std::string(kArtDir) + "/" + std::to_string(game.app) + ".cov").c_str());
   shell.covers.Forget(game.app);
   if (shell.favorites.erase(game.app)) SaveFavorites(shell.favorites);
@@ -879,6 +1051,7 @@ bool EditNonSteam(Shell& shell, const Game& game) {
     shell.covers.Forget(game.app);
   }
   if (chosen) SaveCover(shell, edited.id, cover);
+  if (edited.id != game.app) ForgetFromShortcuts(game.ns.program);  // the shortcut's program isn't added beside it
   note("PWSTEAM nonsteam edited program_changed=%d cover=%d", edited.id != game.app, chosen);
   shell.nonsteam_dirty = true;
   if (edited.id != game.app) return true;
