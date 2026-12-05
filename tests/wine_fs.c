@@ -72,6 +72,23 @@ int main(void)
     assert(pw_wine_unlink(0,"sub/../file")==-1 && errno==ENOENT);
     assert(!unlink(link) && !unlink(cycle1) && !unlink(cycle2));
     snprintf(expected,sizeof(expected),"%s/client/file",root);assert(!unlink(expected));
+    /* Disc images (docs/DISC_IMAGES.md): M: is <the prefix's parent>/orbisdesk/discs/mounted, there only
+     * while that folder exists; its descriptors are recognized, with the description file next to it. */
+    char prefix[PATH_MAX],drive_m[PATH_MAX],discs[PATH_MAX],mounted[PATH_MAX],info[PATH_MAX],text[PATH_MAX];
+    snprintf(prefix,sizeof(prefix),"%s/wine-prefix",root);snprintf(drive_m,sizeof(drive_m),"%s/dosdevices/m:/SETUP.EXE",prefix);
+    snprintf(discs,sizeof(discs),"%s/orbisdesk",root);snprintf(mounted,sizeof(mounted),"%s/orbisdesk/discs/mounted",root);
+    assert(!mkdir(prefix,0700) && !pw_wine_fs_drive_mounts(prefix));
+    assert(pw_wine_open(0,drive_m,O_RDONLY)==-1 && errno==ENOENT);
+    snprintf(text,sizeof(text),"%s/dosdevices/m:",prefix);
+    ssize_t length=pw_wine_readlink(0,text,info,sizeof(info));assert(length==(ssize_t)strlen(mounted) && !memcmp(info,mounted,length));
+    assert(!mkdir(discs,0700));snprintf(text,sizeof(text),"%s/discs",discs);assert(!mkdir(text,0700) && !mkdir(mounted,0700));
+    a=pw_wine_open(0,drive_m,O_CREAT|O_EXCL|O_RDWR,0600);assert(a>=0);
+    info[0]=0;assert(pw_wine_fs_disc_image_fd(a,info,sizeof(info))==1);
+    snprintf(expected,sizeof(expected),"%s.txt",mounted);assert(!strcmp(info,expected));
+    b=pw_wine_open(0,prefix,O_RDONLY);assert(b>=0 && !pw_wine_fs_disc_image_fd(b,info,sizeof(info)));
+    assert(!pw_wine_fs_disc_image_fd(-1,NULL,0) && !pw_wine_close(a) && !pw_wine_close(b));
+    snprintf(expected,sizeof(expected),"%s/SETUP.EXE",mounted);assert(!unlink(expected));
+    assert(!rmdir(mounted) && !rmdir(text) && !rmdir(discs) && !rmdir(prefix));
     assert(!rmdir(sub) && !rmdir(server) && !rmdir(client) && !rmdir(root));
     puts("{\"status\":\"passed\",\"environment\":\"host path algorithms, not PS4 ABI\",\"sanitizers\":[\"ASan\",\"UBSan\",\"leaks\"]}");
 }
