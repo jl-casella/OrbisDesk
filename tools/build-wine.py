@@ -48,12 +48,18 @@ def main():
     head = subprocess.check_output(['git', '-C', str(source), 'rev-parse', 'HEAD'], text=True).strip()
     if head != lock['commit']:
         raise SystemExit('Wine source revision mismatch')
-    # The block's source patches (tools/wine_source_patches.py): applied to a clean checkout here and left for
-    # build-host-wine-closure/-tree, which compile from it too; any other modification stops the build.
-    if wine_source_patches.state() == 'clean':
+    # Keep the host Wine source patch applied for the following host steps, but run the PE driver against
+    # the clean pin: its ntdll/kernelbase/kernel32 modules and NLS data do not use the Quartz patch, and
+    # the reproducible driver rejects a modified checkout.
+    patch_state = wine_source_patches.state()
+    if patch_state == 'clean':
         print('applying ' + ', '.join(p.name for p in wine_source_patches.PATCHES) +
               ' (python3 tools/wine_source_patches.py reverse restores the clean pin)', flush=True)
-    wine_source_patches.apply()
+        wine_source_patches.apply()
+    elif patch_state != 'applied':
+        raise SystemExit('Wine source has modifications other than ' +
+                         ', '.join(p.name for p in wine_source_patches.PATCHES))
+    wine_source_patches.reverse()
     upstream = ROOT / 'upstream/prospero-win'
     builder = upstream / 'tools/build_wine_runtime.sh'
     script = builder.read_text().replace('root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)',
@@ -86,9 +92,12 @@ def main():
     driver.write_text(script)
     command = ['sh', str(driver), '--build-root', str(runtime), '--source', str(source),
                '--out', str(ROOT / 'out/wine'), '--jobs', str(args.jobs)]
-    with (runtime / 'driver.log').open('w') as log:
-        result = subprocess.run(command, stdout=log, stderr=subprocess.STDOUT,
-                                env=build_environment(args.release_build))
+    try:
+        with (runtime / 'driver.log').open('w') as log:
+            result = subprocess.run(command, stdout=log, stderr=subprocess.STDOUT,
+                                    env=build_environment(args.release_build))
+    finally:
+        wine_source_patches.apply()
     report = {'schema_version': 1, 'wine_commit': head, 'status': 'built' if not result.returncode else 'blocked',
               'environment': 'WSL cross-built PE modules; PS4 execution unvalidated',
               'builder_sha256': hashlib.sha256(builder.read_bytes()).hexdigest(),

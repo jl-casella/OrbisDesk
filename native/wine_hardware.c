@@ -1699,12 +1699,16 @@ int main(void)
      * Wine's builtin, and opengl32native.txt is no longer read. */
     {
         /* W267 (W266: Call of Duty alone stopped in zink's screen: the Khronos loader loaded DXVK's dxgi, which started
-         * DXVK inside it): Wine's builtin dxgi, as explorer's world (AppDefaults\\explorer.exe, W190) */
+         * DXVK inside it): Wine's builtin dxgi, as explorer's world (AppDefaults\\explorer.exe, W190). A D3D title
+         * that runs DXVK's D3D stack end to end can opt into its matching dxgi with C:\\orbis\\dxginative.txt. */
         static char gl32_native[]="--env=WINEDLLOVERRIDES=opengl32=n,b;dxgi=b";
-        OrbisKernelStat gl32_marker;
+        static char gl32_native_dxgi[]="--env=WINEDLLOVERRIDES=opengl32=n,b;dxgi=n";
+        OrbisKernelStat gl32_marker,dxgi_marker;
+        int dxgi_native=sceKernelStat("/data/wine-prefix/drive_c/orbis/dxginative.txt",&dxgi_marker)==0;
         if(sceKernelStat("/data/wine-prefix/drive_c/orbis/opengl32builtin.txt",&gl32_marker)!=0) {
-            args[argc++]=gl32_native;
-            note(HW_BUILD " PWGL opengl32 native (default; opengl32builtin.txt turns it off)\n");
+            args[argc++]=dxgi_native?gl32_native_dxgi:gl32_native;
+            note(HW_BUILD " PWGL opengl32 native (default; opengl32builtin.txt turns it off) dxgi=%s\n",
+                 dxgi_native?"native (dxginative.txt)":"builtin");
         }
     }
     if(pw_perf_level>0) {
