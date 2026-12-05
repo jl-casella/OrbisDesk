@@ -9,6 +9,8 @@
 #include <stdio.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <dirent.h>
+#include <stdlib.h>
 
 #include <algorithm>
 #include <chrono>
@@ -110,6 +112,10 @@ struct Marker {
 // configs.user.ini with `language=` in [user::general] set to `language`: the line replaced where it is,
 // added at the end of the section, or the section added at the end. Other lines are kept as they are.
 std::string SetUserLanguage(const std::string& ini, const std::string& language) {
+  return SetUserKey(ini, "language", language);
+}
+
+std::string SetUserKey(const std::string& ini, const std::string& key, const std::string& value) {
   std::vector<std::string> lines;
   for (std::size_t at = 0; at < ini.size();) {
     const auto end = ini.find('\n', at);
@@ -122,7 +128,7 @@ std::string SetUserLanguage(const std::string& ini, const std::string& language)
     while (start < text.size() && (text[start] == ' ' || text[start] == '\t')) ++start;
     return text.substr(start);
   };
-  const std::string wanted = "language=" + language;
+  const std::string wanted = key + "=" + value;
   bool in_section = false, set = false;
   std::size_t section_end = lines.size();  // where a missing key goes: the line after the section's last
   bool section_found = false;
@@ -139,7 +145,7 @@ std::string SetUserLanguage(const std::string& ini, const std::string& language)
     if (!in_section) continue;
     if (!line.empty()) section_end = i + 1;
     const auto equals = line.find('=');
-    if (equals != std::string::npos && trimmed(line.substr(0, equals)) == "language") {
+    if (equals != std::string::npos && trimmed(line.substr(0, equals)) == key) {
       lines[i] = wanted;
       set = true;
     }
@@ -394,6 +400,163 @@ bool EnableEmulator(const std::string& root, std::uint32_t app, const std::vecto
   if (!WriteFile(root + "/" + kMarker, marker.Text())) return undo("marker", "COULD NOT SAVE THE EMULATOR RECORD.");
   note("PWSTEAM emu enable done dlls=%zu entries=%zu ms=%lld", steam_api_paths.size(), marker.entries.size(), ms());
   return true;
+}
+
+namespace {
+
+// [user::general] key's value in a configs.user.ini, trimmed; empty when absent.
+std::string UserKey(const std::string& ini, const std::string& key) {
+  bool in_section = false;
+  for (std::size_t at = 0; at < ini.size();) {
+    auto end = ini.find('\n', at);
+    if (end == std::string::npos) end = ini.size();
+    std::string line = ini.substr(at, end - at);
+    at = end + 1;
+    while (!line.empty() && (line.back() == '\r' || line.back() == ' ' || line.back() == '\t')) line.pop_back();
+    std::size_t start = 0;
+    while (start < line.size() && (line[start] == ' ' || line[start] == '\t')) ++start;
+    line = line.substr(start);
+    if (!line.empty() && line[0] == '[') {
+      in_section = line == "[user::general]";
+      continue;
+    }
+    const auto equals = line.find('=');
+    if (!in_section || equals == std::string::npos) continue;
+    std::string name = line.substr(0, equals);
+    while (!name.empty() && (name.back() == ' ' || name.back() == '\t')) name.pop_back();
+    if (name != key) continue;
+    std::string value = line.substr(equals + 1);
+    start = 0;
+    while (start < value.size() && (value[start] == ' ' || value[start] == '\t')) ++start;
+    return value.substr(start);
+  }
+  return std::string();
+}
+
+bool IsIndividualSteamId(std::uint64_t id) { return (id >> 32) == 0x01100001u && (id & 0xffffffffu) != 0; }
+
+enum class Kind { kNone, kDir, kFile, kOther };
+Kind KindOf(const std::string& path) {
+  struct stat st;
+  if (lstat(path.c_str(), &st)) return Kind::kNone;
+  return S_ISDIR(st.st_mode) ? Kind::kDir : S_ISREG(st.st_mode) ? Kind::kFile : Kind::kOther;
+}
+
+std::vector<std::string> Children(const std::string& dir) {
+  std::vector<std::string> names;
+  if (DIR* listing = opendir(dir.c_str())) {
+    while (dirent* entry = readdir(listing)) {
+      const std::string name = entry->d_name;
+      if (name != "." && name != "..") names.push_back(name);
+    }
+    closedir(listing);
+  }
+  return names;
+}
+
+void RemoveTree(const std::string& path) {
+  if (KindOf(path) == Kind::kDir) {
+    for (const auto& name : Children(path)) RemoveTree(path + "/" + name);
+    rmdir(path.c_str());
+  } else {
+    unlink(path.c_str());
+  }
+}
+
+// Files and folders only (links and others are skipped); false at the first failure.
+bool CopyTree(const std::string& from, const std::string& to, std::size_t* files) {
+  if (mkdir(to.c_str(), 0777) && errno != EEXIST) return false;
+  for (const auto& name : Children(from)) {
+    const std::string source = from + "/" + name, target = to + "/" + name;
+    const Kind kind = KindOf(source);
+    if (kind == Kind::kDir) {
+      if (!CopyTree(source, target, files)) return false;
+    } else if (kind == Kind::kFile) {
+      std::string bytes;
+      if (!ReadFile(source, &bytes) || !WriteFile(target, bytes)) return false;
+      ++*files;
+    }
+  }
+  return true;
+}
+
+struct AccountCopy {
+  std::string old_names[2], new_names[2];
+  std::size_t found = 0, copied = 0, files = 0, kept = 0;
+  bool failed = false;
+};
+
+// Folders named after the old ID (Steam64 or its account part) up to `depth` levels below `dir`: each is copied
+// beside itself under the new ID's same form, unless that folder already exists. Copied whole to a temporary name
+// first, so an interrupted copy never leaves a half folder under the new name.
+void CopyAccountFolders(const std::string& dir, int depth, AccountCopy* copy) {
+  if (depth < 0 || copy->failed) return;
+  for (const auto& name : Children(dir)) {
+    const std::string path = dir + "/" + name;
+    if (KindOf(path) != Kind::kDir) continue;
+    int form = name == copy->old_names[0] ? 0 : name == copy->old_names[1] ? 1 : -1;
+    if (form < 0) {
+      CopyAccountFolders(path, depth - 1, copy);
+      continue;
+    }
+    ++copy->found;
+    const std::string target = dir + "/" + copy->new_names[form];
+    if (KindOf(target) != Kind::kNone) {
+      ++copy->kept;
+      continue;
+    }
+    const std::string temporary = target + ".orbisdesk-copy";
+    RemoveTree(temporary);
+    if (!CopyTree(path, temporary, &copy->files) || rename(temporary.c_str(), target.c_str())) {
+      RemoveTree(temporary);
+      copy->failed = true;
+      return;
+    }
+    ++copy->copied;
+  }
+}
+
+}  // namespace
+
+bool SetEmulatorAccount(const std::string& user_root, std::uint64_t steam_id, EmuNoteFn note) {
+  if (!IsIndividualSteamId(steam_id)) return false;
+  static std::uint64_t done = 0;  // once per signed-in account per title run
+  if (done == steam_id) return true;
+  const std::string settings = user_root + "/AppData/Roaming/GSE Saves/settings";
+  const std::string file = settings + "/configs.user.ini";
+  std::string ini;
+  const bool had_file = ReadFile(file, &ini);
+  const std::string old_text = UserKey(ini, "account_steamid");
+  const std::uint64_t old_id = old_text.empty() ? 0 : strtoull(old_text.c_str(), nullptr, 10);
+  if (old_id == steam_id) {
+    done = steam_id;
+    note("PWSTEAM emu account state=same");
+    return true;
+  }
+  // gbe_fork made up an ID at its first start and games named save folders after it: those are copied to the
+  // account's own ID (the one Steam Cloud and the game on a PC use) before gbe_fork is told to use it
+  AccountCopy copy;
+  if (IsIndividualSteamId(old_id)) {
+    copy.old_names[0] = std::to_string(old_id);
+    copy.old_names[1] = std::to_string(old_id & 0xffffffffu);
+    copy.new_names[0] = std::to_string(steam_id);
+    copy.new_names[1] = std::to_string(steam_id & 0xffffffffu);
+    for (const char* root : {"Documents", "AppData/Local", "AppData/LocalLow", "AppData/Roaming", "Saved Games"})
+      CopyAccountFolders(user_root + "/" + root, 5, &copy);
+  }
+  if (copy.failed) {
+    note("PWSTEAM emu account state=copy-failed found=%zu copied=%zu files=%zu kept=%zu", copy.found, copy.copied,
+         copy.files, copy.kept);
+    return false;  // gbe_fork keeps its ID, so no game loses sight of its saves; the next start tries again
+  }
+  mkdir((user_root + "/AppData/Roaming/GSE Saves").c_str(), 0777);
+  mkdir(settings.c_str(), 0777);
+  const bool written = WriteFile(file, SetUserKey(ini, "account_steamid", std::to_string(steam_id)));
+  note("PWSTEAM emu account state=%s had_file=%d had_id=%d found=%zu copied=%zu files=%zu kept=%zu",
+       written ? "switched" : "write-failed", had_file, IsIndividualSteamId(old_id), copy.found, copy.copied,
+       copy.files, copy.kept);
+  if (written) done = steam_id;
+  return written;
 }
 
 }  // namespace orbisdesk

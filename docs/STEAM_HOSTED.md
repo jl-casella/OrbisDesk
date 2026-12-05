@@ -240,7 +240,7 @@ Here each game has a folder of its own. Before the plan, the client now reads th
 
 Steam Guard showed the client's sign-ins as "Playden (PS5)". Playden patch `0004-device-name-steamdesk.patch` changes every name sent to Steam:
 - the device name of the QR and password sign-ins (`device_friendly_name`) is "SteamDesk (PS4)";
-- the CM logon's machine name, and Steam Cloud's batch machine name (not used by this client), are "SteamDesk";
+- the CM logon's machine name is "SteamDesk"; Steam Cloud upload batches identify this console as "OrbisDesk";
 - the HTTP `User-Agent` is "SteamDesk/1.0".
 
 The machine id doesn't change, so a saved session keeps working. Steam may keep showing the old name for a session made before this change until the next sign-in.

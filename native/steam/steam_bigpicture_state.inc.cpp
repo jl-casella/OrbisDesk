@@ -220,6 +220,42 @@ OnlineRequest online_pending;               // asked, not taken yet (TakeOnlineR
 std::atomic<unsigned> online_ended{0};      // "<steam-online-end>" from an older steam-open: no longer needed
 std::atomic<bool> online_opened_client{false};  // the client was opened for a request: it closes after the game
 
+// ---- Steam Cloud games started from a shortcut, tile or steam://run ----
+// A game whose Steam metadata declares Cloud saves goes through this client from anywhere, as an Online game does
+// (launch plan "state=client", ServeOnlineRequest): the Cloud check before it starts and the sync after it ends.
+// The apps are kept in kCloudApps, so a plan written before the library is read (RefreshLaunchPlan) still knows.
+constexpr char kCloudApps[] = DATA_DIR "/cloud-apps.txt";
+std::set<std::uint32_t> cloud_apps;
+bool cloud_apps_loaded = false;
+
+bool CloudRouted(std::uint32_t app) {
+  if (!cloud_apps_loaded) {
+    cloud_apps_loaded = true;
+    std::string text;
+    int error = 0;
+    if (ReadAll(kCloudApps, &text, &error))
+      for (std::size_t at = 0; at < text.size();) {
+        auto end = text.find('\n', at);
+        if (end == std::string::npos) end = text.size();
+        const unsigned long value = strtoul(text.substr(at, end - at).c_str(), nullptr, 10);
+        if (value && value < 0x80000000ul) cloud_apps.insert(static_cast<std::uint32_t>(value));
+        at = end + 1;
+      }
+  }
+  return cloud_apps.count(app) != 0;
+}
+
+// the library's Cloud games, saved when they changed
+void RememberCloudApps(const std::set<std::uint32_t>& apps) {
+  CloudRouted(0);  // loads the saved set first
+  if (apps == cloud_apps) return;
+  cloud_apps = apps;
+  std::string text;
+  for (const auto app : apps) text += std::to_string(app) + "\n";
+  const bool saved = WriteText(kCloudApps, text, 0644);
+  note("PWSTEAM cloud apps=%zu saved=%d", apps.size(), saved);
+}
+
 void OnlineReply(unsigned token, const std::string& what) {
   const std::string text = std::to_string(token) + " " + what + "\n", temp = std::string(kOnlineReply) + ".tmp";
   const bool written = WriteText(temp, text, 0644) && rename(temp.c_str(), kOnlineReply) == 0;
