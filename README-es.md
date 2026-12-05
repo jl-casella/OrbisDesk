@@ -36,6 +36,8 @@ Base experimental para portar prospero-win a PS4 y medir sus requisitos en shadP
 
 Juegos reportados funcionando en PS4 física. Los resultados dependen del juego y
 la build; esta lista no implica compatibilidad completa ni haber terminado cada juego.
+Los jugadores también pueden reportar juegos, con la configuración que usaron, con el
+formulario de [reportes de compatibilidad](docs/COMPATIBILITY_REPORTS-es.md).
 
 - Age of Empires 2
 - Alan Wake's American Nightmare — descargado mediante el cliente no oficial de Steam incluido, con su emulador de Steam (gbe_fork) activado desde la página del juego y Gráficos del overlay en wined3d + OpenGL (con DXVK y con wined3d + Vulkan se cuelga).

@@ -1,0 +1,82 @@
+name: Compatibility report ingest
+# When a maintainer (write access or more) labels a report issue compat:accepted, validate it again and commit
+# compat/reports/<slug>/<issue>.json to the compat-data branch, then start the site build. No pull request is opened
+# and nothing is committed to dev, so no PR checks or platform matrix run. compat-data shares no history with the code.
+on:
+  issues:
+    types: [labeled]
+permissions:
+  contents: write
+  issues: write
+  actions: write
+concurrency:
+  group: compat-data
+  cancel-in-progress: false
+jobs:
+  ingest:
+    if: github.event.label.name == 'compat:accepted' && contains(github.event.issue.labels.*.name, 'compatibility')
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      ISSUE: ${{ github.event.issue.number }}
+      SENDER: ${{ github.event.sender.login }}
+      DATA_BRANCH: compat-data
+    steps:
+      - name: Check who accepted it
+        run: |
+          permission=$(gh api "repos/$GH_REPO/collaborators/$SENDER/permission" --jq .permission)
+          case "$permission" in
+            admin|maintain|write) ;;
+            *) gh issue edit "$ISSUE" --remove-label compat:accepted
+               echo "::error::$SENDER has $permission access; only maintainers accept reports"; exit 1 ;;
+          esac
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          path: src
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - name: Validate the report
+        run: |
+          if ! python3 src/tools/compat_report.py parse --event "$GITHUB_EVENT_PATH" --out "$RUNNER_TEMP/report.json" \
+              --comment "$RUNNER_TEMP/comment.md" --path-out "$RUNNER_TEMP/path.txt"; then
+            gh issue edit "$ISSUE" --remove-label compat:accepted --add-label compat:needs-fix
+            gh issue comment "$ISSUE" --body-file "$RUNNER_TEMP/comment.md" --edit-last --create-if-none
+            exit 1
+          fi
+      - name: Commit to the data branch
+        run: |
+          remote="https://x-access-token:${GH_TOKEN}@github.com/${GH_REPO}.git"
+          git init -q data && cd data
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          game=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["game"])' "$RUNNER_TEMP/report.json")
+          path=$(cat "$RUNNER_TEMP/path.txt")
+          for attempt in 1 2 3; do
+            if git fetch -q --depth 1 "$remote" "$DATA_BRANCH"; then
+              git checkout -q -f -B "$DATA_BRANCH" FETCH_HEAD   # a retry drops the commit a newer push beat
+            else
+              git checkout -q --orphan "$DATA_BRANCH"   # first report: the branch does not exist yet
+            fi
+            mkdir -p "$(dirname "$path")"
+            cp "$RUNNER_TEMP/report.json" "$path"
+            python3 ../src/tools/compat_report.py check "$path"
+            git add -- "$path"
+            if git diff --cached --quiet; then echo "unchanged"; break; fi
+            git commit -q -m "Compatibility report: $game (#$ISSUE)" -m "Accepted by $SENDER."
+            if git push -q "$remote" "HEAD:refs/heads/$DATA_BRANCH"; then break; fi
+            [ "$attempt" = 3 ] && exit 1
+          done
+          echo "REPORT_PATH=$path" >> "$GITHUB_ENV"
+      - name: Publish and close
+        env:
+          BASE: ${{ github.event.repository.default_branch }}
+        run: |
+          gh workflow run compat-pages.yml --ref "$BASE"
+          printf 'Added to the compatibility site as `%s` on the `%s` branch. Thanks!\n\nAgregado al sitio de compatibilidad. ¡Gracias!\n' \
+            "$REPORT_PATH" "$DATA_BRANCH" > "$RUNNER_TEMP/done.md"
+          gh issue close "$ISSUE" --reason completed --comment "$(cat "$RUNNER_TEMP/done.md")"
