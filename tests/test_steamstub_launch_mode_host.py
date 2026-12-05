@@ -90,11 +90,12 @@ static void ToggleEmulator(const Game&,const std::string&,const orbisdesk::Insta
 template<class F>static void Present(F){} // rendering has its own gallery; exercise the actual menu's state transitions
 extern "C" unsigned steam_ui_wait(unsigned mask){assert(!pad.empty());unsigned b=pad.front();pad.pop_front();assert(mask&b);return b;}
 extern "C" int steam_ui_show(const char*,const char*){return 0;}
-static void RefreshLaunchPlan(uint32_t){++refreshed;}
+static bool RefreshLaunchPlan(uint32_t){++refreshed;return true;}
+static bool CloudRouted(uint32_t){return false;}  // steam_bigpicture_state.inc.cpp: no Steam Cloud game here
 ''' + part('struct ColdClientState {','// a second launcher') + part('bool ColdClientFilesReady(',"// The loader's ini")
 code += part("// The loader's ini",'// ---- each installed game')
-code += part('struct LaunchPlan {','void RefreshLaunchPlan(')
-code += part('enum class NonSteamSeedRoute {','void PlayGame(')
+code += part('struct LaunchPlan {','bool RefreshLaunchPlan(')
+code += part('enum class NonSteamSeedRoute {','bool PlayGame(')
 code += part('enum LaunchMode {','bool LaunchModeMenu(const Game& game, const bp::GameView& page, const orbisdesk::InstalledRecord& record);')
 code += part('std::string LaunchModeText(', '// Triangle on an installed')
 code += part('bool LaunchModeMenu(const Game& game, const bp::GameView& page, const orbisdesk::InstalledRecord& record) {',
@@ -133,21 +134,21 @@ int main(int argc,char** argv){
  pad={STEAM_UI_UP,STEAM_UI_CROSS};assert(LaunchModeMenu(game,page,record));
  assert(CurrentLaunchMode(game_root)==kModeOnline);
  assert(LaunchModeUnavailable(kModeOnline,game_root,record).empty());
- assert(ShortcutThroughLauncher(game_root));  // its shortcuts and tile: steam-open --play, which asks Big Picture
+ assert(ShortcutThroughLauncher(game.app,game_root));  // its shortcuts and tile: steam-open --play, which asks Big Picture
  auto online_plan=PlanLaunch(game.app,record,game_root);
  assert(online_plan.ok&&online_plan.online&&online_plan.start.image==game_root+"/game.exe"&&online_plan.ini.empty());
  pad={STEAM_UI_DOWN,STEAM_UI_CROSS};assert(LaunchModeMenu(game,page,record));
- assert(CurrentLaunchMode(game_root)==kModeDirect&&!ShortcutThroughLauncher(game_root));
+ assert(CurrentLaunchMode(game_root)==kModeDirect&&!ShortcutThroughLauncher(game.app,game_root));
  std::ofstream(game_root+"/registry.seed")<<"[HKCU\\Software\\Example]\\n\"Key\"=string:\"value\"\\n";
  record.steamstub=false;for(auto& check:record.checks)check.steamstub=false;
  registry_seed_state="pending";
  auto seeded_plan=PlanLaunch(game.app,record,game_root);
  assert(seeded_plan.ok&&seeded_plan.registry_seed==game_root+"/registry.seed");
  assert(seeded_plan.registry_state==game_root+"/registry.seed.state");
- assert(ShortcutThroughLauncher(game_root));
- registry_seed_state="applied";assert(!ShortcutThroughLauncher(game_root));
- registry_seed_state="failed";assert(ShortcutThroughLauncher(game_root));
- fs::remove(game_root+"/registry.seed");assert(!ShortcutThroughLauncher(game_root));
+ assert(ShortcutThroughLauncher(game.app,game_root));
+ registry_seed_state="applied";assert(!ShortcutThroughLauncher(game.app,game_root));
+ registry_seed_state="failed";assert(ShortcutThroughLauncher(game.app,game_root));
+ fs::remove(game_root+"/registry.seed");assert(!ShortcutThroughLauncher(game.app,game_root));
  registry_seed_state.clear();
  Game imported;imported.app=0x80000001u;imported.name="imported";imported.non_steam=true;
  imported.ns.id=imported.app;imported.ns.program=game_root+"/game.exe";imported.ns.folder=game_root;imported.ns.options="-windowed";
@@ -160,6 +161,9 @@ int main(int argc,char** argv){
  assert(imported_plan.find("command=\""+game_root+"/game.exe\" -windowed\n")!=std::string::npos);
  assert(registry_seed_state=="pending");registry_seed_state="applied";
  assert(PrepareNonSteamRegistrySeed(imported,&imported_launch)==NonSteamSeedRoute::kNone);
+ registry_seed_state="failed";orbisdesk::LaunchEntry retry_launch;
+ assert(PrepareNonSteamRegistrySeed(imported,&retry_launch)==NonSteamSeedRoute::kReady&&registry_seed_state=="failed");
+ assert(retry_launch.image=="C:\\orbis\\steam-open.exe");
  fs::remove(game_root+"/registry.seed");registry_seed_state.clear();
  record.steamstub=true;for(auto& check:record.checks)check.steamstub=true;
  orbisdesk::emulated=true;orbisdesk::restore_fail=true;

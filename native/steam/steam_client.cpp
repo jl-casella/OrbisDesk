@@ -50,6 +50,7 @@
 
 #include "steam/backend/app_info.h"
 #include "steam/backend/auth_client.h"
+#include "steam/backend/cloud_sync.h"
 #include "steam/backend/cm_client.h"
 #include "steam/backend/family_groups.h"
 #include "steam/backend/http_client.h"
@@ -792,8 +793,8 @@ std::string ChooseLanguage(const std::string& heading, const std::vector<std::st
 #include "steam_bigpicture_state.inc.cpp"
 // a SteamStub game's launch plan for its shortcut, and whether a game's launch mode uses the ColdClient loader
 // (steam_bigpicture.inc.cpp)
-void RefreshLaunchPlan(std::uint32_t app);
-bool ShortcutThroughLauncher(const std::string& root);
+bool RefreshLaunchPlan(std::uint32_t app);
+bool ShortcutThroughLauncher(std::uint32_t app, const std::string& root);
 #include "steam_storage_ui.inc.cpp"
 
 // What came of an install, as its result page says it (without the footer): the shortcuts S5 makes, the
@@ -819,7 +820,7 @@ std::string FinishInstall(const Game& game, const orbisdesk::InstallPlan& plan, 
     if (plan.languages.size() > 1) page += "LANGUAGE: " + LanguageName(plan.language) + "\n";
     // S5: a launcher in OrbisDesk's Explorer (Desktop and Start menu - Programs - Steam)
     const auto shortcut =
-        orbisdesk::WriteGameShortcuts(game.app, game.name, result, root, plan.language, "", ShortcutThroughLauncher(root));
+        orbisdesk::WriteGameShortcuts(game.app, game.name, result, root, plan.language, "", ShortcutThroughLauncher(game.app, root));
     note("PWSTEAM shortcut prefix=%d desktop=%d start=%d launcher=%d skipped=%s language_args=%s", shortcut.prefix,
          !shortcut.desktop.empty(), !shortcut.start.empty(), shortcut.launcher, shortcut.skipped.c_str(),
          shortcut.language_arguments.empty() ? "none" : shortcut.language_arguments.c_str());

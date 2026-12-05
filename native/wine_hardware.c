@@ -555,6 +555,18 @@ static void home_link_write(const char *path,const char *text,int *ok)
     if(written&&!rename(tmp,path)) return;
     unlink(tmp);*ok=0;
 }
+/* the Steam client's launch plan of `appid` (Z:\orbisdesk\steam\launch\<id>.plan, RefreshLaunchPlan) says the client
+ * starts it: state=online or state=client, or a ColdClient loader (ini=1) */
+static int home_link_steam_via_launcher(unsigned long appid)
+{
+    char path[96],text[2048];
+    snprintf(path,sizeof(path),HL_PLAN_DIR "/%lu.plan",appid);
+    int fd=open(path,O_RDONLY);ssize_t got=fd>=0?read(fd,text,sizeof(text)-1):-1;
+    if(fd>=0) close(fd);
+    if(got<=0) return 0;
+    text[got]=0;
+    return !strncmp(text,"state=online\n",13) || !strncmp(text,"state=client\n",13) || strstr(text,"\nini=1\n")!=NULL;
+}
 static void home_link_claim(void)
 {
     static const char claimed[]=HL_REQUEST ".claimed";
@@ -581,6 +593,15 @@ static void home_link_claim(void)
     if(status==HL_OK) status=hl_next_files(&tile,next,sizeof(next),context,sizeof(context));
     if(status!=HL_OK) {note(HW_BUILD " PWHOMELINK request=%s tile=%s record=%s\n",request.id,request.tile,hl_status_name(status));return;}
     unlink(HW_NEXT_CONTEXT);
+    if(tile.kind==HL_KIND_STEAM && home_link_steam_via_launcher(tile.appid)) {
+        /* 05.71: a Steam game the client starts (Valve Steam (Online), a Steam Cloud game, a ColdClient loader) goes
+         * through steam-open as its Desktop shortcut does (ShortcutThroughLauncher); run directly it had no Steam
+         * client and no SteamAppId (Alan Wake's American Nightmare ended with status 1, Silksong without its Cloud) */
+        int n=snprintf(next,sizeof(next),HL_LAUNCHER "\n--play\n%lu\n--wait\n",tile.appid);
+        int m=snprintf(context,sizeof(context),"dir=" HL_LAUNCHER_DIR "\n");
+        if(n<0||(size_t)n>=sizeof(next)||m<0||(size_t)m>=sizeof(context)) ok=0;
+        note(HW_BUILD " PWHOMELINK claim tile=%s steam_launcher=1 ok=%d\n",request.tile,ok);
+    }
     if(tile.kind==HL_KIND_NON_STEAM) {
         /* a non-Steam tile runs steam-open --play <id> --wait (native/home_link.h hl_next_files): its plan, from the record */
         char plan[2048],plan_path[96];
@@ -1063,6 +1084,37 @@ static int windows_unix_path(const char *windows_path,char *out,size_t size)
     else return 0;
     for(const char *at=windows_path+2;*at && n<size-1;++at) out[n++]=*at=='\\'?'/':*at;
     out[n]=0;return 1;
+}
+
+/* A relaunch's own settings, which kernelbase writes right before the switch (tools/build-guest-hw.py, the program
+ * reads them from its registry; this launcher reads none): "cpu=wowprospero.dll" for a 32-bit program set to
+ * "Exclusive, x86 translator" in winecfg (platform/ps4/pw_execution_mode.h), "dxgi=<order>" for a program with its
+ * own winecfg Libraries override of dxgi. Read once, only by the switch it was written for, and removed in any case. */
+#define HW_NEXT_PROFILE "/data/orbisdesk/next-profile.txt"
+static char profile_cpu[32],profile_dxgi[32];
+static void relaunch_profile_read(int switched)
+{
+    char line[96];
+    FILE *fp=switched?fopen(HW_NEXT_PROFILE,"r"):NULL;
+    profile_cpu[0]=profile_dxgi[0]=0;
+    if(fp) {
+        while(fgets(line,sizeof(line),fp)) {
+            line[strcspn(line,"\r\n")]=0;
+            if(!strcmp(line,"cpu=wowprospero.dll")) snprintf(profile_cpu,sizeof(profile_cpu),"%s",line+4);
+            else if(!strncmp(line,"dxgi=",5) && line[5] && strspn(line+5,"abcdefghijklmnopqrstuvwxyz,")==strlen(line+5))
+                snprintf(profile_dxgi,sizeof(profile_dxgi),"%s",line+5);
+        }
+        fclose(fp);
+        note(HW_BUILD " relaunch_profile cpu=%s dxgi=%s\n",profile_cpu[0]?profile_cpu:"-",profile_dxgi[0]?profile_dxgi:"-");
+    }
+    unlink(HW_NEXT_PROFILE);
+}
+static const char *pw_hw_guest_cpu(char *argument,size_t argument_size,const char **source)
+{
+    const char *backend=profile_cpu[0]?profile_cpu:"wow64native.dll";
+    *source=profile_cpu[0]?"winecfg":"default";
+    snprintf(argument,argument_size,"--wow64-cpu=%s",backend);
+    return backend;
 }
 
 /* W116: the PE machine of a program given by its Windows path on drive C: (phase 10: or D:..K:),
@@ -1562,7 +1614,8 @@ int main(void)
      * (W015 dropped it with the PE64 fixture; W013/W014 passed it). */
     /* W137: phase 5A, 32-bit code runs natively in compatibility mode (wow64native, W135 probe);
      * wow64.dll falls back to wowprospero.dll when wow64native does not start */
-    static char wow64_cpu[]="--wow64-cpu=wow64native.dll";
+    static char wow64_cpu[40]="--wow64-cpu=wow64native.dll";
+    relaunch_profile_read(switched);
     int machine=pe_machine(exe_arg+11);
     /* W129: a program started on its own (relaunch or launch.txt) starts in its own folder, as
      * Explorer would open it; Wine takes the process's current directory from the Unix one.
@@ -1616,8 +1669,18 @@ int main(void)
      * W178: without its counters (PW_VK_BATCH_STATS, PW_VK_BATCH_FALLBACK_PROFILE) and without
      * wow64native's profiler (PW_NATIVE_PROFILE, PW_QPC_TSC_HZ), which measured the W159-W167 work. */
     static char vk_batch[]="--env=PW_VK_BATCH=1";
-    if(machine==0x14c) {args[argc++]=wow64_cpu;cpu="wow64native";if(pw_trace_on()) args[debug_arg]=pe32_log;args[d3d_arg]=d3d_vulkan;
-                        args[argc++]=native_signals;args[argc++]=fit;args[argc++]=vk_batch;}
+    if(machine==0x14c) {
+        /* PR 147: wowprospero.dll for a relaunch set to "Exclusive, x86 translator" (relaunch_profile_read); its
+         * signals are prospero-win's own, so PW_NATIVE_SIGNALS (wow64native's) is not set for it */
+        const char *source;
+        const char *backend=pw_hw_guest_cpu(wow64_cpu,sizeof(wow64_cpu),&source);
+        int translator=!strcmp(backend,"wowprospero.dll");
+        args[argc++]=wow64_cpu;cpu=translator?"wowprospero":"wow64native";
+        note(HW_BUILD " wow64_cpu backend=%s source=%s\n",backend,source);
+        if(pw_trace_on()) args[debug_arg]=pe32_log;args[d3d_arg]=d3d_vulkan;
+        if(!translator) args[argc++]=native_signals;
+        args[argc++]=fit;args[argc++]=vk_batch;
+    }
     /* B0 of the plan for 32-bit guests of explorer (pe32-en-explorer-plan.md): explorer with the raw
      * signal entry 32-bit code needs, while C:\orbis\wow64probe.txt exists; C:\orbis\wow64probe64.exe
      * then measures the low address space and initializes wow64native in this process */
@@ -1702,9 +1765,24 @@ int main(void)
          * DXVK inside it): Wine's builtin dxgi, as explorer's world (AppDefaults\\explorer.exe, W190) */
         static char gl32_native[]="--env=WINEDLLOVERRIDES=opengl32=n,b;dxgi=b";
         OrbisKernelStat gl32_marker;
+        /* PR 147: a relaunch with its own winecfg Libraries override of dxgi keeps it (relaunch_profile_read; MDK's
+         * Direct3D 11 device is DXVK's and needs DXVK's dxgi, run-0155): each mode by its first letter (n, b) */
+        static char gl32_profile[80];
         if(sceKernelStat("/data/wine-prefix/drive_c/orbis/opengl32builtin.txt",&gl32_marker)!=0) {
-            args[argc++]=gl32_native;
-            note(HW_BUILD " PWGL opengl32 native (default; opengl32builtin.txt turns it off)\n");
+            if(profile_dxgi[0]) {
+                char order[16];size_t n=0;
+                for(const char *at=profile_dxgi;*at && n<sizeof(order)-2;) {
+                    if(n) order[n++]=',';
+                    order[n++]=*at;
+                    while(*at && *at!=',') ++at;
+                    if(*at==',') ++at;
+                }
+                order[n]=0;
+                snprintf(gl32_profile,sizeof(gl32_profile),"--env=WINEDLLOVERRIDES=opengl32=n,b;dxgi=%s",order);
+                args[argc++]=gl32_profile;
+            } else args[argc++]=gl32_native;
+            note(HW_BUILD " PWGL opengl32 native (default; opengl32builtin.txt turns it off) dxgi=%s\n",
+                 profile_dxgi[0]?profile_dxgi:"b");
         }
     }
     if(pw_perf_level>0) {

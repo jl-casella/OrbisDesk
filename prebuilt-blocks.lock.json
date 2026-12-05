@@ -27,26 +27,26 @@
       }
     },
     "wine": {
-      "key": "92cf984d600b54dc533127e8dda430a05d8d7ee4ce0088bc9631c4f5274437c7",
+      "key": "1420dc7d7f0f99c94ca06ef8095ca42fd4ed2f5637f51b58d64afa50ff6a7829",
       "repository": "jl-casella/OrbisDesk",
-      "tag": "prebuilt-wine-92cf984d600b54dc-47245688295",
-      "producer_sha": "58dcb59b107a9e7bfcfece43da45b1d449d02750",
-      "run_id": "47245688295",
+      "tag": "prebuilt-wine-1420dc7d7f0f99c9-47485053434",
+      "producer_sha": "9e0dcb86d4b058e204d666f2f427d94dc99656b3",
+      "run_id": "47485053434",
       "manifest": {
-        "name": "wine-92cf984d600b54dc.manifest.json",
-        "sha256": "d285572b7f5fb72cea3a14f02e54500f524c870d00db294306b60ff7c2445cce",
-        "size": 4244590,
-        "url": "https://github.com/jl-casella/OrbisDesk/releases/download/prebuilt-wine-92cf984d600b54dc-47245688295/wine-92cf984d600b54dc.manifest.json"
+        "name": "wine-1420dc7d7f0f99c9.manifest.json",
+        "sha256": "1f70449fdd45e9dbb8357798e8deacb9936213b6c98ef356873eec510b699dee",
+        "size": 4245345,
+        "url": "https://github.com/jl-casella/OrbisDesk/releases/download/prebuilt-wine-1420dc7d7f0f99c9-47485053434/wine-1420dc7d7f0f99c9.manifest.json"
       },
       "payload": {
-        "sha256": "14bc3eb951ef32e5597396dbab8ede149d83d17f2306d8a1ecc370e9c39c1ce9",
-        "size": 526945033,
+        "sha256": "ae93a5db657256c203a0f3df7fed3f87198a49bf656ee32a8951cb11e5e4575c",
+        "size": 527004588,
         "parts": [
           {
-            "name": "wine-92cf984d600b54dc.payload.tar.gz.part000",
-            "sha256": "14bc3eb951ef32e5597396dbab8ede149d83d17f2306d8a1ecc370e9c39c1ce9",
-            "size": 526945033,
-            "url": "https://github.com/jl-casella/OrbisDesk/releases/download/prebuilt-wine-92cf984d600b54dc-47245688295/wine-92cf984d600b54dc.payload.tar.gz.part000"
+            "name": "wine-1420dc7d7f0f99c9.payload.tar.gz.part000",
+            "sha256": "ae93a5db657256c203a0f3df7fed3f87198a49bf656ee32a8951cb11e5e4575c",
+            "size": 527004588,
+            "url": "https://github.com/jl-casella/OrbisDesk/releases/download/prebuilt-wine-1420dc7d7f0f99c9-47485053434/wine-1420dc7d7f0f99c9.payload.tar.gz.part000"
           }
         ]
       }

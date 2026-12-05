@@ -23,7 +23,7 @@ static void pw_title_launch_reply(DWORD token, const char *what, DWORD value)
     CloseHandle(file);
 }
 
-struct pw_title_launch_wait { HANDLE handles[2]; HANDLE done; DWORD token; };
+struct pw_title_launch_wait { HANDLE handles[2]; HANDLE done; DWORD token; struct pw_launch_env_saved env; };
 
 /* the guest has ended when its end event (a 64-bit guest's process handle) or its main thread is signaled; a
  * 32-bit guest's process handle is this process (kernelbase ps4_world_launch), so its thread tells. The reply
@@ -34,6 +34,7 @@ static DWORD WINAPI pw_title_launch_waiter(void *arg)
     struct pw_title_launch_wait *wait = arg;
     DWORD count = wait->handles[1] ? 2 : 1, code = 0;
     WaitForMultipleObjects(count, wait->handles, FALSE, INFINITE);
+    pw_launch_env_restore(&wait->env);  /* the request's variables stay while this guest runs (pw_shell_open.h) */
     if (!GetExitCodeProcess(wait->handles[0], &code) || code == STILL_ACTIVE)
         if (!wait->handles[1] || !GetExitCodeThread(wait->handles[1], &code) || code == STILL_ACTIVE) code = 0;
     pw_title_launch_reply(wait->token, "ended", code);
@@ -49,7 +50,7 @@ static DWORD WINAPI pw_title_launch_watch(void *arg)
     HWND desktop = arg;
     for (;;)
     {
-        char text[4096], *line[4] = {0}, *p;
+        char text[4096], *line[6] = {0}, *p;
         DWORD got = 0;
         int k;
         HANDLE file;
@@ -60,7 +61,7 @@ static DWORD WINAPI pw_title_launch_watch(void *arg)
         CloseHandle(file);
         DeleteFileW(PW_TITLE_LAUNCH_FILE);
         text[got] = 0;
-        for (p = text, k = 0; k < 4 && p && *p; k++) { line[k] = p; p = strchr(p, '\n'); if (p) *p++ = 0; }
+        for (p = text, k = 0; k < 5 && p && *p; k++) { line[k] = p; p = strchr(p, '\n'); if (p) *p++ = 0; }
         if (line[0] && line[0][0])
         {
             struct pw_shell_launch_request *launch = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*launch));
@@ -69,6 +70,8 @@ static DWORD WINAPI pw_title_launch_watch(void *arg)
             MultiByteToWideChar(CP_UTF8, 0, line[1] ? line[1] : line[0], -1, launch->command, 1023);
             if (line[2]) MultiByteToWideChar(CP_UTF8, 0, line[2], -1, launch->directory, MAX_PATH - 1);
             if (line[3]) launch->token = strtoul(line[3], NULL, 10);
+            if (line[4]) MultiByteToWideChar(CP_UTF8, 0, line[4], -1, launch->environment, PW_LAUNCH_ENV_CHARS - 1);
+            launch->play = line[5] && !strcmp(line[5], "play");  /* pw_shell_open.h: started with Play */
             if (!PostMessageW(desktop, PW_SHELL_LAUNCH_MESSAGE, 0, (LPARAM)launch))
             {
                 pw_title_launch_reply(launch->token, "failed", GetLastError());
@@ -110,6 +113,7 @@ replacement=r'''    {
             struct pw_shell_launch_request *launch = (void *)lp;
             STARTUPINFOW si = {sizeof(si)};
             PROCESS_INFORMATION pi = {0};
+            struct pw_launch_env_saved saved_env;
             BOOL ok;
             DWORD error;
             /* Hardware 2026-11-26 (run-0214): Rockstar's launcher, in the separate process, opened steam://run/12210//...
@@ -148,9 +152,18 @@ replacement=r'''    {
                     if (slash - launch->image == 2) lstrcatW(launch->directory, L"\\");   /* "E:" is not a root */
                 }
             }
+            /* the request's environment variables (pw_shell_open.h). Guests share this process's environment, so
+             * they stay until the program has ended (its waiter puts the previous values back), not only around
+             * CreateProcessW (05.67: Silksong and a probe's cmd read none) */
+            pw_launch_env_set(launch->environment, &saved_env);
+            pw_play_confirmed_set(launch->play);  /* a relaunch needs no second confirmation (pw_shell_open.h) */
             ok = CreateProcessW(launch->image, launch->command, NULL, NULL, FALSE, 0, NULL,
                                 launch->directory[0] ? launch->directory : NULL, &si, &pi);
             error = ok ? 0 : GetLastError();
+            pw_play_confirmed_set(FALSE);
+            if (launch->play) ERR("PWLAUNCH play=1 ok=%d\n", ok);
+            if (!ok) pw_launch_env_restore(&saved_env);
+            if (saved_env.count) ERR("PWLAUNCH environment=%d\n", saved_env.count);
             ERR("PWLAUNCH image=%s command=%s dir=%s ok=%d error=%lu pid=%04lx\n", debugstr_w(launch->image),
                 debugstr_w(launch->command), debugstr_w(launch->directory), ok, error, pi.dwProcessId);
             if (ok)
@@ -169,12 +182,14 @@ replacement=r'''    {
                     wait->handles[1] = pi.hThread;
                     wait->done = done;
                     wait->token = launch->token;
+                    wait->env = saved_env;
                     thread = CreateThread(NULL, 0, pw_title_launch_waiter, wait, 0, NULL);
                 }
                 if (thread) CloseHandle(thread);
                 else
                 {
                     /* nothing to wait with: the separate process ends now, as before */
+                    pw_launch_env_restore(&saved_env);
                     pw_title_launch_reply(launch->token, "ended", 0);
                     if (done) { SetEvent(done); CloseHandle(done); }
                     CloseHandle(pi.hThread);

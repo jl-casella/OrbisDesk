@@ -52,8 +52,8 @@ values; it does not delete registry data or execute commands.
 - An imported game's first Play writes the same launch plan used by Steam-installed titles and routes through
   `steam-open.exe`; the imported executable starts only after its seed is applied. The mutable state sidecar is kept
   beside the seed, so the source folder must be writable for the first launch.
-- A parse or registry-write failure blocks that launch and records `failed`. Fix the seed, then write `pending` to
-  `registry.seed.state` in the game folder to retry. Logs include the failing line or value index and the Windows
+- A parse or registry-write failure blocks that launch and records `failed`. While the seed file is there, every
+  Play reads it again, for Steam installs and imported games alike, so fixing the file is enough to retry. Logs include the failing line or value index and the Windows
   error, never registry value contents.
 - Uninstall removes the seed and its state with the game's folder. A later clean install can seed again.
 

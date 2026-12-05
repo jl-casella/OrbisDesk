@@ -55,8 +55,9 @@ importador solo crea claves y establece valores; no elimina datos ni ejecuta com
   juegos instalados desde Steam y lo enruta por `steam-open.exe`; el ejecutable importado se inicia después de aplicar
   la semilla. El estado mutable se guarda junto a la semilla, así que la carpeta de origen debe permitir escritura en
   el primer inicio.
-- Un error de análisis o escritura bloquea ese inicio y registra `failed`. Corrija la semilla y escriba `pending` en
-  `registry.seed.state` dentro de la carpeta del juego para reintentar. Los registros incluyen la línea o el índice
+- Un error de análisis o escritura bloquea ese inicio y registra `failed`. Mientras el archivo de semilla esté,
+  cada Jugar lo vuelve a leer, tanto en instalaciones de Steam como en juegos importados, así que basta con corregir
+  el archivo para reintentar. Los registros incluyen la línea o el índice
   del valor que falló y el error de Windows, nunca el contenido de los valores.
 - La desinstalación elimina la semilla y su estado junto con la carpeta del juego. Una instalación limpia posterior
   puede volver a aplicar la semilla.

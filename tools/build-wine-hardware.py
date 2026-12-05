@@ -1087,6 +1087,12 @@ text+='\n[Software\\\\Wine\\\\Drivers] 1793390636\n#time=1dd68a9cb52bf36\n"Audio
 # loader, MangoHud, Gecko's adapter query); system32\dxgi.dll is DXVK's (see the DXVK block).
 if '[Software\\\\Wine\\\\AppDefaults\\\\explorer.exe\\\\DllOverrides]' in text:raise SystemExit('user.reg: unexpected explorer.exe DllOverrides')
 text+='\n[Software\\\\Wine\\\\AppDefaults\\\\explorer.exe\\\\DllOverrides] 1793390636\n#time=1dd68a9cb52bf36\n"dxgi"="builtin"\n'
+# PR 147 (docs/WOW64_TRANSLATOR_MODE.md): MDK's MDKD3D.EXE runs alone with the x86 translator (wow64native faulted in its
+# initialization, run-0093) and DXVK's dxgi for its DXVK Direct3D 11 device (run-0155). The same settings winecfg writes;
+# a user can change them there. A prefix installed before keeps its own registry.
+if '[Software\\\\Wine\\\\AppDefaults\\\\MDKD3D.EXE' in text:raise SystemExit('user.reg: unexpected MDKD3D.EXE AppDefaults')
+text+=('\n[Software\\\\Wine\\\\AppDefaults\\\\MDKD3D.EXE] 1793390636\n#time=1dd68a9cb52bf36\n"OrbisExecutionMode"="translator"\n'
+       '\n[Software\\\\Wine\\\\AppDefaults\\\\MDKD3D.EXE\\\\DllOverrides] 1793390636\n#time=1dd68a9cb52bf36\n"dxgi"="native,builtin"\n')
 # d3d11test64.exe now works as a desktop guest. Do not seed an exclusive execution rule.
 # Phase B / P014: seed separate_probe64.exe to the "separate" execution mode so launching it from the
 # desktop exercises the PW_EXEC_SEPARATE path (tools/build-guest-hw.py), which spawns the separate-process
@@ -1737,7 +1743,7 @@ manifest['mangohud']={'library_sha256':vulkan_files['libMangoHud.dll'],
     'fix':'shared UI protected; joins and downstream teardown outside UI lock; service synchronous sent messages while joining',
     'build_proof':overlay_proof,
     'hardware_validation':'pending','cpu_gpu_telemetry_changed':True,'metric_labels':['CPU','GPU'],
-    'excluded_programs':['seamonkey.exe'],  # 04.26: no MangoHud layer (tools/build-guest-hw.py ps4_guest_no_hud)
+    'excluded_programs':['seamonkey.exe','mdkd3d.exe'],  # 04.26; MDK's i386 MangoHud AV: run-0147
     'show_hide':'Shift+F12 held until a Vulkan present (0.25-3 s); in front while the window in front last presented',
     'framegen_fps_row':{'telemetry_version':2,'value':'frames on screen, real plus generated','superscript':'FG',
                         'match':'swapchain size equals the followed image','frametime_graph_limiter_logs':'MangoHud own',
