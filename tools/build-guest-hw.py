@@ -1037,6 +1037,33 @@ static BOOL ps4_guest_launch( const WCHAR *app_name, const WCHAR *cmd_line, DWOR
         if (allocated) FreeConsole();
         return FALSE;
     }
+#ifndef _WIN64
+    /* 05.13 (run-0261: Vampire - Bloodlines' GOG installer, "Access violation ... in module 'ntdll.dll'", then
+     * EAccessViolation in the setup itself reading 0x006C006F, UTF-16 text): Inno Setup's second stage, setup_*.tmp,
+     * wants 0x400000, which its own setup_*.exe holds here. It has relocations, so it was moved (0x08D50000) and ran,
+     * and both heaps went bad. On Windows it always gets its base in a process of its own, so that relocated run is
+     * never tried. Moved, it is refused as a program without relocations is (W262): ERROR_INVALID_ADDRESS, and the
+     * starter relaunches it alone, as Far Cry's (run-0250, which has none) was. */
+    {
+        const WCHAR *dot = wcsrchr( app_name, '.' );
+
+        if ((ULONG_PTR)guest->module != (ULONG_PTR)nt->OptionalHeader.ImageBase && dot && !wcsicmp( dot, L".tmp" ))
+        {
+            ERR( "PWWOW guest32 tmp_moved app=%s module=%p preferred=%#lx: refused, relaunched alone\n",
+                 debugstr_w(app_name), guest->module, (unsigned long)nt->OptionalHeader.ImageBase );
+            FreeLibrary( guest->module );
+            guest->module = NULL;
+            if (guest_actctx != INVALID_HANDLE_VALUE)
+            {
+                DeactivateActCtx( 0, guest_actctx_cookie );
+                ReleaseActCtx( guest_actctx );
+            }
+            if (allocated) FreeConsole();
+            SetLastError( ERROR_INVALID_ADDRESS );
+            return FALSE;
+        }
+    }
+#endif
     guest->entry = (char *)guest->module + nt->OptionalHeader.AddressOfEntryPoint;
     /* W184: CreateThread gives a new thread the guest of the thread creating it. A guest started
      * from a guest thread (winecfg from rundll32's applet) is not a thread of that guest: in W179
