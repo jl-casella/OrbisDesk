@@ -29,6 +29,7 @@ OUTSIDE_MATRIX = (
     'tools/build-wine-hardware.py', 'tools/build-pop-wine-child.py',
     # the compatibility site: reports, page, its tools, test, issue form and workflows (docs/COMPATIBILITY_REPORTS.md)
     'compat/*', 'site/*', 'tools/compat_report.py', 'tools/build-compat-site.py', 'tests/test_compat_report.py',
+    'tools/compat_covers.py', 'tests/test_compat_covers.py',
     '.github/ISSUE_TEMPLATE/compat-report.yml', '.github/workflows/compat-*.yml',
 )
 

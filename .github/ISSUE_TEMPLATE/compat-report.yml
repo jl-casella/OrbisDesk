@@ -3,6 +3,9 @@ name: Compatibility report
 description: Tell others whether a game works on OrbisDesk and with which settings. / Contá si un juego anda en OrbisDesk y con qué configuración.
 title: "[Compat] "
 labels: [compatibility]
+# Added to the compatibility board only when the reporter has write access to it (GitHub's rule); everyone else's
+# reports reach it through the board's Auto-add workflow (docs/COMPATIBILITY_REPORTS.md).
+projects: ["jl-casella/2"]
 body:
   - type: markdown
     attributes:

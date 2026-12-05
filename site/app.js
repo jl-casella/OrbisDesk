@@ -5,7 +5,7 @@
   var REPO = 'https://github.com/jl-casella/OrbisDesk';
   var STR = {
     en: {
-      title: 'OrbisDesk compatibility', yourVersion: 'Your version', latest: 'Latest: {v}', search: 'Search a game or .exe',
+      title: 'OrbisDesk compatibility', art: 'Game art comes from Steam and belongs to its publishers.', yourVersion: 'Your version', latest: 'Latest: {v}', search: 'Search a game or .exe',
       intro: 'Games players reported on OrbisDesk, the settings they used, and the version they tested.',
       report: 'Report a game', how: 'How reports work',
       foot: 'Reports are accepted by maintainers from GitHub issues. Nothing here is a guarantee.',
@@ -29,7 +29,7 @@
       ps4: 'PS4', 'ps4-slim': 'PS4 Slim', 'ps4-pro': 'PS4 Pro'
     },
     es: {
-      title: 'Compatibilidad de OrbisDesk', yourVersion: 'Tu versión', latest: 'Última: {v}', search: 'Buscar juego o .exe',
+      title: 'Compatibilidad de OrbisDesk', art: 'Las portadas vienen de Steam y pertenecen a sus editoras.', yourVersion: 'Tu versión', latest: 'Última: {v}', search: 'Buscar juego o .exe',
       intro: 'Juegos que los jugadores probaron en OrbisDesk, la configuración que usaron y la versión en que lo probaron.',
       report: 'Reportar un juego', how: 'Cómo funcionan los reportes',
       foot: 'Los reportes los aceptan los maintainers desde issues de GitHub. Nada de esto es una garantía.',
@@ -215,6 +215,43 @@
     return box;
   }
 
+  // The cover at a game's left: Steam's art resolved when the site was built (tools/compat_covers.py), portrait then
+  // landscape, over the name's initials, which stay when there is no art or it does not load. Only Steam's own art
+  // URLs for that app are used.
+  var ART = 'https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/';
+  function steamArt(url, app) {
+    return typeof url === 'string' && /^[0-9]+$/.test(String(app)) && url.indexOf(ART + app + '/') === 0 &&
+      url.indexOf('..') < 0;
+  }
+  function initials(name) {
+    var words = String(name).replace(/[^A-Za-z0-9]+/g, ' ').trim().split(' ').filter(Boolean);
+    return words.length ? (words[0][0] + (words[1] ? words[1][0] : '')).toUpperCase() : '?';
+  }
+  function coverTile(g) {
+    var box = el('div', 'cover'), hue = 0, i;
+    box.setAttribute('aria-hidden', 'true');
+    for (i = 0; i < g.slug.length; i++) hue = (hue * 31 + g.slug.charCodeAt(i)) % 360;
+    box.style.setProperty('--hue', String(hue));
+    box.appendChild(el('span', 'initials', initials(g.game)));
+    var c = g.cover, urls = [];
+    if (c) [c.portrait, c.landscape].forEach(function (u) { if (steamArt(u, c.app)) urls.push(u); });
+    if (urls.length) {
+      var img = document.createElement('img'), at = 0;
+      img.alt = '';
+      img.loading = 'lazy';
+      img.decoding = 'async';
+      img.referrerPolicy = 'no-referrer';
+      img.addEventListener('error', function () {
+        at++;
+        if (at < urls.length) img.src = urls[at];
+        else img.remove();
+      });
+      img.src = urls[0];
+      box.appendChild(img);
+    }
+    return box;
+  }
+
   function render() {
     var list = document.getElementById('list'), mine = document.getElementById('version').value;
     var q = document.getElementById('search').value.trim().toLowerCase();
@@ -233,18 +270,21 @@
       var row = el('button', 'row');
       row.type = 'button';
       row.setAttribute('aria-expanded', open === g.slug ? 'true' : 'false');
+      row.appendChild(coverTile(g));
+      var body = el('div', 'body');
+      row.appendChild(body);
       var name = el('div', 'name');
       name.appendChild(el('strong', '', g.game));
       var bits = last.bits === '32' || last.bits === '64' ? t('bits', {b: last.bits}) : t(last.bits);
       name.appendChild(el('span', 'sub', g.exe + ' · ' + t(g.source) + (g.steam_app_id ? ' ' + g.steam_app_id : '') + ' · ' + bits));
-      row.appendChild(name);
-      row.appendChild(chip(STATUS_CLASS[last.status], t(last.status)));
-      row.appendChild(chip('neutral', t('tested', {v: ver(last)})));
-      row.appendChild(chip(VERDICT_CLASS[v[0]], t('v_' + v[0], v[1])));
+      body.appendChild(name);
+      body.appendChild(chip(STATUS_CLASS[last.status], t(last.status)));
+      body.appendChild(chip('neutral', t('tested', {v: ver(last)})));
+      body.appendChild(chip(VERDICT_CLASS[v[0]], t('v_' + v[0], v[1])));
       var withVideo = g.reports.slice().reverse().filter(function (r) { return youtubeId(r.video); })[0];
-      if (withVideo) row.appendChild(chip('neutral', '▶ ' + t('video')));
+      if (withVideo) body.appendChild(chip('neutral', '▶ ' + t('video')));
       if (data.latest_version && vkey(ver(last)) < vkey(data.latest_version)) {
-        row.appendChild(chip('neutral', t('v_not_retested', {v: data.latest_version})));
+        body.appendChild(chip('neutral', t('v_not_retested', {v: data.latest_version})));
       }
       row.addEventListener('click', function () { open = open === g.slug ? null : g.slug; render(); });
       list.appendChild(row);
