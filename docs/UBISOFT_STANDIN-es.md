@@ -99,6 +99,14 @@ La regresión de la lista de productos comprueba que se limpie el resultado y se
 
 El comportamiento del registro con `--ubisoft` / `--register` se probó a mano con Wine en la PC: se escribe para 33230, se borra para otro juego, se conserva el valor de un launcher real y no se escribe nada sin las DLLs.
 
+## Seguimiento de la topología de CPU para FC3
+
+El avance local de topología de CPU del worktree fc3-dev-current se trasladó al commit `6bfad18` de dev en una rama separada. Agrega una implementación PS4 de la topología de procesadores lógicos de Wine, usando la cantidad de procesadores visibles para el título y los descriptores de caché CPUID de AMD Jaguar. Informa núcleos, paquete, nodo NUMA, grupo de procesadores y cachés compartidas mediante los constructores de registros existentes de Wine. Las distribuciones de CPU desconocidas devuelven `STATUS_NOT_SUPPORTED`; no inventa resultados exitosos de API para ellas.
+
+La implementación canónica es `platform/ps4/pw_cpu_topology.inc.c`, insertada por `tools/wine_cpu_topology.py` mediante `tools/prepare-wine-boot.py`. La prueba host `tools/test-cpu-topology.py` compila los constructores reales de registros de Wine con entradas CPUID sintéticas en 32 y 64 bits, comprobando máscaras, cachés compartidas, tamaños ABI y entradas no admitidas.
+
+Los probes físicos anteriores de la investigación 05.71 fallaron en ambas APIs de topología lógica antes del cambio; después los probes de 32 y 64 bits devolvieron seis registros de núcleo y resultados correctos al consultar el tamaño y el buffer. Los hashes de la implementación y del transformador coinciden con el manifiesto de fuentes de ese candidato. Esto sólo acredita esas observaciones de API: el nuevo árbol basado en dev no se empaquetó ni desplegó, y el menú, juego y cierre de FC3 siguen sin verificarse.
+
 ## Falta verificar
 
 - La primera transición al Animus y el juego posterior de AC2. El resultado físico actual sigue siendo una pantalla blanca después del laboratorio.

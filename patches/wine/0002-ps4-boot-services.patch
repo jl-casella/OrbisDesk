@@ -389,7 +389,100 @@
                      break;
 --- a/dlls/ntdll/unix/system.c
 +++ b/dlls/ntdll/unix/system.c
-@@ -2558,8 +2558,19 @@
+@@ -1047,7 +1047,91 @@
+     return TRUE;
+ }
+ 
+-#ifdef linux
++#ifdef __ORBIS__
++
++/* SPDX-License-Identifier: LGPL-2.1-or-later
++ * Included in Wine ntdll/unix/system.c after its logical topology builders.
++ * PS4 Jaguar has one package, one NUMA node and no SMT. CPU numbers here are
++ * Wine's contiguous title-visible CPUs, already established in init_cpu_info.
++ * Cache geometry/sharing comes from AMD's deterministic-cache CPUID leaf.
++ * Reject unknown CPU layouts instead of manufacturing a topology for them.
++ */
++static NTSTATUS create_logical_proc_info(void)
++{
++    unsigned int regs[4], max_ext, family, physical, logical, count, i, sub, sharing, start;
++    ULONG_PTR all_mask, mask;
++    CACHE_DESCRIPTOR cache;
++    ULONGLONG bytes;
++
++    do_cpuid( 0, 0, regs );
++    if (regs[1] != 0x68747541 || regs[3] != 0x69746e65 || regs[2] != 0x444d4163)
++        return STATUS_NOT_SUPPORTED; /* AuthenticAMD */
++    do_cpuid( 1, 0, regs );
++    family = (regs[0] >> 8) & 15;
++    if (family == 15) family += (regs[0] >> 20) & 255;
++    logical = (regs[1] >> 16) & 255;
++    if (family != 0x16) return STATUS_NOT_SUPPORTED;
++    do_cpuid( 0x80000000, 0, regs );
++    max_ext = regs[0];
++    if (max_ext < 0x8000001d) return STATUS_NOT_SUPPORTED;
++    do_cpuid( 0x80000008, 0, regs );
++    physical = (regs[2] & 255) + 1;
++    count = peb->NumberOfProcessors;
++    if (!count || count > physical || count > sizeof(ULONG_PTR) * 8 ||
++        !logical || logical != physical) return STATUS_NOT_SUPPORTED;
++    all_mask = ~(ULONG_PTR)0 >> (sizeof(ULONG_PTR) * 8 - count);
++
++    /* Validate CPUID cache descriptors before publishing any records. */
++    for (sub = 0; sub < 32; ++sub)
++    {
++        do_cpuid( 0x8000001d, sub, regs );
++        if (!(regs[0] & 31)) break;
++        if ((regs[0] & 31) > 3 || !((regs[0] >> 5) & 7)) return STATUS_NOT_SUPPORTED;
++        sharing = ((regs[0] >> 14) & 4095) + 1;
++        if ((sharing & (sharing - 1)) || sharing > physical ||
++            (!(regs[0] & (1u << 9)) && (regs[1] >> 22) + 1 > 255))
++            return STATUS_NOT_SUPPORTED;
++        bytes = (ULONGLONG)((regs[1] >> 22) + 1) * (((regs[1] >> 12) & 1023) + 1) *
++                ((regs[1] & 4095) + 1);
++        if (bytes > 0xffffffffu || (ULONGLONG)regs[2] + 1 > 0xffffffffu / bytes)
++            return STATUS_NOT_SUPPORTED;
++    }
++    if (!sub || sub == 32) return STATUS_NOT_SUPPORTED;
++
++    for (i = 0; i < count; ++i)
++        if (!logical_proc_info_add_by_id( RelationProcessorCore, i, (ULONG_PTR)1 << i ))
++            return STATUS_NO_MEMORY;
++    if (!logical_proc_info_add_by_id( RelationProcessorPackage, 0, all_mask ) ||
++        !logical_proc_info_add_numa_node( all_mask, 0 ) ||
++        !logical_proc_info_add_group( count, all_mask )) return STATUS_NO_MEMORY;
++
++    for (i = 0; i < sub; ++i)
++    {
++        do_cpuid( 0x8000001d, i, regs );
++        sharing = ((regs[0] >> 14) & 4095) + 1;
++        memset( &cache, 0, sizeof(cache) );
++        cache.Level = (regs[0] >> 5) & 7;
++        cache.Associativity = (regs[0] & (1u << 9)) ? 255 : (regs[1] >> 22) + 1;
++        cache.LineSize = (regs[1] & 4095) + 1;
++        cache.Size = (ULONGLONG)((regs[1] >> 22) + 1) * (((regs[1] >> 12) & 1023) + 1) *
++                     ((regs[1] & 4095) + 1) * ((ULONGLONG)regs[2] + 1);
++        switch (regs[0] & 31)
++        {
++        case 1: cache.Type = CacheData; break;
++        case 2: cache.Type = CacheInstruction; break;
++        default: cache.Type = CacheUnified; break;
++        }
++        for (start = 0; start < count; start += sharing)
++        {
++            unsigned int end = min( start + sharing, count );
++            mask = (~(ULONG_PTR)0 >> (sizeof(ULONG_PTR) * 8 - (end - start))) << start;
++            if (!logical_proc_info_add_cache( mask, &cache )) return STATUS_NO_MEMORY;
++        }
++    }
++    return STATUS_SUCCESS;
++}
++
++#elif defined(linux)
+ 
+ /* Helper function for counting bitmap values as commonly used by the Linux kernel
+  * for storing CPU masks in sysfs. The format is comma separated lists of hex values
+@@ -2558,8 +2642,19 @@
      }
  }
  
@@ -411,7 +504,7 @@
      unsigned long long totalram = 0, freeram = 0, totalswap = 0, freeswap = 0;
  
      memset( info, 0, sizeof(*info) );
-@@ -2725,6 +2736,8 @@
+@@ -2725,6 +2820,8 @@
      info->AvailablePages      = freeram / page_size;
      info->TotalCommittedPages = (totalram + totalswap - freeram - freeswap) / page_size;
      info->TotalCommitLimit    = (totalram + totalswap) / page_size;
@@ -420,7 +513,7 @@
  }
  
  #ifdef linux
-@@ -3399,7 +3412,7 @@
+@@ -3399,7 +3496,7 @@
          SYSTEM_PERFORMANCE_INFORMATION spi;
          static BOOL fixme_written = FALSE;
  
@@ -429,7 +522,7 @@
          len = sizeof(spi);
          if (size >= len)
          {
-@@ -3439,6 +3452,47 @@
+@@ -3439,6 +3536,47 @@
  
      case SystemProcessorPerformanceInformation:  /* 8 */
      {
@@ -477,7 +570,7 @@
          SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION *sppi = NULL;
          unsigned int cpus = 0;
          int out_cpus = size / sizeof(SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION);
-@@ -3569,6 +3623,7 @@
+@@ -3569,6 +3707,7 @@
  
          free( sppi );
          break;
@@ -485,7 +578,7 @@
      }
  
      case SystemModuleInformation:  /* 11 */
-@@ -4567,6 +4622,11 @@
+@@ -4567,6 +4706,11 @@
      return STATUS_SUCCESS;
  }
  
@@ -497,7 +590,7 @@
  #elif defined(__FreeBSD__)
  
  #include <dev/acpica/acpiio.h>
-@@ -4689,6 +4749,9 @@
+@@ -4689,6 +4833,9 @@
      }
  
      case ProcessorInformation:
@@ -507,7 +600,7 @@
      {
          const int cannedMHz = 1000; /* We fake a 1GHz processor if we can't conjure up real values */
          PROCESSOR_POWER_INFORMATION* cpu_power = output;
-@@ -4740,7 +4803,7 @@
+@@ -4740,7 +4887,7 @@
                  cpu_power[i].CurrentIdleState = 0; /* FIXME */
              }
          }
