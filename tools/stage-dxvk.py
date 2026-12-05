@@ -11,11 +11,14 @@ layer like other Vulkan programs. W247: the x32 ones try "vulkan-1.dll" first an
 the CPU (its release notes), which the console's Jaguar cores can least afford.
 Output: out/dxvk/{x64,x32}/*.dll and manifest.json.
 """
-import hashlib,json,pathlib,tarfile
+import hashlib,json,pathlib,shutil,subprocess,tarfile
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 VERSION='2.7.1'
 ARCHIVE=ROOT/'.deps/downloads/dxvk-2.7.1/dxvk-2.7.1.tar.gz'
 SHA256='d85ce7c79f57ecd765aaa1b9e7007cb875e6fde9f6d331df799bce73d513ce87'
+SOURCE=ROOT/'.deps/dxvk/source'
+SOURCE_COMMIT='c3dd74be6baec53786d4e064a572185b70347a17'
+TQ_PATCH=ROOT/'patches/dxvk/67dba69-tq-fullscreen.patch'
 DLLS=('d3d8.dll','d3d9.dll','d3d10core.dll','d3d11.dll','dxgi.dll')
 # W197 (W195: no MangoHud on DXVK): DXVK 2.7.1 takes vkGetInstanceProcAddr from the first of
 # "winevulkan.dll" and "vulkan-1.dll" that loads (src/vulkan/vulkan_loader.cpp, a fixed list), so
@@ -32,6 +35,34 @@ LOADER32=(b'winevulkan.dll\x00vulkan-1.dll\x00\x00\x00',b'vulkan-1.dll\x00\x00\x
 LOADER32_DLLS=('x32/d3d9.dll','x32/d3d11.dll','x32/dxgi.dll')
 out=ROOT/'out/dxvk'
 def sha(path):return hashlib.sha256(pathlib.Path(path).read_bytes()).hexdigest()
+def build_tq_dxgi():
+    """Build only DXVK's x86 DXGI with upstream's invalid-fullscreen fallback."""
+    if subprocess.check_output(['git','-C',str(SOURCE),'rev-parse','HEAD'],text=True).strip()!=SOURCE_COMMIT:
+        raise SystemExit('DXVK source is not the pinned 2.7.1 revision')
+    submodules=subprocess.check_output(['git','-C',str(SOURCE),'submodule','status','--recursive'],text=True)
+    if any(line[:1] in ('-','+','U') for line in submodules.splitlines()):
+        raise SystemExit('DXVK source submodules are not at their pinned gitlinks')
+    meson=pathlib.Path.home()/'vk-h0/mesa-venv/bin/meson'
+    glslang=pathlib.Path.home()/'vk-h0/host-tools/bin/glslangValidator'
+    if not meson.is_file() or not glslang.is_file():
+        raise SystemExit('DXVK build tools are missing from the restored graphics block')
+    work=ROOT/'build/dxvk-tq';source=work/'source';build=work/'build.w32';prefix=work/'install'
+    if work.exists():shutil.rmtree(work)
+    source.mkdir(parents=True)
+    shutil.copytree(SOURCE,source,dirs_exist_ok=True,ignore=shutil.ignore_patterns('.git'))
+    subprocess.run(['git','apply','--check',str(TQ_PATCH)],cwd=source,check=True)
+    subprocess.run(['git','apply',str(TQ_PATCH)],cwd=source,check=True)
+    env=dict(__import__('os').environ)
+    env['PATH']=str(glslang.parent)+':'+env.get('PATH','')
+    subprocess.run([str(meson),'setup',str(build),str(source),'--cross-file',str(source/'build-win32.txt'),
+                    '--buildtype=release','--prefix',str(prefix),'--wrap-mode=nodownload',
+                    '-Denable_dxgi=true','-Denable_d3d8=false','-Denable_d3d9=false',
+                    '-Denable_d3d10=false','-Denable_d3d11=false'],check=True,env=env)
+    subprocess.run([str(meson),'compile','-C',str(build)],check=True,env=env)
+    subprocess.run([str(meson),'install','-C',str(build)],check=True,env=env)
+    dll=prefix/'bin/dxgi.dll'
+    if not dll.is_file():raise SystemExit('DXVK did not install its x86 dxgi.dll')
+    return dll
 if sha(ARCHIVE)!=SHA256:raise SystemExit('DXVK archive differs from the pinned release')
 files={}
 with tarfile.open(ARCHIVE) as archive:
@@ -54,6 +85,18 @@ with tarfile.open(ARCHIVE) as archive:
                 data=data.replace(*LOADER32);entry['patched']='Vulkan loader: vulkan-1.dll, then winevulkan.dll (W247)'
             target.write_bytes(data)
             files[arch+'/'+name]=dict(entry,sha256=sha(target))
+    # TQ is a 32-bit D3D11 title. Preserve the pinned 2.7.1 runtime and rebuild only its x86
+    # DXGI with upstream commit 67dba69, which falls back to a windowed swapchain when the
+    # game's fullscreen scanline/scaling enums are invalid (Titan Quest Anniversary Edition).
+    rebuilt=build_tq_dxgi()
+    data=rebuilt.read_bytes()
+    if data.count(LOADER32[0])!=1 or data.count(b'winevulkan.dll')!=1:
+        raise SystemExit('Rebuilt DXVK x86 dxgi.dll loader names do not match the pinned loader patch')
+    data=data.replace(*LOADER32)
+    target=out/'x32/dxgi.dll';target.write_bytes(data)
+    files['x32/dxgi.dll'].update({'sha256':sha(target),'rebuilt_source_commit':SOURCE_COMMIT,
+                                  'source_patch':'DXVK 67dba691 TQ fullscreen fallback',
+                                  'patched':'Vulkan loader: vulkan-1.dll, then winevulkan.dll (W247)'})
 manifest={'schema_version':1,'version':VERSION,'source':'https://github.com/doitsujin/dxvk/releases/tag/v'+VERSION,
           'archive_sha256':SHA256,'license':'zlib','files':files,'builder_sha256':sha(pathlib.Path(__file__))}
 (out/'manifest.json').write_text(json.dumps(manifest,indent=2)+'\n')

@@ -15,6 +15,10 @@ def build(version, cache_mode='reuse'):
     require_clean_workspace()
     cache = ProductCache(cache_mode)
     prepare_sources()
+    # DXVK 2.7.1 is rebuilt for one targeted 32-bit DXGI fix. Its four submodules are pinned
+    # by the source commit's gitlinks; initialize them after the clean checkout is verified.
+    step('dxvk-submodules', ['git', '-C', ROOT / '.deps/dxvk/source', 'submodule',
+                            'update', '--init', '--recursive', '--depth', '1'])
     # The dependency blocks come from actions/cache, else from the prebuilt release assets of
     # prebuilt-blocks.lock.json when their key equals the computed one, else they are built here.
     graphics_reused = cache.use('graphics')
