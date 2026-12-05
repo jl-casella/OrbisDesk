@@ -50,7 +50,12 @@ importador solo crea claves y establece valores; no elimina datos ni ejecuta com
 - Una actualización conserva el estado existente. Nunca vuelve a aplicar una semilla que ya se aplicó.
 - Las instalaciones registradas antes de esta función se consideran `legacy` y no se modifican automáticamente.
 - En el primer inicio de un título preparado, `steam-open.exe` aplica los valores mediante la API de registro Win32 de
-  Wine, guarda las ramas afectadas y registra `applied`. Los inicios siguientes usan el flujo normal.
+  Wine, guarda las ramas afectadas y registra `applied <id>`. Los inicios siguientes usan el flujo normal.
+- El id identifica el prefijo de Wine que recibió la semilla: un valor al azar que `steam-open.exe` guarda en
+  `/data/wine-prefix/orbisdesk-registry-seed.id`. La carpeta de un juego queda en su disco cuando OrbisDesk se instala
+  de nuevo borrando sus datos, pero su registro no; el prefijo nuevo tiene otro id (o ninguno todavía), así que la
+  semilla se vuelve a aplicar en el siguiente inicio de ese título. Una actualización de OrbisDesk conserva el prefijo,
+  su registro y su id.
 - Al pulsar Jugar por primera vez en un juego importado, OrbisDesk escribe el mismo plan de inicio que usa para los
   juegos instalados desde Steam y lo enruta por `steam-open.exe`; el ejecutable importado se inicia después de aplicar
   la semilla. El estado mutable se guarda junto a la semilla, así que la carpeta de origen debe permitir escritura en

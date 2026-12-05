@@ -1015,11 +1015,17 @@ struct LaunchPlan {
   std::string registry_state;    // title-local one-time state, written by steam-open through Wine's registry API
 };
 
-// A title registry seed steam-open still has to import: a new one (pending), or one that failed while the seed is
-// there (retried on every Play until it imports, so fixing the file is enough), for Steam installs and imported games
+// A title registry seed steam-open still has to import, for Steam installs and imported games: a new one (pending);
+// one that failed while the seed is there (retried on every Play, so fixing the file is enough); or one applied to
+// another Wine prefix ("applied <id>" with another id: a clean OrbisDesk install whose games stayed on their drive)
 bool RegistrySeedArmed(const std::string& root) {
   const std::string state = orbisdesk::RegistrySeedState(root);
-  return state == "pending" || (state == "failed" && orbisdesk::PathExists(orbisdesk::RegistrySeedPath(root)));
+  if (state == "pending") return true;
+  if (!orbisdesk::PathExists(orbisdesk::RegistrySeedPath(root))) return false;
+  if (state == "failed") return true;
+  if (state.rfind("applied", 0) != 0) return false;
+  const std::string prefix = orbisdesk::RegistrySeedPrefixId();
+  return prefix.empty() || state != "applied " + prefix;
 }
 
 LaunchPlan PlanLaunch(std::uint32_t app, const orbisdesk::InstalledRecord& record, const std::string& root) {
@@ -1582,13 +1588,10 @@ NonSteamSeedRoute PrepareNonSteamRegistrySeed(const Game& game, orbisdesk::Launc
   if (!orbisdesk::PathExists(seed_path)) return NonSteamSeedRoute::kNone;
 
   const std::string state = orbisdesk::RegistrySeedState(root);
-  if (state.empty()) {
-    if (!orbisdesk::SetRegistrySeedState(root, "pending")) return NonSteamSeedRoute::kError;
-  } else if (state == "applied" || state == "none" || state == "legacy") {
-    return NonSteamSeedRoute::kNone;
-  } else if (!RegistrySeedArmed(root)) {
-    return NonSteamSeedRoute::kError;
-  }
+  if (state.empty() && !orbisdesk::SetRegistrySeedState(root, "pending")) return NonSteamSeedRoute::kError;
+  if (!RegistrySeedArmed(root))
+    return state == "none" || state == "legacy" || state.rfind("applied", 0) == 0 ? NonSteamSeedRoute::kNone
+                                                                                  : NonSteamSeedRoute::kError;
 
   const std::string seed = orbisdesk::UnixToWindows(seed_path);
   const std::string seed_state = orbisdesk::UnixToWindows(orbisdesk::RegistrySeedStatePath(root));

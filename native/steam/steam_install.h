@@ -172,6 +172,9 @@ bool ReadInstallRecord(const std::string& root, InstalledRecord* record);
 std::string RegistrySeedPath(const std::string& root);
 std::string RegistrySeedStatePath(const std::string& root);
 std::string RegistrySeedState(const std::string& root);
+// The Wine prefix's seed id (steam-open writes it on the first import); a state "applied <id>" with another id, or
+// none at all, belongs to an earlier prefix and is applied again. Empty when this prefix never imported a seed.
+std::string RegistrySeedPrefixId();
 bool SetRegistrySeedState(const std::string& root, const std::string& state);
 bool InitializeRegistrySeedState(const std::string& root, bool had_completed_install);
 

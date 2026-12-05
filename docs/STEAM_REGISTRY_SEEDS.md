@@ -48,7 +48,11 @@ values; it does not delete registry data or execute commands.
 - An update preserves the existing seed state. It never re-applies a seed that was already applied.
 - An install record that predates this feature is treated as `legacy` and is not modified automatically.
 - On the first launch of an armed title, `steam-open.exe` applies the entries through Wine's Win32 registry API, flushes
-  the affected hives, and records `applied`. Launches then use the normal route.
+  the affected hives, and records `applied <id>`. Launches then use the normal route.
+- The id names the Wine prefix the seed went into: a random value `steam-open.exe` keeps in
+  `/data/wine-prefix/orbisdesk-registry-seed.id`. A game folder stays on its drive when OrbisDesk is installed again
+  with its data deleted, but its registry does not; the new prefix has another id (or none yet), so the seed is
+  applied again on that title's next launch. An OrbisDesk update keeps the prefix, its registry and its id.
 - An imported game's first Play writes the same launch plan used by Steam-installed titles and routes through
   `steam-open.exe`; the imported executable starts only after its seed is applied. The mutable state sidecar is kept
   beside the seed, so the source folder must be writable for the first launch.

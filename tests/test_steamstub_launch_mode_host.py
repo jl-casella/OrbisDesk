@@ -33,6 +33,7 @@ static std::string failure;
 static std::deque<unsigned> pad;
 static unsigned refreshed;
 static std::string registry_seed_state;
+static std::string registry_seed_prefix;
 struct Game {uint32_t app=0;std::string name;bool non_steam=false;
  struct NonSteam {uint32_t id=0;std::string program,folder,options;} ns;};
 static std::string GameRoot(uint32_t) {return game_root;}
@@ -64,6 +65,7 @@ static LaunchOverride ReadLaunchOverride(const std::string&){return {};}
 static std::string RegistrySeedPath(const std::string& p){return p+"/registry.seed";}
 static std::string RegistrySeedStatePath(const std::string& p){return p+"/registry.seed.state";}
 static std::string RegistrySeedState(const std::string&){return registry_seed_state;}
+static std::string RegistrySeedPrefixId(){return registry_seed_prefix;}
 static bool SetRegistrySeedState(const std::string&,const std::string& state){registry_seed_state=state;return true;}
 static std::string UnixToWindows(const std::string& p){return p;}
 static std::string WindowsFolder(const std::string& p){auto i=p.find_last_of("/\\");return i==std::string::npos?std::string():p.substr(0,i);}
@@ -146,7 +148,9 @@ int main(int argc,char** argv){
  assert(seeded_plan.ok&&seeded_plan.registry_seed==game_root+"/registry.seed");
  assert(seeded_plan.registry_state==game_root+"/registry.seed.state");
  assert(ShortcutThroughLauncher(game.app,game_root));
- registry_seed_state="applied";assert(!ShortcutThroughLauncher(game.app,game_root));
+ registry_seed_prefix="0123456789abcdef";registry_seed_state="applied 0123456789abcdef";assert(!ShortcutThroughLauncher(game.app,game_root));
+ registry_seed_prefix="fedcba9876543210";assert(ShortcutThroughLauncher(game.app,game_root));
+ registry_seed_prefix.clear();assert(ShortcutThroughLauncher(game.app,game_root));registry_seed_prefix="0123456789abcdef";
  registry_seed_state="failed";assert(ShortcutThroughLauncher(game.app,game_root));
  fs::remove(game_root+"/registry.seed");assert(!ShortcutThroughLauncher(game.app,game_root));
  registry_seed_state.clear();
@@ -159,8 +163,11 @@ int main(int argc,char** argv){
  std::string imported_plan;assert(ReadAll(kLaunchPlanDir+"/"+std::to_string(imported.app)+".plan",&imported_plan,&error));
  assert(imported_plan.find("registry_seed="+game_root+"/registry.seed\n")!=std::string::npos);
  assert(imported_plan.find("command=\""+game_root+"/game.exe\" -windowed\n")!=std::string::npos);
- assert(registry_seed_state=="pending");registry_seed_state="applied";
+ assert(registry_seed_state=="pending");registry_seed_state="applied 0123456789abcdef";
  assert(PrepareNonSteamRegistrySeed(imported,&imported_launch)==NonSteamSeedRoute::kNone);
+ registry_seed_prefix="fedcba9876543210";orbisdesk::LaunchEntry other_prefix;
+ assert(PrepareNonSteamRegistrySeed(imported,&other_prefix)==NonSteamSeedRoute::kReady&&registry_seed_state=="applied 0123456789abcdef");
+ registry_seed_prefix="0123456789abcdef";
  registry_seed_state="failed";orbisdesk::LaunchEntry retry_launch;
  assert(PrepareNonSteamRegistrySeed(imported,&retry_launch)==NonSteamSeedRoute::kReady&&registry_seed_state=="failed");
  assert(retry_launch.image=="C:\\orbis\\steam-open.exe");

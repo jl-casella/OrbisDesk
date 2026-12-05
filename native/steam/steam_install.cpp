@@ -648,6 +648,17 @@ std::string RegistrySeedState(const std::string& root) {
   return result;
 }
 
+std::string RegistrySeedPrefixId() {
+  // written by steam-open (native/steam/orbis_steam_open.c seed_prefix_id) inside the Wine prefix: a new prefix has none
+  const int fd = open("/data/wine-prefix/orbisdesk-registry-seed.id", O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
+  if (fd < 0) return {};
+  char id[17] = {};
+  const ssize_t got = read(fd, id, 16);
+  close(fd);
+  if (got != 16 || strspn(id, "0123456789abcdef") != 16) return {};
+  return std::string(id, 16);
+}
+
 bool SetRegistrySeedState(const std::string& root, const std::string& state) {
   if (state != "pending" && state != "none" && state != "legacy" && state != "applied" && state != "failed") return false;
   const std::string path = RegistrySeedStatePath(root);

@@ -243,6 +243,43 @@ static int seed_write_state(const WCHAR *path, const char *state)
     return ok;
 }
 
+/* The prefix a seed was applied to: a random id kept inside the Wine prefix (/data/wine-prefix), so a new prefix (a
+ * clean OrbisDesk install, its data deleted) has another one and applies the game's seed again, while an update keeps
+ * it. The state beside the game reads "applied <id>"; Big Picture reads the same file (RegistrySeedPrefixId). */
+#define SEED_PREFIX_ID_PATH L"Z:\\wine-prefix\\orbisdesk-registry-seed.id"
+static int seed_prefix_id(char id[24], int create)
+{
+    HANDLE file = CreateFileW(SEED_PREFIX_ID_PATH, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING,
+                              FILE_ATTRIBUTE_NORMAL, NULL);
+    if (file != INVALID_HANDLE_VALUE) {
+        char text[24] = {0};
+        DWORD got = 0;
+        ReadFile(file, text, 16, &got, NULL);
+        CloseHandle(file);
+        if (got == 16 && strspn(text, "0123456789abcdef") == 16) { memcpy(id, text, 17); return 1; }
+    }
+    if (!create) return 0;
+    LARGE_INTEGER counter;
+    FILETIME now;
+    QueryPerformanceCounter(&counter);
+    GetSystemTimeAsFileTime(&now);
+    unsigned long long mix = (unsigned long long)counter.QuadPart ^
+                             ((unsigned long long)now.dwHighDateTime << 32 | now.dwLowDateTime) ^
+                             ((unsigned long long)GetCurrentProcessId() << 40) ^ (unsigned long long)(ULONG_PTR)&counter;
+    mix ^= mix >> 33; mix *= 0xff51afd7ed558ccdULL; mix ^= mix >> 33; mix *= 0xc4ceb9fe1a85ec53ULL; mix ^= mix >> 33;
+    snprintf(id, 24, "%08lx%08lx", (unsigned long)(mix >> 32), (unsigned long)(mix & 0xffffffffUL));
+    return seed_write_state(SEED_PREFIX_ID_PATH, id);
+}
+
+/* nothing to import: applied to this prefix, or a seed that never imports (none, legacy) */
+static int seed_state_done(const char *state)
+{
+    char id[24];
+    if (!strcmp(state, "none\n") || !strcmp(state, "legacy\n")) return 1;
+    if (strncmp(state, "applied ", 8) || !seed_prefix_id(id, 0)) return 0;
+    return !strncmp(state + 8, id, 16) && !strcmp(state + 24, "\n");
+}
+
 static int apply_registry_seed(const WCHAR *seed_path, const WCHAR *state_path, char *failure, size_t failure_size)
 {
     HANDLE state_file = CreateFileW(state_path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING,
@@ -250,9 +287,13 @@ static int apply_registry_seed(const WCHAR *seed_path, const WCHAR *state_path, 
     if (state_file == INVALID_HANDLE_VALUE) { lstrcpynA(failure, "THE TITLE SEED STATE COULD NOT BE READ.", (int)failure_size); return 0; }
     char state[32] = {0}; DWORD got = 0;
     ReadFile(state_file, state, sizeof(state) - 1, &got, NULL); CloseHandle(state_file);
-    if (!strcmp(state, "applied\n") || !strcmp(state, "none\n") || !strcmp(state, "legacy\n")) return 1;
-    /* a failed seed is read again on every Play, so fixing the file is enough to retry it */
-    if (strcmp(state, "pending\n") && strcmp(state, "failed\n")) { lstrcpynA(failure, "THE TITLE SEED STATE IS NOT VALID.", (int)failure_size); return 0; }
+    if (seed_state_done(state)) return 1;
+    /* a failed seed is read again on every Play, so fixing the file is enough to retry it; one applied to another
+     * prefix is applied again */
+    if (strcmp(state, "pending\n") && strcmp(state, "failed\n") && strncmp(state, "applied", 7)) {
+        lstrcpynA(failure, "THE TITLE SEED STATE IS NOT VALID.", (int)failure_size);
+        return 0;
+    }
     /* static, not on the stack: 64 values of about 5.6 KB (steam-open applies one seed per process) */
     static struct seed_value values[SEED_MAX_VALUES]; size_t count = 0; DWORD bad_line = 0;
     DWORD error = (DWORD)seed_parse(seed_path, values, &count, &bad_line);
@@ -287,7 +328,13 @@ static int apply_registry_seed(const WCHAR *seed_path, const WCHAR *state_path, 
         seed_write_state(state_path, "failed\n");
         return 0;
     }
-    if (!seed_write_state(state_path, "applied\n")) {
+    char prefix_id[24], applied[40];
+    if (!seed_prefix_id(prefix_id, 1)) {
+        lstrcpynA(failure, "THE REGISTRY WAS UPDATED, BUT ITS PREFIX ID COULD NOT BE SAVED.", (int)failure_size);
+        return 0;
+    }
+    snprintf(applied, sizeof(applied), "applied %s\n", prefix_id);
+    if (!seed_write_state(state_path, applied)) {
         lstrcpynA(failure, "THE REGISTRY WAS UPDATED, BUT ITS TITLE STATE COULD NOT BE SAVED.", (int)failure_size);
         return 0;
     }
@@ -348,7 +395,7 @@ static void imported_seed_paths(unsigned long app, const char *directory, char *
         DWORD got = 0;
         ReadFile(file, current, sizeof(current) - 1, &got, NULL);
         CloseHandle(file);
-        if (!strcmp(current, "applied\n") || !strcmp(current, "none\n") || !strcmp(current, "legacy\n")) return;
+        if (seed_state_done(current)) return;
     }
     memcpy(seed, seed_path, strlen(seed_path) + 1);
     memcpy(state, state_path, strlen(state_path) + 1);
