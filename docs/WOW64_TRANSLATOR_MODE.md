@@ -10,6 +10,8 @@ OrbisDesk runs 32-bit programs as guests of explorer's 32-bit world with `wow64n
 
 winecfg's **Applications** tab has an **Execution mode** list for each program. The new choice is **Exclusive, x86 translator (32-bit)**, stored as `translator` beside the other modes (`Software\OrbisDesk\Execution\<hash>\Mode` for an added EXE path, or `AppDefaults\<exe>\OrbisExecutionMode`; [`pw_execution_mode.h`](../platform/ps4/pw_execution_mode.h)). It behaves as **Exclusive**: the program closes the desktop's programs and runs alone. A 64-bit program in this mode simply runs alone; the translator only applies to 32-bit code.
 
+New installs come with MDK set up: the package's `user.reg` seeds `AppDefaults\MDKD3D.EXE` with `OrbisExecutionMode=translator` and `DllOverrides` `dxgi=native,builtin` ([`build-wine-hardware.py`](../tools/build-wine-hardware.py)), the same values winecfg writes, so a user can change them there. A prefix installed before keeps its own registry.
+
 ## Relaunch settings
 
 The launcher ([`wine_hardware.c`](../native/wine_hardware.c)) reads no registry. Right before a relaunch, kernelbase ([`build-guest-hw.py`](../tools/build-guest-hw.py)) writes `/data/orbisdesk/next-profile.txt` with what the relaunch needs from the program's own settings:
