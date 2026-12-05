@@ -7,7 +7,7 @@
 struct pw_shell_open_request { WCHAR path[MAX_PATH]; WCHAR directory[MAX_PATH]; };
 /* PoP D.4: a program a separate Windows process starts, to run here as a guest (docs/POP_SEPARATE_PROCESS.md).
  * The separate process writes PW_TITLE_LAUNCH_FILE (UTF-8: image, command line, directory and a token, one per
- * line); explorer's watcher posts it to the desktop window, which starts it with CreateProcessW and answers in
+ * line); explorer's watcher starts it with CreateProcessW and answers in
  * PW_TITLE_LAUNCH_REPLY_FILE: "<token> started <pid>" or "<token> failed <error>", then "<token> ended" when the
  * guest has ended. The separate process stays until then, as a launcher stays while its game runs: Prince of
  * Persia's POP.exe ends with status 300 unless the launcher's named shared memory (PrinceSM) is alive. */
