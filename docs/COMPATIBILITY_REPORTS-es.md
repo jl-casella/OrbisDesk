@@ -127,13 +127,32 @@ Cada juego muestra una portada a su izquierda, resuelta al construir el sitio (`
 3. si no, las iniciales del nombre.
 
 La página enlaza al arte de Steam (`shared.akamai.steamstatic.com`, cápsula vertical y después el header) sin
-referrer, y no copia ninguna imagen al repositorio ni al sitio; el pie dice que el arte pertenece a sus editoras. Las
+referrer, y no copia ninguna imagen al repositorio ni al sitio; el pie dice que el arte pertenece a sus editoras y
+autores. Las
 portadas de Wikipedia que usa Big Picture no se usan: esas imágenes en su mayoría no son libres. El navegador del
 visitante carga el arte desde Steam.
 
 Un nombre puede coincidir con un remake del mismo nombre: Need for Speed Most Wanted (2005, `speed2.exe`) encuentra el
-juego de 2012. `compat/covers.json` en `compat-data` corrige un juego por su slug: `{"speed2": "none"}` muestra sus
-iniciales, `{"speed2": 12345}` usa el arte de esa app. Un archivo mal formado hace fallar la construcción.
+juego de 2012. `compat/covers.json` en `compat-data` corrige un juego por su slug, una entrada por juego:
+
+```json
+{
+  "speed2": "https://cdn2.steamgriddb.com/grid/<file>.png",
+  "mdk": 38450,
+  "somegame": "none"
+}
+```
+
+- la URL de una imagen, para un juego que Steam no vende: solo `https://`, en `cdn2.steamgriddb.com` (SteamGridDB) o
+  en uno de los hosts de arte de Steam (`shared.akamai.steamstatic.com`, `cdn.akamai.steamstatic.com`,
+  `cdn.cloudflare.steamstatic.com`, `steamcdn-a.akamaihd.net`), con una ruta de letras, dígitos y `/_.-` que termina
+  en `.jpg`, `.jpeg`, `.png` o `.webp`, sin puerto, usuario ni `..`, y sin otra query que el `?t=<dígitos>` de Steam.
+  Se enlaza como el arte de Steam, nunca se copia, y no necesita buscar en Steam;
+- un app id de Steam: el arte de esa app;
+- `"none"`: las iniciales.
+
+Cualquier otra cosa hace fallar la construcción con el slug y las formas permitidas, y la página anterior queda
+publicada. La página controla la URL de una imagen con el mismo patrón antes de cargarla.
 
 ### Tu versión
 

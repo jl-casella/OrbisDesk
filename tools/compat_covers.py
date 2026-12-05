@@ -17,6 +17,12 @@ import urllib.parse
 import urllib.request
 
 ART_HOST = 'https://shared.akamai.steamstatic.com/store_item_assets/'
+# compat/covers.json may name an image for a game Steam does not sell: https only, these hosts only, an image path.
+# site/app.js checks the same pattern before loading one.
+IMAGE_HOSTS = ('cdn2.steamgriddb.com', 'shared.akamai.steamstatic.com', 'cdn.akamai.steamstatic.com',
+               'cdn.cloudflare.steamstatic.com', 'steamcdn-a.akamaihd.net')
+IMAGE_URL = re.compile(r'^https://(?:' + '|'.join(re.escape(h) for h in IMAGE_HOSTS) +
+                       r')/[A-Za-z0-9/_.-]+\.(?:jpe?g|png|webp)(?:\?t=[0-9]+)?$', re.IGNORECASE)
 USER_AGENT = 'OrbisDesk-compatibility-site/1.0 (+https://github.com/jl-casella/OrbisDesk)'
 STORE_GAME = 0
 EDITIONS = ['edition', 'goty', 'game of the year', 'complete', 'deluxe', 'gold', 'platinum', "collector's",
@@ -172,6 +178,11 @@ def name_matches(name, found):
     if not main or len(main) == len(mine):
         return False
     return all(w in other for w in main) and spare(other, have)
+
+
+def image_url_ok(url):
+    """An image URL compat/covers.json may give: https, an allowed host, no port, user, '..' or other query."""
+    return isinstance(url, str) and len(url) <= 300 and '..' not in url and bool(IMAGE_URL.match(url))
 
 
 def _fetch(url):

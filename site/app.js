@@ -5,7 +5,7 @@
   var REPO = 'https://github.com/jl-casella/OrbisDesk';
   var STR = {
     en: {
-      title: 'OrbisDesk compatibility', art: 'Game art comes from Steam and belongs to its publishers.', yourVersion: 'Your version', latest: 'Latest: {v}', search: 'Search a game or .exe',
+      title: 'OrbisDesk compatibility', art: 'Game art belongs to its publishers and creators; it is loaded from Steam and SteamGridDB.', yourVersion: 'Your version', latest: 'Latest: {v}', search: 'Search a game or .exe',
       intro: 'Games players reported on OrbisDesk, the settings they used, and the version they tested.',
       report: 'Report a game', how: 'How reports work',
       foot: 'Reports are accepted by maintainers from GitHub issues. Nothing here is a guarantee.',
@@ -29,7 +29,7 @@
       ps4: 'PS4', 'ps4-slim': 'PS4 Slim', 'ps4-pro': 'PS4 Pro'
     },
     es: {
-      title: 'Compatibilidad de OrbisDesk', art: 'Las portadas vienen de Steam y pertenecen a sus editoras.', yourVersion: 'Tu versión', latest: 'Última: {v}', search: 'Buscar juego o .exe',
+      title: 'Compatibilidad de OrbisDesk', art: 'Las portadas pertenecen a sus editoras y autores; se cargan desde Steam y SteamGridDB.', yourVersion: 'Tu versión', latest: 'Última: {v}', search: 'Buscar juego o .exe',
       intro: 'Juegos que los jugadores probaron en OrbisDesk, la configuración que usaron y la versión en que lo probaron.',
       report: 'Reportar un juego', how: 'Cómo funcionan los reportes',
       foot: 'Los reportes los aceptan los maintainers desde issues de GitHub. Nada de esto es una garantía.',
@@ -223,6 +223,12 @@
     return typeof url === 'string' && /^[0-9]+$/.test(String(app)) && url.indexOf(ART + app + '/') === 0 &&
       url.indexOf('..') < 0;
   }
+  // An image compat/covers.json names for a game Steam does not sell: the hosts and pattern of
+  // tools/compat_covers.py IMAGE_URL.
+  var IMAGE_URL = /^https:\/\/(?:cdn2\.steamgriddb\.com|shared\.akamai\.steamstatic\.com|cdn\.akamai\.steamstatic\.com|cdn\.cloudflare\.steamstatic\.com|steamcdn-a\.akamaihd\.net)\/[A-Za-z0-9\/_.-]+\.(?:jpe?g|png|webp)(?:\?t=[0-9]+)?$/i;
+  function customArt(url) {
+    return typeof url === 'string' && url.length <= 300 && url.indexOf('..') < 0 && IMAGE_URL.test(url);
+  }
   function initials(name) {
     var words = String(name).replace(/[^A-Za-z0-9]+/g, ' ').trim().split(' ').filter(Boolean);
     return words.length ? (words[0][0] + (words[1] ? words[1][0] : '')).toUpperCase() : '?';
@@ -234,7 +240,8 @@
     box.style.setProperty('--hue', String(hue));
     box.appendChild(el('span', 'initials', initials(g.game)));
     var c = g.cover, urls = [];
-    if (c) [c.portrait, c.landscape].forEach(function (u) { if (steamArt(u, c.app)) urls.push(u); });
+    if (c && c.url) { if (customArt(c.url)) urls.push(c.url); }
+    else if (c) [c.portrait, c.landscape].forEach(function (u) { if (steamArt(u, c.app)) urls.push(u); });
     if (urls.length) {
       var img = document.createElement('img'), at = 0;
       img.alt = '';

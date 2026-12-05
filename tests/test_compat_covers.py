@@ -14,6 +14,13 @@ sys.path.insert(0, str(ROOT / 'tests'))
 import compat_covers as cc  # noqa: E402
 
 ART = cc.ART_HOST + 'steam/apps/%d/'
+SAMPLE = {'schema': 1, 'game': 'x', 'exe': 'x.exe', 'source': 'other', 'bits': '32', 'status': 'works',
+          'orbisdesk': {'version': '05.76'}, 'console': {'model': 'ps4-pro', 'firmware': '12.50'},
+          'execution_mode': 'auto',
+          'overlay': {'fps_limit': '30', 'renderer': 'default', 'controller': 'generic', 'cursor': 'game',
+                      'key_mapping': 'none', 'frame_gen': False, 'stretch': False, 'swap_sticks': False,
+                      'swap_buttons': False, 'right_stick_mouse': False},
+          'comment': '', 'date': '2026-12-05', 'source_issue': 169, 'exported': False}
 
 
 def item(app, name, kind=0, fmt=None):
@@ -100,7 +107,34 @@ def test_site_build_without_network():
         (pathlib.Path(temp) / 'compat' / 'covers.json').write_text('{"speed2": "none", "mdk": 38450}')
         subprocess.run([sys.executable, str(ROOT / 'tools' / 'build-compat-site.py'), '--root', temp, '--out',
                         str(out), '--releases', '04.42'], check=True, stdout=subprocess.DEVNULL)
+        # an image URL for a game Steam does not sell: kept as given, without --covers and without network
+        import compat_report as cr
+        report = dict(json.loads(json.dumps(SAMPLE)), game='Need for Speed Most Wanted', exe='speed2.exe')
+        path = pathlib.Path(temp) / cr.report_path('', report)
+        path.parent.mkdir(parents=True)
+        path.write_text(cr.dump(report))
+        good = 'https://cdn2.steamgriddb.com/grid/0123abcd4567ef.png'
+        (pathlib.Path(temp) / 'compat' / 'covers.json').write_text(json.dumps({'speed2': good}))
+        subprocess.run([sys.executable, str(ROOT / 'tools' / 'build-compat-site.py'), '--root', temp, '--out',
+                        str(out), '--releases', '04.42'], check=True, stdout=subprocess.DEVNULL)
+        game = json.loads((out / 'compat.json').read_text())['games'][0]
+        assert game['cover'] == {'source': 'override', 'url': good}, game
+        for bad_url in ('http://cdn2.steamgriddb.com/grid/a.png', 'https://evil.example/a.png',
+                        'https://cdn2.steamgriddb.com/grid/a.svg', 'https://cdn2.steamgriddb.com:8443/grid/a.png',
+                        'https://user@cdn2.steamgriddb.com/grid/a.png', 'https://cdn2.steamgriddb.com/../a.png',
+                        'https://cdn2.steamgriddb.com/grid/a.png?x=1', 'https://cdn2.steamgriddb.com.evil.example/a.png',
+                        'javascript:alert(1)//a.png'):
+            assert not cc.image_url_ok(bad_url), bad_url
+            (pathlib.Path(temp) / 'compat' / 'covers.json').write_text(json.dumps({'speed2': bad_url}))
+            bad = subprocess.run([sys.executable, str(ROOT / 'tools' / 'build-compat-site.py'), '--root', temp,
+                                  '--out', str(out), '--releases', '04.42'], capture_output=True, text=True)
+            assert bad.returncode and 'covers.json' in bad.stderr, bad_url
+        assert cc.image_url_ok('https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/70/header.jpg?t=17')
     page = (ROOT / 'site' / 'app.js').read_text()
+    js_hosts = page[page.index('var IMAGE_URL'):].split('\n', 1)[0]
+    for host in cc.IMAGE_HOSTS:  # the page loads only what the build accepts
+        assert host.replace('.', '\\.') in js_hosts, host
+    assert js_hosts.count('|') == len(cc.IMAGE_HOSTS) - 1 + 2  # the hosts, then jpe?g|png|webp
     assert "referrerPolicy = 'no-referrer'" in page and "var ART = '" + cc.ART_HOST + "steam/apps/';" in page
 
 

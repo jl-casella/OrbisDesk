@@ -123,12 +123,30 @@ Each game shows a cover at its left, resolved when the site is built (`--covers 
 3. else the name's initials.
 
 The page links to Steam's art (`shared.akamai.steamstatic.com`, portrait capsule then header) with no referrer, and
-copies no image into the repository or the site; the footer says the art belongs to its publishers. Big Picture's
+copies no image into the repository or the site; the footer says the art belongs to its publishers and creators. Big Picture's
 Wikipedia covers are not used: those images are mostly non-free. A visitor's browser loads the art from Steam.
 
 A name can match a remake with the same name: Need for Speed Most Wanted (2005, `speed2.exe`) finds the 2012 game.
-`compat/covers.json` on `compat-data` corrects a game by its slug: `{"speed2": "none"}` shows its initials,
-`{"speed2": 12345}` uses that app's art. A malformed file fails the build.
+`compat/covers.json` on `compat-data` corrects a game by its slug, one entry per game:
+
+```json
+{
+  "speed2": "https://cdn2.steamgriddb.com/grid/<file>.png",
+  "mdk": 38450,
+  "somegame": "none"
+}
+```
+
+- an image URL, for a game Steam does not sell: `https://` only, on `cdn2.steamgriddb.com` (SteamGridDB) or one of
+  Steam's art hosts (`shared.akamai.steamstatic.com`, `cdn.akamai.steamstatic.com`, `cdn.cloudflare.steamstatic.com`,
+  `steamcdn-a.akamaihd.net`), a path of letters, digits and `/_.-` ending in `.jpg`, `.jpeg`, `.png` or `.webp`, no
+  port, user or `..`, and no query other than Steam's `?t=<digits>`. It is linked like Steam's art, never copied, and
+  needs no Steam lookup;
+- a Steam app id: that app's art;
+- `"none"`: the initials.
+
+Anything else fails the build with the slug and the allowed forms, leaving the previous page online. The page checks
+an image URL against the same pattern before loading it.
 
 ### Your version
 
