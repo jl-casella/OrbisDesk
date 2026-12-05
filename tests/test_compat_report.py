@@ -19,7 +19,7 @@ def body(**over):
         'Steam launch mode': 'Not a Steam game', 'Steam launch executable': '_No response_',
         'DLL overrides': '```text\ndxgi=native,builtin\n```', 'Renderer': 'default', 'FPS limit': '30 (default)',
         'Overlay toggles': '- [ ] Frame generation\n- [X] Stretch\n- [ ] Swap sticks\n- [ ] Swap A/B and X/Y\n- [ ] Right stick mouse',
-        'Controller': 'generic (default)', 'Cursor': 'game (default)', 'Key mapping': 'none',
+        'Controller': 'generic (default)', 'Cursor': 'game (default)', 'Key mapping': 'none (no key mapping)',
         'Registry seed entries': '_No response_', 'OrbisDesk settings snippet': '_No response_',
         'Comment': 'Needs the translator.', 'Privacy': '- [X] This report has no keys, account names, IPs or console ids. / x',
     }
@@ -124,6 +124,18 @@ def test_site_build():
         failed = subprocess.run([sys.executable, str(ROOT / 'tools' / 'build-compat-site.py'), '--root', str(root),
                                  '--site', str(ROOT / 'site'), '--out', str(out)])
         assert failed.returncode != 0
+
+
+def test_form_options_avoid_reserved_none():
+    # GitHub rejects the whole issue form when a dropdown option is the reserved word "None" (any case), and the
+    # form then never opens: the template list and the QR's ?template= link fall back to a blank issue.
+    import re
+    form = (ROOT / '.github' / 'ISSUE_TEMPLATE' / 'compat-report.yml').read_text(encoding='utf-8')
+    options = []
+    for inline in re.findall(r'^\s*options:\s*\[(.*)\]\s*$', form, re.M):
+        options += [o.strip().strip('"\'') for o in inline.split(',')]
+    options += [o.strip().strip('"\'') for o in re.findall(r'^\s*-\s+(?!label:|type:)([^\n]+)$', form, re.M)]
+    assert options and not [o for o in options if o.lower() == 'none'], options
 
 
 if __name__ == '__main__':
