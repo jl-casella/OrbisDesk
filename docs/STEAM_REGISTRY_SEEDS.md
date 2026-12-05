@@ -52,6 +52,9 @@ values; it does not delete registry data or execute commands.
 - An imported game's first Play writes the same launch plan used by Steam-installed titles and routes through
   `steam-open.exe`; the imported executable starts only after its seed is applied. The mutable state sidecar is kept
   beside the seed, so the source folder must be writable for the first launch.
+- A PS4 Home tile applies the seed as Play does. A Steam title's tile goes through `steam-open.exe` while its launch
+  plan carries the seed; an imported game's tile already does, and `steam-open.exe` finds the `registry.seed` in the
+  game's folder with the same rule. Desktop and Start menu shortcuts go through it too while the seed is armed.
 - A parse or registry-write failure blocks that launch and records `failed`. While the seed file is there, every
   Play reads it again, for Steam installs and imported games alike, so fixing the file is enough to retry. Logs include the failing line or value index and the Windows
   error, never registry value contents.

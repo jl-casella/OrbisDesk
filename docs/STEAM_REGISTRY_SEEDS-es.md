@@ -55,6 +55,10 @@ importador solo crea claves y establece valores; no elimina datos ni ejecuta com
   juegos instalados desde Steam y lo enruta por `steam-open.exe`; el ejecutable importado se inicia después de aplicar
   la semilla. El estado mutable se guarda junto a la semilla, así que la carpeta de origen debe permitir escritura en
   el primer inicio.
+- Un tile del Home de PS4 aplica la semilla igual que Jugar. El tile de un título de Steam pasa por `steam-open.exe`
+  mientras su plan de inicio lleve la semilla; el de un juego importado ya pasa por ahí, y `steam-open.exe` encuentra
+  el `registry.seed` de la carpeta del juego con la misma regla. Los accesos directos del escritorio y del menú Inicio
+  también pasan por ahí mientras la semilla esté armada.
 - Un error de análisis o escritura bloquea ese inicio y registra `failed`. Mientras el archivo de semilla esté,
   cada Jugar lo vuelve a leer, tanto en instalaciones de Steam como en juegos importados, así que basta con corregir
   el archivo para reintentar. Los registros incluyen la línea o el índice

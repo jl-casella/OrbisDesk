@@ -321,6 +321,39 @@ static void report_seed_failure(unsigned long app, const char *failure)
     }
 }
 
+/* An imported game's plan from its PS4 Home tile (native/home_link.h hl_plan_text) carries no seed lines: the
+ * registry.seed in the game's directory, armed as Big Picture's Play arms it (PrepareNonSteamRegistrySeed: no state
+ * yet is pending; applied, none and legacy are done). Steam installs always have their plan's own lines. */
+static void imported_seed_paths(unsigned long app, const char *directory, char *seed, size_t seed_size, char *state,
+                                size_t state_size)
+{
+    char seed_path[MAX_PATH * 3], state_path[MAX_PATH * 3], current[32] = {0};
+    WCHAR wide_seed[MAX_PATH * 3], wide_state[MAX_PATH * 3];
+    if (!(app & 0x80000000UL) || !directory[0] || seed[0] || state[0]) return;
+    const size_t length = strlen(directory);
+    const char *separator = directory[length - 1] == '\\' ? "" : "\\";
+    int n = snprintf(seed_path, sizeof(seed_path), "%s%sregistry.seed", directory, separator);
+    if (n < 0 || (size_t)n >= sizeof(seed_path) || (size_t)n >= seed_size) return;
+    n = snprintf(state_path, sizeof(state_path), "%s.state", seed_path);
+    if (n < 0 || (size_t)n >= sizeof(state_path) || (size_t)n >= state_size) return;
+    if (!MultiByteToWideChar(CP_UTF8, 0, seed_path, -1, wide_seed, MAX_PATH * 3) ||
+        !MultiByteToWideChar(CP_UTF8, 0, state_path, -1, wide_state, MAX_PATH * 3) ||
+        GetFileAttributesW(wide_seed) == INVALID_FILE_ATTRIBUTES)
+        return;
+    HANDLE file = CreateFileW(wide_state, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING,
+                              FILE_ATTRIBUTE_NORMAL, NULL);
+    if (file == INVALID_HANDLE_VALUE) {
+        seed_write_state(wide_state, "pending\n");  /* if it fails, apply_registry_seed reports the unreadable state */
+    } else {
+        DWORD got = 0;
+        ReadFile(file, current, sizeof(current) - 1, &got, NULL);
+        CloseHandle(file);
+        if (!strcmp(current, "applied\n") || !strcmp(current, "none\n") || !strcmp(current, "legacy\n")) return;
+    }
+    memcpy(seed, seed_path, strlen(seed_path) + 1);
+    memcpy(state, state_path, strlen(state_path) + 1);
+}
+
 /* The official Valve client host must live in OrbisDesk's tested headless child process. The host
  * is named steam.exe when installed, so Wine's per-image execution profile selects the helper path
  * already exercised by the separate-process probes. */
@@ -786,6 +819,7 @@ static int start_plan(const char *how, unsigned long app, const char *extra)
     plan_value(plan, "ini", ini, sizeof(ini));
     plan_value(plan, "registry_seed", seed, sizeof(seed));
     plan_value(plan, "registry_state", seed_state, sizeof(seed_state));
+    imported_seed_paths(app, directory, seed, sizeof(seed), seed_state, sizeof(seed_state));
     /* Valve Steam (Online), and a Steam Cloud game in the other modes ("state=client"): prepared by the title's
      * Steam client first (start_online), after the one-time title seed below */
     const int online = !strcmp(state, "online") || !strcmp(state, "client");
