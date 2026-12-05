@@ -20,6 +20,7 @@
 #include <winternl.h>
 #include <tlhelp32.h>
 
+#include <errno.h>
 #include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -95,6 +96,309 @@ static int set_dword(HKEY root, const WCHAR *path, const WCHAR *name, DWORD valu
     const LONG rc = RegSetValueExW(key, name, 0, REG_DWORD, (const BYTE *)&value, sizeof(value));
     RegCloseKey(key);
     return rc == ERROR_SUCCESS;
+}
+
+/* A clean install's optional Z: title sidecar (native/steam/steam_install.cpp). Keep the grammar
+ * deliberately small: only value writes, and validate the entire file before changing Wine's
+ * registry. This is an OrbisDesk seed format, not an arbitrary .reg script. */
+#define SEED_MAX_BYTES (64 * 1024)
+#define SEED_MAX_VALUES 64
+struct seed_value {
+    HKEY hive;
+    REGSAM view;
+    WCHAR key[512];
+    WCHAR name[256];
+    WCHAR text[2048];
+    DWORD type;
+    DWORD number;
+};
+
+static char *seed_trim(char *text)
+{
+    while (*text == ' ' || *text == '\t') ++text;
+    size_t n = strlen(text);
+    while (n && (text[n - 1] == ' ' || text[n - 1] == '\t' || text[n - 1] == '\r')) text[--n] = 0;
+    return text;
+}
+
+static int seed_wide(const char *text, WCHAR *out, int chars)
+{
+    return MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text, -1, out, chars) != 0;
+}
+
+static int seed_quoted(char **cursor, char *out, size_t size)
+{
+    char *p = *cursor;
+    size_t n = 0;
+    if (*p++ != '"') return 0;
+    while (*p && *p != '"') {
+        char c = *p++;
+        if (c == '\\') {
+            c = *p++;
+            if (c == 'n') c = '\n';
+            else if (c == 'r') c = '\r';
+            else if (c == 't') c = '\t';
+            else if (c != '\\' && c != '"') return 0;
+        }
+        if (!c || n + 1 >= size) return 0;
+        out[n++] = c;
+    }
+    if (*p++ != '"') return 0;
+    out[n] = 0;
+    *cursor = p;
+    return 1;
+}
+
+static int seed_parse(const WCHAR *path, struct seed_value values[SEED_MAX_VALUES], size_t *count, DWORD *bad_line)
+{
+    HANDLE file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (file == INVALID_HANDLE_VALUE) return (int)GetLastError();
+    static char bytes[SEED_MAX_BYTES + 1];  /* static, not 64 KB of stack */
+    DWORD got = 0;
+    const BOOL read_ok = ReadFile(file, bytes, sizeof(bytes) - 1, &got, NULL);
+    const DWORD read_error = read_ok ? ERROR_SUCCESS : GetLastError();
+    CloseHandle(file);
+    if (!read_ok) return (int)read_error;
+    if (got == 0 || got >= SEED_MAX_BYTES) return ERROR_INVALID_DATA;
+    bytes[got] = 0;
+    char *line = bytes;
+    if (got >= 3 && (unsigned char)bytes[0] == 0xef && (unsigned char)bytes[1] == 0xbb && (unsigned char)bytes[2] == 0xbf)
+        line += 3;
+    WCHAR current_key[512] = {0};
+    HKEY current_hive = NULL;
+    REGSAM current_view = KEY_WOW64_64KEY;
+    *count = 0;
+    DWORD number = 0;
+    while (line && *line) {
+        ++number;
+        char *next = strchr(line, '\n');
+        if (next) *next++ = 0;
+        char *p = seed_trim(line);
+        if (!*p || *p == ';' || *p == '#') { line = next; continue; }
+        if (*p == '[') {
+            char *end = strchr(p, ']');
+            if (!end || end[1]) { *bad_line = number; return ERROR_INVALID_DATA; }
+            *end = 0;
+            p++;
+            char *slash = strchr(p, '\\');
+            if (!slash || !slash[1]) { *bad_line = number; return ERROR_INVALID_DATA; }
+            *slash++ = 0;
+            current_view = KEY_WOW64_64KEY;
+            if (!strcmp(p, "HKCU")) current_hive = HKEY_CURRENT_USER;
+            else if (!strcmp(p, "HKLM")) current_hive = HKEY_LOCAL_MACHINE;
+            else if (!strcmp(p, "HKCU32")) current_hive = HKEY_CURRENT_USER, current_view = KEY_WOW64_32KEY;
+            else if (!strcmp(p, "HKLM32")) current_hive = HKEY_LOCAL_MACHINE, current_view = KEY_WOW64_32KEY;
+            else { *bad_line = number; return ERROR_INVALID_DATA; }
+            if (!seed_wide(slash, current_key, (int)(sizeof(current_key) / sizeof(WCHAR)))) {
+                *bad_line = number; return ERROR_INVALID_DATA;
+            }
+        } else {
+            if (!current_hive || *count >= SEED_MAX_VALUES) { *bad_line = number; return ERROR_INVALID_DATA; }
+            struct seed_value *value = &values[(*count)];
+            memset(value, 0, sizeof(*value));
+            value->hive = current_hive;
+            value->view = current_view;
+            memcpy(value->key, current_key, sizeof(current_key));
+            char name[512], text[4096];
+            p = seed_trim(line);
+            if (!seed_quoted(&p, name, sizeof(name)) || !name[0] || *p++ != '=' || !seed_wide(name, value->name, 256)) {
+                *bad_line = number; return ERROR_INVALID_DATA;
+            }
+            if (!strncmp(p, "string:", 7)) {
+                p = seed_trim(p + 7);
+                if (!seed_quoted(&p, text, sizeof(text)) || *seed_trim(p) || !seed_wide(text, value->text, 2048)) {
+                    *bad_line = number; return ERROR_INVALID_DATA;
+                }
+                value->type = REG_SZ;
+            } else if (!strncmp(p, "dword:", 6)) {
+                char *end = NULL;
+                unsigned long parsed;
+                p = seed_trim(p + 6);
+                if (*p == '-' || *p == '+') { *bad_line = number; return ERROR_INVALID_DATA; }
+                errno = 0;
+                if (p[0] == '0' && (p[1] == 'x' || p[1] == 'X')) parsed = strtoul(p, &end, 16);
+                else parsed = strtoul(p, &end, 10);
+                if (end == p || errno == ERANGE || *seed_trim(end) || parsed > 0xffffffffUL) {
+                    *bad_line = number; return ERROR_INVALID_DATA;
+                }
+                value->type = REG_DWORD;
+                value->number = (DWORD)parsed;
+            } else { *bad_line = number; return ERROR_INVALID_DATA; }
+            ++*count;
+        }
+        line = next;
+    }
+    *bad_line = number;
+    return *count ? ERROR_SUCCESS : ERROR_INVALID_DATA;
+}
+
+static int seed_write_state(const WCHAR *path, const char *state)
+{
+    HANDLE file = CreateFileW(path, GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (file == INVALID_HANDLE_VALUE) return 0;
+    DWORD wrote = 0;
+    const DWORD size = (DWORD)strlen(state);
+    const BOOL ok = WriteFile(file, state, size, &wrote, NULL) && wrote == size && FlushFileBuffers(file);
+    CloseHandle(file);
+    return ok;
+}
+
+/* The prefix a seed was applied to: a random id kept inside the Wine prefix (/data/wine-prefix), so a new prefix (a
+ * clean OrbisDesk install, its data deleted) has another one and applies the game's seed again, while an update keeps
+ * it. The state beside the game reads "applied <id>"; Big Picture reads the same file (RegistrySeedPrefixId). */
+#define SEED_PREFIX_ID_PATH L"Z:\\wine-prefix\\orbisdesk-registry-seed.id"
+static int seed_prefix_id(char id[24], int create)
+{
+    HANDLE file = CreateFileW(SEED_PREFIX_ID_PATH, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING,
+                              FILE_ATTRIBUTE_NORMAL, NULL);
+    if (file != INVALID_HANDLE_VALUE) {
+        char text[24] = {0};
+        DWORD got = 0;
+        ReadFile(file, text, 16, &got, NULL);
+        CloseHandle(file);
+        if (got == 16 && strspn(text, "0123456789abcdef") == 16) { memcpy(id, text, 17); return 1; }
+    }
+    if (!create) return 0;
+    LARGE_INTEGER counter;
+    FILETIME now;
+    QueryPerformanceCounter(&counter);
+    GetSystemTimeAsFileTime(&now);
+    unsigned long long mix = (unsigned long long)counter.QuadPart ^
+                             ((unsigned long long)now.dwHighDateTime << 32 | now.dwLowDateTime) ^
+                             ((unsigned long long)GetCurrentProcessId() << 40) ^ (unsigned long long)(ULONG_PTR)&counter;
+    mix ^= mix >> 33; mix *= 0xff51afd7ed558ccdULL; mix ^= mix >> 33; mix *= 0xc4ceb9fe1a85ec53ULL; mix ^= mix >> 33;
+    snprintf(id, 24, "%08lx%08lx", (unsigned long)(mix >> 32), (unsigned long)(mix & 0xffffffffUL));
+    return seed_write_state(SEED_PREFIX_ID_PATH, id);
+}
+
+/* nothing to import: applied to this prefix, or a seed that never imports (none, legacy) */
+static int seed_state_done(const char *state)
+{
+    char id[24];
+    if (!strcmp(state, "none\n") || !strcmp(state, "legacy\n")) return 1;
+    if (strncmp(state, "applied ", 8) || !seed_prefix_id(id, 0)) return 0;
+    return !strncmp(state + 8, id, 16) && !strcmp(state + 24, "\n");
+}
+
+static int apply_registry_seed(const WCHAR *seed_path, const WCHAR *state_path, char *failure, size_t failure_size)
+{
+    HANDLE state_file = CreateFileW(state_path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING,
+                                    FILE_ATTRIBUTE_NORMAL, NULL);
+    if (state_file == INVALID_HANDLE_VALUE) { lstrcpynA(failure, "THE TITLE SEED STATE COULD NOT BE READ.", (int)failure_size); return 0; }
+    char state[32] = {0}; DWORD got = 0;
+    ReadFile(state_file, state, sizeof(state) - 1, &got, NULL); CloseHandle(state_file);
+    if (seed_state_done(state)) return 1;
+    /* a failed seed is read again on every Play, so fixing the file is enough to retry it; one applied to another
+     * prefix is applied again */
+    if (strcmp(state, "pending\n") && strcmp(state, "failed\n") && strncmp(state, "applied", 7)) {
+        lstrcpynA(failure, "THE TITLE SEED STATE IS NOT VALID.", (int)failure_size);
+        return 0;
+    }
+    /* static, not on the stack: 64 values of about 5.6 KB (steam-open applies one seed per process) */
+    static struct seed_value values[SEED_MAX_VALUES]; size_t count = 0; DWORD bad_line = 0;
+    DWORD error = (DWORD)seed_parse(seed_path, values, &count, &bad_line);
+    if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND) {
+        if (!seed_write_state(state_path, "none\n")) { lstrcpynA(failure, "THE TITLE SEED STATE COULD NOT BE SAVED.", (int)failure_size); return 0; }
+        return 1;
+    }
+    if (error) {
+        snprintf(failure, failure_size, "REGISTRY SEED IS INVALID (LINE %lu, ERROR %lu).", bad_line, error);
+        seed_write_state(state_path, "failed\n");
+        return 0;
+    }
+    int touched_user = 0, touched_machine = 0;
+    for (size_t i = 0; i < count; ++i) {
+        struct seed_value *value = &values[i]; HKEY key;
+        LONG rc = RegCreateKeyExW(value->hive, value->key, 0, NULL, 0, KEY_SET_VALUE | value->view, NULL, &key, NULL);
+        if (!rc) {
+            const BYTE *data = value->type == REG_SZ ? (const BYTE *)value->text : (const BYTE *)&value->number;
+            DWORD size = value->type == REG_SZ ? (DWORD)((wcslen(value->text) + 1) * sizeof(WCHAR)) : sizeof(DWORD);
+            rc = RegSetValueExW(key, value->name, 0, value->type, data, size);
+            RegCloseKey(key);
+        }
+        if (rc) {
+            snprintf(failure, failure_size, "REGISTRY SEED VALUE %u FAILED (ERROR %ld).", (unsigned)(i + 1), rc);
+            seed_write_state(state_path, "failed\n");
+            return 0;
+        }
+        if (value->hive == HKEY_CURRENT_USER) touched_user = 1; else touched_machine = 1;
+    }
+    if ((touched_user && RegFlushKey(HKEY_CURRENT_USER)) || (touched_machine && RegFlushKey(HKEY_LOCAL_MACHINE))) {
+        lstrcpynA(failure, "THE REGISTRY SEED COULD NOT BE FLUSHED TO THE PREFIX.", (int)failure_size);
+        seed_write_state(state_path, "failed\n");
+        return 0;
+    }
+    char prefix_id[24], applied[40];
+    if (!seed_prefix_id(prefix_id, 1)) {
+        lstrcpynA(failure, "THE REGISTRY WAS UPDATED, BUT ITS PREFIX ID COULD NOT BE SAVED.", (int)failure_size);
+        return 0;
+    }
+    snprintf(applied, sizeof(applied), "applied %s\n", prefix_id);
+    if (!seed_write_state(state_path, applied)) {
+        lstrcpynA(failure, "THE REGISTRY WAS UPDATED, BUT ITS TITLE STATE COULD NOT BE SAVED.", (int)failure_size);
+        return 0;
+    }
+    char line[128];
+    snprintf(line, sizeof(line), "PWSTEAM registry_seed applied values=%u\n", (unsigned)count);
+    DWORD wrote = 0; HANDLE err = GetStdHandle(STD_ERROR_HANDLE);
+    if (err && err != INVALID_HANDLE_VALUE) WriteFile(err, line, (DWORD)strlen(line), &wrote, NULL);
+    HANDLE log = CreateFileW(L"Z:\\orbisdesk\\steam\\registry-seed.txt", GENERIC_WRITE, FILE_SHARE_READ, NULL,
+                             CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (log != INVALID_HANDLE_VALUE) {
+        WriteFile(log, line, (DWORD)strlen(line), &wrote, NULL);
+        CloseHandle(log);
+    }
+    return 1;
+}
+
+static void report_seed_failure(unsigned long app, const char *failure)
+{
+    char line[384];
+    const int n = snprintf(line, sizeof(line), "PWSTEAM registry_seed failed app=%lu reason=%s\n", app,
+                           failure && failure[0] ? failure : "unknown");
+    if (n <= 0) return;
+    DWORD wrote = 0;
+    HANDLE err = GetStdHandle(STD_ERROR_HANDLE);
+    if (err && err != INVALID_HANDLE_VALUE) WriteFile(err, line, (DWORD)n, &wrote, NULL);
+    HANDLE file = CreateFileW(L"Z:\\orbisdesk\\steam\\registry-seed.txt", GENERIC_WRITE, FILE_SHARE_READ, NULL,
+                              CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (file != INVALID_HANDLE_VALUE) {
+        WriteFile(file, line, (DWORD)n, &wrote, NULL);
+        CloseHandle(file);
+    }
+}
+
+/* An imported game's plan from its PS4 Home tile (native/home_link.h hl_plan_text) carries no seed lines: the
+ * registry.seed in the game's directory, armed as Big Picture's Play arms it (PrepareNonSteamRegistrySeed: no state
+ * yet is pending; applied, none and legacy are done). Steam installs always have their plan's own lines. */
+static void imported_seed_paths(unsigned long app, const char *directory, char *seed, size_t seed_size, char *state,
+                                size_t state_size)
+{
+    char seed_path[MAX_PATH * 3], state_path[MAX_PATH * 3], current[32] = {0};
+    WCHAR wide_seed[MAX_PATH * 3], wide_state[MAX_PATH * 3];
+    if (!(app & 0x80000000UL) || !directory[0] || seed[0] || state[0]) return;
+    const size_t length = strlen(directory);
+    const char *separator = directory[length - 1] == '\\' ? "" : "\\";
+    int n = snprintf(seed_path, sizeof(seed_path), "%s%sregistry.seed", directory, separator);
+    if (n < 0 || (size_t)n >= sizeof(seed_path) || (size_t)n >= seed_size) return;
+    n = snprintf(state_path, sizeof(state_path), "%s.state", seed_path);
+    if (n < 0 || (size_t)n >= sizeof(state_path) || (size_t)n >= state_size) return;
+    if (!MultiByteToWideChar(CP_UTF8, 0, seed_path, -1, wide_seed, MAX_PATH * 3) ||
+        !MultiByteToWideChar(CP_UTF8, 0, state_path, -1, wide_state, MAX_PATH * 3) ||
+        GetFileAttributesW(wide_seed) == INVALID_FILE_ATTRIBUTES)
+        return;
+    HANDLE file = CreateFileW(wide_state, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING,
+                              FILE_ATTRIBUTE_NORMAL, NULL);
+    if (file == INVALID_HANDLE_VALUE) {
+        seed_write_state(wide_state, "pending\n");  /* if it fails, apply_registry_seed reports the unreadable state */
+    } else {
+        DWORD got = 0;
+        ReadFile(file, current, sizeof(current) - 1, &got, NULL);
+        CloseHandle(file);
+        if (seed_state_done(current)) return;
+    }
+    memcpy(seed, seed_path, strlen(seed_path) + 1);
+    memcpy(state, state_path, strlen(state_path) + 1);
 }
 
 /* The official Valve client host must live in OrbisDesk's tested headless child process. The host
@@ -553,20 +857,38 @@ static int start_plan(const char *how, unsigned long app, const char *extra)
         return 3;
     }
     char state[16], message[512], image[MAX_PATH * 3], command[3072], directory[MAX_PATH * 3], ini[8];
+    char seed[MAX_PATH * 3] = {0}, seed_state[MAX_PATH * 3] = {0};
     plan_value(plan, "state", state, sizeof(state));
     plan_value(plan, "message", message, sizeof(message));
     plan_value(plan, "image", image, sizeof(image));
     plan_value(plan, "command", command, sizeof(command));
     plan_value(plan, "directory", directory, sizeof(directory));
     plan_value(plan, "ini", ini, sizeof(ini));
-    /* Valve Steam (Online): prepared by the title's Steam client first (start_online) */
-    /* a Steam Cloud game in the other modes ("state=client"): the same hand-over, for its Cloud check and sync */
-    if ((!strcmp(state, "online") || !strcmp(state, "client")) && image[0]) return start_online(how, app, extra);
-    if (strcmp(state, "ok") || !image[0]) {
+    plan_value(plan, "registry_seed", seed, sizeof(seed));
+    plan_value(plan, "registry_state", seed_state, sizeof(seed_state));
+    imported_seed_paths(app, directory, seed, sizeof(seed), seed_state, sizeof(seed_state));
+    /* Valve Steam (Online), and a Steam Cloud game in the other modes ("state=client"): prepared by the title's
+     * Steam client first (start_online), after the one-time title seed below */
+    const int online = !strcmp(state, "online") || !strcmp(state, "client");
+    if ((strcmp(state, "ok") && !online) || !image[0]) {
         report_run(how, app, args, "blocked", 0, 0);
         show_utf8(message[0] ? message : "This game can't be started from here.", MB_ICONWARNING);
         return 1;
     }
+    if (seed[0] || seed_state[0]) {
+        WCHAR wide_seed[MAX_PATH * 3], wide_state[MAX_PATH * 3];
+        char failure[256] = {0};
+        if (!seed[0] || !seed_state[0] ||
+            !MultiByteToWideChar(CP_UTF8, 0, seed, -1, wide_seed, MAX_PATH * 3) ||
+            !MultiByteToWideChar(CP_UTF8, 0, seed_state, -1, wide_state, MAX_PATH * 3) ||
+            !apply_registry_seed(wide_seed, wide_state, failure, sizeof(failure))) {
+            report_run(how, app, args, "registry-seed", 0, ERROR_INVALID_DATA);
+            report_seed_failure(app, failure);
+            show_utf8(failure[0] ? failure : "THE REGISTRY SEED COULD NOT BE APPLIED.", MB_ICONERROR);
+            return 1;
+        }
+    }
+    if (online) return start_online(how, app, extra);
     char app_text[16];
     /* a non-Steam game's ID (its top bit; a PS4 Home tile, native/home_link.h hl_next_files) is no Steam app: no
      * running app, as its Play in Big Picture registers (ClaimSteamRegistration(0)) */

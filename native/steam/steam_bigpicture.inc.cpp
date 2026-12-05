@@ -1011,10 +1011,33 @@ struct LaunchPlan {
   std::string message;           // when the game can't start from its shortcut
   bool chosen = false;           // the executable chosen on the game's page (orbisdesk::LaunchOverride)
   bool online = false;           // Valve Steam (Online): "state=online", prepared by this client before it starts
+  std::string registry_seed;     // validated title-local seed, imported by steam-open before the first game process
+  std::string registry_state;    // title-local one-time state, written by steam-open through Wine's registry API
 };
+
+// A title registry seed steam-open still has to import, for Steam installs and imported games: a new one (pending);
+// one that failed while the seed is there (retried on every Play, so fixing the file is enough); or one applied to
+// another Wine prefix ("applied <id>" with another id: a clean OrbisDesk install whose games stayed on their drive)
+bool RegistrySeedArmed(const std::string& root) {
+  const std::string state = orbisdesk::RegistrySeedState(root);
+  if (state == "pending") return true;
+  if (!orbisdesk::PathExists(orbisdesk::RegistrySeedPath(root))) return false;
+  if (state == "failed") return true;
+  if (state.rfind("applied", 0) != 0) return false;
+  const std::string prefix = orbisdesk::RegistrySeedPrefixId();
+  return prefix.empty() || state != "applied " + prefix;
+}
 
 LaunchPlan PlanLaunch(std::uint32_t app, const orbisdesk::InstalledRecord& record, const std::string& root) {
   LaunchPlan plan;
+  if (RegistrySeedArmed(root)) {
+    plan.registry_seed = orbisdesk::UnixToWindows(orbisdesk::RegistrySeedPath(root));
+    plan.registry_state = orbisdesk::UnixToWindows(orbisdesk::RegistrySeedStatePath(root));
+    if (plan.registry_seed.empty() || plan.registry_state.empty()) {
+      plan.message = "The title registry seed is on storage that is not available to Wine.";
+      return plan;
+    }
+  }
   std::string selected_mode;
   int selected_mode_error = 0;
   if (ReadAll(root + "/" + kLaunchModeFile, &selected_mode, &selected_mode_error)) {
@@ -1096,6 +1119,7 @@ bool RefreshLaunchPlan(std::uint32_t app) {
         "\"" + plan.start.image + "\"" + (plan.start.arguments.empty() ? "" : " " + plan.start.arguments);
     text = std::string("state=") + state + "\nimage=" + plan.start.image + "\ncommand=" + command + "\ndirectory=" + plan.start.directory +
            "\nini=" + (ini ? "1" : "0") + "\nchosen=" + (plan.chosen ? "1" : "0") + "\n";  // (steam-open reads by key)
+    if (!plan.registry_seed.empty()) text += "registry_seed=" + plan.registry_seed + "\nregistry_state=" + plan.registry_state + "\n";
   } else {
     text = "state=blocked\nmessage=" + (plan.ok ? std::string("The loader settings could not be saved.") : plan.message) + "\n";
   }
@@ -1253,7 +1277,8 @@ std::string LaunchModeUnavailable(int mode, const std::string& root, const orbis
 // for the shortcuts and tiles: the game's mode starts it through steam-open.exe --play, which runs its launch plan
 // (the ColdClient loader, or an Online game prepared by this client first)
 bool ShortcutThroughLauncher(std::uint32_t app, const std::string& root) {
-  return ReadColdClient(root).on || CurrentLaunchMode(root) == kModeOnline || CloudRouted(app);
+  return ReadColdClient(root).on || CurrentLaunchMode(root) == kModeOnline || CloudRouted(app) ||
+         RegistrySeedArmed(root);
 }
 
 bool LaunchModeMenu(const Game& game, const bp::GameView& page, const orbisdesk::InstalledRecord& record);
@@ -1550,6 +1575,45 @@ bool ServeOnlineRequest(Shell& shell) {
   return outcome.ended && close_after && !DownloadRunning();  // a download keeps the client open
 }
 
+enum class NonSteamSeedRoute { kNone, kReady, kError };
+
+// Imported games use their game directory as the title root. Apply an optional registry seed
+// through the same Wine helper used for Steam installs, before the imported executable starts.
+NonSteamSeedRoute PrepareNonSteamRegistrySeed(const Game& game, orbisdesk::LaunchEntry* launch) {
+  if (!game.non_steam || !launch) return NonSteamSeedRoute::kNone;
+  const std::string root = orbisdesk::WindowsToUnix(
+      game.ns.folder.empty() ? orbisdesk::WindowsFolder(game.ns.program) : game.ns.folder);
+  if (root.empty()) return NonSteamSeedRoute::kNone;
+  const std::string seed_path = orbisdesk::RegistrySeedPath(root);
+  if (!orbisdesk::PathExists(seed_path)) return NonSteamSeedRoute::kNone;
+
+  const std::string state = orbisdesk::RegistrySeedState(root);
+  if (state.empty() && !orbisdesk::SetRegistrySeedState(root, "pending")) return NonSteamSeedRoute::kError;
+  if (!RegistrySeedArmed(root))
+    return state == "none" || state == "legacy" || state.rfind("applied", 0) == 0 ? NonSteamSeedRoute::kNone
+                                                                                  : NonSteamSeedRoute::kError;
+
+  const std::string seed = orbisdesk::UnixToWindows(seed_path);
+  const std::string seed_state = orbisdesk::UnixToWindows(orbisdesk::RegistrySeedStatePath(root));
+  if (seed.empty() || seed_state.empty()) return NonSteamSeedRoute::kError;
+  const std::string plan_dir = kLaunchPlanDir;
+  const std::string plan_base = plan_dir + "/" + std::to_string(game.ns.id);
+  if (mkdir(plan_dir.c_str(), 0777) && errno != EEXIST) return NonSteamSeedRoute::kError;
+  const std::string command = "\"" + game.ns.program + "\"" +
+                              (game.ns.options.empty() ? "" : " " + game.ns.options);
+  const std::string plan = "state=ok\nimage=" + game.ns.program + "\ncommand=" + command +
+                           "\ndirectory=" + (game.ns.folder.empty() ? orbisdesk::WindowsFolder(game.ns.program)
+                                                                        : game.ns.folder) +
+                           "\nini=0\nchosen=0\nregistry_seed=" + seed + "\nregistry_state=" + seed_state + "\n";
+  if (!WriteText(plan_base + ".plan", plan, 0644)) return NonSteamSeedRoute::kError;
+
+  launch->ok = true;
+  launch->image = "C:\\orbis\\steam-open.exe";
+  launch->arguments = "--play " + std::to_string(game.ns.id);
+  launch->directory = "C:\\orbis";
+  return NonSteamSeedRoute::kReady;
+}
+
 // Play, and a Cloud game's shortcut, tile or steam://run (ServeOnlineRequest, with its arguments): true once the game
 // started and ended.
 bool PlayGame(Shell& shell, const Game& game, const std::string& extra_arguments) {
@@ -1568,6 +1632,11 @@ bool PlayGame(Shell& shell, const Game& game, const std::string& extra_arguments
     entry.image = game.ns.program;
     entry.arguments = game.ns.options;
     entry.directory = game.ns.folder.empty() ? orbisdesk::WindowsFolder(game.ns.program) : game.ns.folder;
+    const auto seed_route = PrepareNonSteamRegistrySeed(game, &entry);
+    if (seed_route == NonSteamSeedRoute::kError) {
+      StorageMessage("PLAY\n" + game.name + "\nTHE TITLE REGISTRY SEED COULD NOT BE PREPARED.");
+      return false;
+    }
     return LaunchAndWait(shell, game, entry).ended;
   }
   const std::string root = GameRoot(game.app);
@@ -1577,6 +1646,19 @@ bool PlayGame(Shell& shell, const Game& game, const std::string& extra_arguments
     return false;
   }
   RefreshLaunchPlan(game.app);  // its shortcut and steam://run start what this Play does
+  if (RegistrySeedArmed(root)) {
+    // The helper is a Wine guest, so it can update the shared prefix with RegSetValueEx before
+    // starting this title. It then runs the launch plan: a Cloud or Online game comes back here
+    // (ServeOnlineRequest) with the seed applied, for its Cloud check.
+    orbisdesk::LaunchEntry seeded;
+    seeded.ok = true;
+    seeded.image = "C:\\orbis\\steam-open.exe";
+    seeded.arguments = "--play " + std::to_string(game.app);
+    seeded.directory = "C:\\orbis";
+    const auto outcome = LaunchAndWait(shell, game, seeded);
+    AfterPlay(shell, game, root, record, outcome);
+    return outcome.ended;
+  }
   if (CurrentLaunchMode(root) == kModeOnline) {
     // the same Cloud check as the other modes, before the host signs in (AfterPlay syncs again once it ends)
     if (!SyncCloudGame(shell, game, true, false)) {

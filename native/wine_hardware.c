@@ -39,7 +39,7 @@
 /* the release name shown next to the version on the start screen; HW_BUILD stays the technical identity
  * (logs, state folder, update ledger) */
 #ifndef HW_RELEASE
-#define HW_RELEASE "ALPHA-4"
+#define HW_RELEASE "BETA-1"
 #endif
 #ifndef HW_VERSION
 #define HW_VERSION "04.02"
@@ -565,7 +565,9 @@ static int home_link_steam_via_launcher(unsigned long appid)
     if(fd>=0) close(fd);
     if(got<=0) return 0;
     text[got]=0;
-    return !strncmp(text,"state=online\n",13) || !strncmp(text,"state=client\n",13) || strstr(text,"\nini=1\n")!=NULL;
+    /* registry_seed: a title registry seed steam-open imports before the game's first start (STEAM_REGISTRY_SEEDS.md) */
+    return !strncmp(text,"state=online\n",13) || !strncmp(text,"state=client\n",13) || strstr(text,"\nini=1\n")!=NULL ||
+           strstr(text,"\nregistry_seed=")!=NULL;
 }
 static void home_link_claim(void)
 {
