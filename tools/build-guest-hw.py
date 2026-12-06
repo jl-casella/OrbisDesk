@@ -8362,6 +8362,29 @@ PROGRAMS={'services':('programs/services','services.exe'),'appwiz.cpl':('dlls/ap
 revise('appwiz.cpl','appwiz','''L"%s%c*instal*.exe;*setup*.exe;*.msi%c%s%c*.exe%c%s%c*.*%c"''',
        '''L"%s%c*instal*.exe;*setup*.exe;*.msi;*.iso;*.cue;*.img%c%s%c*.exe%c%s%c*.*%c"''',
        'Install... lists disc images (.iso, .cue, .img), which open as drive M:.')
+# 05.20 (docs/STEAM_REGISTRY_SEEDS.md, "Seeds written after an install"): Install... notes the registry before the
+# installer starts (C:\orbis\registry-seed.exe /snapshot, waited for up to a minute); when Big Picture then adds the
+# games it installed, the values the install wrote go into each game's registry.seed (registry-seed.exe /capture).
+revise('appwiz.cpl','appwiz','''        sei.lpFile = ofn.lpstrFile;
+
+        ShellExecuteExW(&sei);''','''        sei.lpFile = ofn.lpstrFile;
+
+        {
+            WCHAR command[] = L"\\"C:\\\\orbis\\\\registry-seed.exe\\" /snapshot";
+            STARTUPINFOW si;
+            PROCESS_INFORMATION pi;
+
+            memset(&si, 0, sizeof(si));
+            si.cb = sizeof(si);
+            if (CreateProcessW(NULL, command, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi))
+            {
+                WaitForSingleObject(pi.hProcess, 60000);
+                CloseHandle(pi.hThread);
+                CloseHandle(pi.hProcess);
+            }
+        }
+        ShellExecuteExW(&sei);''',
+       'Install... notes the registry first, for the installed games\' registry.seed.')
 # 05.48 (Valve Steam host in a separate process, 05.47 run-0152: EXCEPTION_ACCESS_VIOLATION reading NULL+8 at
 # cryptnet+0x6B2A, then the process ended): checking a certificate, Steam asked for a revocation list with no timeout.
 # cryptnet then opens a synchronous wininet session and keeps no InetContext, yet wininet answered ERROR_IO_PENDING

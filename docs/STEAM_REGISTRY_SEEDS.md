@@ -64,6 +64,31 @@ values; it does not delete registry data or execute commands.
   error, never registry value contents.
 - Uninstall removes the seed and its state with the game's folder. A later clean install can seed again.
 
+## Seeds written after an install
+
+A program installed on OrbisDesk itself (Control Panel → Add/Remove Programs → **Install...**, or Big Picture's
+**Install a program or disc image**) gets its `registry.seed` written for it:
+
+1. Before the installer starts, `C:\orbis\registry-seed.exe /snapshot` notes the registry in
+   `Z:\orbisdesk\registry\install-snapshot.txt`. An unused snapshot younger than a week is kept, so two installs in a
+   row are both covered.
+2. When Big Picture adds the installed games to the library (after a Big Picture install, or the next time the client
+   opens after a desktop install), `registry-seed.exe /capture` compares the registry with the snapshot and writes the
+   values that were added or changed to `registry.seed` in each new game's folder (the folder of its executable). The
+   snapshot is then used up.
+
+What is compared: `HKCU\Software`, `HKLM\Software` and HKLM's 32-bit view (written as `HKLM32`), without
+`Software\Classes`, `Software\Wine`, `Wow6432Node` and `Policies`, and without `Software\Microsoft` except its
+`CurrentVersion\Uninstall` and `App Paths` entries. Only what a seed can hold is kept: named string values
+(`REG_SZ`, and `REG_EXPAND_SZ` as a string) and DWORDs, within the limits above. When there are more than 64 values,
+values that name the game's folder come first, then the other values of the same vendor's keys, then the rest, and
+Uninstall / App Paths last.
+
+An existing `registry.seed` keeps every line: only values it does not set yet are appended, under a
+`; Added by OrbisDesk after an install on <date> ...` comment. Edit or delete the file as you would a hand-written
+seed. As with any seed, it may hold a CD key: `Z:\orbisdesk\registry\registry-seed.txt` and the log lines
+`PWREGSEED` give counts and key names, never values.
+
 This is per-title install bookkeeping, not registry isolation. The titles still share one prefix, so a seed can affect
 another title if both use the same registry key. Treat seeds as private input: they may contain CD keys or other
 account-specific data. Do not commit real values, include them in screenshots, or send them in diagnostic reports.

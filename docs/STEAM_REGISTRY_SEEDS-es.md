@@ -71,6 +71,31 @@ importador solo crea claves y establece valores; no elimina datos ni ejecuta com
 - La desinstalación elimina la semilla y su estado junto con la carpeta del juego. Una instalación limpia posterior
   puede volver a aplicar la semilla.
 
+## Semillas escritas después de una instalación
+
+Un programa instalado en el propio OrbisDesk (Panel de control → Agregar o quitar programas → **Install...**, o
+**Install a program or disc image** de Big Picture) recibe su `registry.seed` escrito automáticamente:
+
+1. Antes de que empiece el instalador, `C:\orbis\registry-seed.exe /snapshot` anota el registro en
+   `Z:\orbisdesk\registry\install-snapshot.txt`. Una instantánea sin usar de menos de una semana se conserva, así que
+   dos instalaciones seguidas quedan cubiertas.
+2. Cuando Big Picture añade los juegos instalados a la biblioteca (después de una instalación desde Big Picture, o la
+   siguiente vez que se abre el cliente después de una instalación desde el escritorio), `registry-seed.exe /capture`
+   compara el registro con la instantánea y escribe los valores añadidos o cambiados en el `registry.seed` de la
+   carpeta de cada juego nuevo (la carpeta de su ejecutable). Después la instantánea se descarta.
+
+Qué se compara: `HKCU\Software`, `HKLM\Software` y la vista de 32 bits de HKLM (escrita como `HKLM32`), sin
+`Software\Classes`, `Software\Wine`, `Wow6432Node` ni `Policies`, y sin `Software\Microsoft` salvo sus entradas
+`CurrentVersion\Uninstall` y `App Paths`. Solo se guarda lo que una semilla admite: valores con nombre de tipo cadena
+(`REG_SZ`, y `REG_EXPAND_SZ` como cadena) y DWORD, dentro de los límites anteriores. Si hay más de 64 valores, van
+primero los que nombran la carpeta del juego, luego los demás valores de las claves del mismo fabricante, luego el
+resto, y al final Uninstall / App Paths.
+
+Un `registry.seed` existente conserva todas sus líneas: solo se añaden los valores que todavía no establece, bajo un
+comentario `; Added by OrbisDesk after an install on <fecha> ...`. Edite o borre el archivo como cualquier
+semilla escrita a mano. Como toda semilla, puede contener una clave de CD: `Z:\orbisdesk\registry\registry-seed.txt`
+y las líneas `PWREGSEED` del registro dan cantidades y nombres de claves, nunca valores.
+
 Esto registra el estado por título, pero no aísla el registro. Los títulos siguen compartiendo un prefijo, por lo que
 una semilla puede afectar a otro título si ambos usan la misma clave. Trate las semillas como datos privados: pueden
 contener claves de CD u otros datos específicos de la cuenta. No publique valores reales en el repositorio, capturas

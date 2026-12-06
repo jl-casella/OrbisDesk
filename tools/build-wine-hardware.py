@@ -525,6 +525,12 @@ subprocess.run(['x86_64-w64-mingw32-gcc','-O2','-Wall','-Wextra','-Werror','-mwi
                 str(ROOT/'native/disc_image/orbis_disc_image.c'),str(ROOT/'native/disc_image/disc_image.c'),
                 '-o',str(work/'disc-image.exe'),'-lcomctl32','-lcomdlg32','-lshell32'],check=True)
 shutil.copyfile(work/'disc-image.exe',prefix/'drive_c/orbis/disc-image.exe')
+# Registry seeds written after an install (docs/STEAM_REGISTRY_SEEDS.md): C:\orbis\registry-seed.exe /snapshot notes the
+# registry before an installer starts; /capture <folder>... adds the values the install wrote to registry.seed beside it.
+subprocess.run(['x86_64-w64-mingw32-gcc','-O2','-Wall','-Wextra','-Werror','-mwindows','-Wl,--no-insert-timestamp',
+                '-ffile-prefix-map='+str(ROOT)+'=.',str(ROOT/'native/registry_seed/orbis_registry_seed.c'),
+                '-o',str(work/'registry-seed.exe'),'-lshell32'],check=True)
+shutil.copyfile(work/'registry-seed.exe',prefix/'drive_c/orbis/registry-seed.exe')
 # W120: a two-second tone through winmm, 64-bit (a guest) and 32-bit (relaunch), for phase 3.
 for compiler,name in (('x86_64-w64-mingw32-gcc','sound64.exe'),('i686-w64-mingw32-gcc','sound32.exe')):
     subprocess.run([compiler,'-O2','-mwindows','-Wl,--no-insert-timestamp',str(ROOT/'fixtures/win32/sound_test.c'),

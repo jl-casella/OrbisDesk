@@ -702,6 +702,8 @@ void ForgetFromShortcuts(const std::string& program) {
 // from it by the user is added, with a cover found as ADD's. One game per folder: of the shortcuts into one folder,
 // the shortest name ("Far Cry", not "Far Cry Sandbox Editor"). Run when the client opens and after an install.
 // How many were added.
+bool RunRegistrySeed(const std::string& arguments);
+constexpr char kRegistrySnapshot[] = "/orbisdesk/registry/install-snapshot.txt";
 int AddInstalledGames(Shell& shell) {
   const auto games = orbisdesk::LoadNonSteamGames(NONSTEAM_FILE);
   const auto removed = orbisdesk::LoadProgramSet(NONSTEAM_REMOVED_FILE);
@@ -724,8 +726,40 @@ int AddInstalledGames(Shell& shell) {
        static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count()));
   if (adds.empty()) return 0;
   const std::size_t count = adds.size();
+  // the registry values their install wrote, into each game's registry.seed (docs/STEAM_REGISTRY_SEEDS.md), while
+  // an install's snapshot is there (Install... or INSTALL A PROGRAM took it)
+  std::string seed_folders;
+  for (const auto& g : adds) {
+    const std::string folder = orbisdesk::WindowsFolder(g.program);
+    if (!folder.empty() && folder.find('"') == std::string::npos && seed_folders.size() + folder.size() < 7000)
+      seed_folders += " \"" + folder + "\"";
+  }
   if (!AddGames(shell, std::move(adds), std::vector<CoverPick>(count), std::vector<bool>(count, false))) return 0;
+  if (!seed_folders.empty() && orbisdesk::PathExists(orbisdesk::Roots().z + kRegistrySnapshot)) {
+    Splash("KEEPING THE INSTALL'S REGISTRY VALUES");
+    note("PWSTEAM registry_seed capture ok=%d", RunRegistrySeed("/capture" + seed_folders));
+  }
   return static_cast<int>(count);
+}
+
+// registry-seed.exe (native/registry_seed/orbis_registry_seed.c) through Explorer, waited for up to a minute; true
+// when it ended with 0
+bool RunRegistrySeed(const std::string& arguments) {
+  orbisdesk::LaunchEntry entry;
+  entry.ok = true;
+  entry.image = "C:\\orbis\\registry-seed.exe";
+  entry.arguments = arguments;
+  entry.directory = "C:\\orbis";
+  unsigned token = 0;
+  if (!LaunchThroughExplorer(entry, &token)) return false;
+  for (int waited = 0; waited < 600; ++waited) {
+    unsigned value = 0;
+    const int state = LaunchReply(token, &value);
+    if (state == 2) return value == 0;
+    if (state < 0) return false;
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  }
+  return false;
 }
 
 // The copied disc behind drive M: (disc-image.exe, docs/DISC_IMAGES.md): its label, "" when none is mounted.
@@ -803,6 +837,9 @@ void InstallProgram(Shell& shell) {
     entry.image = file;
     entry.directory = orbisdesk::WindowsFolder(file);
   }
+  // the registry before the install, for the installed games' registry.seed (AddInstalledGames)
+  Splash("NOTING THE REGISTRY");
+  note("PWSTEAM registry_seed snapshot ok=%d", RunRegistrySeed("/snapshot"));
   const int baseline = OpenPrograms();
   unsigned token = 0;
   Splash(disc ? "MOUNTING THE DISC IMAGE" : "STARTING THE INSTALLER");
