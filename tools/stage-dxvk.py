@@ -11,7 +11,7 @@ layer like other Vulkan programs. W247: the x32 ones try "vulkan-1.dll" first an
 the CPU (its release notes), which the console's Jaguar cores can least afford.
 Output: out/dxvk/{x64,x32}/*.dll and manifest.json.
 """
-import hashlib,json,pathlib,shutil,subprocess,tarfile
+import hashlib,json,pathlib,shutil,struct,subprocess,tarfile
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 VERSION='2.7.1'
 ARCHIVE=ROOT/'.deps/downloads/dxvk-2.7.1/dxvk-2.7.1.tar.gz'
@@ -35,6 +35,22 @@ LOADER32=(b'winevulkan.dll\x00vulkan-1.dll\x00\x00\x00',b'vulkan-1.dll\x00\x00\x
 LOADER32_DLLS=('x32/d3d9.dll','x32/d3d11.dll','x32/dxgi.dll')
 out=ROOT/'out/dxvk'
 def sha(path):return hashlib.sha256(pathlib.Path(path).read_bytes()).hexdigest()
+def patch_rebuilt_x32_loader(data):
+    """Reorder rebuilt DXGI loader names while preserving its pointer table."""
+    original=b'winevulkan.dll\x00vulkan-1.dll\x00\x00'
+    replacement=b'vulkan-1.dll\x00\x00winevulkan.dll\x00'
+    if len(original)!=len(replacement) or data.count(original)!=1:
+        raise SystemExit('Rebuilt DXVK x86 dxgi.dll loader-name layout is unexpected')
+    offset=data.index(original);table=offset+len(original)
+    if table+8>len(data):raise SystemExit('Rebuilt DXVK x86 dxgi.dll loader table is truncated')
+    first,second=struct.unpack_from('<II',data,table)
+    if second!=first+15:
+        raise SystemExit('Rebuilt DXVK x86 dxgi.dll loader pointers do not match its string layout')
+    patched=bytearray(data)
+    patched[offset:offset+len(original)]=replacement
+    # The shorter first name moves the second literal back one byte; update its pointer.
+    struct.pack_into('<I',patched,table+4,first+14)
+    return bytes(patched)
 def build_tq_dxgi():
     """Build only DXVK's x86 DXGI with upstream's invalid-fullscreen fallback."""
     if subprocess.check_output(['git','-C',str(SOURCE),'rev-parse','HEAD'],text=True).strip()!=SOURCE_COMMIT:
@@ -102,10 +118,7 @@ with tarfile.open(ARCHIVE) as archive:
     # DXGI with upstream commit 67dba69, which falls back to a windowed swapchain when the
     # game's fullscreen scanline/scaling enums are invalid (Titan Quest Anniversary Edition).
     rebuilt=build_tq_dxgi()
-    data=rebuilt.read_bytes()
-    if data.count(LOADER32[0])!=1 or data.count(b'winevulkan.dll')!=1:
-        raise SystemExit('Rebuilt DXVK x86 dxgi.dll loader names do not match the pinned loader patch')
-    data=data.replace(*LOADER32)
+    data=patch_rebuilt_x32_loader(rebuilt.read_bytes())
     target=out/'x32/dxgi.dll';target.write_bytes(data)
     files['x32/dxgi.dll'].update({'sha256':sha(target),'rebuilt_source_commit':SOURCE_COMMIT,
                                   'source_patch':'DXVK 67dba691 TQ fullscreen fallback',
