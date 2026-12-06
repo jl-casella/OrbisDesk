@@ -1527,12 +1527,15 @@ int main(void)
     static char dxvk_warn[]="--env=DXVK_LOG_LEVEL=warn",dxvk_error[]="--env=DXVK_LOG_LEVEL=error";
     static char dxvk_info[]="--env=DXVK_LOG_LEVEL=info",dxvk_workers[]="--env=PW_DXVK_WORKERS_TRACE=1";
     int dxvk_worker_trace=0;
+    struct stat dxvk_info_marker;
+    int dxvk_info_requested=stat("/data/orbisdesk/dxvk-info.txt",&dxvk_info_marker)==0;
 #if PW_PERF_DIAGNOSTICS
     dxvk_worker_trace=pw_perf_on();
 #endif
     args[argc++]=dxvk_path;
-    args[argc++]=dxvk_worker_trace?dxvk_info:pw_trace_on()?dxvk_warn:dxvk_error;
+    args[argc++]=(dxvk_worker_trace||dxvk_info_requested)?dxvk_info:pw_trace_on()?dxvk_warn:dxvk_error;
     if(dxvk_worker_trace)args[argc++]=dxvk_workers;
+    if(dxvk_info_requested) note(HW_BUILD " DXVK info logging enabled by /data/orbisdesk/dxvk-info.txt\n");
     /* W086: the MangoHud Vulkan layer (implicit, registered in the prefix) is on for every
      * Vulkan and OpenGL (Zink) program */
     static char mangohud[]="--env=MANGOHUD=1";
