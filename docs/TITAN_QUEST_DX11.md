@@ -8,14 +8,22 @@ In console run 0227, OrbisDesk selected `TQ.exe` with `/dx11` and the `OrbisRuns
 
 The desktop launch environment applies `WINEDLLOVERRIDES=opengl32=n,b;dxgi=b` so applications using Mesa OpenGL do not accidentally load DXVK's DXGI into Zink. Running a title alone does not remove that inherited override.
 
-## Fresh DX11 run
+## DX11 candidate test
 
-Run 0259 was a new launch after reboot, with the `Videos` folder renamed to `Videos_old`. The installed 05.12 Alpha-4 build selected `TQ.exe` with `/dx11`; the log confirms `WINEDLLOVERRIDES=opengl32=n,b;dxgi=n`, loads native `dxgi.dll` and `d3d11.dll`, and reports DXVK 2.7.1. The game still reaches a black screen. `Videos` is absent in this run, so the intro-video change did not resolve the failure.
+Run 0259 on 05.12 Alpha-4 was a fresh launch after reboot with `Videos` renamed to `Videos_old`. It selected `TQ.exe` with `/dx11`, used `WINEDLLOVERRIDES=opengl32=n,b;dxgi=n`, loaded native `dxgi.dll` and `d3d11.dll`, and reported DXVK 2.7.1. It stayed black. That ruled out the intro-video files as the fix.
 
-The log shows RADV submissions completing while the game stops presenting useful frames. This does not look like a GPU submission that is simply waiting forever. The focused next cause is DXVK's handling of TQ's initial fullscreen descriptor: upstream DXVK commit `67dba691` identifies Titan Quest Anniversary Edition and falls back to a windowed swapchain when its scanline-order or scaling values are invalid.
+The initial DXVK logs pointed to TQ's fullscreen descriptor. Upstream DXVK commit `67dba691` handles the invalid scanline-order/scaling values TQ supplies by falling back to a windowed swapchain. The current branch rebuilds only 32-bit `dxgi.dll` from pinned DXVK source `c3dd74be6baec53786d4e064a572185b70347a17` with that change. The 64-bit DXVK set and other 32-bit DLLs are unchanged.
 
-## Candidate implementation and validation
+OrbisDesk 05.17 (`OrbisDesk-05.17-tq-dxvk-info.pkg`, SHA-256 `9861eb532de11606e7e8ca3bf97d3b57d7972e794c799485adcebb28c631800b`) was installed and run as `run-0019`. The staged `wine-prefix/drive_c/windows/syswow64/dxgi.dll` has the patch's three identifying strings and SHA-256 `85c9c9dde36f2349a0543e15f3f9b57dc62f3a0c80d1ecaeeaea393d24bd7c88`.
 
-The candidate keeps the pinned DXVK 2.7.1 binaries and rebuilds only the 32-bit `dxgi.dll` from pinned source `c3dd74be6baec53786d4e064a572185b70347a17` with upstream change `67dba691`. The 64-bit DXVK set and all other 32-bit DLLs are unchanged. The source patch applies to the pinned source, and the build recipe stages the rebuilt module through the normal product pipeline.
+Run 0019 still shows a black screen. It loads DXVK 2.7.1 and the native x86 DXGI/D3D11 DLLs, but the log contains no D3D11 device/swapchain creation and no `67dba691` fallback message. The `PWSINK` window probe timed out with `hwnd=0`; meanwhile the game continued reading assets and GOG/THQ threads waited in the Galaxy/network code. This run therefore does **not** show that the DXGI fallback failed after activation; it shows that the execution did not reach a logged swapchain attempt.
 
-The PS4 is offline for a drive replacement, so the candidate has not yet been packaged or tested on console. After the build, verify the package contains the rebuilt x86 DXGI using its manifest hash and source-patch metadata. Then launch TQ with `/dx11` and confirm it reaches rendered gameplay. If the black screen persists, preserve the new full run log and capture the first DXVK/DXGI swapchain diagnostics before changing another setting.
+For run 0019, `options.txt` had `showIntro=false` and `windowmode=1`. Afterward it was restored to the baseline `showIntro=true`, `windowmode=2` (borderless), but no fresh game run has read that restored file yet. Run 0019's captured log is `/mnt/obd-scratch/logs/tq-run-0019-fresh.log`; the remote log later grew to `/mnt/obd-scratch/logs/tq-run-0019-current.log`.
+
+### Next validation
+
+1. Once the PS4 is responsive again, verify `options.txt` still has `showIntro=true` and `windowmode=2`, then start a fresh `/dx11` run on 05.17.
+2. Capture the full run log and confirm whether DXVK reaches D3D11 device/swapchain creation. If it does, check for `DXGI: EnterFullscreenMode: Invalid scanline order`, `Invalid scaling`, or `Creating a windowed swapchain instead`.
+3. If those lines remain absent, instrument the x86 DXVK factory/device entry path before changing more TQ settings. The current evidence points to an earlier engine-startup stall, not a demonstrated failure in the fallback branch.
+
+During the attempted close of run 0019, the PS4 stayed on the system's “Closing the following application…” screen. Chiaki continued streaming, but the PS button did not change the screen and FTP at `10.168.2.52:2121` became unreachable. Do not power-cycle from MCP; the next test requires the console to become responsive again.
