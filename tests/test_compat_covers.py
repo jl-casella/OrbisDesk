@@ -92,6 +92,58 @@ def test_search():
     assert cc.cover_for('Anything At All', None, fetch) is None
 
 
+def test_sequel_subtitle():
+    assert cc.sequel_subtitle_matches('Max Payne 2', 'Max Payne 2: The Fall of Max Payne')
+    assert cc.sequel_subtitle_matches('Portal II', 'Portal 2 - Something')
+    for name, found in (('Half-Life', 'Half-Life: Blue Shift'), ('Max Payne', 'Max Payne 2: The Fall of Max Payne'),
+                        ('Max Payne 2', 'Max Payne 3: Anything'), ('Max Payne 2', 'Max Payne 2'),
+                        ('Max Payne 2', 'Max Payne 2:'), ('2', '2: Two')):
+        assert not cc.sequel_subtitle_matches(name, found), (name, found)
+    store = {'suggest': {'Max Payne 2': [12150]}, 'items': {12150: item(12150, 'Max Payne 2: The Fall of Max Payne')}}
+    fetch, _ = fake(store)
+    assert cc.cover_for('Max Payne 2', None, fetch)['app'] == 12150
+    # an exact store name wins over a subtitled one, whatever their order
+    store = {'suggest': {'Half-Life 2': [380, 220]},
+             'items': {380: item(380, 'Half-Life 2: Episode One'), 220: item(220, 'Half-Life 2')}}
+    fetch, _ = fake(store)
+    assert cc.cover_for('Half-Life 2', None, fetch)['app'] == 220
+    store['items'][220] = item(220, 'Half-Life 2', 4)  # no exact game at all: the subtitled one is the fallback
+    fetch, _ = fake(store)
+    assert cc.cover_for('Half-Life 2', None, fetch)['app'] == 380
+
+
+def test_site_splits_games_sharing_an_exe():
+    import compat_report as cr
+    with tempfile.TemporaryDirectory() as temp:
+        out = pathlib.Path(temp) / 'out'
+
+        def put(issue, game):
+            report = dict(json.loads(json.dumps(SAMPLE)), game=game, exe='speed2.exe', source_issue=issue)
+            path = pathlib.Path(temp) / cr.report_path('', report)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(cr.dump(report))
+
+        def build():
+            subprocess.run([sys.executable, str(ROOT / 'tools' / 'build-compat-site.py'), '--root', temp, '--out',
+                            str(out), '--releases', '04.42'], check=True, stdout=subprocess.DEVNULL)
+            return {g['slug']: g for g in json.loads((out / 'compat.json').read_text())['games']}
+
+        put(169, 'Need for Speed Most Wanted')
+        put(170, "Need for Speed Most Wanted")  # same game again: still one entry, under the plain exe slug
+        assert list(build()) == ['speed2']
+        put(178, 'Need for Speed Underground 2')
+        mw = 'https://cdn2.steamgriddb.com/grid/0123abcd4567ef.png'
+        u2 = 'https://cdn2.steamgriddb.com/grid/89abcdef0123.png'
+        (pathlib.Path(temp) / 'compat' / 'covers.json').write_text(json.dumps({
+            'speed2': mw, 'speed2-need-for-speed-underground-2': u2}))
+        games = build()
+        assert sorted(games) == ['speed2-need-for-speed-most-wanted', 'speed2-need-for-speed-underground-2'], games
+        assert [r['source_issue'] for r in games['speed2-need-for-speed-most-wanted']['reports']] == [169, 170]
+        assert games['speed2-need-for-speed-underground-2']['cover'] == {'source': 'override', 'url': u2}
+        assert 'cover' not in games['speed2-need-for-speed-most-wanted']  # the shared exe slug names neither
+        assert all('base_slug' not in g and 'shared_exe' not in g for g in games.values())
+
+
 def test_site_build_without_network():
     import compat_report as cr  # noqa: F401
     with tempfile.TemporaryDirectory() as temp:

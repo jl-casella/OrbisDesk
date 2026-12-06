@@ -5,7 +5,8 @@
 Order, as Big Picture finds a non-Steam game's cover (native/steam/steam_nonsteam.cpp, steam_covers.cpp):
 1. the Steam app id a report gives;
 2. else the game's name searched on Steam's store (IStoreQueryService/SearchSuggestions), keeping only a full game
-   whose store name is the same game (StoreNameMatches, ported below);
+   whose store name is the same game (StoreNameMatches, ported below); when none is, the site alone also takes a
+   numbered title sold under a subtitle (sequel_subtitle_matches: "Max Payne 2: The Fall of Max Payne");
 3. else nothing: the page draws the name's initials.
 Only Steam's own art URLs (shared.akamai.steamstatic.com/store_item_assets/steam/apps/<app>/) are kept. The site
 links to them; no image is copied into the repository or the site. Big Picture's Wikipedia covers are not used:
@@ -180,6 +181,21 @@ def name_matches(name, found):
     return all(w in other for w in main) and spare(other, have)
 
 
+def sequel_subtitle_matches(name, found):
+    """The site's second chance, after no store name matched: a numbered title the store sells under a subtitle
+    ("Max Payne 2" for "Max Payne 2: The Fall of Max Payne"). Only when the name ends with its sequel number and the
+    store name before ':' or ' - ' is exactly that name, so "Half-Life" never takes "Half-Life: Blue Shift". Big
+    Picture's StoreNameMatches has no such pass; it is the site's only."""
+    mine = _words(name)
+    if len(mine) < 2 or not (mine[-1].isdigit() and len(mine[-1]) <= 2 and mine[-1] != '0'):
+        return False
+    for sep in (':', ' - '):
+        at = found.find(sep)
+        if at > 0:
+            return _words(found[:at]) == mine and bool(_words(found[at + len(sep):]))
+    return False
+
+
 def image_url_ok(url):
     """An image URL compat/covers.json may give: https, an allowed host, no port, user, '..' or other query."""
     return isinstance(url, str) and len(url) <= 300 and '..' not in url and bool(IMAGE_URL.match(url))
@@ -207,6 +223,7 @@ def cover_for(name, app, fetch=_fetch):
         landscape = art.get('landscape') or ART_HOST + 'steam/apps/%d/header.jpg' % app
         return {'app': app, 'source': 'report', 'portrait': portrait if _art_ok(app, portrait) else '',
                 'landscape': landscape if _art_ok(app, landscape) else ''}
+    looser = []  # (candidate, entry) a store subtitle away from the name: used only when nothing matched exactly
     for term in search_terms(name):
         status, body = fetch(suggest_url(term))
         found = parse_suggest(body) if status == 200 else []
@@ -218,9 +235,24 @@ def cover_for(name, app, fetch=_fetch):
         art = parse_items(body)
         for candidate in found:
             entry = art.get(candidate)
-            if entry and entry['type'] == STORE_GAME and name_matches(name, entry['name']):
-                portrait = entry['portrait'] if _art_ok(candidate, entry['portrait']) else ''
-                landscape = entry['landscape'] if _art_ok(candidate, entry['landscape']) else ''
-                if portrait or landscape:
-                    return {'app': candidate, 'source': 'search', 'portrait': portrait, 'landscape': landscape}
+            if not entry or entry['type'] != STORE_GAME:
+                continue
+            if name_matches(name, entry['name']):
+                cover = _search_cover(candidate, entry)
+                if cover:
+                    return cover
+            elif sequel_subtitle_matches(name, entry['name']):
+                looser.append((candidate, entry))
+    for candidate, entry in looser:
+        cover = _search_cover(candidate, entry)
+        if cover:
+            return cover
+    return None
+
+
+def _search_cover(candidate, entry):
+    portrait = entry['portrait'] if _art_ok(candidate, entry['portrait']) else ''
+    landscape = entry['landscape'] if _art_ok(candidate, entry['landscape']) else ''
+    if portrait or landscape:
+        return {'app': candidate, 'source': 'search', 'portrait': portrait, 'landscape': landscape}
     return None

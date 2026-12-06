@@ -123,7 +123,11 @@ Cada juego muestra una portada a su izquierda, resuelta al construir el sitio (`
    configuración);
 2. si no, el nombre del juego buscado en la tienda de Steam como Big Picture busca un juego que no es de Steam
    ([steam_nonsteam.cpp](../native/steam/steam_nonsteam.cpp)): sin palabras de edición ni partes entre paréntesis,
-   solo un juego completo cuyo nombre en la tienda es el mismo juego (los números de secuela tienen que coincidir);
+   solo un juego completo cuyo nombre en la tienda es el mismo juego (los números de secuela tienen que coincidir).
+   Cuando ningún nombre de la tienda es el mismo juego, el sitio (no Big Picture) también toma un título numerado que
+   se vende con subtítulo: "Max Payne 2" encuentra "Max Payne 2: The Fall of Max Payne". El nombre tiene que terminar
+   en su número de secuela y el nombre de la tienda antes de `:` o ` - ` tiene que ser exactamente ese nombre, así
+   "Half-Life" nunca toma "Half-Life: Blue Shift", y un nombre exacto de la tienda siempre gana;
 3. si no, las iniciales del nombre.
 
 La página enlaza al arte de Steam (`shared.akamai.steamstatic.com`, cápsula vertical y después el header) sin
@@ -132,12 +136,20 @@ autores. Las
 portadas de Wikipedia que usa Big Picture no se usan: esas imágenes en su mayoría no son libres. El navegador del
 visitante carga el arte desde Steam.
 
+El slug de un juego es `steam-<app id>` cuando un reporte da un app id, y si no el nombre de su exe (`speed2`). Dos
+juegos distintos con el mismo exe y sin app id se listan por separado, cada uno con slug `<exe>-<nombre del juego>`:
+Need for Speed Most Wanted y Underground 2 corren los dos `speed2.exe` y quedan como
+`speed2-need-for-speed-most-wanted` y `speed2-need-for-speed-underground-2`. Decide el nombre del juego, solo letras
+y dígitos y sin importar mayúsculas, así que dos reportes de un mismo juego tienen que nombrarlo igual. Los archivos
+de los reportes conservan su ruta (`compat/reports/speed2/`).
+
 Un nombre puede coincidir con un remake del mismo nombre: Need for Speed Most Wanted (2005, `speed2.exe`) encuentra el
-juego de 2012. `compat/covers.json` en `compat-data` corrige un juego por su slug, una entrada por juego:
+juego de 2012. `compat/covers.json` en `compat-data` corrige un juego por su slug, una entrada por juego; un juego
+separado de otro con el mismo exe responde solo a su propio slug:
 
 ```json
 {
-  "speed2": "https://cdn2.steamgriddb.com/grid/<file>.png",
+  "speed2-need-for-speed-most-wanted": "https://cdn2.steamgriddb.com/grid/<file>.png",
   "mdk": 38450,
   "somegame": "none"
 }
