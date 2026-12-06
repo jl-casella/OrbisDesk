@@ -1,0 +1,36 @@
+{
+  "schema": 1,
+  "game": "Far Cry 3",
+  "exe": "farcry3.exe",
+  "source": "steam",
+  "bits": "32",
+  "status": "does-not-start",
+  "orbisdesk": {
+    "version": "04.51",
+    "release": "BETA-1"
+  },
+  "console": {
+    "model": "ps4-pro",
+    "firmware": "12.50"
+  },
+  "execution_mode": "auto",
+  "steam": {
+    "launch_mode": "online"
+  },
+  "overlay": {
+    "fps_limit": "30",
+    "renderer": "default",
+    "controller": "generic",
+    "cursor": "game",
+    "key_mapping": "none",
+    "frame_gen": false,
+    "stretch": false,
+    "swap_sticks": false,
+    "swap_buttons": false,
+    "right_stick_mouse": false
+  },
+  "comment": "Launches bypassed ok. Far Cry 3 logo shows, then it crashes right after",
+  "date": "2026-12-06",
+  "source_issue": 176,
+  "exported": true
+}
