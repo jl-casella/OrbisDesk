@@ -92,6 +92,11 @@ def build_tq_trace_dlls():
     cross_file.write_text(cross_text.replace(win32_cpp,"cpp = 'i686-w64-mingw32-g++-posix'"))
     env=dict(__import__('os').environ)
     env['PATH']=str(glslang.parent)+':'+env.get('PATH','')
+    # The x86 MinGW sysroot lacks d3d11on12.h, while Wine's pinned WIDL headers
+    # provide the matching DirectX headers used by the rest of this source tree.
+    # DXVK's D3D11-on-12 interfaces include these by their public header names.
+    native_directx=source/'include/native/directx'
+    env['CXXFLAGS']=(env.get('CXXFLAGS','')+' -I'+str(native_directx)).strip()
     subprocess.run([str(meson),'setup',str(build),str(source),'--cross-file',str(cross_file),
                     '--buildtype=release','--prefix',str(prefix),'--wrap-mode=nodownload',
                     '-Denable_dxgi=true','-Denable_d3d8=false','-Denable_d3d9=false',
