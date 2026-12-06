@@ -5,13 +5,13 @@ diff --git a/src/dxvk/dxvk_instance.cpp b/src/dxvk/dxvk_instance.cpp
  
  
    DxvkInstance::DxvkInstance(const DxvkInstanceImportInfo& args, DxvkInstanceFlags flags) {
-+    Logger::info("PW_TQ_TRACE DxvkInstance constructor enter");
++    Logger::info(str::format("PW_TQ_TRACE DxvkInstance constructor enter exe=", env::getExeName()));
      Logger::info(str::format("Game: ", env::getExeName()));
      Logger::info(str::format("DXVK: ", DXVK_VERSION));
      Logger::info(str::format("Build: ", DXVK_TARGET, " ", DXVK_COMPILER, " ", DXVK_COMPILER_VERSION));
  
      wsi::init();
-+    Logger::info("PW_TQ_TRACE DxvkInstance wsi init done");
++    Logger::info(str::format("PW_TQ_TRACE DxvkInstance wsi init done exe=", env::getExeName()));
  
      m_config = Config::getUserConfig();
      m_config.merge(Config::getAppConfig(env::getExePath()));
@@ -19,7 +19,7 @@ diff --git a/src/dxvk/dxvk_instance.cpp b/src/dxvk/dxvk_instance.cpp
      // Load Vulkan library
      if (!initVulkanLoader(args))
        throw DxvkError("Failed to load vulkan-1 library.");
-+    Logger::info("PW_TQ_TRACE DxvkInstance Vulkan loader ready");
++    Logger::info(str::format("PW_TQ_TRACE DxvkInstance Vulkan loader ready exe=", env::getExeName()));
  
      // Initialize extension providers
      m_extProviders.push_back(&DxvkPlatformExts::s_instance);
@@ -28,15 +28,15 @@ diff --git a/src/dxvk/dxvk_instance.cpp b/src/dxvk/dxvk_instance.cpp
        provider->initInstanceExtensions();
      }
 -
-+    Logger::info("PW_TQ_TRACE DxvkInstance providers ready");
++    Logger::info(str::format("PW_TQ_TRACE DxvkInstance providers ready count=", m_extProviders.size()));
 +
-+    Logger::info("PW_TQ_TRACE DxvkInstance init Vulkan instance enter");
++    Logger::info(str::format("PW_TQ_TRACE DxvkInstance init Vulkan instance enter exe=", env::getExeName()));
      if (!initVulkanInstance(args, flags))
        throw DxvkError("Failed to initialize DXVK.");
 -
-+    Logger::info("PW_TQ_TRACE DxvkInstance init Vulkan instance done");
++    Logger::info(str::format("PW_TQ_TRACE DxvkInstance init Vulkan instance done exe=", env::getExeName()));
 +
-+    Logger::info("PW_TQ_TRACE DxvkInstance init adapters enter");
++    Logger::info(str::format("PW_TQ_TRACE DxvkInstance init adapters enter exe=", env::getExeName()));
      if (!initAdapters())
        throw DxvkError("Failed to initialize DXVK.");
 +    Logger::info(str::format("PW_TQ_TRACE DxvkInstance init adapters done count=", m_adapters.size()));
@@ -50,7 +50,7 @@ diff --git a/src/dxgi/dxgi_factory.cpp b/src/dxgi/dxgi_factory.cpp
      m_flags           (Flags),
      m_monitorFallback (false),
      m_destructionNotifier(this) {
-+    Logger::info("PW_TQ_TRACE DxgiFactory monitor enumeration enter");
++    Logger::info(str::format("PW_TQ_TRACE DxgiFactory monitor enumeration enter exe=", env::getExeName()));
      // Be robust against situations where some monitors are not
      // associated with any adapter. This can happen if device
      // filter options are used.
@@ -79,7 +79,7 @@ diff --git a/src/dxgi/dxgi_factory.cpp b/src/dxgi/dxgi_factory.cpp
      // fallback to always enumerate all monitors.
      if ((m_monitorFallback = !monitors.empty()))
        Logger::warn("DXGI: Found monitors not associated with any adapter, using fallback");
-+    Logger::info("PW_TQ_TRACE DxgiFactory constructor exit");
++    Logger::info(str::format("PW_TQ_TRACE DxgiFactory constructor exit fallback=", m_monitorFallback ? 1 : 0));
    }
    
    
