@@ -52,9 +52,19 @@ def build_tq_dxgi():
     shutil.copytree(SOURCE,source,dirs_exist_ok=True,ignore=shutil.ignore_patterns('.git'))
     subprocess.run(['git','apply','--check',str(TQ_PATCH)],cwd=source,check=True)
     subprocess.run(['git','apply',str(TQ_PATCH)],cwd=source,check=True)
+    # DXVK's Win32 synchronization wrappers use native SRW locks/condition variables,
+    # but expose std::cv_status in their API. GCC's MinGW win32-thread model omits that
+    # standard-library type; use the posix-thread-model C++ frontend for this build. The
+    # resulting DXGI DLL uses the Win32 wrappers and must not acquire a winpthread import.
+    cross_file=source/'build-win32-tq.txt'
+    cross_text=(source/'build-win32.txt').read_text()
+    win32_cpp="cpp = 'i686-w64-mingw32-g++'"
+    if cross_text.count(win32_cpp)!=1:
+        raise SystemExit('DXVK win32 cross file does not contain the expected C++ compiler')
+    cross_file.write_text(cross_text.replace(win32_cpp,"cpp = 'i686-w64-mingw32-g++-posix'"))
     env=dict(__import__('os').environ)
     env['PATH']=str(glslang.parent)+':'+env.get('PATH','')
-    subprocess.run([str(meson),'setup',str(build),str(source),'--cross-file',str(source/'build-win32.txt'),
+    subprocess.run([str(meson),'setup',str(build),str(source),'--cross-file',str(cross_file),
                     '--buildtype=release','--prefix',str(prefix),'--wrap-mode=nodownload',
                     '-Denable_dxgi=true','-Denable_d3d8=false','-Denable_d3d9=false',
                     '-Denable_d3d10=false','-Denable_d3d11=false'],check=True,env=env)
@@ -62,6 +72,9 @@ def build_tq_dxgi():
     subprocess.run([str(meson),'install','-C',str(build)],check=True,env=env)
     dll=prefix/'bin/dxgi.dll'
     if not dll.is_file():raise SystemExit('DXVK did not install its x86 dxgi.dll')
+    imports=subprocess.check_output(['i686-w64-mingw32-objdump','-p',str(dll)],text=True)
+    if 'winpthread' in imports.lower():
+        raise SystemExit('Rebuilt DXVK x86 dxgi.dll unexpectedly imports winpthread')
     return dll
 if sha(ARCHIVE)!=SHA256:raise SystemExit('DXVK archive differs from the pinned release')
 files={}
