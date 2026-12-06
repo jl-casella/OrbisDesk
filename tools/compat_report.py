@@ -110,7 +110,7 @@ PRIVATE = (
     ('a Steam account id', re.compile(r'\b7656119\d{10}\b')),
     ('a user folder path', re.compile(r'(?i)(?:\\users\\|/users/|/home/|documents and settings)')),
     ('something that looks like a product key', re.compile(r'\b[A-Z0-9]{4,6}(?:-[A-Z0-9]{4,6}){2,}\b', re.IGNORECASE)),
-    ('a long code that looks like a key or token', re.compile(r'\b(?=[A-Za-z0-9]{16,}\b)(?=(?:\D*\d){4})(?=(?:[^A-Za-z]*[A-Za-z]){4})[A-Za-z0-9]+\b')),
+    ('a long code that looks like a key or token', re.compile(r'\b(?=[A-Za-z0-9]{16,}\b)(?=(?:[A-Za-z]*\d){4})(?=(?:\d*[A-Za-z]){4})[A-Za-z0-9]+\b')),
     ('a console or account id', re.compile(r'(?i)\b(?:psn|console ?id|idps|psid|account ?id|steam ?id)\b')),
 )
 

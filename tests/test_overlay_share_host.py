@@ -91,6 +91,7 @@ int main(int argc,char **argv){
   s.render=argv[5][0]=='?'?NULL:argv[5];s.fps=argv[6];s.fg=atoi(argv[7]);s.stretch=atoi(argv[8]);s.pad=argv[9];
   s.cursor=argv[10];s.swapsticks=atoi(argv[11]);s.swapbuttons=atoi(argv[12]);s.rsmouse=atoi(argv[13]);s.keys=argv[14];
   snprintf(s.version,sizeof(s.version),"%s",argv[15]);snprintf(s.release,sizeof(s.release),"%s",argv[16]);
+  if(argc>18){s.steam_app=strtoul(argv[17],NULL,10);snprintf(s.steam_mode,sizeof(s.steam_mode),"%s",argv[18]);}
   if(!pw_share_snippet(&s,snippet,sizeof(snippet))) return 2;
   size_t u=pw_share_url(&s,snippet,url,sizeof(url));
   if(!pw_share_text(&s,snippet,u?url:"",text,sizeof(text))) return 3;
@@ -147,6 +148,19 @@ def test_share(d):
     assert report['bits'] == '64' and report['overlay']['fps_limit'] == 'auto' and 'dll_overrides' not in report
     for private in ('\\Users\\', '/home/', '@', 'steamid'):
         assert private not in text.replace('https://github.com/', '')
+    # a Steam game Big Picture started: its app id and launch mode stand in for the form's empty Steam fields (#173)
+    out = run('AssassinsCreedIIGame.exe', '32', 'auto', '', 'default', '30', '1', '0', 'generic', 'game', '0', '0', '0',
+              'none', '04.51', 'BETA-1', '33230', 'compat')
+    steam_snippet = out.split('\n', 1)[0]
+    assert ';mode=auto;app=33230;steam=compat;' in steam_snippet, steam_snippet
+    report = cr.build_report(cr.parse_issue_body(issue_body(
+        steam_snippet, Executable='AssassinsCreedIIGame.exe', **{'Where the game comes from': 'Steam',
+                                                                 'Steam launch mode': '_No response_'})), 11, '2026-12-06')
+    assert report['steam_app_id'] == 33230 and report['steam'] == {'launch_mode': 'compat'}, report
+    # app 0 (a non-Steam game, or none running) adds neither
+    out = run('MDK.exe', '32', 'auto', '', 'default', '30', '1', '0', 'generic', 'game', '0', '0', '0', 'none', '', '',
+              '0', 'online')
+    assert 'app=' not in out.split('\n', 1)[0] and 'steam=' not in out.split('\n', 1)[0]
     return url
 
 

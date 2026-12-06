@@ -113,6 +113,8 @@ python3 tools/build-home-forwarder.py
 
 The files add about 6.6 MB to OrbisDesk.pkg. Without `out/home-forwarder/manifest.json`, the build carries no tiles and Big Picture shows no action. A manifest from an older forwarder build, with ready-made packages, stops `build-wine-hardware.py`: run the forwarder builder again.
 
+The CI product build (`tools/ci/build-product.py`) runs `build-wine-hardware.py --home-forwarder build`. A clean workspace has no earlier `wine.elf`, so the hardware builder makes the forwarder right after it links this build's `wine.elf`. It checks the forwarder's imports against that ELF and [home-forwarder-proven-imports.txt](../tools/home-forwarder-proven-imports.txt), the imports a tile already ran on the console (`_fcntl` comes from the SDK libc's `open()`, which `wine.elf` does not import). In that mode a missing forwarder stops the build. Dev 04.51 (run 47556799810) was built without it and offered no ADD TO PS4 HOME.
+
 Host tests: `tests/test_home_link_host.py` (formats, IDs, the picture check), `tests/test_home_link_pkg_host.py` (the package), `tests/test_home_link_cover_host.py` (the start screen's picture) and `tests/test_steam_bigpicture_host.py` (the tile's picture).
 
 ## Limits of this version

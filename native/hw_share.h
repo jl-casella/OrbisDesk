@@ -22,6 +22,8 @@ struct pw_share {
     const char *fps,*pad,*cursor,*keys;  /* overlay words: fpslimit, pad, cursor; keys none or custom */
     int fg,stretch,swapsticks,swapbuttons,rsmouse;
     char version[16],release[16];  /* HW_VERSION and HW_RELEASE; "" when not known */
+    unsigned long steam_app;  /* the Steam game Big Picture started (its app id); 0 for none or a non-Steam game */
+    char steam_mode[16];      /* its launch mode: direct, api, coldclient, compat, online; "" when not known */
 };
 
 static int pw_share_word(const char *s,const char *extra)
@@ -91,6 +93,13 @@ static size_t pw_share_snippet(const struct pw_share *s,char *out,size_t size)
     }
     at=pw_share_add(out,size,at,"bits",s->bits==32?"32":s->bits==64?"64":"unknown");
     if(pw_share_word(s->mode,NULL)) at=pw_share_add(out,size,at,"mode",s->mode);
+    /* a Steam game: tools/compat_report.py takes them over the form's Steam app id and Steam launch mode */
+    if(s->steam_app && s->steam_app<10000000000UL) {
+        char app[16];
+        snprintf(app,sizeof(app),"%lu",s->steam_app);
+        at=pw_share_add(out,size,at,"app",app);
+        if(pw_share_word(s->steam_mode,NULL)) at=pw_share_add(out,size,at,"steam",s->steam_mode);
+    }
     if(s->dlls[0] && pw_share_word(s->dlls,"_.-:,|")) at=pw_share_add(out,size,at,"dll",s->dlls);
     if(pw_share_word(s->render,"-")) at=pw_share_add(out,size,at,"render",s->render);
     if(pw_share_word(s->fps,NULL)) at=pw_share_add(out,size,at,"fps",s->fps);
