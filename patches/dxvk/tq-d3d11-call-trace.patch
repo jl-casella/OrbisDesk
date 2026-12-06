@@ -1,0 +1,151 @@
+diff --git a/src/d3d11/d3d11_main.cpp b/src/d3d11/d3d11_main.cpp
+index b3b66b0..24a13f8 100644
+--- a/src/d3d11/d3d11_main.cpp
++++ b/src/d3d11/d3d11_main.cpp
+@@ -119,6 +119,7 @@ extern "C" {
+           ID3D11Device**        ppDevice,
+           D3D_FEATURE_LEVEL*    pFeatureLevel,
+           ID3D11DeviceContext** ppImmediateContext) {
++    Logger::info("PW_TQ_TRACE D3D11InternalCreateDeviceAndSwapChain enter");
+     InitReturnPtr(ppDevice);
+     InitReturnPtr(ppSwapChain);
+     InitReturnPtr(ppImmediateContext);
+@@ -142,14 +143,18 @@ extern "C" {
+         Logger::warn("D3D11CreateDevice: Unsupported driver type");
+       
+       // We'll use the first adapter returned by a DXGI factory
++      Logger::info("PW_TQ_TRACE D3D11 creating DXGI factory");
+       hr = CreateDXGIFactory1(__uuidof(IDXGIFactory), reinterpret_cast<void**>(&dxgiFactory));
++      Logger::info(str::format("PW_TQ_TRACE CreateDXGIFactory1 returned hr=", hr));
+ 
+       if (FAILED(hr)) {
+         Logger::err("D3D11CreateDevice: Failed to create a DXGI factory");
+         return hr;
+       }
+ 
++      Logger::info("PW_TQ_TRACE D3D11 enumerating adapter 0");
+       hr = dxgiFactory->EnumAdapters(0, &dxgiAdapter);
++      Logger::info(str::format("PW_TQ_TRACE EnumAdapters returned hr=", hr));
+ 
+       if (FAILED(hr)) {
+         Logger::err("D3D11CreateDevice: No default adapter available");
+@@ -172,18 +177,22 @@ extern "C" {
+     }
+     
+     // Create the actual device
++    Logger::info("PW_TQ_TRACE D3D11 creating device");
+     hr = D3D11InternalCreateDevice(
+       dxgiFactory.ptr(), dxgiAdapter.ptr(),
+       Flags, pFeatureLevels, FeatureLevels,
+       &device);
++    Logger::info(str::format("PW_TQ_TRACE D3D11InternalCreateDevice returned hr=", hr));
+     
+     if (FAILED(hr))
+       return hr;
+     
+     // Create the swap chain, if requested
+     if (ppSwapChain) {
++      Logger::info("PW_TQ_TRACE D3D11 creating swapchain");
+       DXGI_SWAP_CHAIN_DESC desc = *pSwapChainDesc;
+       hr = dxgiFactory->CreateSwapChain(device.ptr(), &desc, ppSwapChain);
++      Logger::info(str::format("PW_TQ_TRACE IDXGIFactory::CreateSwapChain returned hr=", hr));
+ 
+       if (FAILED(hr)) {
+         Logger::err("D3D11CreateDevice: Failed to create swap chain");
+@@ -222,11 +231,14 @@ extern "C" {
+             UINT                SDKVersion,
+             ID3D11Device**      ppDevice,
+             D3D_FEATURE_LEVEL*  pFeatureLevel) {
+-    return D3D11InternalCreateDeviceAndSwapChain(
++    Logger::info("PW_TQ_TRACE D3D11CoreCreateDevice enter");
++    HRESULT hr = D3D11InternalCreateDeviceAndSwapChain(
+       pAdapter, DriverType, Software, Flags,
+       pFeatureLevels, FeatureLevels, SDKVersion,
+       nullptr, nullptr,
+       ppDevice, pFeatureLevel, nullptr);
++    Logger::info(str::format("PW_TQ_TRACE D3D11CoreCreateDevice exit hr=", hr));
++    return hr;
+   }
+ 
+ 
+@@ -241,11 +253,14 @@ extern "C" {
+           ID3D11Device**        ppDevice,
+           D3D_FEATURE_LEVEL*    pFeatureLevel,
+           ID3D11DeviceContext** ppImmediateContext) {
+-    return D3D11InternalCreateDeviceAndSwapChain(
++    Logger::info("PW_TQ_TRACE D3D11CreateDevice enter");
++    HRESULT hr = D3D11InternalCreateDeviceAndSwapChain(
+       pAdapter, DriverType, Software, Flags,
+       pFeatureLevels, FeatureLevels, SDKVersion,
+       nullptr, nullptr,
+       ppDevice, pFeatureLevel, ppImmediateContext);
++    Logger::info(str::format("PW_TQ_TRACE D3D11CreateDevice exit hr=", hr));
++    return hr;
+   }
+   
+   
+@@ -262,11 +277,14 @@ extern "C" {
+           ID3D11Device**        ppDevice,
+           D3D_FEATURE_LEVEL*    pFeatureLevel,
+           ID3D11DeviceContext** ppImmediateContext) {
+-    return D3D11InternalCreateDeviceAndSwapChain(
++    Logger::info("PW_TQ_TRACE D3D11CreateDeviceAndSwapChain enter");
++    HRESULT hr = D3D11InternalCreateDeviceAndSwapChain(
+       pAdapter, DriverType, Software, Flags,
+       pFeatureLevels, FeatureLevels, SDKVersion,
+       pSwapChainDesc, ppSwapChain,
+       ppDevice, pFeatureLevel, ppImmediateContext);
++    Logger::info(str::format("PW_TQ_TRACE D3D11CreateDeviceAndSwapChain exit hr=", hr));
++    return hr;
+   }
+   
+ 
+diff --git a/src/dxgi/dxgi_factory.cpp b/src/dxgi/dxgi_factory.cpp
+index d29ce4a..ec2070e 100644
+--- a/src/dxgi/dxgi_factory.cpp
++++ b/src/dxgi/dxgi_factory.cpp
+@@ -546,6 +546,10 @@ namespace dxvk {
+       fsDesc.Windowed         = TRUE;
+     }
+ 
++    Logger::info(str::format("PW_TQ_TRACE CreateSwapChainBase hwnd=", hWnd != nullptr,
++      " size=", desc.Width, "x", desc.Height, " windowed=", fsDesc.Windowed,
++      " scanline=", fsDesc.ScanlineOrdering, " scaling=", fsDesc.Scaling));
++
+     // Probe various modes to create the swap chain object
+     Com<IDXGISwapChain4> frontendSwapChain;
+ 
+@@ -556,7 +560,9 @@ namespace dxvk {
+         m_instance->vki()->getLoaderProc(), hWnd);
+ 
+       Com<IDXGIVkSwapChain> presenter;
++      Logger::info("PW_TQ_TRACE IDXGIVkSwapChainFactory::CreateSwapChain enter");
+       HRESULT hr = dxvkFactory->CreateSwapChain(surfaceFactory.ptr(), &desc, &presenter);
++      Logger::info(str::format("PW_TQ_TRACE IDXGIVkSwapChainFactory::CreateSwapChain exit hr=", hr));
+ 
+       if (FAILED(hr)) {
+         Logger::err(str::format("DXGI: CreateSwapChainForHwnd: Failed to create swap chain, hr ", hr));
+diff --git a/src/dxgi/dxgi_main.cpp b/src/dxgi/dxgi_main.cpp
+index 17530f5..ee3490a 100644
+--- a/src/dxgi/dxgi_main.cpp
++++ b/src/dxgi/dxgi_main.cpp
+@@ -6,10 +6,12 @@ namespace dxvk {
+   Logger Logger::s_instance("dxgi.log");
+   
+   HRESULT createDxgiFactory(UINT Flags, REFIID riid, void **ppFactory) {
++    Logger::info("PW_TQ_TRACE createDxgiFactory enter");
+     try {
+       Com<DxgiFactory> factory = new DxgiFactory(Flags);
+       HRESULT hr = factory->QueryInterface(riid, ppFactory);
+ 
++      Logger::info(str::format("PW_TQ_TRACE createDxgiFactory QueryInterface hr=", hr));
+       if (FAILED(hr))
+         return hr;
+       
+@@ -54,4 +56,4 @@ extern "C" {
+     return E_NOINTERFACE;
+   }
+ 
+-}
+\ No newline at end of file
++}

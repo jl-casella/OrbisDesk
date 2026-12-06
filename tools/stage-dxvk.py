@@ -19,6 +19,7 @@ SHA256='d85ce7c79f57ecd765aaa1b9e7007cb875e6fde9f6d331df799bce73d513ce87'
 SOURCE=ROOT/'.deps/dxvk/source'
 SOURCE_COMMIT='c3dd74be6baec53786d4e064a572185b70347a17'
 TQ_PATCH=ROOT/'patches/dxvk/67dba69-tq-fullscreen.patch'
+TQ_TRACE_PATCH=ROOT/'patches/dxvk/tq-d3d11-call-trace.patch'
 DLLS=('d3d8.dll','d3d9.dll','d3d10core.dll','d3d11.dll','dxgi.dll')
 # W197 (W195: no MangoHud on DXVK): DXVK 2.7.1 takes vkGetInstanceProcAddr from the first of
 # "winevulkan.dll" and "vulkan-1.dll" that loads (src/vulkan/vulkan_loader.cpp, a fixed list), so
@@ -51,8 +52,8 @@ def patch_rebuilt_x32_loader(data):
     # The shorter first name moves the second literal back one byte; update its pointer.
     struct.pack_into('<I',patched,table+4,first+14)
     return bytes(patched)
-def build_tq_dxgi():
-    """Build only DXVK's x86 DXGI with upstream's invalid-fullscreen fallback."""
+def build_tq_trace_dlls():
+    """Build x86 DXGI and D3D11 with TQ fullscreen fallback and call tracing."""
     if subprocess.check_output(['git','-C',str(SOURCE),'rev-parse','HEAD'],text=True).strip()!=SOURCE_COMMIT:
         raise SystemExit('DXVK source is not the pinned 2.7.1 revision')
     submodules=subprocess.check_output(['git','-C',str(SOURCE),'submodule','status','--recursive'],text=True)
@@ -72,6 +73,8 @@ def build_tq_dxgi():
     patch_dir=source.relative_to(ROOT).as_posix()
     subprocess.run(['git','apply','--check','--directory',patch_dir,str(TQ_PATCH)],cwd=ROOT,check=True)
     subprocess.run(['git','apply','--directory',patch_dir,str(TQ_PATCH)],cwd=ROOT,check=True)
+    subprocess.run(['git','apply','--check','--directory',patch_dir,str(TQ_TRACE_PATCH)],cwd=ROOT,check=True)
+    subprocess.run(['git','apply','--directory',patch_dir,str(TQ_TRACE_PATCH)],cwd=ROOT,check=True)
     patched_source=(source/'src/dxgi/dxgi_swapchain.cpp').read_bytes()
     for marker in (b'Creating a windowed swapchain instead',b'Invalid scanline order',b'Invalid scaling'):
         if marker not in patched_source:raise SystemExit('TQ DXGI patch was not applied: '+marker.decode())
@@ -92,20 +95,30 @@ def build_tq_dxgi():
     subprocess.run([str(meson),'setup',str(build),str(source),'--cross-file',str(cross_file),
                     '--buildtype=release','--prefix',str(prefix),'--wrap-mode=nodownload',
                     '-Denable_dxgi=true','-Denable_d3d8=false','-Denable_d3d9=false',
-                    '-Denable_d3d10=false','-Denable_d3d11=false'],check=True,env=env)
+                    '-Denable_d3d10=false','-Denable_d3d11=true'],check=True,env=env)
     subprocess.run([str(meson),'compile','-C',str(build)],check=True,env=env)
     subprocess.run([str(meson),'install','-C',str(build)],check=True,env=env)
     dll=prefix/'bin/dxgi.dll'
     if not dll.is_file():raise SystemExit('DXVK did not install its x86 dxgi.dll')
+    d3d11=prefix/'bin/d3d11.dll'
+    if not d3d11.is_file():raise SystemExit('DXVK did not install its x86 d3d11.dll')
     rebuilt=dll.read_bytes()
     for marker in (b'Creating a windowed swapchain instead',b'Invalid scanline order',b'Invalid scaling'):
         if marker not in rebuilt:raise SystemExit('Rebuilt DXVK x86 dxgi.dll lacks TQ patch marker: '+marker.decode())
     if b'Failed to set initial fullscreen state' in rebuilt:
         raise SystemExit('Rebuilt DXVK x86 dxgi.dll retains the original fullscreen failure')
+    trace_markers=(b'PW_TQ_TRACE createDxgiFactory enter',
+                   b'PW_TQ_TRACE CreateSwapChainBase hwnd=')
+    for marker in trace_markers:
+        if marker not in rebuilt:raise SystemExit('Rebuilt DXVK x86 dxgi.dll lacks trace marker: '+marker.decode())
+    d3d11_data=d3d11.read_bytes()
+    for marker in (b'PW_TQ_TRACE D3D11CreateDeviceAndSwapChain enter',
+                   b'PW_TQ_TRACE D3D11InternalCreateDeviceAndSwapChain enter'):
+        if marker not in d3d11_data:raise SystemExit('Rebuilt DXVK x86 d3d11.dll lacks trace marker: '+marker.decode())
     imports=subprocess.check_output(['i686-w64-mingw32-objdump','-p',str(dll)],text=True)
     if 'winpthread' in imports.lower():
         raise SystemExit('Rebuilt DXVK x86 dxgi.dll unexpectedly imports winpthread')
-    return dll
+    return {'x32/dxgi.dll':dll,'x32/d3d11.dll':d3d11}
 if sha(ARCHIVE)!=SHA256:raise SystemExit('DXVK archive differs from the pinned release')
 files={}
 with tarfile.open(ARCHIVE) as archive:
@@ -128,15 +141,19 @@ with tarfile.open(ARCHIVE) as archive:
                 data=data.replace(*LOADER32);entry['patched']='Vulkan loader: vulkan-1.dll, then winevulkan.dll (W247)'
             target.write_bytes(data)
             files[arch+'/'+name]=dict(entry,sha256=sha(target))
-    # TQ is a 32-bit D3D11 title. Preserve the pinned 2.7.1 runtime and rebuild only its x86
-    # DXGI with upstream commit 67dba69, which falls back to a windowed swapchain when the
-    # game's fullscreen scanline/scaling enums are invalid (Titan Quest Anniversary Edition).
-    rebuilt=build_tq_dxgi()
-    data=patch_rebuilt_x32_loader(rebuilt.read_bytes())
-    target=out/'x32/dxgi.dll';target.write_bytes(data)
-    files['x32/dxgi.dll'].update({'sha256':sha(target),'rebuilt_source_commit':SOURCE_COMMIT,
-                                  'source_patch':'DXVK 67dba691 TQ fullscreen fallback',
-                                  'patched':'Vulkan loader: vulkan-1.dll, then winevulkan.dll (W247)'})
+    # TQ is a 32-bit D3D11 title. Rebuild x86 DXGI with upstream 67dba69 and
+    # x86 D3D11/DXGI with explicit call-boundary tracing for the black-screen run.
+    rebuilt=build_tq_trace_dlls()
+    for key,dll in rebuilt.items():
+        data=patch_rebuilt_x32_loader(dll.read_bytes())
+        target=out/key;target.write_bytes(data)
+        metadata={'sha256':sha(target),'rebuilt_source_commit':SOURCE_COMMIT,
+                  'patched':'Vulkan loader: vulkan-1.dll, then winevulkan.dll (W247)'}
+        if key=='x32/dxgi.dll':
+            metadata['source_patch']='DXVK 67dba691 TQ fullscreen fallback; PW_TQ_TRACE DXGI calls'
+        else:
+            metadata['source_patch']='PW_TQ_TRACE D3D11 device calls'
+        files[key].update(metadata)
 manifest={'schema_version':1,'version':VERSION,'source':'https://github.com/doitsujin/dxvk/releases/tag/v'+VERSION,
           'archive_sha256':SHA256,'license':'zlib','files':files,'builder_sha256':sha(pathlib.Path(__file__))}
 (out/'manifest.json').write_text(json.dumps(manifest,indent=2)+'\n')
