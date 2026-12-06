@@ -583,6 +583,8 @@ LinkTarget ReadLink(const std::string& unix_path) {
   return link;
 }
 
+std::vector<std::string> ListNames(const std::string& unix_dir) { return Names(unix_dir); }
+
 bool ExcludedProgram(const std::string& file_name) {
   static const char* const kWords[] = {"setup",   "unins",    "install", "update",  "patch",  "crash",  "report",
                                        "redist",  "vcredist", "dxsetup", "directx", "dotnet", "config", "helper",

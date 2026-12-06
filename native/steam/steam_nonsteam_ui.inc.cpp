@@ -678,8 +678,12 @@ void AddBrowsed(Shell& shell) {
 
 // Where no game is looked for: OrbisDesk's and Windows' own programs, and the Steam games' folders.
 std::vector<std::string> NonSteamSkip(Shell& shell) {
-  std::vector<std::string> skip = {orbisdesk::Roots().drive_c + "/orbis", orbisdesk::Roots().drive_c + "/windows",
-                                   orbisdesk::Roots().z + "/orbisdesk"};
+  std::vector<std::string> skip = {orbisdesk::Roots().drive_c + "/orbis", orbisdesk::Roots().drive_c + "/windows"};
+  // OrbisDesk's own folders in Z:\orbisdesk, but not Z:\orbisdesk\import, where games are put and installed (05.25:
+  // Soul Reaver installed there from its disc image, and its Start shortcut was skipped with all of Z:\orbisdesk)
+  const std::string own = orbisdesk::Roots().z + "/orbisdesk";
+  for (const auto& name : orbisdesk::ListNames(own))
+    if (orbisdesk::LowerAscii(name) != "import") skip.push_back(own + "/" + name);
   for (const auto& game : shell.library.games)
     if (!game.non_steam && Info(shell, game).installed) skip.push_back(GameRoot(game.app));
   for (const auto& usb : orbisdesk::Roots().usb) skip.push_back(usb + "/Steam Games");

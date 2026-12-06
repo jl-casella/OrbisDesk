@@ -65,6 +65,9 @@ LinkTarget ParseLink(const std::string& bytes);
 // Setup, uninstall, updater, crash reporter and redistributable programs: never offered as a game.
 bool ExcludedProgram(const std::string& file_name);
 
+// The names in a folder (files and folders, without . and ..); empty when it cannot be read.
+std::vector<std::string> ListNames(const std::string& unix_dir);
+
 // Games found on the console: Desktop and Start shortcuts first (their target, arguments and folder), then game
 // folders found recursively (since 2026-11-29: E:\PC\<group>\<game>\ was missed) up to six folders under
 // Program Files, Program Files (x86), C:\Games and each USB drive's top. A folder with an exe of its own is a game

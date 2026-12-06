@@ -86,7 +86,7 @@ Un programa instalado en el propio OrbisDesk (Panel de control → Agregar o qui
 
 Qué se compara: `HKCU\Software`, `HKLM\Software` y la vista de 32 bits de HKLM (escrita como `HKLM32`), sin
 `Software\Classes`, `Software\Wine`, `Wow6432Node` ni `Policies`, y sin `Software\Microsoft` salvo sus entradas
-`CurrentVersion\Uninstall` y `App Paths`. Solo se guarda lo que una semilla admite: valores con nombre de tipo cadena
+`CurrentVersion\Uninstall` y `App Paths`. La semilla de cada juego nuevo recibe los valores que nombran su carpeta y los demás valores de las claves del mismo fabricante (por ejemplo todo lo que está bajo `Software\Crystal Dynamics` cuando uno de sus valores es la carpeta del juego, y su entrada de `Uninstall`). Los demás valores de la instalación se añaden solo cuando ese juego es el único añadido y uno de sus valores nombra su carpeta: si unos accesos directos antiguos entran en la biblioteca a la vez, no reciben nada que no sea suyo. Solo se guarda lo que una semilla admite: valores con nombre de tipo cadena
 (`REG_SZ`, y `REG_EXPAND_SZ` como cadena) y DWORD, dentro de los límites anteriores. Si hay más de 64 valores, van
 primero los que nombran la carpeta del juego, luego los demás valores de las claves del mismo fabricante, luego el
 resto, y al final Uninstall / App Paths.

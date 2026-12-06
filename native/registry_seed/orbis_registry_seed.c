@@ -17,8 +17,9 @@
  * COM registrations, which a seed cannot write), Software\Wine (OrbisDesk's own settings) and Software\Microsoft
  * except the Uninstall and App Paths entries an installer adds. Only what a seed can hold is written: string values
  * (REG_SZ, and REG_EXPAND_SZ as a string) and DWORDs with a name, within steam-open.exe's limits (64 values, 2047
- * characters a string, no ']' in a key). Values that name the game's folder, and the other values of the same
- * vendor's keys, come first; an existing registry.seed keeps every line, and only values it does not set yet are
+ * characters a string, no ']' in a key). A game's seed gets the values that name its folder and the other values of
+ * the same vendor's keys; the install's other values too only when it is the capture's one game and a value names its
+ * folder (several games join the library at once when old shortcuts are found with the new one). An existing registry.seed keeps every line, and only values it does not set yet are
  * added, under a dated comment. Values are private (CD keys): the log has counts and key names, never values.
  *
  * Lines "PWREGSEED ..." go to stderr (the title's log) with OrbisDesk's traces on, and to
@@ -447,7 +448,8 @@ static int existing_has(const struct existing *ex, const char *section, const ch
     return 0;
 }
 
-static int write_seed(const WCHAR *folder, struct candidate **all, size_t count, unsigned *written, unsigned *left_out)
+static int write_seed(const WCHAR *folder, int alone, struct candidate **all, size_t count, unsigned *written,
+                      unsigned *left_out)
 {
     WCHAR path[MAX_PATH * 2];
     size_t length = wcslen(folder);
@@ -471,6 +473,10 @@ static int write_seed(const WCHAR *folder, struct candidate **all, size_t count,
     for (size_t i = 0; i < count; ++i)
         if (all[i]->rank == 2 && !_wcsnicmp(all[i]->e->key, L"Software\\Microsoft\\", 19)) all[i]->rank = 3;
     qsort(all, count, sizeof(*all), candidate_order);
+    /* only this game's values: those naming its folder and the rest of their vendor's keys (ranks 0 and 1). The others
+     * too only for the one game of the capture, when a value names its folder: 05.25 run-0035 gave Soul Reaver's keys
+     * to SeaMonkey and VLC, whose old shortcuts joined the library with it */
+    int mine_only = !alone || !count || all[0]->rank != 0;
 
     size_t budget = ex.values < SEED_MAX_VALUES ? SEED_MAX_VALUES - ex.values : 0, bytes = old ? strlen(old) : 0;
     char *out = malloc(SEED_MAX_BYTES + 1);
@@ -492,7 +498,7 @@ static int write_seed(const WCHAR *folder, struct candidate **all, size_t count,
         utf8(c->e->key, key, sizeof(key));
         snprintf(section, sizeof(section), "[%s\\%s]", root_name(c->e->root), key);
         lower_ascii(section);
-        if (existing_has(&ex, section, c->line)) continue;
+        if (existing_has(&ex, section, c->line) || (mine_only && c->rank > 1)) continue;
         size_t need = strlen(c->line) + strlen(section) + 4;
         if (!budget || planned + need >= SEED_MAX_BYTES) { ++*left_out; continue; }
         planned += need;
@@ -571,7 +577,7 @@ static int capture(int count, WCHAR **folders)
             say("PWREGSEED seed folder=%s missing=1", folder8);
             continue;
         }
-        int rc = write_seed(folders[f], all, usable, &written, &left_out);
+        int rc = write_seed(folders[f], count == 1, all, usable, &written, &left_out);
         say("PWREGSEED seed folder=%s written=%u left_out=%u ok=%d", folder8, written, left_out, rc == 0);
         if (rc) ++failures;
     }

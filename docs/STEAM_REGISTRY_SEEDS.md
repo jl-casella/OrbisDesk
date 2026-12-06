@@ -79,7 +79,7 @@ A program installed on OrbisDesk itself (Control Panel â†’ Add/Remove Programs â
 
 What is compared: `HKCU\Software`, `HKLM\Software` and HKLM's 32-bit view (written as `HKLM32`), without
 `Software\Classes`, `Software\Wine`, `Wow6432Node` and `Policies`, and without `Software\Microsoft` except its
-`CurrentVersion\Uninstall` and `App Paths` entries. Only what a seed can hold is kept: named string values
+`CurrentVersion\Uninstall` and `App Paths` entries. Each new game's seed gets the values that name its folder and the other values of the same vendor's keys (for example everything under `Software\Crystal Dynamics` when one of its values is the game's folder, and its `Uninstall` entry). The install's other values go in too only when that game is the only one added and one of its values names its folder: when old shortcuts join the library along with it, they get nothing that is not theirs. Only what a seed can hold is kept: named string values
 (`REG_SZ`, and `REG_EXPAND_SZ` as a string) and DWORDs, within the limits above. When there are more than 64 values,
 values that name the game's folder come first, then the other values of the same vendor's keys, then the rest, and
 Uninstall / App Paths last.
