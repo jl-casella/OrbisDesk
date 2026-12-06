@@ -20,6 +20,7 @@ SOURCE=ROOT/'.deps/dxvk/source'
 SOURCE_COMMIT='c3dd74be6baec53786d4e064a572185b70347a17'
 TQ_PATCH=ROOT/'patches/dxvk/67dba69-tq-fullscreen.patch'
 TQ_TRACE_PATCH=ROOT/'patches/dxvk/tq-d3d11-call-trace.patch'
+TQ_INIT_TRACE_PATCH=ROOT/'patches/dxvk/tq-dxvk-init-trace.patch'
 DLLS=('d3d8.dll','d3d9.dll','d3d10core.dll','d3d11.dll','dxgi.dll')
 # W197 (W195: no MangoHud on DXVK): DXVK 2.7.1 takes vkGetInstanceProcAddr from the first of
 # "winevulkan.dll" and "vulkan-1.dll" that loads (src/vulkan/vulkan_loader.cpp, a fixed list), so
@@ -75,6 +76,8 @@ def build_tq_trace_dlls():
     subprocess.run(['git','apply','--directory',patch_dir,str(TQ_PATCH)],cwd=ROOT,check=True)
     subprocess.run(['git','apply','--check','--directory',patch_dir,str(TQ_TRACE_PATCH)],cwd=ROOT,check=True)
     subprocess.run(['git','apply','--directory',patch_dir,str(TQ_TRACE_PATCH)],cwd=ROOT,check=True)
+    subprocess.run(['git','apply','--check','--directory',patch_dir,str(TQ_INIT_TRACE_PATCH)],cwd=ROOT,check=True)
+    subprocess.run(['git','apply','--directory',patch_dir,str(TQ_INIT_TRACE_PATCH)],cwd=ROOT,check=True)
     patched_source=(source/'src/dxgi/dxgi_swapchain.cpp').read_bytes()
     for marker in (b'Creating a windowed swapchain instead',b'Invalid scanline order',b'Invalid scaling'):
         if marker not in patched_source:raise SystemExit('TQ DXGI patch was not applied: '+marker.decode())
@@ -116,7 +119,11 @@ def build_tq_trace_dlls():
     # Logger::info("...") strings as instruction immediates in this x86 build,
     # so those messages are not necessarily present as contiguous DLL bytes.
     trace_markers=(b'PW_TQ_TRACE createDxgiFactory QueryInterface hr=',
-                   b'PW_TQ_TRACE CreateSwapChainBase hwnd=')
+                   b'PW_TQ_TRACE CreateSwapChainBase hwnd=',
+                   b'PW_TQ_TRACE DxvkInstance init Vulkan instance enter',
+                   b'PW_TQ_TRACE DxvkInstance init adapters enter',
+                   b'PW_TQ_TRACE DxgiFactory monitor enumeration enter',
+                   b'PW_TQ_TRACE DxgiFactory adapter enumeration enter')
     for marker in trace_markers:
         if marker not in rebuilt:raise SystemExit('Rebuilt DXVK x86 dxgi.dll lacks trace marker: '+marker.decode())
     d3d11_data=d3d11.read_bytes()

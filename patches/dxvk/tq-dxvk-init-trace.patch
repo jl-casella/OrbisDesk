@@ -1,0 +1,85 @@
+diff --git a/src/dxvk/dxvk_instance.cpp b/src/dxvk/dxvk_instance.cpp
+--- a/src/dxvk/dxvk_instance.cpp
++++ b/src/dxvk/dxvk_instance.cpp
+@@ -23,11 +23,13 @@
+ 
+ 
+   DxvkInstance::DxvkInstance(const DxvkInstanceImportInfo& args, DxvkInstanceFlags flags) {
++    Logger::info("PW_TQ_TRACE DxvkInstance constructor enter");
+     Logger::info(str::format("Game: ", env::getExeName()));
+     Logger::info(str::format("DXVK: ", DXVK_VERSION));
+     Logger::info(str::format("Build: ", DXVK_TARGET, " ", DXVK_COMPILER, " ", DXVK_COMPILER_VERSION));
+ 
+     wsi::init();
++    Logger::info("PW_TQ_TRACE DxvkInstance wsi init done");
+ 
+     m_config = Config::getUserConfig();
+     m_config.merge(Config::getAppConfig(env::getExePath()));
+@@ -38,6 +40,7 @@
+     // Load Vulkan library
+     if (!initVulkanLoader(args))
+       throw DxvkError("Failed to load vulkan-1 library.");
++    Logger::info("PW_TQ_TRACE DxvkInstance Vulkan loader ready");
+ 
+     // Initialize extension providers
+     m_extProviders.push_back(&DxvkPlatformExts::s_instance);
+@@ -52,12 +55,17 @@
+       Logger::info(str::format("  ", provider->getName()));
+       provider->initInstanceExtensions();
+     }
+-
++    Logger::info("PW_TQ_TRACE DxvkInstance providers ready");
++
++    Logger::info("PW_TQ_TRACE DxvkInstance init Vulkan instance enter");
+     if (!initVulkanInstance(args, flags))
+       throw DxvkError("Failed to initialize DXVK.");
+-
++    Logger::info("PW_TQ_TRACE DxvkInstance init Vulkan instance done");
++
++    Logger::info("PW_TQ_TRACE DxvkInstance init adapters enter");
+     if (!initAdapters())
+       throw DxvkError("Failed to initialize DXVK.");
++    Logger::info(str::format("PW_TQ_TRACE DxvkInstance init adapters done count=", m_adapters.size()));
+   }
+   
+   
+diff --git a/src/dxgi/dxgi_factory.cpp b/src/dxgi/dxgi_factory.cpp
+--- a/src/dxgi/dxgi_factory.cpp
++++ b/src/dxgi/dxgi_factory.cpp
+@@ -86,12 +86,14 @@
+     m_flags           (Flags),
+     m_monitorFallback (false),
+     m_destructionNotifier(this) {
++    Logger::info("PW_TQ_TRACE DxgiFactory monitor enumeration enter");
+     // Be robust against situations where some monitors are not
+     // associated with any adapter. This can happen if device
+     // filter options are used.
+     std::vector<HMONITOR> monitors;
+ 
+     for (uint32_t i = 0; ; i++) {
++      Logger::info(str::format("PW_TQ_TRACE DxgiFactory enum monitor index=", i));
+       HMONITOR hmon = wsi::enumMonitors(i);
+ 
+       if (!hmon)
+@@ -99,9 +101,12 @@
+ 
+       monitors.push_back(hmon);
+     }
+-
++    Logger::info(str::format("PW_TQ_TRACE DxgiFactory monitors done count=", monitors.size()));
++
++    Logger::info("PW_TQ_TRACE DxgiFactory adapter enumeration enter");
+     for (uint32_t i = 0; m_instance->enumAdapters(i) != nullptr; i++) {
+       auto adapter = m_instance->enumAdapters(i);
++      Logger::info(str::format("PW_TQ_TRACE DxgiFactory adapter index=", i));
+ 
+       // Remove all monitors that are associated
+       // with the current adapter from the list.
+@@ -128,6 +133,7 @@
+     // fallback to always enumerate all monitors.
+     if ((m_monitorFallback = !monitors.empty()))
+       Logger::warn("DXGI: Found monitors not associated with any adapter, using fallback");
++    Logger::info("PW_TQ_TRACE DxgiFactory constructor exit");
+   }
+   
+   
