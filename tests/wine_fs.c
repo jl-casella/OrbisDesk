@@ -159,6 +159,15 @@ int main(void)
     assert(!pw_wine_fs_disc_image_fd(-1,NULL,0) && !pw_wine_close(a) && !pw_wine_close(b));
     disc_in_place(root,prefix,mounted,2048,0,4096);
     disc_in_place(root,prefix,mounted,2352,16,0);
+    /* eject and mount rename M:'s folder (05.20 run-0022: refused as a drive root, the old disc stayed); C:'s root
+     * is still refused */
+    char ejecting[PATH_MAX],drive_c[PATH_MAX],moved_c[PATH_MAX];
+    snprintf(ejecting,sizeof(ejecting),"%s/orbisdesk/discs/ejecting",root);
+    assert(!pw_wine_rename(0,mounted,ejecting) && pw_wine_open(0,drive_m,O_RDONLY)==-1 && errno==ENOENT);
+    assert(!pw_wine_rename(0,ejecting,mounted));
+    a=pw_wine_open(0,drive_m,O_RDONLY);assert(a>=0 && !pw_wine_close(a));
+    snprintf(drive_c,sizeof(drive_c),"%s/drive_c",prefix);snprintf(moved_c,sizeof(moved_c),"%s/moved_c",prefix);
+    assert(!mkdir(drive_c,0700) && pw_wine_rename(0,drive_c,moved_c)==-1 && errno==EBUSY && !rmdir(drive_c));
     snprintf(expected,sizeof(expected),"%s/SETUP.EXE",mounted);assert(!unlink(expected));
     assert(!rmdir(mounted) && !rmdir(text) && !rmdir(discs) && !rmdir(prefix));
     assert(!rmdir(sub) && !rmdir(server) && !rmdir(client) && !rmdir(root));

@@ -696,10 +696,12 @@ int pw_wine_rename(int side,const char *old,const char *new)
     strcpy(target+length,base+1);
     size_t before=strlen(source),after=strlen(target);
     if(!strcmp(source,"/")) {errno=EBUSY;return -1;}
-    /* Keep mount roots stable; normal directory moves below them are real renames. */
+    /* Keep mount roots stable; normal directory moves below them are real renames. M:'s folder is the exception:
+     * the letter is there while it exists, and disc-image.exe ejects by renaming it away (05.20 run-0022: the
+     * refusal, ERROR_LOCK_VIOLATION, left an old disc on M: and the new one could not take its place). */
     pthread_mutex_lock(&mount_lock);
     int mount_root=0;
-    for(unsigned i=0;i<mount_count;++i) if(!strcmp(source,mounts[i].target)) mount_root=1;
+    for(unsigned i=0;i<mount_count;++i) if(!strcmp(source,mounts[i].target) && strcmp(source,image_dir)) mount_root=1;
     pthread_mutex_unlock(&mount_lock);
     if(mount_root) {errno=EBUSY;return -1;}
     pthread_mutex_lock(&lock);

@@ -630,7 +630,11 @@ static int mount(const WCHAR *image_path)
     }
     CreateDirectoryW(L"Z:\\orbisdesk",NULL);
     CreateDirectoryW(DISCS,NULL);
-    if(old.present) eject();
+    if(old.present && (eject() || exists(DISCS L"\\mounted"))) {
+        message(MB_OK|MB_ICONERROR,L"The disc on drive " DRIVE L" could not be ejected, so \"%ls\" was not mounted. Close the "
+                L"programs using " DRIVE L" and try again.",label);
+        di_close(&job->image);close_source(&job->source);free(job);return 1;
+    }
     remove_tree(LONG_DISCS L"\\extracting");   /* left by a mount that did not finish */
     remove_tree(LONG_DISCS L"\\ejecting");
     DeleteFileW(DISCS L"\\mounted.map");
