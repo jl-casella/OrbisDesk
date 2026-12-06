@@ -112,13 +112,16 @@ def build_tq_trace_dlls():
         if marker not in rebuilt:raise SystemExit('Rebuilt DXVK x86 dxgi.dll lacks TQ patch marker: '+marker.decode())
     if b'Failed to set initial fullscreen state' in rebuilt:
         raise SystemExit('Rebuilt DXVK x86 dxgi.dll retains the original fullscreen failure')
-    trace_markers=(b'PW_TQ_TRACE createDxgiFactory enter',
+    # Check the formatted messages here. GCC may synthesize the direct
+    # Logger::info("...") strings as instruction immediates in this x86 build,
+    # so those messages are not necessarily present as contiguous DLL bytes.
+    trace_markers=(b'PW_TQ_TRACE createDxgiFactory QueryInterface hr=',
                    b'PW_TQ_TRACE CreateSwapChainBase hwnd=')
     for marker in trace_markers:
         if marker not in rebuilt:raise SystemExit('Rebuilt DXVK x86 dxgi.dll lacks trace marker: '+marker.decode())
     d3d11_data=d3d11.read_bytes()
-    for marker in (b'PW_TQ_TRACE D3D11CreateDeviceAndSwapChain enter',
-                   b'PW_TQ_TRACE D3D11InternalCreateDeviceAndSwapChain enter'):
+    for marker in (b'PW_TQ_TRACE D3D11CreateDeviceAndSwapChain exit hr=',
+                   b'PW_TQ_TRACE D3D11InternalCreateDevice returned hr='):
         if marker not in d3d11_data:raise SystemExit('Rebuilt DXVK x86 d3d11.dll lacks trace marker: '+marker.decode())
     imports=subprocess.check_output(['i686-w64-mingw32-objdump','-p',str(dll)],text=True)
     if 'winpthread' in imports.lower():
