@@ -518,8 +518,8 @@ gui32=work/'gui-window32.exe'
 subprocess.run(['i686-w64-mingw32-gcc','-O2','-mwindows','-Wl,--no-insert-timestamp',str(ROOT/'fixtures/win32/gui_window.c'),
                 '-o',str(gui32)],check=True)
 shutil.copyfile(gui32,prefix/'drive_c/orbis/gui-window32.exe')
-# Disc images (docs/DISC_IMAGES.md): C:\orbis\disc-image.exe mounts an .iso as drive M: (its files copied out
-# to Z:\orbisdesk\discs\mounted, platform/ps4/pw_wine_fs.c) and ejects it; .iso files open with it (below).
+# Disc images (docs/DISC_IMAGES.md): C:\orbis\disc-image.exe mounts an image (.iso, .img, .cue/.bin) as drive M:
+# (its files read in place from the image, platform/ps4/pw_wine_fs.c) and ejects it; images open with it (below).
 subprocess.run(['x86_64-w64-mingw32-gcc','-O2','-Wall','-Wextra','-Werror','-mwindows','-Wl,--no-insert-timestamp',
                 '-ffile-prefix-map='+str(ROOT)+'=.','-I'+str(ROOT/'native/disc_image'),
                 str(ROOT/'native/disc_image/orbis_disc_image.c'),str(ROOT/'native/disc_image/disc_image.c'),
@@ -958,13 +958,14 @@ for key,value in [('Software\\Classes\\OrbisDesk.Text\\shell\\open\\command',
         if key.rsplit('\\',1)[-1].startswith('.'):continue
         raise SystemExit('text association class already exists: '+key)
     system_text+='\n['+escaped+']\n@='+json.dumps(value)+'\n'
-# Disc images (docs/DISC_IMAGES.md): an .iso opens with C:\orbis\disc-image.exe, which mounts it as drive M:
-# (File Manager, and Add/Remove Programs' Install..., which ShellExecutes the file it is given).
+# Disc images (docs/DISC_IMAGES.md): an .iso, .img, .cue or .bin opens with C:\orbis\disc-image.exe, which mounts it
+# as drive M: (File Manager, and Add/Remove Programs' Install..., which ShellExecutes the file it is given).
 for key,value in (('Software\\Classes\\OrbisDesk.DiscImage','Disc Image'),
                   ('Software\\Classes\\OrbisDesk.DiscImage\\DefaultIcon','C:\\windows\\system32\\shell32.dll,-12'),
                   ('Software\\Classes\\OrbisDesk.DiscImage\\shell\\open','&Mount'),
                   ('Software\\Classes\\OrbisDesk.DiscImage\\shell\\open\\command','"C:\\orbis\\disc-image.exe" "%1"'),
-                  ('Software\\Classes\\.iso','OrbisDesk.DiscImage')):
+                  ('Software\\Classes\\.iso','OrbisDesk.DiscImage'),('Software\\Classes\\.img','OrbisDesk.DiscImage'),
+                  ('Software\\Classes\\.cue','OrbisDesk.DiscImage'),('Software\\Classes\\.bin','OrbisDesk.DiscImage')):
     escaped=key.replace('\\','\\\\')
     if '['+escaped+']' in system_text:raise SystemExit('disc image association already exists: '+key)
     system_text+='\n['+escaped+']\n@='+json.dumps(value)+'\n'

@@ -2659,12 +2659,13 @@ void DrawTab(Shell& shell) {
           break;
         case 8:
           view.lead = "Run a game's installer, or mount a disc image, as Add/Remove Programs' Install... does.";
-          view.detail = "An installer (.exe, .msi) runs; a disc image (.iso) becomes drive M: and its setup is offered. "
+          view.detail = "An installer (.exe, .msi) runs; a disc image (.iso, .cue/.bin, .img) becomes drive M:, read "
+                        "where it is, and its setup is offered. "
                         "When it ends, the games it made shortcuts for join the library by themselves.";
           break;
         case 9:
           view.lead = "Take the disc image out of drive M:.";
-          view.detail = "Its copied files are deleted; the .iso file is kept.";
+          view.detail = "The image file itself is kept.";
           break;
         case 7:
           view.lead = "Valve's Steam client stays signed in between Online games, so the next one starts at once.";

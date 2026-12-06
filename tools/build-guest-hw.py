@@ -8356,11 +8356,12 @@ revise('ntdll','loader','''    RtlLeaveCriticalSection( &loader_section );
 # Disc images: also Add/Remove Programs (appwiz.cpl), which the Control Panel runs in the 64-bit rundll32.
 PROGRAMS={'services':('programs/services','services.exe'),'appwiz.cpl':('dlls/appwiz.cpl','appwiz.cpl')}
 # Disc images (docs/DISC_IMAGES.md): Add/Remove Programs' Install... lists disc images with the installers. An
-# .iso it is given opens like any file, through its association: C:\orbis\disc-image.exe mounts it as drive M:
-# and offers the disc's setup program (tools/build-wine-hardware.py).
+# image it is given (.iso, .cue, .img; 05.18) opens like any file, through its association: C:\orbis\disc-image.exe
+# mounts it as drive M: and offers the disc's setup program (tools/build-wine-hardware.py). A .bin is left out of the
+# list (most are not discs; a .bin with no .cue still mounts from All files).
 revise('appwiz.cpl','appwiz','''L"%s%c*instal*.exe;*setup*.exe;*.msi%c%s%c*.exe%c%s%c*.*%c"''',
-       '''L"%s%c*instal*.exe;*setup*.exe;*.msi;*.iso%c%s%c*.exe%c%s%c*.*%c"''',
-       'Install... lists disc images (.iso), which open as drive M:.')
+       '''L"%s%c*instal*.exe;*setup*.exe;*.msi;*.iso;*.cue;*.img%c%s%c*.exe%c%s%c*.*%c"''',
+       'Install... lists disc images (.iso, .cue, .img), which open as drive M:.')
 # 05.48 (Valve Steam host in a separate process, 05.47 run-0152: EXCEPTION_ACCESS_VIOLATION reading NULL+8 at
 # cryptnet+0x6B2A, then the process ended): checking a certificate, Steam asked for a revocation list with no timeout.
 # cryptnet then opens a synchronous wininet session and keeps no InetContext, yet wininet answered ERROR_IO_PENDING

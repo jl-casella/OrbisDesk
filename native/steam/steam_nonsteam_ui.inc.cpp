@@ -762,9 +762,9 @@ bool StartTool(const std::string& label, const orbisdesk::LaunchEntry& entry, un
 constexpr std::uint32_t kInstallerApp = 0xffffffffu;
 
 // INSTALL A PROGRAM (Settings, and TRIANGLE in ADD A NON-STEAM GAME): what Add/Remove Programs' Install... does on
-// the desktop. An installer (.exe, .msi) runs; a disc image (.iso) is mounted as drive M: by disc-image.exe, which
-// offers the disc's setup. The client stays out of the way until it all ends, then the installed games' shortcuts
-// join the library (AddInstalledGames).
+// the desktop. An installer (.exe, .msi) runs; a disc image (.iso, .cue/.bin, .img) is mounted as drive M: by
+// disc-image.exe, which reads its files in place and offers the disc's setup. The client stays out of the way until
+// it all ends, then the installed games' shortcuts join the library (AddInstalledGames).
 void InstallProgram(Shell& shell) {
   const std::string label = "INSTALL A PROGRAM";
   if (!InOrbisDesk()) {
@@ -775,19 +775,21 @@ void InstallProgram(Shell& shell) {
     StorageMessage(label + "\nA GAME STARTED FROM STEAM IS STILL RUNNING. CLOSE IT FIRST.");
     return;
   }
-  const std::string file = BrowseFor(label, {".exe", ".msi", ".iso"},
-                                     "An installer (setup.exe, install.exe, a .msi) or a disc image (.iso). A disc image "
-                                     "becomes drive M:, and its setup is offered. Games it installs join the library.");
+  const std::string file = BrowseFor(label, {".exe", ".msi", ".iso", ".cue", ".bin", ".img"},
+                                     "An installer (setup.exe, install.exe, a .msi) or a disc image (.iso, .cue with its "
+                                     ".bin, .img). A disc image becomes drive M:, and its setup is offered. Games it "
+                                     "installs join the library.");
   if (file.empty()) return;
   const auto dot = file.find_last_of('.');
   const std::string kind = dot == std::string::npos ? "" : orbisdesk::LowerAscii(file.substr(dot));
   orbisdesk::LaunchEntry entry;
   entry.ok = true;
-  if (kind == ".iso") {
+  const bool disc = kind == ".iso" || kind == ".cue" || kind == ".bin" || kind == ".img";
+  if (disc) {
     std::string mounted;
     if (DiscMounted(&mounted) &&
         !Confirm(label, mounted.empty() ? "Drive M:" : mounted,
-                 "A disc image is already drive M:. The new one replaces it: its copied files are deleted.", "REPLACE",
+                 "A disc image is already drive M:. The new one replaces it.", "REPLACE",
                  "CANCEL", true, 1))
       return;
     entry.image = "C:\\orbis\\disc-image.exe";
@@ -803,7 +805,7 @@ void InstallProgram(Shell& shell) {
   }
   const int baseline = OpenPrograms();
   unsigned token = 0;
-  Splash(kind == ".iso" ? "MOUNTING THE DISC IMAGE" : "STARTING THE INSTALLER");
+  Splash(disc ? "MOUNTING THE DISC IMAGE" : "STARTING THE INSTALLER");
   note("PWSTEAM install start kind=%s", kind.empty() ? "none" : kind.c_str() + 1);
   if (!StartTool(label, entry, &token)) return;
   shell.running_app = kInstallerApp;
@@ -829,7 +831,7 @@ void EjectDiscImage(Shell& shell) {
   std::string mounted;
   if (!DiscMounted(&mounted)) return;
   if (!Confirm("EJECT DISC IMAGE", mounted.empty() ? "Drive M:" : mounted,
-               "Drive M: goes away and its copied files are deleted. The .iso file is kept.", "EJECT", "CANCEL", true, 1))
+               "Drive M: goes away. The image file itself is kept.", "EJECT", "CANCEL", true, 1))
     return;
   orbisdesk::LaunchEntry entry;
   entry.ok = true;

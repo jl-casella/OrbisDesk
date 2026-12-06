@@ -101,8 +101,8 @@ MULTIMEDIA=[('DVD Player',VLC,'Play the DVD in drive L: (VLC, Direct3D 9 video)'
             ('VLC plugin cache',VLC_DIR+'vlc-cache-gen.exe','Optional, once after each update: VLC then starts faster',
              '"'+VLC_DIR+'plugins"',VLC)]
 # Disc images (docs/DISC_IMAGES.md): System Tools, C:\orbis\disc-image.exe (built by build-wine-hardware.py)
-# mounts an .iso as drive M: and ejects it.
-DISC_IMAGES=[('Mount Disc Image',ORBIS+'disc-image.exe','Mount an .iso disc image as drive M:','',None),
+# mounts a disc image (.iso, .img, .cue/.bin) as drive M: and ejects it.
+DISC_IMAGES=[('Mount Disc Image',ORBIS+'disc-image.exe','Mount a disc image (.iso, .cue/.bin, .img) as drive M:','',None),
              ('Eject Disc Image',ORBIS+'disc-image.exe','Eject the disc image in drive M:','/eject',None)]
 LINK_CLSID=bytes.fromhex('0114020000000000c000000000000046')  # {00021401-0000-0000-C000-000000000046}
 HAS_LINK_INFO,HAS_NAME,HAS_WORKING_DIR,HAS_ARGUMENTS,HAS_ICON_LOCATION,IS_UNICODE=0x2,0x4,0x10,0x20,0x40,0x80
