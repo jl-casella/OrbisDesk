@@ -68,7 +68,7 @@ diff --git a/src/dxgi/dxgi_factory.cpp b/src/dxgi/dxgi_factory.cpp
 -
 +    Logger::info(str::format("PW_TQ_TRACE DxgiFactory monitors done count=", monitors.size()));
 +
-+    Logger::info("PW_TQ_TRACE DxgiFactory adapter enumeration enter");
++    Logger::info(str::format("PW_TQ_TRACE DxgiFactory adapter enumeration enter exe=", env::getExeName()));
      for (uint32_t i = 0; m_instance->enumAdapters(i) != nullptr; i++) {
        auto adapter = m_instance->enumAdapters(i);
 +      Logger::info(str::format("PW_TQ_TRACE DxgiFactory adapter index=", i));
