@@ -109,6 +109,11 @@ TECLAS. Le pide al worker de registro de Explorer el modo de ejecución y los DL
   generación de cuadros, estirar, control, cursor, los intercambios, mouse en el stick derecho, mapeo de teclas y los
   DLL overrides, y después dónde se guardó el archivo de texto, `C:\orbis\compat\<exe>.txt`.
 
+Mientras corre un juego de Steam que inició Steam Big Picture, la línea de configuración también lleva su app id y su
+modo de inicio (`app=…;steam=…`), que completan los campos Steam app id y Steam launch mode del formulario. Big Picture
+se los pasa al overlay cuando el juego arranca y los borra cuando termina (`pw_hw_share_steam`); un juego que no es de
+Steam no lleva ninguno.
+
 X vuelve a leer todo y reescribe el archivo; O vuelve a SISTEMA. Solo lee ajustes, así que la banda dice
 `PERFIL ELEGIDO: SOLO LECTURA`. Sin respuesta del registro, la pantalla lo dice y deja afuera el modo y los DLL
 overrides. El intercambio con el registro es `<overlay-share-poll>` / `<overlay-share-result>` (native/hw_pad.c,

@@ -16,7 +16,9 @@ ready-made packages ORBL00001-4 with a generic name; tiles installed from them s
 
 Run in WSL like the other builders:
     python3 tools/build-home-forwarder.py [--check] [--proven-from ELF ...]
---check stops after the link and the import check (no packages)."""
+--check stops after the link and the import check (no packages). --proven-imports adds a list of imports a tile has
+already run on the console (tools/home-forwarder-proven-imports.txt); build-wine-hardware.py --home-forwarder build
+gives it with this build's own wine.elf, for a clean workspace."""
 import argparse, hashlib, json, os, pathlib, shutil, subprocess, sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -28,6 +30,9 @@ parser = argparse.ArgumentParser()
 parser.add_argument('--check', action='store_true')
 parser.add_argument('--proven-from', nargs='*', type=pathlib.Path, default=None,
                     help='ELFs whose imports the forwarder may use (default: the newest wine.elf and hardware.elf)')
+parser.add_argument('--proven-imports', type=pathlib.Path, default=None,
+                    help='a list of imports already run by a tile on the console (tools/home-forwarder-proven-imports.txt), '
+                         'taken beside --proven-from')
 parser.add_argument('--icon', type=pathlib.Path, default=None,
                     help="the picture of a game without one (default: OrbisDesk's, out/app-icon/icon0.png)")
 args = parser.parse_args()
@@ -68,6 +73,10 @@ else:
         raise SystemExit('no build/wine-hardware-w*/wine.elf to take the proven imports from (or give --proven-from)')
     proven_from = [wine_elves[-1], ROOT / 'build/hardware-h001b/hardware.elf']
 proven = set().union(*(imports(p) for p in proven_from))
+if args.proven_imports:
+    proven |= {line.strip() for line in args.proven_imports.read_text().splitlines()
+               if line.strip() and not line.startswith('#')}
+    proven_from = [*proven_from, args.proven_imports]
 
 source = ROOT / 'native/home_link_forwarder.c'
 flags = ['--target=x86_64-pc-freebsd12-elf', '-fPIC', '-march=btver2', '-O2', '-g', '-Wall', '-Wextra', '-Werror',

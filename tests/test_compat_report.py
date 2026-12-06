@@ -95,6 +95,8 @@ def test_privacy():
         error = rejects('Comment seems to contain', Comment=text)
         assert text not in error
     build(Comment='Runs at 30 fps on 05.73, DirectX 9 via wined3d-gl. Half-Life 2 too.')
+    # #173: a long EXE name has no digits of its own; the digits of the fields after it are not part of it
+    build(Comment='odc1;exe=assassinscreediigame.exe;bits=32;mode=auto;render=default;fps=30;fg=1;ver=04.51')
 
 
 def test_site_build():
