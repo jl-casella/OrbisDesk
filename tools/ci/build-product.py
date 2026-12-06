@@ -63,7 +63,7 @@ def build(version, cache_mode='reuse'):
     python('build-process-loader', '--fetch')
     # --home-forwarder build: the PS4 Home tile forwarder, checked against this build's wine.elf; without it the
     # package carries no tile files and Big Picture offers no ADD TO PS4 HOME (dev 04.51, run 47556799810)
-    python('build-wine-hardware', '--app-version', version, '--home-forwarder', 'build')
+    python('build-wine-hardware', '--app-version', version, '--home-forwarder', 'build', '--performance-diagnostics')
     # the builder's build ID (W288, W302, ...) names its output folder; exactly one in a clean workspace
     manifests = list((ROOT / 'out').glob('wine-hardware-w*/manifest.json'))
     if len(manifests) != 1:
