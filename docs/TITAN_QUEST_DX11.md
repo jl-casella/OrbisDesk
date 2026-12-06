@@ -22,10 +22,18 @@ The full log narrows that boundary: DXVK initializes Vulkan, loads `vulkan-1.dll
 
 For run 0019, `options.txt` had `showIntro=false` and `windowmode=1`. Afterward it was restored to the baseline `showIntro=true`, `windowmode=2` (borderless), but no fresh game run has read that restored file yet. Run 0019's captured log is `/mnt/obd-scratch/logs/tq-run-0019-fresh.log`; the remote log later grew to `/mnt/obd-scratch/logs/tq-run-0019-current.log`.
 
-### Next validation
+### Validation plan recorded before run 0024
 
 1. Once the PS4 is responsive again, verify `options.txt` still has `showIntro=true` and `windowmode=2`, then start a fresh `/dx11` run on 05.17.
 2. Capture the full run log and confirm whether DXVK reaches D3D11 device/swapchain creation. If it does, check for `DXGI: EnterFullscreenMode: Invalid scanline order`, `Invalid scaling`, or `Creating a windowed swapchain instead`.
 3. If those lines remain absent, instrument the x86 DXVK D3D11 device exports and DXGI factory/swapchain entry path before changing more TQ settings. The current evidence points to an earlier engine-startup stall, not a demonstrated failure in the fallback branch.
 
-During the attempted close of run 0019, the PS4 stayed on the system's “Closing the following application…” screen. Chiaki's frame became stale while the client repeatedly retransmitted packets and consumed a CPU core. Restarting Chiaki returned it to the host screen, but the PS4 did not reappear; neighbor resolution failed, ping had no reply, and FTP at `10.168.2.52:2121` timed out. No PS4 power-cycle was issued. The next test requires the console to become reachable again.
+During the attempted close of run 0019, the PS4 stayed on the system's “Closing the following application…” screen. Chiaki's frame became stale while the client repeatedly retransmitted packets and consumed a CPU core. Restarting Chiaki returned it to the host screen, but the PS4 did not reappear; neighbor resolution failed, ping had no reply, and FTP at `10.168.2.52:2121` timed out. No PS4 power-cycle was issued. That blocked the next test at the time; run 0024 later superseded this status.
+
+## 05.22 console result
+
+The later OrbisDesk 05.22 test supersedes the pending validation above. In failing run 0023, Wine loaded the 32-bit `libMangoHud.dll`, warned that `vkNegotiateLoaderLayerInterfaceVersion` was missing, and logged MangoHud's `PWHUD i386 vkCreateInstance` entry. DXVK entered Vulkan instance initialization but never logged completion.
+
+Build 05.22 added `DISABLE_MANGOHUD=1` only for `TQ.exe`, leaving the global MangoHud setting enabled for other programs. In run 0024, MangoHud's hook no longer appeared; DXVK completed Vulkan instance initialization and enumerated one adapter. Titan Quest reached the Immortal Throne main menu and then ran for about 15 minutes, producing roughly 25,900 frames at about 30 FPS. The user confirmed that the game works.
+
+This localizes the startup stall to the 32-bit MangoHud Vulkan layer's interaction with DXVK during TQ's DX11 startup. The exact defect inside MangoHud is still unknown. The TQ-only disable is the tested workaround; the DXVK fullscreen fallback and call-boundary traces remain in the branch. The temporary `/data/orbisdesk/launch.txt` used to start TQ automatically for this test was removed from the console afterward.

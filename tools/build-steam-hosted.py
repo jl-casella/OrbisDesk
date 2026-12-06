@@ -51,9 +51,16 @@ GBEDIR=ROOT/'.deps/steam/downloads/gbe_fork-2026_09_27';GBE_TAG='release-2026_09
 GBE={'emu-win-release-vs22.7z':'300186c34f49a9ea75b33ce2af299267cc1dad0225cf45e81a229578d4e11c85',
      'gbe_fork-release-2026_09_27-source.tar.gz':'ce3ce7aee0439f1b7aff2404106fe68184185a8d0b7ca5ab2677a046ea464cbd'}
 BUILD='SH1'
+AR=shutil.which('llvm-ar-19') or shutil.which('llvm-ar-14') or shutil.which('llvm-ar') or shutil.which('ar')
+if not AR:raise SystemExit('no LLVM or system archiver found')
+NM=shutil.which('llvm-nm-19') or shutil.which('llvm-nm-14') or shutil.which('llvm-nm')
+if not NM:raise SystemExit('no LLVM symbol inspector found')
 BACKEND=['proto_wire','auth_messages','cm_messages','json','token_claims','http_client','ws_client','native_network',
          'cm_client','app_info_http','binary_kv','vdf','app_info','content_language','cdn_client','depot_manifest',
-         'depot_chunk','gzip','game_path','auth_client','password_crypto','library_client','family_groups']
+         'depot_chunk','gzip','game_path','auth_client','password_crypto','library_client','family_groups',
+         # Steam Cloud is the same protocol engine Playden uses. Keep it in the hosted client bundle
+         # so the native client can reconcile the installed game's saves with the signed-in account.
+         'cloud_messages','cloud_mapping','cloud_sync','steam_cloud_runner']
 EXPORTS=['pw_hw_steam_open','pw_hw_steam_draw','pw_hw_steam_pad','pw_hw_steam_active','pw_hw_steam_online',
          'pw_hw_steam_online_end']
 # what the object may need that Wine's ELF doesn't have yet: the S2 imports the standalone title proved
@@ -62,7 +69,7 @@ NEW_IMPORTS={'sceNetRecv','sceNetResolverAbort','sceNetGetDnsInfo','__pthread_cl
              '__pthread_cleanup_pop_imp','pthread_equal','pw_hw_root_mode','pw_hw_steam_exe_running',
              # Steam Big Picture's native side (native/wine_hardware.c, native/hw_overlay.c), weak
              'pw_hw_bigpicture_boot','pw_hw_bigpicture_ready','pw_hw_restart_mode','pw_hw_close_title',
-             'pw_hw_open_programs',
+             'pw_hw_open_programs','pw_hw_share_steam',
              # PS4 Home-screen tiles (native/home_link_manager.c in OrbisDesk's ELF, docs/HOME_TILES.md), weak
              'pw_home_link_available','pw_home_link_lookup','pw_home_link_create','pw_home_link_remove','pw_home_link_create_icon'}
 sha=lambda p:hashlib.sha256(p.read_bytes()).hexdigest()
@@ -138,7 +145,7 @@ for source in sorted([*lib.glob('*.c'),*[s for d in ('curlx','vauth','vdns','vqu
     obj=work/'curl'/(source.parent.name+'_'+source.stem+'.o');obj.parent.mkdir(exist_ok=True)
     run([*cc,'-w','-DHAVE_CONFIG_H','-DBUILDING_LIBCURL','-I',ROOT/'native/steam/orbis','-I',curl_src/'include','-I',lib,
          '-c',source,'-o',obj]);curl_objects.append(obj)
-run(['llvm-ar-14','rcs',work/'libcurl-hosted.a',*curl_objects])
+run([AR,'rcs',work/'libcurl-hosted.a',*curl_objects])
 
 # one object: what the client pulls from the libraries, clocks renamed, then orbis_clock's pw_steam_*
 bundle=work/'bundle.o'
@@ -158,7 +165,7 @@ out=work/'steam_client_hosted.o'
 # failed with "R_X86_64_PC32 out of range" for basic_string's and __hash_table's members. Global and
 # weak, the link keeps one copy that every object reaches.
 def strong_globals(path):
-    listing=subprocess.run(['llvm-nm-14','--defined-only','--extern-only',str(path)],capture_output=True,text=True,check=True).stdout
+    listing=subprocess.run([NM,'--defined-only','--extern-only',str(path)],capture_output=True,text=True,check=True).stdout
     names=[]
     for line in listing.splitlines():
         parts=line.split()
@@ -171,7 +178,7 @@ run(['objcopy','--strip-debug','--localize-symbols='+str(localize),joined,out])
 
 def symbols(path,undefined):
     flag=['--undefined-only'] if undefined else ['--defined-only']
-    listing=subprocess.run(['llvm-nm-14',*flag,'--extern-only',str(path)],capture_output=True,text=True,check=True).stdout
+    listing=subprocess.run([NM,*flag,'--extern-only',str(path)],capture_output=True,text=True,check=True).stdout
     return {line.split()[-1] for line in listing.splitlines() if line.strip()}
 exported=set(strong_globals(out))
 if exported!=set(EXPORTS):raise SystemExit('strong global symbols of the object: %s (want %s)'%(sorted(exported),EXPORTS))
@@ -192,7 +199,7 @@ wine=wine_elves[-1]
 # hold that wine.elf hasn't pulled yet (libc++'s regex and locale, libc's getaddrinfo), in its link order
 # (tools/link-wine-boot.py, tools/build-wine-hardware.py)
 def every_name(path):
-    listing=subprocess.run(['llvm-nm-14',str(path)],capture_output=True,text=True,check=True).stdout
+    listing=subprocess.run([NM,str(path)],capture_output=True,text=True,check=True).stdout
     return {line.split()[-1] for line in listing.splitlines() if line.strip() and len(line.split())>=2}
 # (and the libkernel stubs both links name, -lkernel -lkernel_sys: the hardware ELF imports pthread_cond_*
 # and stat from them through its wrapper, which the bootstrap ELF does not, so they are not its imports)
@@ -355,7 +362,7 @@ sources=['native/steam/steam_client.cpp','native/steam/steam_storage_ui.inc.cpp'
          'native/steam/steam_ui.h','native/steam/steam_install.cpp','native/steam/steam_storage.cpp','native/steam/steam_storage.h','native/steam/steam_install.h','native/steam/steam_shortcut.h','native/steam/steam_shortcut.cpp',
          'native/steam/steam_emu.cpp','native/steam/steam_session.cpp','native/steam/steam_ui.c','native/steam/steam_tls.c',
          'native/steam/orbis/orbis_clock.c','native/steam/orbis/orbis_net_fix.h','native/steam/orbis/orbis_stat_fix.h','native/steam/orbis/curl_config.h',
-         'native/steam/orbis_steam_open.c','native/steam/steam_computer_name.h','native/steam/mbedtls_user_config.h',
+         'native/steam/orbis_steam_open.c','platform/ps4/pw_shell_open.h','native/steam/steam_computer_name.h','native/steam/mbedtls_user_config.h',
          'native/steam/steam_valve_client.cpp','native/steam/steam_valve_client.h','native/steam/steam_valve_host.cpp','native/steam/steam_valve_host.h',
          'platform/ps4/pw_steamstub_profile.h','tools/build-steamstub-addon.py','LICENSES/Detours-MIT.txt',
          'native/ubisoft/ubi_common.h','native/ubisoft/ubi_common.c','native/ubisoft/orbit_r2.c','native/ubisoft/orbit_r2.def','native/ubisoft/orbit_osi.h','native/ubisoft/orbit_osi_frame.h',

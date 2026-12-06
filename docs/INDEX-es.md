@@ -33,6 +33,7 @@ Regenerar ambos idiomas: `python3 tools/build-doc-index.py`.
 - [STEAM_BIG_PICTURE-es.md](STEAM_BIG_PICTURE-es.md) — Steam Big Picture
 - [STEAM_HOSTED-es.md](STEAM_HOSTED-es.md) — El cliente de Steam dentro de OrbisDesk
 - [STEAM_ONLINE-es.md](STEAM_ONLINE-es.md) — Modo de lanzamiento de Steam Online nativo
+- [STEAM_REGISTRY_SEEDS-es.md](STEAM_REGISTRY_SEEDS-es.md) — Semillas de registro por título
 - [STEAM_S1-es.md](STEAM_S1-es.md) — S1: HTTPS nativo para el cliente de Steam (ORBS00001)
 - [STEAM_S2-es.md](STEAM_S2-es.md) — S2: descarga anónima de un depot de Steam
 - [STEAM_S3-es.md](STEAM_S3-es.md) — S3: login del usuario por QR y biblioteca
@@ -223,6 +224,7 @@ Regenerar ambos idiomas: `python3 tools/build-doc-index.py`.
 ## Otras notas públicas
 
 - [CI-es.md](CI-es.md) — Ejecutar CI y medir la matriz de plataforma
+- [COMPATIBILITY_REPORTS-es.md](COMPATIBILITY_REPORTS-es.md) — Reportes y sitio de compatibilidad
 - [DESKTOP_BACKGROUND-es.md](DESKTOP_BACKGROUND-es.md) — Diálogo de fondo de escritorio: tus propias imágenes como fondo (borrador)
 - [FPS_LIMIT-es.md](FPS_LIMIT-es.md) — Límite de FPS (por programa)
 - [FRAME_GENERATION-es.md](FRAME_GENERATION-es.md) — Generación de fotogramas (experimental)
@@ -251,3 +253,4 @@ Regenerar ambos idiomas: `python3 tools/build-doc-index.py`.
 - [VCRUNTIME_FALLBACK-es.md](VCRUNTIME_FALLBACK-es.md) — Las DLL del runtime de Visual C++ después de desinstalar un redistribuible (04.92)
 - [WARCRAFT3-es.md](WARCRAFT3-es.md) — Warcraft III 1.07: las importaciones estáticas de Storm y los videos AVI de introducción
 - [WINE_MONO-es.md](WINE_MONO-es.md) — Wine Mono: programas .NET
+- [WOW64_TRANSLATOR_MODE-es.md](WOW64_TRANSLATOR_MODE-es.md) — Modo con traductor de 32 bits y ajustes del reinicio

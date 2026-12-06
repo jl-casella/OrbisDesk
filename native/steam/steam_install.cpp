@@ -44,6 +44,8 @@ namespace steam = playden::steam;
 namespace {
 
 constexpr char kRecord[] = ".orbisdesk-install.json";
+constexpr char kSeedFile[] = "registry.seed";
+constexpr char kSeedStateFile[] = "registry.seed.state";
 constexpr int kWorkers = 4;
 constexpr std::uint64_t kSpaceMargin = 512ull << 20;  // left free on the drive after an install
 
@@ -626,6 +628,59 @@ bool ReadInstallRecord(const std::string& root, InstalledRecord* record) {
   return true;
 }
 
+std::string RegistrySeedPath(const std::string& root) {
+  return root + "/" + kSeedFile;
+}
+
+std::string RegistrySeedStatePath(const std::string& root) {
+  return root + "/" + kSeedStateFile;
+}
+
+std::string RegistrySeedState(const std::string& root) {
+  const int fd = open(RegistrySeedStatePath(root).c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
+  if (fd < 0) return {};
+  char state[64] = {};
+  const ssize_t got = read(fd, state, sizeof(state) - 1);
+  close(fd);
+  if (got <= 0) return {};
+  std::string result(state, static_cast<std::size_t>(got));
+  while (!result.empty() && (result.back() == '\n' || result.back() == '\r')) result.pop_back();
+  return result;
+}
+
+std::string RegistrySeedPrefixId() {
+  // written by steam-open (native/steam/orbis_steam_open.c seed_prefix_id) inside the Wine prefix: a new prefix has none
+  const int fd = open("/data/wine-prefix/orbisdesk-registry-seed.id", O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
+  if (fd < 0) return {};
+  char id[17] = {};
+  const ssize_t got = read(fd, id, 16);
+  close(fd);
+  if (got != 16 || strspn(id, "0123456789abcdef") != 16) return {};
+  return std::string(id, 16);
+}
+
+bool SetRegistrySeedState(const std::string& root, const std::string& state) {
+  if (state != "pending" && state != "none" && state != "legacy" && state != "applied" && state != "failed") return false;
+  const std::string path = RegistrySeedStatePath(root);
+  if (!MakeParents(path)) return false;
+  const std::string temporary = path + ".tmp";
+  const std::string value = state + "\n";
+  const int fd = open(temporary.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, 0600);
+  const bool written = fd >= 0 && write(fd, value.data(), value.size()) == static_cast<ssize_t>(value.size()) && fsync(fd) == 0;
+  if (fd >= 0) close(fd);
+  if (!written || rename(temporary.c_str(), path.c_str())) {
+    unlink(temporary.c_str());
+    return false;
+  }
+  return true;
+}
+
+bool InitializeRegistrySeedState(const std::string& root, bool had_completed_install) {
+  if (!RegistrySeedState(root).empty()) return true;  // resume or update; preserve the first install's choice
+  if (had_completed_install) return SetRegistrySeedState(root, "legacy");
+  return SetRegistrySeedState(root, PathExists(RegistrySeedPath(root)) ? "pending" : "none");
+}
+
 namespace {
 // A depot whose content another app lists: sharedinstall "1" (a redistributable), or a depotfromapp depot the
 // game lists with no public manifest of its own (Counter-Strike's Half-Life engine and content, sharedinstall
@@ -798,6 +853,13 @@ InstallResult RunInstall(const std::string& ca, steam::CmClient& cm, const playd
 
   std::vector<std::string> folders;
   const std::map<std::string, Placement> files = MergeDepots(depots, &folders, &result.links);
+  for (const auto& [key, placed] : files) {
+    const std::string path = Lower(placed.file->path);
+    if (path == "registry.seed" || path == "registry.seed.state" || path.rfind("registry.seed.", 0) == 0 ||
+        path == ".orbisdesk/registry.seed" || path == ".orbisdesk/registry.seed.state" ||
+        path.rfind(".orbisdesk/registry.seed.", 0) == 0)
+      return fail("reserved_path", "THE GAME DEPOT USES ORBISDESK'S RESERVED TITLE SETUP PATH.");
+  }
   std::uint64_t total = 0, chunks = 0;
   for (const auto& [key, placed] : files) {
     total += placed.file->size;
@@ -823,6 +885,13 @@ InstallResult RunInstall(const std::string& ca, steam::CmClient& cm, const playd
   // from an earlier install goes first: until this one passes, the folder is not a finished install.
   if(storage_available&&!storage_available())return fail("storage","STORAGE DRIVE DISCONNECTED OR CHANGED.");
   if (!MakeParents(root + "/")) return fail("mkdir", "COULD NOT CREATE THE GAME FOLDER.");
+  // RunInstall removes the completion record before downloading. Capture the old state first so
+  // an update cannot become a "clean install" and overwrite values a user changed after seeding.
+  InstalledRecord previous_record;
+  const bool had_completed_install = ReadInstallRecord(root, &previous_record);
+  const bool had_previous_record_file = PathExists(root + "/" + kRecord);
+  if (!InitializeRegistrySeedState(root, had_completed_install || had_previous_record_file))
+    return fail("registry_seed_state", "COULD NOT SAVE TITLE SETUP STATE.");
   unlink((root + "/" + kRecord).c_str());
   std::uint64_t present = 0;
   for (const auto& [key, placed] : files) {

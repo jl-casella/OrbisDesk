@@ -68,6 +68,8 @@
 #include "hw_text.h"
 #include "pw_telemetry.h"
 #include "pw_overlay_profiles.h"
+#include "hw_qr.h"     /* SHARE SETTINGS: the QR code */
+#include "hw_share.h"  /* SHARE SETTINGS: the snippet, the form URL and the text file */
 
 extern void pw_hw_pad_key(uint32_t vk,int down);     /* native/hw_pad.c */
 extern void pw_hw_cursor_moved(void);                /* the sink shows the last frame again */
@@ -86,13 +88,17 @@ extern void pw_hw_pad_profile_reload(const char *exe);  /* 04.36: native/hw_pad.
 #endif
 /* W213: while it exists, a program with no CONTROL choice gets Xbox 360 instead of the generic gamepad (04.26) */
 #define XINPUT_SWITCH "/data/wine-prefix/drive_c/orbis/padhid-xinput.txt"
+/* SHARE SETTINGS writes C:\orbis\compat\<exe>.txt */
+#ifndef COMPAT_DIR
+#define COMPAT_DIR "/data/wine-prefix/drive_c/orbis/compat"
+#endif
 /* 04.31: the items, grouped in sections (section_items below); EXIT is the rail's last section, drawn at its foot */
 enum {IT_FPS,IT_FRAMEGEN,IT_STATS,IT_RENDER,IT_STRETCH,IT_CONTROL,IT_SWAPSTICKS,IT_SWAPBUTTONS,IT_KEYMAP,IT_MOUSE,IT_CURSOR,IT_KEYBOARD,IT_LANG,IT_EXIT,
-      IT_STEAM,ITEMS};
+      IT_STEAM,IT_SHARE,ITEMS};
 enum {SEC_PERF,SEC_GRAPHICS,SEC_CONTROLS,SEC_SYSTEM,SEC_EXIT,SECTIONS};
 enum {FOCUS_RAIL,FOCUS_ITEMS,FOCUS_PROFILE};
 enum {NAV_UP=1,NAV_DOWN=2,NAV_LEFT=4,NAV_RIGHT=8};
-enum {VIEW_CLOSED,VIEW_PANEL,VIEW_KEYBOARD,VIEW_MAPPER,VIEW_PROFILES,VIEW_PROFILE_NAME};  /* 04.36: VIEW_MAPPER, KEY MAPPING's screen */
+enum {VIEW_CLOSED,VIEW_PANEL,VIEW_KEYBOARD,VIEW_MAPPER,VIEW_PROFILES,VIEW_PROFILE_NAME,VIEW_SHARE};  /* 04.36: VIEW_MAPPER, KEY MAPPING's screen */
 enum {TYPE_GENERIC,TYPE_X360,TYPE_XONE,TYPE_DUALSENSE,TYPES};  /* 04.26: generic first */
 enum {VK_BACK=0x08,VK_TAB=0x09,VK_RETURN=0x0d,VK_SHIFT=0x10,VK_ESCAPE=0x1b,VK_SPACE=0x20,VK_END=0x23,VK_HOME=0x24,
       VK_LEFT=0x25,VK_RIGHT=0x27,VK_DELETE=0x2e,VK_F12=0x7b,VK_F24=0x87};
@@ -136,9 +142,24 @@ enum {S_ENTRY_EXIT,S_ENTRY_STATS,S_ENTRY_KEYBOARD,S_ENTRY_MOUSE,S_ENTRY_CONTROL,
       S_PROFILE_TITLE,S_PROFILE_ADD,S_PROFILE_NAME,S_PROFILE_INVALID,S_PROFILE_WAIT,S_PROFILE_RUNNING,S_PROFILE_CLOSED,
       S_PROFILE_PICK_HELP,S_PROFILE_PICK_FOOT,S_PROFILE_NAME_HELP,S_PROFILE_NAME_FOOT,S_PROFILE_NOW,S_PROFILE_NEXT,
       S_PROFILE_SESSION,S_PROFILE_EMPTY,S_PROFILE_READING,S_PROFILE_NAME_HINT,
-      S_SWAPSTICKS,S_SWAPBUTTONS,S_HELP_SWAPSTICKS,S_HELP_SWAPBUTTONS,S_RENDER_RETRY,S_RENDER_RETRY_FOOT,S_ITEM_STEAM,S_HELP_STEAM,STRINGS};
+      S_SWAPSTICKS,S_SWAPBUTTONS,S_HELP_SWAPSTICKS,S_HELP_SWAPBUTTONS,S_RENDER_RETRY,S_RENDER_RETRY_FOOT,S_ITEM_STEAM,S_HELP_STEAM,
+      S_ITEM_SHARE,S_HELP_SHARE,S_SHARE_READING,S_SHARE_HELP,S_SHARE_FOOT,S_SHARE_SAVED,S_SHARE_NOT_SAVED,S_SHARE_NO_ANSWER,
+      S_SHARE_TOO_LONG,S_SHARE_NOT_READ,S_SHARE_MODE,S_SHARE_BITS,S_SHARE_DLLS,S_SHARE_VERSION,S_SHARE_NONE,S_SHARE_NA,S_SHARE_SCOPE,STRINGS};
 static const char *const strings[LANGS][STRINGS]={
     [LANG_ES]={
+        [S_ITEM_SHARE]="COMPARTIR AJUSTES",
+        [S_HELP_SHARE]="UN QR CON LOS AJUSTES DEL EXE ELEGIDO PARA REPORTAR SU COMPATIBILIDAD. SE GUARDA EN "
+                       "C:\\ORBIS\\COMPAT.",
+        [S_SHARE_SCOPE]="PERFIL ELEGIDO: SOLO LECTURA",
+        [S_SHARE_READING]="LEYENDO EL REGISTRO...",
+        [S_SHARE_HELP]="ESCANEA EL CÓDIGO CON EL TELÉFONO: ABRE EL FORMULARIO DE REPORTE CON ESTOS AJUSTES. FALTAN EL NOMBRE "
+                       "DEL JUEGO, EL RESULTADO, Y EL MODELO Y FIRMWARE DE LA CONSOLA.",
+        [S_SHARE_FOOT]="X: LEER DE NUEVO     O: VOLVER",
+        [S_SHARE_SAVED]="GUARDADO EN",[S_SHARE_NOT_SAVED]="NO SE PUDO GUARDAR EL ARCHIVO",
+        [S_SHARE_NO_ANSWER]="SIN RESPUESTA DEL REGISTRO: FALTAN EL MODO Y LAS DLL",
+        [S_SHARE_TOO_LONG]="DEMASIADO LARGO PARA UN QR: USA EL ARCHIVO",[S_SHARE_NOT_READ]="SIN LEER",
+        [S_SHARE_MODE]="MODO DE EJECUCIÓN",[S_SHARE_BITS]="ARQUITECTURA",[S_SHARE_DLLS]="DLL OVERRIDES",
+        [S_SHARE_VERSION]="VERSIÓN",[S_SHARE_NONE]="NINGUNO",[S_SHARE_NA]="NO APLICA (64 BITS)",
         [S_RENDER_RETRY]="SIN RESPUESTA; X: REINTENTAR",
         [S_RENDER_RETRY_FOOT]="X: REINTENTAR     O: VOLVER",
         [S_ITEM_STEAM]="STEAM BIG PICTURE",
@@ -242,6 +263,19 @@ static const char *const strings[LANGS][STRINGS]={
         [S_T_KM_NO_PROGRAM]="MAPEO: NINGÚN PROGRAMA ABIERTO",[S_T_KM_SHARE]="SHARE ES DEL SISTEMA",
         [S_T_KM_DEFAULT]="PREDETERMINADO: OPTIONS LO GUARDA",[S_T_KM_NO_DEFAULT]="SIN PERFIL PREDETERMINADO: VACÍO"},
     [LANG_EN]={
+        [S_ITEM_SHARE]="SHARE SETTINGS",
+        [S_HELP_SHARE]="A QR CODE WITH THE SELECTED EXE'S SETTINGS FOR A COMPATIBILITY REPORT. SAVED IN "
+                       "C:\\ORBIS\\COMPAT.",
+        [S_SHARE_SCOPE]="SELECTED PROFILE: READ ONLY",
+        [S_SHARE_READING]="READING THE REGISTRY...",
+        [S_SHARE_HELP]="SCAN THE CODE WITH A PHONE: IT OPENS THE REPORT FORM WITH THESE SETTINGS. ADD THE GAME'S NAME, THE "
+                       "RESULT, AND THE CONSOLE MODEL AND FIRMWARE.",
+        [S_SHARE_FOOT]="X: READ AGAIN     O: BACK",
+        [S_SHARE_SAVED]="SAVED IN",[S_SHARE_NOT_SAVED]="THE FILE COULD NOT BE SAVED",
+        [S_SHARE_NO_ANSWER]="NO REGISTRY ANSWER: MODE AND DLLS MISSING",
+        [S_SHARE_TOO_LONG]="TOO LONG FOR A QR CODE: USE THE FILE",[S_SHARE_NOT_READ]="NOT READ",
+        [S_SHARE_MODE]="EXECUTION MODE",[S_SHARE_BITS]="ARCHITECTURE",[S_SHARE_DLLS]="DLL OVERRIDES",
+        [S_SHARE_VERSION]="VERSION",[S_SHARE_NONE]="NONE",[S_SHARE_NA]="N/A (64-BIT)",
         [S_RENDER_RETRY]="NO RESPONSE; X: RETRY",
         [S_RENDER_RETRY_FOOT]="X: RETRY     O: BACK",
         [S_ITEM_STEAM]="STEAM BIG PICTURE",
@@ -356,14 +390,15 @@ static const struct {int name,help,kind;} item_info[ITEMS]={
     [IT_KEYMAP]={S_ITEM_KEYMAP,S_HELP_KEYMAP,KIND_ACTION},  /* 04.36 */
     [IT_MOUSE]={S_ENTRY_MOUSE,S_HELP_MOUSE,KIND_TOGGLE},[IT_CURSOR]={S_ENTRY_CURSOR,S_HELP_CURSOR,KIND_CHOICE},
     [IT_KEYBOARD]={S_ENTRY_KEYBOARD,S_HELP_KEYBOARD,KIND_ACTION},[IT_LANG]={S_ITEM_LANG,S_HELP_CONFIG,KIND_CHOICE},
-    [IT_EXIT]={S_ITEM_EXIT,S_HELP_EXIT,KIND_ACTION},[IT_STEAM]={S_ITEM_STEAM,S_HELP_STEAM,KIND_ACTION}};
+    [IT_EXIT]={S_ITEM_EXIT,S_HELP_EXIT,KIND_ACTION},[IT_STEAM]={S_ITEM_STEAM,S_HELP_STEAM,KIND_ACTION},
+    [IT_SHARE]={S_ITEM_SHARE,S_HELP_SHARE,KIND_ACTION}};
 /* each section's items, -1 after the last; PERFORMANCE, GRAPHICS and CONTROLS hold per-program settings and show
  * the program they are saved for at their top */
 enum {SECTION_ITEMS=7};
 static const int section_items[SECTIONS][SECTION_ITEMS]={
     [SEC_PERF]={IT_FPS,IT_FRAMEGEN,IT_STATS,-1,-1,-1,-1},[SEC_GRAPHICS]={IT_RENDER,IT_STRETCH,-1,-1,-1,-1,-1},
     [SEC_CONTROLS]={IT_CONTROL,IT_SWAPSTICKS,IT_SWAPBUTTONS,IT_KEYMAP,IT_MOUSE,IT_CURSOR,IT_KEYBOARD},
-    [SEC_SYSTEM]={IT_LANG,IT_STEAM,-1,-1,-1,-1,-1},[SEC_EXIT]={IT_EXIT,-1,-1,-1,-1,-1,-1}};
+    [SEC_SYSTEM]={IT_LANG,IT_STEAM,IT_SHARE,-1,-1,-1,-1},[SEC_EXIT]={IT_EXIT,-1,-1,-1,-1,-1,-1}};
 static const int section_names[SECTIONS]={S_SEC_PERF,S_SEC_GRAPHICS,S_SEC_CONTROLS,S_SEC_SYSTEM,S_ENTRY_EXIT};
 
 static int section_count(int sec)
@@ -793,9 +828,9 @@ static int profile_live(void)
     return edit_program[0] && program_count && !strcasecmp(edit_program,cursor_program)
         && !strcasecmp(edit_program,programs[program_count-1]);
 }
-static int profile_value(int field)
+static int profile_value_of(const char *exe,int field)
 {
-    int slot=cursor_slot(edit_program,0);
+    int slot=cursor_slot(exe,0);
     if(slot<0) return field==IT_FPS?FPS_DEFAULT:field==IT_CONTROL?profile_default_pad:0;
     switch(field) {
     case IT_FPS:return cursor_saved[slot].fps;
@@ -809,6 +844,7 @@ static int profile_value(int field)
     }
     return 0;
 }
+static int profile_value(int field) {return profile_value_of(edit_program,field);}
 static int profile_store(int field,int value)
 {
     unsigned char previous[sizeof(cursor_saved)];
@@ -1090,6 +1126,7 @@ static int render_expire(uint64_t now)
     set_toast(str(S_T_RENDER_NO_ANSWER));render_error=1;
     render_request=RENDER_NONE;render_taken=0;return 1;
 }
+
 #include "hw_overlay_profiles.inc.c"
 /* lock held: Estadisticas acts on MangoHud's HUD */
 /* 04.26 (run-0234): the closer's report alone. It names a window in front that Vulkan presented to and keeps it while
@@ -1516,6 +1553,157 @@ static void map_default(void)
     fprintf(stderr,"PWOVERLAY keymap default program=%s file=%s\n",map_program,found?"yes":"none");
 }
 /* ---- input ---- */
+/* SHARE SETTINGS (SYSTEM): the selected EXE profile's settings as a QR code of the compatibility report form
+ * (docs/COMPATIBILITY_REPORTS.md), on screen and in C:\orbis\compat\<exe>.txt. The execution mode and the DLL
+ * overrides are in Wine's registry: Explorer's registry worker reads them (platform/ps4/pw_overlay_registry_guest.inc.c)
+ * through "<overlay-share-poll>" and "<overlay-share-result>" (native/hw_pad.c), as RENDERER's requests go. */
+enum {SHARE_IDLE,SHARE_WAITING,SHARE_READY};
+static char share_program[64],share_mode[16],share_dlls_raw[200],share_snippet[400],share_url[800],share_path[160];
+static int share_state,share_taken,share_answered,share_render=-1,share_saved,share_qr_ok,share_qr_of_url;
+static uint64_t share_deadline_us;
+static struct pw_share share;
+static struct hw_qr share_qr;
+extern const char *pw_hw_app_version(void) __attribute__((weak));  /* native/wine_hardware.c: HW_VERSION */
+extern const char *pw_hw_app_release(void) __attribute__((weak));  /* HW_RELEASE */
+/* lock held: 32 or 64 when the program's world is known, else 0 */
+static int program_bits_of(const char *name)
+{
+    for(int i=0;i<PROGRAM_BITS;i++) if(program_bits[i].name[0] && !strcasecmp(program_bits[i].name,name)) return program_bits[i].bits;
+    for(int i=0;i<profile_history.count;i++) if(!strcasecmp(profile_history.rows[i].name,name)) return profile_history.rows[i].bits;
+    return 0;
+}
+static int share_write(const char *text,size_t length)
+{
+    char temporary[176];
+    FILE *file;
+    int ok;
+    mkdir(COMPAT_DIR,0777);
+    snprintf(share_path,sizeof(share_path),COMPAT_DIR "/%s.txt",share_program);
+    snprintf(temporary,sizeof(temporary),"%s.tmp",share_path);
+    file=fopen(temporary,"w");
+    ok=file && fwrite(text,1,length,file)==length;
+    if(file && fclose(file)) ok=0;
+    if(ok && rename(temporary,share_path)) ok=0;
+    if(!ok) unlink(temporary);
+    return ok;
+}
+/* The Steam game Big Picture started (native/steam/steam_bigpicture.inc.cpp LaunchAndWait): its app id and launch
+ * mode, for SHARE SETTINGS while it runs. app 0 clears them (the game ended, or a non-Steam game). */
+static unsigned long share_steam_app;
+static char share_steam_mode[16];
+void pw_hw_share_steam(unsigned long app,const char *mode);
+void pw_hw_share_steam(unsigned long app,const char *mode)
+{
+    pthread_mutex_lock(&lock);
+    share_steam_app=app;
+    snprintf(share_steam_mode,sizeof(share_steam_mode),"%s",app && mode?mode:"");
+    pthread_mutex_unlock(&lock);
+}
+/* lock held: everything known about share_program, with or without the registry's answer */
+static void share_finish(void)
+{
+    char text[2048],keys_path[256];
+    FILE *keys;
+    int render=share_answered?share_render:render_saved>=0 && !strcasecmp(render_program,share_program)?render_saved:-1;
+    memset(&share,0,sizeof(share));
+    snprintf(share.exe,sizeof(share.exe),"%s",share_program);
+    share.bits=program_bits_of(share_program);
+    if(share_answered) {
+        snprintf(share.mode,sizeof(share.mode),"%s",share_mode);
+        share.dlls_read=1;pw_share_dlls(share_dlls_raw,share.dlls,sizeof(share.dlls));
+    }
+    share.render=share.bits==64?NULL:render==0?"default":render>0 && render<RENDERS?render_words[render]:NULL;
+    share.fps=fps_words[fps_index(profile_value_of(share_program,IT_FPS))];
+    share.fg=profile_value_of(share_program,IT_FRAMEGEN);
+    share.stretch=profile_value_of(share_program,IT_STRETCH);
+    int pad=profile_value_of(share_program,IT_CONTROL),cursor=profile_value_of(share_program,IT_CURSOR);
+    share.pad=type_words[pad>=0 && pad<TYPES?pad:TYPE_GENERIC];
+    share.cursor=cursor_words[cursor>=0 && cursor<CURSOR_MODES?cursor:CURSOR_GAME];
+    share.swapsticks=profile_value_of(share_program,IT_SWAPSTICKS);
+    share.swapbuttons=profile_value_of(share_program,IT_SWAPBUTTONS);
+    share.rsmouse=profile_value_of(share_program,IT_MOUSE);
+    snprintf(keys_path,sizeof(keys_path),PADMAP_DIR "/%s.ini",share_program);
+    keys=fopen(keys_path,"r");
+    share.keys=keys?"custom":"none";
+    if(keys) fclose(keys);
+    if(pw_hw_app_version) snprintf(share.version,sizeof(share.version),"%s",pw_hw_app_version());
+    if(pw_hw_app_release) snprintf(share.release,sizeof(share.release),"%s",pw_hw_app_release());
+    share.steam_app=share_steam_app;
+    snprintf(share.steam_mode,sizeof(share.steam_mode),"%s",share_steam_mode);
+    pw_share_snippet(&share,share_snippet,sizeof(share_snippet));
+    pw_share_url(&share,share_snippet,share_url,sizeof(share_url));
+    /* the form URL; when it does not fit version 20, the snippet alone, which a phone can still paste */
+    share_qr_of_url=share_url[0] && hw_qr_encode((const unsigned char *)share_url,strlen(share_url),0,&share_qr);
+    share_qr_ok=share_qr_of_url || hw_qr_encode((const unsigned char *)share_snippet,strlen(share_snippet),0,&share_qr);
+    size_t length=pw_share_text(&share,share_snippet,share_url,text,sizeof(text));
+    share_saved=length && share_write(text,length);
+    share_state=SHARE_READY;
+    fprintf(stderr,"PWOVERLAY share exe=%s registry=%d mode=%s dlls=%d render=%s url=%zu qr=%d saved=%d errno=%d\n",
+            share_program,share_answered,share.mode[0]?share.mode:"-",share.dlls_read,share.render?share.render:"-",
+            strlen(share_url),share_qr_ok?share_qr.version:0,share_saved,share_saved?0:errno);
+}
+/* lock held: X on SHARE SETTINGS, and X again on its screen */
+static void share_open(void)
+{
+    if(!pw_profile_allowed(edit_program)) {set_toast(str(S_PROFILE_EMPTY));return;}
+    snprintf(share_program,sizeof(share_program),"%s",edit_program);
+    share_state=SHARE_WAITING;share_taken=share_answered=0;share_render=-1;share_mode[0]=share_dlls_raw[0]=0;
+    share_deadline_us=sceKernelGetProcessTime()+RENDER_ANSWER_US;
+    view=VIEW_SHARE;
+    if(pw_trace_on()) fprintf(stderr,"PWOVERLAY share open exe=%s\n",share_program);
+}
+/* Explorer's registry worker, every 150 ms: "get <exe>" or "-" */
+void pw_hw_overlay_share_poll(char *reply,size_t size);
+void pw_hw_overlay_share_poll(char *reply,size_t size)
+{
+    pthread_once(&once,init);
+    pthread_mutex_lock(&lock);
+    if(share_state!=SHARE_WAITING || share_taken) snprintf(reply,size,"-");
+    else {
+        snprintf(reply,size,"get %s",share_program);
+        share_taken=1;share_deadline_us=sceKernelGetProcessTime()+RENDER_ANSWER_US;
+    }
+    pthread_mutex_unlock(&lock);
+}
+/* its answer: "<status> <mode, - for none> <renderer choice, -> <exe>\t<name:order|...>" */
+void pw_hw_overlay_share_result(const char *result);
+void pw_hw_overlay_share_result(const char *result)
+{
+    static const char *const modes[]={"auto","guest","separate","exclusive","translator"};
+    char mode[16],render[4],exe[64];
+    long status;
+    const char *tab=strchr(result,'\t');
+    if(sscanf(result,"%ld %15s %3s %63[^\t\n]",&status,mode,render,exe)!=4) {
+        fprintf(stderr,"PWOVERLAY share result unreadable\n");return;
+    }
+    pthread_mutex_lock(&lock);
+    if(share_state!=SHARE_WAITING || !share_taken || strcasecmp(exe,share_program)) {
+        fprintf(stderr,"PWOVERLAY share result for %s ignored: not the request waiting\n",exe);
+        pthread_mutex_unlock(&lock);return;
+    }
+    share_answered=!status;
+    share_mode[0]=0;
+    for(unsigned i=0;i<sizeof(modes)/sizeof(modes[0]);i++) if(!strcmp(mode,modes[i])) snprintf(share_mode,sizeof(share_mode),"%s",mode);
+    share_render=render[0]>='0' && render[0]<'0'+RENDERS && !render[1]?render[0]-'0':-1;
+    snprintf(share_dlls_raw,sizeof(share_dlls_raw),"%s",tab?tab+1:"");
+    if(status) fprintf(stderr,"PWOVERLAY share registry status=%ld exe=%s\n",status,exe);
+    share_finish();
+    pthread_mutex_unlock(&lock);
+    pw_hw_cursor_moved();
+}
+static int share_expire(uint64_t now)
+{
+    if(share_state!=SHARE_WAITING || now<share_deadline_us) return 0;
+    fprintf(stderr,"PWOVERLAY share registry timeout exe=%s taken=%d\n",share_program,share_taken);
+    share_answered=0;share_finish();
+    return 1;
+}
+/* lock held: O goes back to SYSTEM, X reads everything again */
+static void share_input(uint32_t pressed)
+{
+    if(pressed&ORBIS_PAD_BUTTON_CIRCLE) {view=VIEW_PANEL;return;}
+    if((pressed&ORBIS_PAD_BUTTON_CROSS) && share_state==SHARE_READY) share_open();
+}
 static uint32_t directions(const OrbisPadData *data)
 {
     uint32_t b=data->buttons,dirs=0;
@@ -1617,6 +1805,7 @@ static int panel_input(uint32_t pressed,uint32_t nav)
         break;
     case IT_KEYBOARD: view=VIEW_KEYBOARD;kb_row=1;kb_col=0;kb_page=0;kb_shift=0;if(pw_trace_on()) fprintf(stderr,"PWOVERLAY keyboard\n");break;
     case IT_KEYMAP: map_open();break;  /* 04.36 */
+    case IT_SHARE: share_open();break;
     case IT_CURSOR: cursor_choose();break;
     case IT_STRETCH: stretch_toggle();break;
     case IT_SWAPSTICKS: case IT_SWAPBUTTONS: case IT_MOUSE: profile_store(it,!profile_value(it));break;
@@ -1759,6 +1948,7 @@ int pw_hw_overlay_pad(const OrbisPadData *data)
     else if(busy_since_us && now>=busy_next_us) {busy_next_us=now+BUSY_FRAME_US;changed=1;}
     /* Every request is bounded, including a GET not taken by a registry worker. */
     changed|=render_expire(now);
+    changed|=share_expire(now);
     /* a direction acts when pressed, then repeats while held */
     if(dirs&~nav_held) {nav=dirs&~nav_held;nav_next_us=now+REPEAT_FIRST_US;}
     else if(dirs && now>=nav_next_us) {nav=dirs;nav_next_us=now+REPEAT_US;}
@@ -1774,6 +1964,7 @@ int pw_hw_overlay_pad(const OrbisPadData *data)
     else if((view==VIEW_KEYBOARD || view==VIEW_PROFILE_NAME) && (pressed || nav)) {keyboard_input(pressed,nav);changed=1;}
     else if(view==VIEW_MAPPER && (pressed || nav)) {mapper_input(pressed,nav);changed=1;}  /* 04.36 */
     else if(view==VIEW_PROFILES && (pressed || nav)) {profile_picker_input(pressed,nav);changed=1;}
+    else if(view==VIEW_SHARE && pressed) {share_input(pressed);changed=1;}
     mine=view!=VIEW_CLOSED || swallow;
     if(swallow && view==VIEW_CLOSED && !buttons) swallow=0;
     if(toast_until_us && now>=toast_until_us) {toast_until_us=0;changed=1;}
@@ -2017,7 +2208,7 @@ static const char *item_buttons(int it,int hud)
     if(it==IT_RENDER && render_error && render_saved<0) return str(S_RENDER_RETRY_FOOT);
     if(choice) return str(*choice!=current?S_FOOT_SAVE:S_FOOT_CHOICE);
     if(it==IT_STATS && hud) return str(S_FOOT_HUD);
-    if(it==IT_KEYBOARD || it==IT_KEYMAP || it==IT_STEAM) return str(S_FOOT_OPEN);
+    if(it==IT_KEYBOARD || it==IT_KEYMAP || it==IT_STEAM || it==IT_SHARE) return str(S_FOOT_OPEN);
     if(it==IT_EXIT) return str(S_FOOT_EXIT);
     return str(S_FOOT_TOGGLE);
 }
@@ -2094,9 +2285,10 @@ static void draw_panel(const struct surface *s,int alone,int hud)
     {
         int it=section_items[section][in_items && item<count?item:0];
         int scoped=it==IT_FPS || it==IT_FRAMEGEN || it==IT_RENDER || it==IT_STRETCH || it==IT_CONTROL || it==IT_KEYMAP || it==IT_CURSOR || it==IT_SWAPSTICKS || it==IT_SWAPBUTTONS || it==IT_MOUSE;
-        const char *scope=scoped?str(it==IT_RENDER || !profile_live()?S_PROFILE_NEXT:S_PROFILE_NOW):str(S_PROFILE_SESSION);
+        const char *scope=scoped?str(it==IT_RENDER || !profile_live()?S_PROFILE_NEXT:S_PROFILE_NOW):
+            str(it==IT_SHARE?S_SHARE_SCOPE:S_PROFILE_SESSION);  /* SHARE SETTINGS reads the selected profile */
         text(s,x0+16,foot+10,scope,C_EDGE,1);
-        if(!scoped && cursor_program[0]) text(s,x0+16,foot+23,cursor_program,C_DIM,1);
+        if(!scoped && it!=IT_SHARE && cursor_program[0]) text(s,x0+16,foot+23,cursor_program,C_DIM,1);
         wrapped(s,x0+16,foot+40,(W-32)/12,focus==FOCUS_PROFILE?str(S_PROFILE_PICK_HELP):item_help(it,alone,hud),C_DIM,2,h-40);
         text(s,x0+16,h-28,focus==FOCUS_PROFILE?"X: EXE     O: <":in_items?item_buttons(it,hud):str(S_FOOT_RAIL),C_TEXT,2);
     }
@@ -2476,6 +2668,58 @@ static void draw_mapper(const struct surface *s)
     wrapped(s,40,FOOT+12,(s->width-80)/12,str(map_picking?S_KM_PICK_HELP:S_KM_HELP),C_DIM,2,s->height-34);
     text(s,40,s->height-28,str(map_picking?S_KM_PICK_FOOT:dirty?S_KM_FOOT_DIRTY:S_KM_FOOT),C_TEXT,2);
 }
+/* SHARE SETTINGS' screen: the QR code on white at the left, the values at the right, the band at the bottom */
+static void draw_share(const struct surface *s)
+{
+    enum {TOP=72,FOOT=624,ROW=24};
+    char line[160],value[sizeof(share.dlls)];
+    int right=s->width-40,x=40,y=TOP+8;
+    fill(s,0,0,s->width,s->height,C_PANEL);
+    text(s,40,18,str(S_ITEM_SHARE),C_TEXT,3);
+    snprintf(line,sizeof(line),"%s %s",str(S_CURSOR_PROGRAM),share_program);
+    text(s,right-text_width(line,2),24,line,C_DIM,2);
+    fill(s,40,56,s->width-80,1,C_ITEM);
+    if(share_state==SHARE_WAITING) text(s,40,TOP+20,str(S_SHARE_READING),C_DIM,2);
+    else {
+        if(share_qr_ok) {
+            int n=share_qr.size+8,px=(FOOT-TOP-16)/n;
+            if(px>8) px=8;
+            int side=n*px,qy=TOP+(FOOT-TOP-side)/2;
+            fill(s,40,qy,side,side,0xffffffff);
+            for(int my=0;my<share_qr.size;my++) for(int mx=0;mx<share_qr.size;mx++)
+                if(share_qr.dark[my*share_qr.size+mx]) fill(s,40+(mx+4)*px,qy+(my+4)*px,px,px,C_BLACK);
+            x=40+side+40;
+        }
+        if(!share_qr_ok || !share_qr_of_url) {text(s,x,y,str(S_SHARE_TOO_LONG),C_OFF,2);y+=ROW;}
+        if(!share_answered) y=wrapped(s,x,y,(right-x)/12,str(S_SHARE_NO_ANSWER),C_OFF,2,FOOT-8);
+        const char *rows[][2]={
+            {str(S_SHARE_VERSION),share.version[0]?share.version:"?"},
+            {str(S_SHARE_BITS),share.bits==32?"32":share.bits==64?"64":"?"},
+            {str(S_SHARE_MODE),share.mode[0]?share.mode:str(S_SHARE_NOT_READ)},
+            {str(S_ENTRY_RENDER),share.render?share.render:share.bits==64?str(S_SHARE_NA):str(S_SHARE_NOT_READ)},
+            {str(S_ENTRY_FPS),share.fps},{str(S_ENTRY_FRAMEGEN),str(share.fg?S_ON:S_OFF)},
+            {str(S_ENTRY_STRETCH),str(share.stretch?S_ON:S_OFF)},{str(S_ENTRY_CONTROL),share.pad},
+            {str(S_ENTRY_CURSOR),share.cursor},{str(S_SWAPSTICKS),str(share.swapsticks?S_ON:S_OFF)},
+            {str(S_SWAPBUTTONS),str(share.swapbuttons?S_ON:S_OFF)},{str(S_ENTRY_MOUSE),str(share.rsmouse?S_ON:S_OFF)},
+            {str(S_ITEM_KEYMAP),share.keys}};
+        for(unsigned i=0;i<sizeof(rows)/sizeof(rows[0]);i++) {
+            text(s,x,y,rows[i][0],C_DIM,2);
+            text(s,right-text_width(rows[i][1],2),y,rows[i][1],C_TEXT,2);
+            y+=ROW;
+        }
+        text(s,x,y,str(S_SHARE_DLLS),C_DIM,2);y+=ROW;
+        snprintf(value,sizeof(value),"%s",!share.dlls_read?str(S_SHARE_NOT_READ):share.dlls[0]?share.dlls:str(S_SHARE_NONE));
+        for(char *c=value;*c;c++) {if(*c=='|') *c=' ';else if(*c==':') *c='=';}
+        y=wrapped(s,x,y,(right-x)/12,value,C_TEXT,2,FOOT-8-ROW);
+        if(share_saved) snprintf(line,sizeof(line),"%s C:\\orbis\\compat\\%s.txt",str(S_SHARE_SAVED),share_program);
+        else snprintf(line,sizeof(line),"%s",str(S_SHARE_NOT_SAVED));
+        wrapped(s,x,y+6,(right-x)/12,line,share_saved?C_EDGE:C_OFF,2,FOOT-8);
+    }
+    fill(s,0,FOOT,s->width,2,C_EDGE);
+    fill(s,0,FOOT+2,s->width,s->height-FOOT-2,C_RAIL);
+    wrapped(s,40,FOOT+12,(s->width-80)/12,str(S_SHARE_HELP),C_DIM,2,s->height-34);
+    text(s,40,s->height-28,str(share_state==SHARE_READY?S_SHARE_FOOT:S_FOOT_BACK),C_TEXT,2);
+}
 /* the sink, on each output frame before the flip (its lock held) */
 void pw_hw_overlay_draw(uint32_t *pixels,unsigned pitch,unsigned width,unsigned height);
 void pw_hw_overlay_draw(uint32_t *pixels,unsigned pitch,unsigned width,unsigned height)
@@ -2498,6 +2742,7 @@ void pw_hw_overlay_draw(uint32_t *pixels,unsigned pitch,unsigned width,unsigned 
     if(shown_view==VIEW_PROFILES) draw_profiles(&s);
     if(shown_view==VIEW_KEYBOARD || shown_view==VIEW_PROFILE_NAME) draw_keyboard(&s);
     if(shown_view==VIEW_MAPPER) draw_mapper(&s);  /* 04.36 */
+    if(shown_view==VIEW_SHARE) draw_share(&s);
     pthread_mutex_unlock(&lock);
     if(toast_on) {  /* W240: at the bottom, away from the readout's and MangoHud's corner */
         int w=text_width(message,3)+40,x=((int)width-w)/2,y=(int)height-24-46;

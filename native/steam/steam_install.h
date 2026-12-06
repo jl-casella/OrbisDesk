@@ -167,6 +167,17 @@ struct InstalledRecord {
 };
 bool ReadInstallRecord(const std::string& root, InstalledRecord* record);
 
+// Registry seed sidecars are title-local. A clean install starts pending, updates preserve the prior
+// state, and an older install without a state file is never seeded automatically.
+std::string RegistrySeedPath(const std::string& root);
+std::string RegistrySeedStatePath(const std::string& root);
+std::string RegistrySeedState(const std::string& root);
+// The Wine prefix's seed id (steam-open writes it on the first import); a state "applied <id>" with another id, or
+// none at all, belongs to an earlier prefix and is applied again. Empty when this prefix never imported a seed.
+std::string RegistrySeedPrefixId();
+bool SetRegistrySeedState(const std::string& root, const std::string& state);
+bool InitializeRegistrySeedState(const std::string& root, bool had_completed_install);
+
 // Whether a file or folder exists, by opening it read-only. Not access(): in this title's libc it fails
 // for every path, existing or not (S4 01.09 on the console walked /data/orbisdesk/steam-games/<app> up
 // to "/" while the install was writing there, and S3 showed its notice on every run).

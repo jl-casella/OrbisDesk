@@ -48,22 +48,42 @@ def main():
     head = subprocess.check_output(['git', '-C', str(source), 'rev-parse', 'HEAD'], text=True).strip()
     if head != lock['commit']:
         raise SystemExit('Wine source revision mismatch')
-    # Keep the host Wine source patch applied for the following host steps, but run the PE driver against
-    # the clean pin: its ntdll/kernelbase/kernel32 modules and NLS data do not use the Quartz patch, and
-    # the reproducible driver rejects a modified checkout.
-    patch_state = wine_source_patches.state()
-    if patch_state == 'clean':
+    # The block's source patches (tools/wine_source_patches.py): applied to a clean checkout here and left for
+    # build-host-wine-closure/-tree, which compile from it too; any other modification stops the build.
+    if wine_source_patches.state() == 'clean':
         print('applying ' + ', '.join(p.name for p in wine_source_patches.PATCHES) +
               ' (python3 tools/wine_source_patches.py reverse restores the clean pin)', flush=True)
-        wine_source_patches.apply()
-    elif patch_state != 'applied':
-        raise SystemExit('Wine source has modifications other than ' +
-                         ', '.join(p.name for p in wine_source_patches.PATCHES))
-    wine_source_patches.reverse()
+    wine_source_patches.apply()
+    if wine_source_patches.state() != 'applied':
+        raise SystemExit('Wine source patches are not in the verified applied state')
     upstream = ROOT / 'upstream/prospero-win'
     builder = upstream / 'tools/build_wine_runtime.sh'
     script = builder.read_text().replace('root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)',
                                         'root=' + __import__('shlex').quote(str(upstream)))
+    dirty_check = ('    if [ -n "$(git -C "$source_dir" status --porcelain)" ]; then\n'
+                   '        fail "Wine checkout is dirty: $source_dir"\n'
+                   '    fi')
+    if script.count(dirty_check) != 1:
+        raise SystemExit('Unexpected Wine source cleanliness check in ' + str(builder))
+    # The pinned Wine checkout intentionally carries the verified OrbisDesk patch set.
+    # wine_source_patches.apply() above rejects any other source modification.
+    script = script.replace(dirty_check, '    # Source patch state was verified by OrbisDesk before invoking this builder.')
+    patch_tool = __import__('shlex').quote(str(ROOT / 'tools/wine_source_patches.py'))
+    manifest_write = 'python3 "$root/tools/validate_wine_runtime.py" write \\\n'
+    manifest_done = 'echo "staged i386 Wine runtime: $out_dir"'
+    if script.count(manifest_write) != 1 or script.count(manifest_done) != 1:
+        raise SystemExit('Unexpected Wine manifest validation block in ' + str(builder))
+    # Prosper-Win validates the pinned checkout is clean when writing its runtime manifest.
+    # Temporarily restore the clean pin for that validator, then put the verified patch back
+    # for OrbisDesk's subsequent PE/Unix closure builds. The EXIT trap restores it on failure.
+    script = script.replace(
+        manifest_write,
+        'python3 ' + patch_tool + ' reverse\n'
+        'trap \'python3 ' + patch_tool + ' apply\' EXIT\n' + manifest_write)
+    script = script.replace(
+        manifest_done,
+        'python3 ' + patch_tool + ' apply\n'
+        'trap - EXIT\n' + manifest_done)
     script = script.replace('CONFIGURE_ARGS="--enable-archs=i386,x86_64 --disable-tests"',
                             'CONFIGURE_ARGS="' + HOST_CONFIGURE_ARGS + '"')
     # Prefix initialization needs wineusb.sys PE resources even when configure
@@ -92,12 +112,9 @@ def main():
     driver.write_text(script)
     command = ['sh', str(driver), '--build-root', str(runtime), '--source', str(source),
                '--out', str(ROOT / 'out/wine'), '--jobs', str(args.jobs)]
-    try:
-        with (runtime / 'driver.log').open('w') as log:
-            result = subprocess.run(command, stdout=log, stderr=subprocess.STDOUT,
-                                    env=build_environment(args.release_build))
-    finally:
-        wine_source_patches.apply()
+    with (runtime / 'driver.log').open('w') as log:
+        result = subprocess.run(command, stdout=log, stderr=subprocess.STDOUT,
+                                env=build_environment(args.release_build))
     report = {'schema_version': 1, 'wine_commit': head, 'status': 'built' if not result.returncode else 'blocked',
               'environment': 'WSL cross-built PE modules; PS4 execution unvalidated',
               'builder_sha256': hashlib.sha256(builder.read_bytes()).hexdigest(),

@@ -18,7 +18,7 @@ This is the Playden PS4 architecture ported into OrbisDesk. The source for the h
 3. OrbisDesk removes saved client sign-in state so the helper uses the current OrbisDesk account, then writes a mode-0600 handoff under `/data/orbisdesk/steam/online-session.txt`. The handoff contains the game's AppID, SteamID, account name, refresh token and the expected client DLL hash. The helper reads and deletes it.
 4. Before launching the helper, OrbisDesk sets the Wine `steam.exe` execution profile to `separate`. This uses OrbisDesk's existing GoldHEN helper-process path, so the client host does not share the game's address space and does not own a GPU surface.
 5. The helper loads Valve's client DLL, logs in, publishes Steam's active-process registry values and waits for the app entitlement result. The sign-in may take up to 120 s from the helper's start and the entitlement wait ends by 130 s; Big Picture's splash waits up to 150 s for readiness. On the console, Steam's HTTPS `ISteamDirectory/GetCMListForConnect` was seen failing after about 35 s before Steam's UDP fallback signed in at about 42 s, past the earlier 45 s limit. It writes readiness and a token-free log under `/data/orbisdesk/steam/`.
-6. After the host reports ready, OrbisDesk writes `steam_appid.txt` beside the chosen game executable and in its working directory, then launches the game's executable with the game's own Steam files. It does not run `ClaimSteamRegistration` during this launch; doing so would erase the active client registration.
+6. After the host reports ready, OrbisDesk writes `steam_appid.txt` beside the chosen game executable and in its working directory, then launches the game's executable with the game's own Steam files. A game without SteamStub also gets `SteamAppId` and `SteamGameId` in its environment, as Steam gives them on a PC: Silksong's `steam_api` asked Steam to start it again without them. A SteamStub game gets neither: with them, Alice: Madness Returns' stub asked Steam to start it again (`steam://run/19680//`) and quit with status 53 on dev 04.51; without them it ran on 05.64. The log has `PWSTEAM online environment app=… steamstub=… set=…`. It does not run `ClaimSteamRegistration` during this launch; doing so would erase the active client registration.
 7. When the game exits, the host stays signed in for the next Online game ([below](#the-host-between-games)). Sign-in failure, an early host exit or a timeout cleans up the handoff and requests host shutdown.
 
 ## The host between games
@@ -64,6 +64,15 @@ The Valve client runs as its own PS4 process (native/pop_wine_child.c), a client
 - No AudioOut in that process: Wine's audio driver test never returned there, so the driver reports no device and the host goes on silent.
 - Thread data: some of its threads found another thread's Unix thread data through pthread_getspecific while their TEB and stack were their own, so a server wait went to the wrong thread and never woke up. A lookup whose stack lies inside the TEB thread's data block returns that thread's data (`P036 thread_data_by_teb`, once per process).
 - `C:\orbis\winedebug-separate.txt` adds Wine debug channels to this process only, as `C:\orbis\winedebug.txt` does for the title.
+
+## The game loading Valve's steamclient64.dll
+
+In Online mode the game is a guest of the title, and its `steam_api64.dll` loads `steamclient64.dll`, `tier0_s64.dll` and `vstdlib_s64.dll` from the Valve client's folder (`Z:\orbisdesk\steam-client\client`). Up to 05.68 that load failed every time (W303 run-0277 and run-0279, Hollow Knight: Silksong: "Steam failed to initialize"):
+
+- `steamclient64.dll` imports `Secur32.dll`, whose DllMain asks LSA for its security packages; with no lsass it calls `OpenSCManager` (`start_samss`). OrbisDesk's OpenSCManager started `services.exe` as a guest, but that guest's thread waits for the loader lock the game's thread holds, so the start timed out after 30 s (`PWSCM started wait=258`), twice.
+- Launching that guest swept the "leftovers of ended guests": modules outside every live guest's folder, which included the Valve DLLs being loaded and the system modules only they used. The game's thread returned into unmapped code (`PWFAULT ... access=8`), `Initialization of "Secur32.dll" failed`, and `steamclient64.dll` did not load.
+
+Since 05.69 OpenSCManager does not start the manager while the calling thread holds the loader lock (`PWSCM not started: the loader lock is held`; Secur32 continues without LSA packages, as before 04.78), and a module another live guest loaded is left at any guest's launch or exit wherever its file is (`PWGUEST kept ... outside its folder`). Whether the game then reaches the host through Steam's IPC across the two PS4 processes has not been observed yet.
 
 ## Validation still required
 

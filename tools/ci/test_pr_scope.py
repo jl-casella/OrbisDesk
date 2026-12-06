@@ -16,6 +16,11 @@ class PrScopeTests(unittest.TestCase):
         self.assertFalse(self.needed('native/hw_install.h', 'tools/upload-hardware.py',
                                      'docs/POP_SEPARATE_PROCESS.md', 'docs/POP_SEPARATE_PROCESS-es.md'))
 
+    def test_compat_site_skips(self):
+        self.assertFalse(self.needed('compat/reports/steam-70/12.json', 'site/app.js', 'tools/compat_report.py',
+                                     '.github/workflows/compat-pages.yml', 'docs/COMPATIBILITY_REPORTS.md'))
+        self.assertTrue(self.needed('compat/reports/steam-70/12.json', 'tools/build.py'))
+
     def test_matrix_inputs_run(self):
         for path in ('native/probe.c', 'platform/ps4/pw_wine_platform.c', 'fixtures/win32/files.c',
                      'patches/shadPS4/0001-x.patch', 'tools/build.py', 'tools/ci/run-matrix.py',

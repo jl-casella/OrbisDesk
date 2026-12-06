@@ -14,8 +14,14 @@ La ejecución 0259 fue un inicio nuevo después del reinicio, con la carpeta `Vi
 
 El registro muestra que RADV completa los envíos mientras el juego deja de presentar fotogramas útiles. No parece que un envío de GPU se haya quedado esperando para siempre. La siguiente causa concreta es cómo DXVK trata el descriptor inicial de pantalla completa de TQ: el commit upstream `67dba691` identifica Titan Quest Anniversary Edition y cambia a una cadena de presentación en ventana cuando los valores de orden de exploración o escalado no son válidos.
 
-## Implementación candidata y validación
+## Implementación candidata y validación inicial (estado histórico)
 
 El candidato conserva los binarios DXVK 2.7.1 fijados y recompila únicamente `dxgi.dll` de 32 bits desde el código fuente fijado `c3dd74be6baec53786d4e064a572185b70347a17` con el cambio upstream `67dba691`. El conjunto DXVK de 64 bits y los demás DLL de 32 bits no cambian. El parche se aplica al código fuente fijado y la receta integra el módulo recompilado en el flujo normal del producto.
 
-La PS4 está desconectada mientras se reemplaza su unidad, por lo que el candidato aún no se ha empaquetado ni probado en la consola. Después de la compilación, verifica que el paquete incluya DXGI x86 recompilado mediante el hash del manifiesto y los metadatos del parche. Luego inicia TQ con `/dx11` y confirma que llegue a una escena renderizada. Si persiste la pantalla negra, conserva el registro completo nuevo e identifica el primer diagnóstico de DXVK/DXGI de la cadena de presentación antes de cambiar otra opción.
+## Resultado en consola con 05.22
+
+La prueba posterior de OrbisDesk 05.22 reemplaza la validación pendiente anterior. En la ejecución fallida 0023, Wine cargó `libMangoHud.dll` de 32 bits, advirtió que faltaba `vkNegotiateLoaderLayerInterfaceVersion` y registró la entrada de MangoHud `PWHUD i386 vkCreateInstance`. DXVK entró en la inicialización de la instancia Vulkan, pero nunca registró que terminara.
+
+La versión 05.22 añadió `DISABLE_MANGOHUD=1` solo para `TQ.exe`; MangoHud siguió habilitado globalmente para los demás programas. En la ejecución 0024 desapareció el registro del hook de MangoHud; DXVK terminó de inicializar la instancia Vulkan y enumeró un adaptador. Titan Quest llegó al menú principal de Immortal Throne y luego siguió ejecutándose unos 15 minutos, con aproximadamente 25.900 fotogramas a unos 30 FPS. El usuario confirmó que el juego funciona.
+
+Esto ubica el bloqueo de inicio en la interacción de la capa Vulkan MangoHud de 32 bits con DXVK durante el inicio DX11 de TQ. Aún no se conoce el defecto exacto dentro de MangoHud. La desactivación exclusiva para TQ es la solución temporal probada; la alternativa de DXVK para pantalla completa y las trazas de llamadas siguen en la rama. Después de la prueba se eliminó de la consola `/data/orbisdesk/launch.txt`, que iniciaba TQ automáticamente.
