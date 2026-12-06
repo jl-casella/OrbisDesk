@@ -66,8 +66,17 @@ def build_tq_dxgi():
     if work.exists():shutil.rmtree(work)
     source.mkdir(parents=True)
     shutil.copytree(SOURCE,source,dirs_exist_ok=True,ignore=shutil.ignore_patterns('.git'))
-    subprocess.run(['git','apply','--check',str(TQ_PATCH)],cwd=source,check=True)
-    subprocess.run(['git','apply',str(TQ_PATCH)],cwd=source,check=True)
+    # `git apply` resolves patch paths from the repository root even when cwd is
+    # inside this generated source tree. Prefix the target path explicitly; without
+    # it, git reports success while leaving this untracked copy untouched.
+    patch_dir=source.relative_to(ROOT).as_posix()
+    subprocess.run(['git','apply','--check','--directory',patch_dir,str(TQ_PATCH)],cwd=ROOT,check=True)
+    subprocess.run(['git','apply','--directory',patch_dir,str(TQ_PATCH)],cwd=ROOT,check=True)
+    patched_source=(source/'src/dxgi/dxgi_swapchain.cpp').read_bytes()
+    for marker in (b'Creating a windowed swapchain instead',b'Invalid scanline order',b'Invalid scaling'):
+        if marker not in patched_source:raise SystemExit('TQ DXGI patch was not applied: '+marker.decode())
+    if b'Failed to set initial fullscreen state' in patched_source:
+        raise SystemExit('TQ DXGI patch was not applied: original fullscreen failure remains')
     # DXVK's Win32 synchronization wrappers use native SRW locks/condition variables,
     # but expose std::cv_status in their API. GCC's MinGW win32-thread model omits that
     # standard-library type; use the posix-thread-model C++ frontend for this build. The
@@ -88,6 +97,11 @@ def build_tq_dxgi():
     subprocess.run([str(meson),'install','-C',str(build)],check=True,env=env)
     dll=prefix/'bin/dxgi.dll'
     if not dll.is_file():raise SystemExit('DXVK did not install its x86 dxgi.dll')
+    rebuilt=dll.read_bytes()
+    for marker in (b'Creating a windowed swapchain instead',b'Invalid scanline order',b'Invalid scaling'):
+        if marker not in rebuilt:raise SystemExit('Rebuilt DXVK x86 dxgi.dll lacks TQ patch marker: '+marker.decode())
+    if b'Failed to set initial fullscreen state' in rebuilt:
+        raise SystemExit('Rebuilt DXVK x86 dxgi.dll retains the original fullscreen failure')
     imports=subprocess.check_output(['i686-w64-mingw32-objdump','-p',str(dll)],text=True)
     if 'winpthread' in imports.lower():
         raise SystemExit('Rebuilt DXVK x86 dxgi.dll unexpectedly imports winpthread')
