@@ -1483,6 +1483,15 @@ revise('kernelbase','process','''    info->hThread = info->hProcess = 0;
             parsed = image_parsed;
             ERR( "PWSEP base_taken started=%s parsed=%d draws=%d folder_dlls=%lu last=%s\\n", debugstr_w(app_name), parsed,
                  draws, dlls, debugstr_w(scan) );
+            /* 05.14 (05.13, W303 run-0005 on the new drive: Bloodlines' GOG installer): an Inno Setup second stage (.tmp)
+             * stays out of the separate process. GOG's get_hw_caps.dll, unpacked after this scan, opens Vulkan from
+             * the wizard, and the separate process has none: the .tmp ended with 0xc000000d as its wizard appeared.
+             * It goes on to the starter's move below, so it runs in the title, with the GPU. */
+            {
+                const WCHAR *dot = wcsrchr( app_name, '.' );
+
+                if (dot && !wcsicmp( dot, L".tmp" )) draws = TRUE;
+            }
             if (parsed && !draws && ps4_execution_mode( app_name ) == PW_EXEC_AUTO)
             {
                 BOOL started;
