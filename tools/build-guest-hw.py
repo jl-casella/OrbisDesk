@@ -1492,6 +1492,16 @@ revise('kernelbase','process','''    info->hThread = info->hProcess = 0;
 
                 if (dot && !wcsicmp( dot, L".tmp" )) draws = TRUE;
             }
+            /* 05.25 (05.24, W303 run-0030: Soul Reaver's InstallShield setup from an in-place M:): _ISDel.exe,
+             * InstallShield's helper that deletes the setup's files, wants the base its installer (_INS5576._MP, in the
+             * title) holds. The folder scan above counted the disc root's DLLs (the game's Winplay.dll draws), so it was
+             * relaunched alone and the installer ended with the title. It imports nothing that draws: it goes to the
+             * separate process, and the installer goes on. */
+            {
+                const WCHAR *slash = wcsrchr( app_name, '\\\\' );
+
+                if (parsed && !wcsicmp( slash ? slash + 1 : app_name, L"_ISDel.exe" )) draws = FALSE;
+            }
             if (parsed && !draws && ps4_execution_mode( app_name ) == PW_EXEC_AUTO)
             {
                 BOOL started;
