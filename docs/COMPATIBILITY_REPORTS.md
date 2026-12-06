@@ -119,19 +119,29 @@ Each game shows a cover at its left, resolved when the site is built (`--covers 
 1. the Steam app id a report gives (the form's **Steam app id**, or `app=` in the settings snippet);
 2. else the game's name searched on Steam's store the way Big Picture searches a non-Steam game
    ([steam_nonsteam.cpp](../native/steam/steam_nonsteam.cpp)): edition words and bracketed parts dropped, only a full
-   game whose store name is the same game (sequel numbers must match);
+   game whose store name is the same game (sequel numbers must match). When no store name is the same game, the site
+   (not Big Picture) also takes a numbered title sold under a subtitle: "Max Payne 2" finds "Max Payne 2: The Fall of
+   Max Payne". The name must end with its sequel number and the store name before `:` or ` - ` must be exactly that
+   name, so "Half-Life" never takes "Half-Life: Blue Shift", and an exact store name always wins;
 3. else the name's initials.
 
 The page links to Steam's art (`shared.akamai.steamstatic.com`, portrait capsule then header) with no referrer, and
 copies no image into the repository or the site; the footer says the art belongs to its publishers and creators. Big Picture's
 Wikipedia covers are not used: those images are mostly non-free. A visitor's browser loads the art from Steam.
 
+A game's slug is `steam-<app id>` when a report gives an app id, else its exe name (`speed2`). Two different games with
+the same exe and no app id are listed apart, each with slug `<exe>-<game name>`: Need for Speed Most Wanted and
+Underground 2 both run `speed2.exe` and become `speed2-need-for-speed-most-wanted` and
+`speed2-need-for-speed-underground-2`. The game name decides, letters and digits only and case aside, so two reports
+of one game must name it the same way. The report files keep their path (`compat/reports/speed2/`).
+
 A name can match a remake with the same name: Need for Speed Most Wanted (2005, `speed2.exe`) finds the 2012 game.
-`compat/covers.json` on `compat-data` corrects a game by its slug, one entry per game:
+`compat/covers.json` on `compat-data` corrects a game by its slug, one entry per game; a game split from another with
+the same exe answers to its own slug only:
 
 ```json
 {
-  "speed2": "https://cdn2.steamgriddb.com/grid/<file>.png",
+  "speed2-need-for-speed-most-wanted": "https://cdn2.steamgriddb.com/grid/<file>.png",
   "mdk": 38450,
   "somegame": "none"
 }

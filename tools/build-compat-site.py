@@ -20,10 +20,15 @@ game with the same name (Need for Speed Most Wanted 2005 and 2012), so compat/co
 compat-data branch, corrects a game by its slug: {"speed2": "none"} for its initials, {"speed2": 12345} for that app,
 or {"speed2": "https://cdn2.steamgriddb.com/grid/....png"} for an image of a game Steam does not sell (https, an
 allowed host, an image; linked like Steam's art, never copied).
+
+Two different games with the same exe and no Steam app id (speed2.exe: Need for Speed Most Wanted and Underground 2)
+are listed apart, each with slug "<exe>-<game name>" (speed2-need-for-speed-most-wanted), and compat/covers.json names
+each by that slug; the plain exe slug then corrects neither.
 """
 import argparse
 import datetime
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -34,6 +39,30 @@ import compat_covers  # noqa: E402
 import compat_report as cr  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def name_key(game):
+    return re.sub(r'[^a-z0-9]+', '-', game.replace("'", '').lower()).strip('-') or 'game'
+
+
+def split_shared_exe(games):
+    """Reports under one exe slug that name different games (Need for Speed Most Wanted and Underground 2 both run
+    speed2.exe) become one game each, slug "<exe>-<name>" (speed2-need-for-speed-most-wanted). A Steam app id slug
+    is never split: the app id already names the game. The report files keep their path (compat/reports/<exe>/)."""
+    result = {}
+    for slug, game in games.items():
+        groups = {}
+        for report in game['reports']:
+            groups.setdefault(name_key(report['game']), []).append(report)
+        if slug.startswith('steam-') or len(groups) == 1:
+            result[slug] = dict(game, base_slug=slug)
+            continue
+        for key, reports in groups.items():
+            split = '%s-%s' % (slug, key)
+            result[split] = {'slug': split, 'reports': reports, 'base_slug': slug, 'shared_exe': True}
+            print('game %s: %d report(s) of "%s" share %s with another game' % (split, len(reports),
+                                                                             reports[-1]['game'], slug))
+    return result
 
 
 def main(argv=None):
@@ -83,6 +112,7 @@ def main(argv=None):
         reported.add(report['orbisdesk']['version'])
     if failed:
         raise SystemExit('%d invalid report(s)' % failed)
+    games = split_shared_exe(games)
     released = sorted(set(releases) if releases else reported, key=cr.version_key)
     latest = released[-1] if released else None
     listing = []
@@ -93,7 +123,10 @@ def main(argv=None):
         apps = [r['steam_app_id'] for r in game['reports'] if r.get('steam_app_id')]
         if apps:
             game['steam_app_id'] = apps[-1]  # the newest report that names one
-        override = overrides.get(game['slug'])
+        # a game split from others with the same exe answers to its own slug only: the shared one named both
+        override = overrides.get(game['slug'], None if game.get('shared_exe') else overrides.get(game['base_slug']))
+        game.pop('base_slug', None)
+        game.pop('shared_exe', None)
         if isinstance(override, str) and override != 'none':  # an image URL: no lookup, no network
             game['cover'] = {'source': 'override', 'url': override}
             print('cover %s: image %s' % (game['slug'], override))
