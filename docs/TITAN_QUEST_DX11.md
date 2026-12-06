@@ -18,12 +18,14 @@ OrbisDesk 05.17 (`OrbisDesk-05.17-tq-dxvk-info.pkg`, SHA-256 `9861eb532de11606e7
 
 Run 0019 still shows a black screen. It loads DXVK 2.7.1 and the native x86 DXGI/D3D11 DLLs, but the log contains no D3D11 device/swapchain creation and no `67dba691` fallback message. The `PWSINK` window probe timed out with `hwnd=0`; meanwhile the game continued reading assets and GOG/THQ threads waited in the Galaxy/network code. This run therefore does **not** show that the DXGI fallback failed after activation; it shows that the execution did not reach a logged swapchain attempt.
 
+The full log narrows that boundary: DXVK initializes Vulkan, loads `vulkan-1.dll`, and RADV reports `device initialized`, but there are no `D3D11InternalCreateDevice` feature-level messages, `D3D11CreateDevice` errors, or DXGI swapchain messages. The 05.17 info logging is active, so the next diagnostic should add explicit entry/return records to DXVK's x86 D3D11 device exports and DXGI swapchain creation. That will distinguish an engine stall before D3D11 from a call that enters DXVK and stalls or fails before creating the swapchain.
+
 For run 0019, `options.txt` had `showIntro=false` and `windowmode=1`. Afterward it was restored to the baseline `showIntro=true`, `windowmode=2` (borderless), but no fresh game run has read that restored file yet. Run 0019's captured log is `/mnt/obd-scratch/logs/tq-run-0019-fresh.log`; the remote log later grew to `/mnt/obd-scratch/logs/tq-run-0019-current.log`.
 
 ### Next validation
 
 1. Once the PS4 is responsive again, verify `options.txt` still has `showIntro=true` and `windowmode=2`, then start a fresh `/dx11` run on 05.17.
 2. Capture the full run log and confirm whether DXVK reaches D3D11 device/swapchain creation. If it does, check for `DXGI: EnterFullscreenMode: Invalid scanline order`, `Invalid scaling`, or `Creating a windowed swapchain instead`.
-3. If those lines remain absent, instrument the x86 DXVK factory/device entry path before changing more TQ settings. The current evidence points to an earlier engine-startup stall, not a demonstrated failure in the fallback branch.
+3. If those lines remain absent, instrument the x86 DXVK D3D11 device exports and DXGI factory/swapchain entry path before changing more TQ settings. The current evidence points to an earlier engine-startup stall, not a demonstrated failure in the fallback branch.
 
 During the attempted close of run 0019, the PS4 stayed on the system's “Closing the following application…” screen. Chiaki continued streaming, but the PS button did not change the screen and FTP at `10.168.2.52:2121` became unreachable. Do not power-cycle from MCP; the next test requires the console to become responsive again.
