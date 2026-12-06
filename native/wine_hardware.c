@@ -1540,6 +1540,17 @@ int main(void)
      * Vulkan and OpenGL (Zink) program */
     static char mangohud[]="--env=MANGOHUD=1";
     args[argc++]=mangohud;
+    /* TQ DX11 A/B: the i386 MangoHud layer enters vkCreateInstance but has not returned before the launch stalls.
+     * Keep the global HUD enabled; use the layer manifest's disable switch for Titan Quest only to isolate its hook. */
+    {
+        const char *exe_name=strrchr(exe_arg+11,'\\');
+        static char tq_no_hud[]="--env=DISABLE_MANGOHUD=1";
+        if(!exe_name) exe_name=strrchr(exe_arg+11,'/');
+        if(exe_name && !strcmp(exe_name+1,"TQ.exe")) {
+            args[argc++]=tq_no_hud;
+            note(HW_BUILD " TQ DX11 A/B: MangoHud layer disabled for TQ.exe\n");
+        }
+    }
     /* Hardware 2026-11-16: MangoJuice saved the HUD options and MangoHud ignored every one of them, drawing
      * its own defaults (fps, frametime, frame_timing, cpu_stats, gpu_stats). MangoHud looks for
      * $XDG_CONFIG_HOME, or $HOME/.config, plus /MangoHud/MangoHud.conf (src/config.cpp
