@@ -91,7 +91,12 @@ static int remove_tree(const WCHAR *path)
     DWORD attributes=GetFileAttributesW(path);
     if(attributes==INVALID_FILE_ATTRIBUTES) return 0;
     if(attributes&FILE_ATTRIBUTE_READONLY) SetFileAttributesW(path,attributes&~FILE_ATTRIBUTE_READONLY);
-    if(!(attributes&FILE_ATTRIBUTE_DIRECTORY)) return DeleteFileW(path)?0:-1;
+    if(!(attributes&FILE_ATTRIBUTE_DIRECTORY)) {
+        if(DeleteFileW(path)) return 0;
+        static unsigned logged;   /* the first few: why a folder stays (05.21 run-0028) */
+        if(logged++<3) say("PWDISCIMG remove_failed path=%ls error=%lu attributes=%#lx",path,GetLastError(),attributes);
+        return -1;
+    }
     size_t n=wcslen(path);
     WCHAR *pattern=malloc((n+3)*sizeof(WCHAR));
     if(!pattern) return -1;
@@ -113,6 +118,32 @@ static int remove_tree(const WCHAR *path)
     }
     if(!RemoveDirectoryW(path)) rc=-1;
     return rc;
+}
+
+/* Z:\orbisdesk\discs\<name> gone, or at least out of the way: a folder whose files cannot be deleted is renamed to
+ * stale-<tick> (a rename works where a delete does not, 05.21 run-0028), and the next mount tries it again */
+static void clear_folder(const WCHAR *name)
+{
+    WCHAR path[MAX_PATH],aside[MAX_PATH];
+    swprintf(path,MAX_PATH,LONG_DISCS L"\\%ls",name);
+    if(!remove_tree(path) || !exists(path)) return;
+    swprintf(aside,MAX_PATH,LONG_DISCS L"\\stale-%lu",GetTickCount());
+    BOOL moved=MoveFileW(path,aside);
+    say("PWDISCIMG left %ls aside=%d error=%lu",name,moved,moved?0:GetLastError());
+}
+
+/* the stale-* folders of earlier clear_folder calls, when they can be deleted now */
+static void clear_stale(void)
+{
+    WIN32_FIND_DATAW found;
+    HANDLE search=FindFirstFileW(LONG_DISCS L"\\stale-*",&found);
+    if(search==INVALID_HANDLE_VALUE) return;
+    do {
+        WCHAR path[MAX_PATH];
+        swprintf(path,MAX_PATH,LONG_DISCS L"\\%ls",found.cFileName);
+        remove_tree(path);
+    } while(FindNextFileW(search,&found));
+    FindClose(search);
 }
 
 /* mounted.txt: label=, serial=, fs=, image= (UTF-8) */
@@ -373,7 +404,6 @@ static int copy_entry(void *ctx,const struct di_file *file)
             snprintf(job->failure,sizeof(job->failure),"%s could not be given its size (error %lu)",file->path,error);
             return 1;
         }
-        SetFileAttributesW(path,FILE_ATTRIBUTE_READONLY);
         if(map_add(job,"f\t%llu\t%u",(unsigned long long)file->size,file->extent_count)) goto no_memory;
         for(unsigned i=0;i<file->extent_count;++i)
             if(map_add(job,"\t%llu:%llu%s",(unsigned long long)file->extents[i].offset,
@@ -411,7 +441,7 @@ static int copy_entry(void *ctx,const struct di_file *file)
     }
     if(!rc) set_time(out,file->mtime);
     CloseHandle(out);
-    if(!rc) {SetFileAttributesW(path,FILE_ATTRIBUTE_READONLY);++job->done_files;PostMessageW(job->window,WM_PROGRESS,0,0);}
+    if(!rc) {++job->done_files;PostMessageW(job->window,WM_PROGRESS,0,0);}
     return rc;
 }
 
@@ -635,8 +665,9 @@ static int mount(const WCHAR *image_path)
                 L"programs using " DRIVE L" and try again.",label);
         di_close(&job->image);close_source(&job->source);free(job);return 1;
     }
-    remove_tree(LONG_DISCS L"\\extracting");   /* left by a mount that did not finish */
-    remove_tree(LONG_DISCS L"\\ejecting");
+    clear_folder(L"extracting");   /* left by a mount that did not finish */
+    clear_folder(L"ejecting");
+    clear_stale();
     DeleteFileW(DISCS L"\\mounted.map");
     if(!CreateDirectoryW(LONG_DISCS L"\\extracting",NULL)) {
         message(MB_OK|MB_ICONERROR,L"The folder for drive " DRIVE L" could not be made (error %lu).",GetLastError());
