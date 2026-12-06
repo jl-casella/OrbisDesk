@@ -1,0 +1,36 @@
+{
+  "schema": 1,
+  "game": "Assassin's Creed II",
+  "exe": "assassinscreediigame.exe",
+  "source": "steam",
+  "bits": "32",
+  "status": "playable-issues",
+  "orbisdesk": {
+    "version": "04.51",
+    "release": "BETA-1"
+  },
+  "console": {
+    "model": "ps4-pro",
+    "firmware": "12.50"
+  },
+  "execution_mode": "auto",
+  "steam": {
+    "launch_mode": "compat"
+  },
+  "overlay": {
+    "fps_limit": "30",
+    "renderer": "default",
+    "controller": "generic",
+    "cursor": "game",
+    "key_mapping": "none",
+    "frame_gen": true,
+    "stretch": false,
+    "swap_sticks": false,
+    "swap_buttons": false,
+    "right_stick_mouse": false
+  },
+  "comment": "The screen stays white when entering the first Animus sequence.",
+  "date": "2026-12-06",
+  "source_issue": 173,
+  "exported": true
+}
