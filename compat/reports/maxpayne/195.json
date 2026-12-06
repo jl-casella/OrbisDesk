@@ -1,0 +1,33 @@
+{
+  "schema": 1,
+  "game": "Max Payne",
+  "exe": "maxpayne.exe",
+  "source": "other",
+  "bits": "32",
+  "status": "works",
+  "orbisdesk": {
+    "version": "04.53",
+    "release": "BETA-1"
+  },
+  "console": {
+    "model": "ps4-pro",
+    "firmware": "12.50"
+  },
+  "execution_mode": "auto",
+  "overlay": {
+    "fps_limit": "30",
+    "renderer": "default",
+    "controller": "generic",
+    "cursor": "game",
+    "key_mapping": "none",
+    "frame_gen": true,
+    "stretch": false,
+    "swap_sticks": false,
+    "swap_buttons": false,
+    "right_stick_mouse": false
+  },
+  "comment": "",
+  "date": "2026-12-06",
+  "source_issue": 195,
+  "exported": false
+}
