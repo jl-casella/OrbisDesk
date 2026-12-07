@@ -2,7 +2,7 @@
 
 [English](FILE_DATES.md) | [Español](FILE_DATES-es.md)
 
-Estado: diagnóstico a partir de los registros de la consola y de Oblivion.exe, una corrección en las fechas de archivo de Wine y una prueba en el host, 2026-12-06. Aún no confirmado en la consola.
+Estado: diagnóstico a partir de los registros de la consola y de Oblivion.exe, una corrección en las fechas de archivo de Wine y una prueba en el host, 2026-12-06. Confirmado en la consola en 05.28 (run-0049): Oblivion carga.
 
 ## El síntoma
 

@@ -2,7 +2,7 @@
 
 [English](FILE_DATES.md) | [Español](FILE_DATES-es.md)
 
-Status: diagnosis from the console's logs and Oblivion.exe, a fix in Wine's file times and a host test, 2026-12-06. Not yet confirmed on the console.
+Status: diagnosis from the console's logs and Oblivion.exe, a fix in Wine's file times and a host test, 2026-12-06. Confirmed on the console in 05.28 (run-0049): Oblivion loads.
 
 ## The symptom
 
