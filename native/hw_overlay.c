@@ -1558,7 +1558,7 @@ static void map_default(void)
  * overrides are in Wine's registry: Explorer's registry worker reads them (platform/ps4/pw_overlay_registry_guest.inc.c)
  * through "<overlay-share-poll>" and "<overlay-share-result>" (native/hw_pad.c), as RENDERER's requests go. */
 enum {SHARE_IDLE,SHARE_WAITING,SHARE_READY};
-static char share_program[64],share_mode[16],share_dlls_raw[200],share_snippet[400],share_url[800],share_path[160];
+static char share_program[64],share_mode[16],share_dlls_raw[PW_SHARE_DLL_TEXT],share_snippet[2048],share_url[4096],share_path[160];
 static int share_state,share_taken,share_answered,share_render=-1,share_saved,share_qr_ok,share_qr_of_url;
 static uint64_t share_deadline_us;
 static struct pw_share share;
@@ -1602,7 +1602,7 @@ void pw_hw_share_steam(unsigned long app,const char *mode)
 /* lock held: everything known about share_program, with or without the registry's answer */
 static void share_finish(void)
 {
-    char text[2048],keys_path[256];
+    char text[4096],keys_path[256];
     FILE *keys;
     int render=share_answered?share_render:render_saved>=0 && !strcasecmp(render_program,share_program)?render_saved:-1;
     memset(&share,0,sizeof(share));

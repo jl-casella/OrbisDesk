@@ -33,6 +33,7 @@
 #include "hw_pad_remap.h"
 #include <orbis/_types/keyboard.h>
 #include <orbis/Sysmodule.h>
+#define PW_XINPUT_PROFILE_BYTES 1024
 #include <orbis/UserService.h>
 
 struct PwWineInput {uint32_t type,code;int32_t x,y;uint32_t down;};  /* ps5drv struct ps5_input */
@@ -410,36 +411,36 @@ extern void pw_hw_overlay_mangohud(int loaded);
 /* W261: and whether the desktop is in front ("<overlay-desktop>") */
 extern void pw_hw_overlay_desktop(int in_front);
 /* W239: and polls Salir's request: the answer goes back in the call's own buffer (xinput's
- * xinput_profile_params.exe, 260 bytes, which the caller reads after the call) */
+ * xinput_profile_params.exe, PW_XINPUT_PROFILE_BYTES, which the caller reads after the call) */
 extern int pw_hw_overlay_exit_poll(void);
 extern void pw_hw_overlay_exit_result(const char *result);
 /* W261: and which program the overlay's cursor mode is for */
 extern void pw_hw_overlay_program(const char *exe,int load);
 void pw_wine_pad_profile(const char *exe,int load)
 {
-    /* Steam: the answer ("opened", "busy" or "error ...") goes back in the call's 260-byte buffer */
-    if(exe && !strcmp(exe,"<steam-open>")) {snprintf((char *)exe,260,"%s",pw_hw_steam_open());return;}
+    /* Steam: answers go back in the xinput profile buffer. */
+    if(exe && !strcmp(exe,"<steam-open>")) {snprintf((char *)exe,PW_XINPUT_PROFILE_BYTES,"%s",pw_hw_steam_open());return;}
     if(exe && !strncmp(exe,"<steam-online> ",15)) {
         char request[64];snprintf(request,sizeof(request),"%s",exe+15);
-        snprintf((char *)exe,260,"%s",pw_hw_steam_online?pw_hw_steam_online(request):"error no client");return;
+        snprintf((char *)exe,PW_XINPUT_PROFILE_BYTES,"%s",pw_hw_steam_online?pw_hw_steam_online(request):"error no client");return;
     }
     if(exe && !strncmp(exe,"<steam-online-end> ",19)) {
         char request[64];snprintf(request,sizeof(request),"%s",exe+19);
-        snprintf((char *)exe,260,"%s",pw_hw_steam_online_end?pw_hw_steam_online_end(request):"error no client");return;
+        snprintf((char *)exe,PW_XINPUT_PROFILE_BYTES,"%s",pw_hw_steam_online_end?pw_hw_steam_online_end(request):"error no client");return;
     }
     if(exe && !strcmp(exe,"<mangohud>")) {pw_hw_overlay_mangohud(load);return;}
     /* W292: explorer's "Reset as Root" / "Reset as Sandbox": the mode chosen at start, and the relaunch
      * into the other one, which answers only when it failed (native/wine_hardware.c) */
     if(exe && !strcmp(exe,"<root-mode>")) {
         extern int pw_hw_boot_root(void) __attribute__((weak));
-        snprintf((char *)exe,260,"%s",!pw_hw_boot_root?"error: unavailable":pw_hw_boot_root()?"root":"normal");
+        snprintf((char *)exe,PW_XINPUT_PROFILE_BYTES,"%s",!pw_hw_boot_root?"error: unavailable":pw_hw_boot_root()?"root":"normal");
         return;
     }
     if(exe && (!strcmp(exe,"<reset-root>") || !strcmp(exe,"<reset-sandbox>"))) {
         extern const char *pw_hw_reset_mode(int root) __attribute__((weak));
         int root=!strcmp(exe,"<reset-root>");
         fprintf(stderr,"PWROOT request reset to=%s\n",root?"root":"normal");
-        snprintf((char *)exe,260,"%s",pw_hw_reset_mode?pw_hw_reset_mode(root):"error: unavailable");
+        snprintf((char *)exe,PW_XINPUT_PROFILE_BYTES,"%s",pw_hw_reset_mode?pw_hw_reset_mode(root):"error: unavailable");
         fprintf(stderr,"PWROOT request reply=%s\n",exe);
         return;
     }
@@ -448,7 +449,7 @@ void pw_wine_pad_profile(const char *exe,int load)
     if(exe && !strcmp(exe,"<bigpicture>")) {
         extern const char *pw_hw_restart_mode(const char *mode) __attribute__((weak));
         fprintf(stderr,"PWBIGPICTURE request restart\n");
-        snprintf((char *)exe,260,"%s",pw_hw_restart_mode?pw_hw_restart_mode("bigpicture"):"error: unavailable");
+        snprintf((char *)exe,PW_XINPUT_PROFILE_BYTES,"%s",pw_hw_restart_mode?pw_hw_restart_mode("bigpicture"):"error: unavailable");
         return;
     }
     if(exe && !strcmp(exe,"<overlay-desktop>")) {pw_hw_overlay_desktop(load);return;}
@@ -458,15 +459,15 @@ void pw_wine_pad_profile(const char *exe,int load)
         extern int pw_hw_sink_vk_windows(unsigned long long *out,int max);
         unsigned long long windows[4];
         int n=pw_hw_sink_vk_windows(windows,4),at;
-        char *reply=(char *)exe;  /* xinput_profile_params.exe: 260 bytes */
-        at=snprintf(reply,260,"%s",pw_hw_overlay_exit_poll()?"exit":"-");
-        for(int i=0;i<n && at>0 && at<200;i++) at+=snprintf(reply+at,(size_t)(260-at)," %llx",windows[i]);
+        char *reply=(char *)exe;
+        at=snprintf(reply,PW_XINPUT_PROFILE_BYTES,"%s",pw_hw_overlay_exit_poll()?"exit":"-");
+        for(int i=0;i<n && at>0 && at<200;i++) at+=snprintf(reply+at,(size_t)(PW_XINPUT_PROFILE_BYTES-at)," %llx",windows[i]);
         return;
     }
     /* W287: and GRAFICOS (native/hw_overlay.c): the request goes back in the call's buffer, the result comes as text */
     if(exe && !strcmp(exe,"<overlay-render-poll>")) {
         extern void pw_hw_overlay_render_poll(char *reply,size_t size);
-        pw_hw_overlay_render_poll((char *)exe,260);  /* xinput_profile_params.exe: 260 bytes */
+        pw_hw_overlay_render_poll((char *)exe,PW_XINPUT_PROFILE_BYTES);
         return;
     }
     if(exe && !strncmp(exe,"<overlay-render-result>",23)) {
@@ -477,7 +478,7 @@ void pw_wine_pad_profile(const char *exe,int load)
     /* SHARE SETTINGS (native/hw_overlay.c): Explorer's registry worker reads the execution mode and DLL overrides */
     if(exe && !strcmp(exe,"<overlay-share-poll>")) {
         extern void pw_hw_overlay_share_poll(char *reply,size_t size);
-        pw_hw_overlay_share_poll((char *)exe,260);  /* xinput_profile_params.exe: 260 bytes */
+        pw_hw_overlay_share_poll((char *)exe,PW_XINPUT_PROFILE_BYTES);
         return;
     }
     if(exe && !strncmp(exe,"<overlay-share-result>",22)) {

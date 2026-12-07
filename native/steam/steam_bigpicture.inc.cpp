@@ -1003,6 +1003,8 @@ bool SetUpColdClient(const Game& game, const orbisdesk::InstalledRecord& record,
 // rewritten only when it changes.
 constexpr char kLaunchPlanDir[] = DATA_DIR "/launch";
 constexpr char kLaunchModeFile[] = ".orbisdesk-launch-mode.txt";
+constexpr char kGameSettingsSuffix[] = ".orbisdesk-settings";
+std::string GameSettingsPath(const std::string& windows_program);
 
 struct LaunchPlan {
   bool ok = false;
@@ -1013,6 +1015,7 @@ struct LaunchPlan {
   bool online = false;           // Valve Steam (Online): "state=online", prepared by this client before it starts
   std::string registry_seed;     // validated title-local seed, imported by steam-open before the first game process
   std::string registry_state;    // title-local one-time state, written by steam-open through Wine's registry API
+  std::string game_program;      // selected exe: its adjacent .orbisdesk-settings is shared with Wine Configuration
 };
 
 // A title registry seed steam-open still has to import, for Steam installs and imported games: a new one (pending);
@@ -1054,6 +1057,7 @@ LaunchPlan PlanLaunch(std::uint32_t app, const orbisdesk::InstalledRecord& recor
     }
     plan.ok = plan.online = true;
     plan.start = entry;
+    plan.game_program = entry.image;
     return plan;
   }
   const auto cold = ReadColdClient(root);
@@ -1069,6 +1073,7 @@ LaunchPlan PlanLaunch(std::uint32_t app, const orbisdesk::InstalledRecord& recor
     plan.message = "There is no Windows executable to start (" + entry.skipped + ").";
     return plan;
   }
+  plan.game_program = entry.image;
   if (!ColdClientCompatibilityProfile(entry, full_emulation && cold.compatibility)) {
     plan.message = "The executable startup compatibility profile could not be saved.";
     return plan;
@@ -1117,7 +1122,7 @@ bool RefreshLaunchPlan(std::uint32_t app) {
   if (plan.ok && (plan.ini.empty() || ini)) {
     const std::string command =
         "\"" + plan.start.image + "\"" + (plan.start.arguments.empty() ? "" : " " + plan.start.arguments);
-    text = std::string("state=") + state + "\nimage=" + plan.start.image + "\ncommand=" + command + "\ndirectory=" + plan.start.directory +
+    text = std::string("state=") + state + "\nimage=" + plan.start.image + "\nprogram=" + plan.game_program + "\ncommand=" + command + "\ndirectory=" + plan.start.directory +
            "\nini=" + (ini ? "1" : "0") + "\nchosen=" + (plan.chosen ? "1" : "0") + "\n";  // (steam-open reads by key)
     if (!plan.registry_seed.empty()) text += "registry_seed=" + plan.registry_seed + "\nregistry_state=" + plan.registry_state + "\n";
   } else {
@@ -1178,6 +1183,7 @@ void CreateAllShortcuts(Shell& shell) {
     orbisdesk::InstalledRecord record;
     if (root.empty() || !orbisdesk::ReadInstallRecord(root, &record)) continue;
     ++games;
+    RefreshLaunchPlan(game.app);
     orbisdesk::InstallResult installed;
     installed.ok = true;
     installed.launches = record.launches;
@@ -1188,7 +1194,6 @@ void CreateAllShortcuts(Shell& shell) {
       prefix = false;
       break;
     }
-    RefreshLaunchPlan(game.app);
     if (!links.desktop.empty() || !links.start.empty()) {
       ++made;
       launchers += links.launcher;
@@ -1274,11 +1279,14 @@ std::string LaunchModeUnavailable(int mode, const std::string& root, const orbis
   return "";
 }
 
-// for the shortcuts and tiles: the game's mode starts it through steam-open.exe --play, which runs its launch plan
-// (the ColdClient loader, or an Online game prepared by this client first)
+// OrbisDesk-owned Steam shortcuts and tiles run through steam-open.exe --play, which applies per-executable settings
+// and then follows the current launch plan (including Cloud, Online and ColdClient when selected).
 bool ShortcutThroughLauncher(std::uint32_t app, const std::string& root) {
-  return ReadColdClient(root).on || CurrentLaunchMode(root) == kModeOnline || CloudRouted(app) ||
-         RegistrySeedArmed(root);
+  // All OrbisDesk-owned game shortcuts go through steam-open so editable Wine Configuration/Big Picture settings
+  // are applied before the selected executable starts, even when no registry.seed is present.
+  (void)app;
+  (void)root;
+  return true;
 }
 
 bool LaunchModeMenu(const Game& game, const bp::GameView& page, const orbisdesk::InstalledRecord& record);
@@ -1591,30 +1599,36 @@ enum class NonSteamSeedRoute { kNone, kReady, kError };
 // through the same Wine helper used for Steam installs, before the imported executable starts.
 NonSteamSeedRoute PrepareNonSteamRegistrySeed(const Game& game, orbisdesk::LaunchEntry* launch) {
   if (!game.non_steam || !launch) return NonSteamSeedRoute::kNone;
+  const std::string program_path = orbisdesk::WindowsToUnix(game.ns.program);
+  const bool has_game_settings = !program_path.empty() && orbisdesk::PathExists(program_path + kGameSettingsSuffix);
   const std::string root = orbisdesk::WindowsToUnix(
       game.ns.folder.empty() ? orbisdesk::WindowsFolder(game.ns.program) : game.ns.folder);
   if (root.empty()) return NonSteamSeedRoute::kNone;
   const std::string seed_path = orbisdesk::RegistrySeedPath(root);
-  if (!orbisdesk::PathExists(seed_path)) return NonSteamSeedRoute::kNone;
-
-  const std::string state = orbisdesk::RegistrySeedState(root);
-  if (state.empty() && !orbisdesk::SetRegistrySeedState(root, "pending")) return NonSteamSeedRoute::kError;
-  if (!RegistrySeedArmed(root))
-    return state == "none" || state == "legacy" || state.rfind("applied", 0) == 0 ? NonSteamSeedRoute::kNone
-                                                                                  : NonSteamSeedRoute::kError;
-
-  const std::string seed = orbisdesk::UnixToWindows(seed_path);
-  const std::string seed_state = orbisdesk::UnixToWindows(orbisdesk::RegistrySeedStatePath(root));
-  if (seed.empty() || seed_state.empty()) return NonSteamSeedRoute::kError;
+  const bool has_seed = orbisdesk::PathExists(seed_path);
+  if (!has_seed && !has_game_settings) return NonSteamSeedRoute::kNone;
+  std::string seed, seed_state;
+  if (has_seed) {
+    const std::string state = orbisdesk::RegistrySeedState(root);
+    if (state.empty() && !orbisdesk::SetRegistrySeedState(root, "pending")) return NonSteamSeedRoute::kError;
+    if (RegistrySeedArmed(root)) {
+      seed = orbisdesk::UnixToWindows(seed_path);
+      seed_state = orbisdesk::UnixToWindows(orbisdesk::RegistrySeedStatePath(root));
+      if (seed.empty() || seed_state.empty()) return NonSteamSeedRoute::kError;
+    } else if (!has_game_settings) {
+      return NonSteamSeedRoute::kNone;
+    }
+  }
   const std::string plan_dir = kLaunchPlanDir;
   const std::string plan_base = plan_dir + "/" + std::to_string(game.ns.id);
   if (mkdir(plan_dir.c_str(), 0777) && errno != EEXIST) return NonSteamSeedRoute::kError;
   const std::string command = "\"" + game.ns.program + "\"" +
                               (game.ns.options.empty() ? "" : " " + game.ns.options);
-  const std::string plan = "state=ok\nimage=" + game.ns.program + "\ncommand=" + command +
+  std::string plan = "state=ok\nimage=" + game.ns.program + "\nprogram=" + game.ns.program + "\ncommand=" + command +
                            "\ndirectory=" + (game.ns.folder.empty() ? orbisdesk::WindowsFolder(game.ns.program)
                                                                         : game.ns.folder) +
-                           "\nini=0\nchosen=0\nregistry_seed=" + seed + "\nregistry_state=" + seed_state + "\n";
+                           "\nini=0\nchosen=0\n";
+  if (!seed.empty()) plan += "registry_seed=" + seed + "\nregistry_state=" + seed_state + "\n";
   if (!WriteText(plan_base + ".plan", plan, 0644)) return NonSteamSeedRoute::kError;
 
   launch->ok = true;
@@ -1656,10 +1670,13 @@ bool PlayGame(Shell& shell, const Game& game, const std::string& extra_arguments
     return false;
   }
   RefreshLaunchPlan(game.app);  // its shortcut and steam://run start what this Play does
-  if (RegistrySeedArmed(root)) {
-    // The helper is a Wine guest, so it can update the shared prefix with RegSetValueEx before
-    // starting this title. It then runs the launch plan: a Cloud or Online game comes back here
-    // (ServeOnlineRequest) with the seed applied, for its Cloud check.
+  const bool online_mode = CurrentLaunchMode(root) == kModeOnline;
+  const auto configured_entry =
+      orbisdesk::ChooseLaunchEntry(record.launches, record.checks, root, record.language, ReadColdClient(root).on || online_mode);
+  const bool has_game_settings = configured_entry.ok && orbisdesk::PathExists(GameSettingsPath(configured_entry.image));
+  if (RegistrySeedArmed(root) || has_game_settings) {
+    // The helper applies the title seed and editable per-executable settings through Wine's registry API before
+    // starting the current launch plan. It also routes Cloud and Online starts through their existing client path.
     orbisdesk::LaunchEntry seeded;
     seeded.ok = true;
     seeded.image = "C:\\orbis\\steam-open.exe";
@@ -1877,6 +1894,7 @@ void HomeTileAction(Shell& shell, const Game& game, const orbisdesk::InstalledRe
     return;
   }
   const std::string root = GameRoot(game.app);
+  RefreshLaunchPlan(game.app);
   orbisdesk::LaunchEntry icon;
   bool launcher = false;
   const auto entry = orbisdesk::ShortcutLaunchEntry(game.app, record.launches, record.checks, root, record.language,
@@ -1888,7 +1906,7 @@ void HomeTileAction(Shell& shell, const Game& game, const orbisdesk::InstalledRe
 
 // ---- the game page ----
 enum Action { kPlay, kResumeGame, kInstall, kVerify, kMove, kLanguage, kCloudSaves, kUninstall, kCheckDrives, kResumeMove,
-              kPauseDownload, kResumeDownload, kExecutable, kHomeTile };
+              kPauseDownload, kResumeDownload, kExecutable, kHomeTile, kGameOptions };
 
 // Steam's entries' exes, and the one the user chose (LaunchOverride)
 bool ExeRunning(const orbisdesk::InstalledRecord& record, const std::string& root) {
@@ -2074,6 +2092,437 @@ std::string Basename(const std::string& path) {
   return slash == std::string::npos ? path : path.substr(slash + 1);
 }
 
+constexpr const char* kExecutionChoices[] = {"auto", "guest", "separate", "exclusive", "translator"};
+constexpr const char* kOverrideLibraries[] = {"d3d8", "d3d9", "d3d10", "d3d10core", "d3d11", "dxgi", "d3d12",
+                                               "d3d12core", "ddraw", "opengl32", "dinput", "dinput8", "dsound",
+                                               "xinput1_1", "xinput1_2", "xinput1_3", "xinput1_4", "xinput9_1_0",
+                                               "xaudio2_0", "xaudio2_1", "xaudio2_2", "xaudio2_3", "xaudio2_4",
+                                               "xaudio2_5", "xaudio2_6", "xaudio2_7", "xaudio2_8", "xaudio2_9"};
+constexpr const char* kOverrideOrders[] = {"default", "native", "builtin", "native,builtin", "builtin,native", "disabled"};
+
+struct GameSettings {
+  std::string execution = "auto";
+  bool execution_set = false;
+  bool dll_set = false;
+  std::string dll_source;
+  std::map<std::string, std::string> dll;
+};
+
+std::string GameSettingsPath(const std::string& windows_program) {
+  const std::string unix_program = orbisdesk::WindowsToUnix(windows_program);
+  return unix_program.empty() ? std::string() : unix_program + kGameSettingsSuffix;
+}
+
+bool ValidDllOverrideName(const std::string& name) {
+  if (name.empty() || name.size() > 32) return false;
+  for (const char c : name)
+    if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '.' || c == '-')) return false;
+  return true;
+}
+
+GameSettings ReadGameSettings(const std::string& windows_program) {
+  GameSettings settings;
+  std::string text;
+  int error = 0;
+  if (!ReadAll(GameSettingsPath(windows_program), &text, &error)) return settings;
+  std::size_t start = 0;
+  while (start < text.size()) {
+    std::size_t end = text.find('\n', start);
+    if (end == std::string::npos) end = text.size();
+    std::string line = text.substr(start, end - start);
+    if (!line.empty() && line.back() == '\r') line.pop_back();
+    if (line.compare(0, 15, "execution_mode=") == 0) {
+      const std::string value = line.substr(15);
+      for (const char* mode : kExecutionChoices) if (value == mode) settings.execution = value, settings.execution_set = true;
+    } else if (line.compare(0, 14, "dll_overrides=") == 0) {
+      settings.dll_set = true;
+      std::size_t at = 14;
+      while (at < line.size()) {
+        const std::size_t finish = line.find(';', at);
+        const std::string item = line.substr(at, finish == std::string::npos ? std::string::npos : finish - at);
+        const std::size_t equals = item.find('=');
+        if (equals != std::string::npos) {
+          const std::string name = item.substr(0, equals), order = item.substr(equals + 1);
+          const bool valid_name = ValidDllOverrideName(name);
+          bool valid_order = false;
+          for (const char* candidate : kOverrideOrders) if (order == candidate && order != "default") valid_order = true;
+          if (valid_name && valid_order) settings.dll[name] = order;
+        }
+        if (finish == std::string::npos) break;
+        at = finish + 1;
+      }
+    } else if (line.compare(0, 11, "dll_source=") == 0) {
+      settings.dll_source = line.substr(11);
+    }
+    start = end + 1;
+  }
+  return settings;
+}
+
+bool WriteGameSettings(const std::string& windows_program, const GameSettings& settings) {
+  const std::string path = GameSettingsPath(windows_program);
+  if (path.empty()) return false;
+  std::string text;
+  if (settings.execution_set) text += "execution_mode=" + settings.execution + "\n";
+  if (settings.dll_set) {
+    text += "dll_overrides=";
+    bool first = true;
+    for (const auto& [name, order] : settings.dll) {
+      if (!first) text += ";";
+      text += name + "=" + order;
+      first = false;
+    }
+    text += "\n";
+  }
+  if (!settings.dll_source.empty()) text += "dll_source=" + settings.dll_source + "\n";
+  return WriteText(path, text, 0644);
+}
+
+std::vector<std::string> ApplicableOverrideLibraries(const std::string& windows_program) {
+  const std::string unix_program = orbisdesk::WindowsToUnix(windows_program);
+  if (unix_program.empty()) return {};
+  const auto imports = orbisdesk::ReadProgramImports(unix_program);
+  std::vector<std::string> result;
+  for (const auto& name : imports) {
+    bool supported = false;
+    for (const char* candidate : kOverrideLibraries) if (name == candidate) supported = true;
+    if (name.rfind("xinput", 0) == 0 || name.rfind("xaudio2_", 0) == 0) supported = true;
+    if (supported && std::find(result.begin(), result.end(), name) == result.end()) result.push_back(name);
+  }
+  std::sort(result.begin(), result.end());
+  return result;
+}
+
+bool HasLocalDll(const std::string& program, const std::string& dll) {
+  const std::string unix_program = orbisdesk::WindowsToUnix(program);
+  if (unix_program.empty()) return false;
+  const auto program_info = orbisdesk::ReadExeInfo(unix_program);
+  const auto slash = unix_program.find_last_of('/');
+  const std::string directory = slash == std::string::npos ? "." : unix_program.substr(0, slash);
+  std::vector<orbisdesk::FolderEntry> entries;
+  if (!orbisdesk::ListFolder(directory, {".dll", ".DLL"}, &entries)) return false;
+  const std::string expected = orbisdesk::LowerAscii(dll + ".dll");
+  for (const auto& entry : entries) {
+    if (entry.folder || orbisdesk::LowerAscii(entry.name) != expected) continue;
+    const auto dll_info = orbisdesk::ReadExeInfo(directory + "/" + entry.name);
+    return dll_info.pe && dll_info.arch == program_info.arch;
+  }
+  return false;
+}
+
+bool ShippedNativeDll(const std::string& program, const std::string& dll) {
+  if (HasLocalDll(program, dll)) return true;
+  const std::string unix_program = orbisdesk::WindowsToUnix(program);
+  const auto info = orbisdesk::ReadExeInfo(unix_program);
+  const bool x64 = info.arch == "x64";
+  bool staged = false;
+  if (dll == "d3d8" || dll == "d3d9" || dll == "d3d10core" || dll == "d3d11" || dll == "dxgi") staged = true; // DXVK x86/x64
+  else if (dll == "d3d12" || dll == "d3d12core") staged = x64; // VKD3D-Proton x64 only
+  else if (dll == "ddraw") staged = !x64; // OrbisDesk's hardware DirectDraw is x86
+  else if (dll == "dinput" || dll == "dinput8") staged = true; // OrbisDesk's controller-backed DirectInput x86/x64
+  else if (dll == "opengl32") staged = true; // Mesa/Zink WGL provider, x86 and x64
+  if (!staged || (info.arch != "x86" && info.arch != "x64")) return false;
+  const std::string windows = x64 ? "C:\\windows\\system32\\" : "C:\\windows\\syswow64\\";
+  return orbisdesk::PathExists(orbisdesk::WindowsToUnix(windows + dll + ".dll"));
+}
+
+bool ShippedBuiltinDll(const std::string& program, const std::string& dll) {
+  const std::string unix_program = orbisdesk::WindowsToUnix(program);
+  const auto info = orbisdesk::ReadExeInfo(unix_program);
+  if (info.arch != "x86" && info.arch != "x64") return false;
+  // Wine's builtin implementations are in the shipped Wine module set, not necessarily as a physical
+  // C:\\windows DLL (that path may contain DXVK's native file with the same name).
+  if (dll == "d3d8" || dll == "d3d9" || dll == "d3d10" || dll == "d3d10core" || dll == "d3d11" || dll == "dxgi" ||
+      dll == "ddraw" || dll == "dinput" || dll == "dinput8" || dll == "dsound" || dll.rfind("xinput", 0) == 0 ||
+      dll.rfind("xaudio2_", 0) == 0)
+    return true;
+  return false;
+}
+
+bool DllOrderAvailable(const std::string& program, const std::string& dll, const std::string& order) {
+  if (order == "default" || order == "disabled") return true;
+  const bool native = ShippedNativeDll(program, dll), builtin = ShippedBuiltinDll(program, dll);
+  if (order == "native") return native;
+  if (order == "builtin") return builtin;
+  if (order == "native,builtin") return native && builtin;
+  if (order == "builtin,native") return builtin && native;
+  return false;
+}
+
+bool ParseCustomDllOverrides(const std::string& input, std::map<std::string, std::string>* overrides) {
+  static const std::set<std::string> orders = {"native", "builtin", "native,builtin", "builtin,native", "disabled"};
+  std::map<std::string, std::string> parsed;
+  std::size_t at = 0;
+  while (at < input.size()) {
+    const auto end = input.find(';', at);
+    std::string item = input.substr(at, end == std::string::npos ? std::string::npos : end - at);
+    const auto first = item.find_first_not_of(" \t"), last = item.find_last_not_of(" \t");
+    item = first == std::string::npos ? "" : item.substr(first, last - first + 1);
+    const auto equals = item.find('=');
+    if (equals == std::string::npos) return false;
+    std::string name = item.substr(0, equals), order = item.substr(equals + 1);
+    const auto name_end = name.find_last_not_of(" \t"), order_begin = order.find_first_not_of(" \t");
+    if (name_end == std::string::npos || order_begin == std::string::npos) return false;
+    name.resize(name_end + 1);
+    order.erase(0, order_begin);
+    for (char& c : name) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    for (char& c : order) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (name.size() > 4 && name.compare(name.size() - 4, 4, ".dll") == 0) name.resize(name.size() - 4);
+    if (!ValidDllOverrideName(name) || !orders.count(order)) return false;
+    if (!parsed.emplace(name, order).second || parsed.size() > 16) return false;
+    if (end == std::string::npos) break;
+    at = end + 1;
+    if (at == input.size()) return false;
+  }
+  *overrides = std::move(parsed);
+  return true;
+}
+
+bool NeedsSeparateProcess(const std::string& program, const GameSettings& settings) {
+  if (settings.dll.empty()) return false;
+  const auto info = orbisdesk::ReadExeInfo(orbisdesk::WindowsToUnix(program));
+  if (info.arch != "x86") return true;
+  for (const auto& item : settings.dll)
+    if ((item.first != "d3d8" && item.first != "d3d9") || item.second != "builtin") return true;
+  return false;
+}
+
+bool Keyboard(const std::string& field, const bp::Cover& cover, std::string* text, std::size_t most);
+
+std::string DllSourceLabel(const GameSettings& settings) {
+  if (settings.dll_source.empty()) return settings.dll_set && settings.dll.empty() ? "WINE DEFAULTS" : "REGISTRY / WINECFG";
+  if (settings.dll_source == "custom") return "CUSTOM";
+  if (settings.dll_source == "default") return "DEFAULT";
+  return settings.dll_source;
+}
+
+std::string DllOverridesText(const GameSettings& settings) {
+  std::string result;
+  for (const auto& [name, order] : settings.dll) {
+    if (!result.empty()) result += "; ";
+    result += name + "=" + order;
+  }
+  return result.empty() ? "NONE" : result;
+}
+
+void KeepOverridesUsable(const std::string& program, GameSettings* settings) {
+  if (!NeedsSeparateProcess(program, *settings) || settings->execution == "separate") return;
+  settings->execution = "separate";
+  settings->execution_set = true;
+}
+
+void DllLibraryOrdersMenu(const Game& game, const bp::GameView& page, const std::string& program, GameSettings* settings) {
+  const auto applicable = ApplicableOverrideLibraries(program);
+  if (applicable.empty()) {
+    StorageMessage("DLL OVERRIDES\n" + game.name + "\nNO SUPPORTED GRAPHICS OR INPUT DLLS WERE FOUND IN THIS EXECUTABLE'S IMPORTS OR ITS LOCAL DLLS.");
+    return;
+  }
+  int selected = 0;
+  for (;;) {
+    bp::ChoiceView view;
+    view.backdrop = page;
+    view.label = "DLL OVERRIDES";
+    view.title = Basename(program);
+    const int first = selected >= 6 ? selected - 5 : 0;
+    const int last = std::min(first + 6, static_cast<int>(applicable.size()));
+    for (int i = first; i < last; ++i) {
+      const auto& dll = applicable[static_cast<std::size_t>(i)];
+      bp::ChoiceRow row;
+      row.label = dll + ".dll";
+      const auto have = settings->dll.find(dll);
+      row.value = have == settings->dll.end() ? "DEFAULT" : Upper(have->second);
+      view.rows.push_back(row);
+    }
+    view.selected = selected - first;
+    view.text = "ACTIVE: " + DllSourceLabel(*settings) + " \u00b7 " + DllOverridesText(*settings) +
+                ". Orders are filtered to shipped providers. DEFAULT removes this game's override. Changes apply next launch.";
+    view.hints = {{bp::kNoButton, bp::kUpDown, "CHOOSE DLL"}, {bp::kCross, "", "CHANGE ORDER"}, {bp::kCircle, "", "BACK"}};
+    Present([&](bp::Painter& p) { bp::DrawChoice(p, view); });
+    const unsigned button = steam_ui_wait(STEAM_UI_UP | STEAM_UI_DOWN | STEAM_UI_CROSS | STEAM_UI_CIRCLE);
+    if (button == STEAM_UI_CIRCLE) return;
+    if (button == STEAM_UI_UP || button == STEAM_UI_DOWN) {
+      const int count = static_cast<int>(applicable.size());
+      selected = (selected + (button == STEAM_UI_UP ? count - 1 : 1)) % count;
+      continue;
+    }
+    if (button != STEAM_UI_CROSS) continue;
+    const std::string& dll = applicable[static_cast<std::size_t>(selected)];
+    const auto current = settings->dll.find(dll);
+    std::vector<std::string> orders = {"default"};
+    for (int i = 1; i < static_cast<int>(std::size(kOverrideOrders)); ++i)
+      if (DllOrderAvailable(program, dll, kOverrideOrders[i])) orders.emplace_back(kOverrideOrders[i]);
+    const std::string current_order = current == settings->dll.end() ? "default" : current->second;
+    auto found = std::find(orders.begin(), orders.end(), current_order);
+    auto next = found == orders.end() ? orders.begin() : std::next(found);
+    if (next == orders.end()) next = orders.begin();
+    if (*next == "default") settings->dll.erase(dll);
+    else settings->dll[dll] = *next;
+    settings->dll_set = true;
+    settings->dll_source = "custom";
+    KeepOverridesUsable(program, settings);
+    if (!WriteGameSettings(program, *settings)) {
+      StorageMessage("DLL OVERRIDES\n" + game.name + "\nTHE SETTING COULD NOT BE SAVED BESIDE THE EXECUTABLE.");
+      return;
+    }
+  }
+}
+
+void DllOverridesMenu(const Game& game, const bp::GameView& page, const std::string& program, GameSettings* settings) {
+  const auto applicable = ApplicableOverrideLibraries(program);
+  const auto has = [&](const char* name) {
+    return std::find(applicable.begin(), applicable.end(), name) != applicable.end();
+  };
+  struct Preset { std::string label; std::vector<std::pair<std::string, std::string>> values; bool clear = false; };
+  std::vector<Preset> presets = {{"WINE DEFAULTS", {}, true}};
+  if (has("d3d8") && DllOrderAvailable(program, "d3d8", "native"))
+    presets.push_back({"DXVK D3D8", {{"d3d8", "native"}}});
+  if (has("d3d9") && DllOrderAvailable(program, "d3d9", "native")) {
+    presets.push_back({"DXVK D3D9", {{"d3d9", "native"}}});
+    if (has("dxgi") && DllOrderAvailable(program, "dxgi", "builtin"))
+      presets.push_back({"DXVK D3D9 + BUILT-IN DXGI", {{"d3d9", "native"}, {"dxgi", "builtin"}}});
+  }
+  if (has("d3d9") && DllOrderAvailable(program, "d3d9", "builtin"))
+    presets.push_back({"WINE BUILT-IN D3D9", {{"d3d9", "builtin"}}});
+  const bool d3d11_import = has("d3d11") || has("d3d10") || has("d3d10core");
+  if (d3d11_import && DllOrderAvailable(program, "d3d10core", "native") &&
+      DllOrderAvailable(program, "d3d11", "native") && DllOrderAvailable(program, "dxgi", "native")) {
+    presets.push_back({"DXVK D3D11", {{"d3d10core", "native"}, {"d3d11", "native"}, {"dxgi", "native"}}});
+  }
+  if ((has("d3d12") || has("d3d12core")) && DllOrderAvailable(program, "d3d12", "native,builtin") &&
+      DllOrderAvailable(program, "d3d12core", "native,builtin"))
+    presets.push_back({"VKD3D-PROTON D3D12", {{"d3d12", "native,builtin"}, {"d3d12core", "native,builtin"}}});
+  if (has("ddraw") && DllOrderAvailable(program, "ddraw", "native"))
+    presets.push_back({"HARDWARE DIRECTDRAW", {{"ddraw", "native"}}});
+  if (has("dinput") && DllOrderAvailable(program, "dinput", "native,builtin"))
+    presets.push_back({"ORBISDESK DIRECTINPUT", {{"dinput", "native,builtin"}}});
+  if (has("opengl32") && DllOrderAvailable(program, "opengl32", "native"))
+    presets.push_back({"NATIVE OPENGL", {{"opengl32", "native"}}});
+  if (has("dinput8") && HasLocalDll(program, "dinput8") &&
+      DllOrderAvailable(program, "dinput8", "native,builtin"))
+    presets.push_back({"NATIVE DINPUT8 FIRST", {{"dinput8", "native,builtin"}}});
+  presets.push_back({"CUSTOM DLL OVERRIDES", {}});
+  presets.push_back({"EDIT INDIVIDUAL IMPORTS", {}});
+  int selected = 0;
+  for (;;) {
+    bp::ChoiceView view;
+    view.backdrop = page;
+    view.label = "DLL OVERRIDES";
+    view.title = Basename(program);
+    for (const auto& preset : presets) {
+      bp::ChoiceRow row;
+      row.label = preset.label;
+      view.rows.push_back(row);
+    }
+    view.selected = selected;
+    view.text = "ACTIVE: " + DllSourceLabel(*settings) + " \u00b7 " + DllOverridesText(*settings) +
+                ". Presets require matching imports and shipped DLLs. Overrides Wine cannot honor in the shared desktop switch execution to SEPARATE.";
+    view.hints = {{bp::kNoButton, bp::kUpDown, "CHOOSE PRESET"}, {bp::kCross, "", "USE"}, {bp::kCircle, "", "BACK"}};
+    Present([&](bp::Painter& p) { bp::DrawChoice(p, view); });
+    const unsigned button = steam_ui_wait(STEAM_UI_UP | STEAM_UI_DOWN | STEAM_UI_CROSS | STEAM_UI_CIRCLE);
+    if (button == STEAM_UI_CIRCLE) return;
+    if (button == STEAM_UI_UP || button == STEAM_UI_DOWN) {
+      const int count = static_cast<int>(presets.size());
+      selected = (selected + (button == STEAM_UI_UP ? count - 1 : 1)) % count;
+      continue;
+    }
+    if (button != STEAM_UI_CROSS) continue;
+    const auto& preset = presets[static_cast<std::size_t>(selected)];
+    if (preset.label == "CUSTOM DLL OVERRIDES") {
+      std::string input;
+      for (const auto& [name, order] : settings->dll) {
+        if (!input.empty()) input += ";";
+        input += name + "=" + order;
+      }
+      if (!Keyboard("CUSTOM DLL OVERRIDES", page.cover, &input, 1023)) continue;
+      std::map<std::string, std::string> parsed;
+      if (!ParseCustomDllOverrides(input, &parsed)) {
+        StorageMessage("CUSTOM DLL OVERRIDES\nUSE dll=order PAIRS SEPARATED BY SEMICOLONS. ORDERS: native, builtin, native,builtin, builtin,native, disabled. UP TO 16 DLLS, 32 CHARACTERS EACH.");
+        continue;
+      }
+      settings->dll = std::move(parsed);
+      settings->dll_set = true;
+      settings->dll_source = settings->dll.empty() ? "default" : "custom";
+      KeepOverridesUsable(program, settings);
+      if (!WriteGameSettings(program, *settings)) {
+        StorageMessage("DLL OVERRIDES\n" + game.name + "\nTHE SETTING COULD NOT BE SAVED BESIDE THE EXECUTABLE.");
+        return;
+      }
+      continue;
+    }
+    if (preset.label == "EDIT INDIVIDUAL IMPORTS") {
+      DllLibraryOrdersMenu(game, page, program, settings);
+      continue;
+    }
+    if (preset.clear) {
+      settings->dll.clear();
+    } else {
+      settings->dll.clear();
+      for (const auto& item : preset.values) settings->dll[item.first] = item.second;
+    }
+    settings->dll_set = true;
+    settings->dll_source = preset.clear ? "default" : "preset:" + preset.label;
+    KeepOverridesUsable(program, settings);
+    if (!WriteGameSettings(program, *settings)) {
+      StorageMessage("DLL OVERRIDES\n" + game.name + "\nTHE SETTING COULD NOT BE SAVED BESIDE THE EXECUTABLE.");
+      return;
+    }
+    return;
+  }
+}
+
+void GameOptionsMenu(const Game& game, const bp::GameView& page, const std::string& program) {
+  GameSettings settings = ReadGameSettings(program);
+  int selected = 0;
+  for (;;) {
+    bp::ChoiceView view;
+    view.backdrop = page;
+    view.label = "GAME OPTIONS";
+    view.title = game.name;
+    for (int i = 0; i < static_cast<int>(std::size(kExecutionChoices)); ++i) {
+      bp::ChoiceRow row;
+      row.label = std::string("EXECUTION ") + Upper(kExecutionChoices[i]);
+      if (settings.execution == kExecutionChoices[i] && (settings.execution_set || i == 0)) row.marks.push_back({"SELECTED", 1});
+      view.rows.push_back(row);
+    }
+    bp::ChoiceRow dll_row;
+    dll_row.label = "DLL OVERRIDES";
+    dll_row.value = DllSourceLabel(settings);
+    view.rows.push_back(dll_row);
+    view.selected = selected;
+    view.text = "Execution mode is per executable and matches Wine Configuration. GUEST keeps the game in the desktop; EXCLUSIVE restarts OrbisDesk for it. SEPARATE requires the GoldHEN loader. DLL settings are saved beside this executable, applied to AppDefaults before launch, and shared with Wine Configuration.";
+    view.hints = {{bp::kNoButton, bp::kUpDown, "CHOOSE"}, {bp::kCross, "", "SELECT"}, {bp::kCircle, "", "BACK"}};
+    Present([&](bp::Painter& p) { bp::DrawChoice(p, view); });
+    const unsigned button = steam_ui_wait(STEAM_UI_UP | STEAM_UI_DOWN | STEAM_UI_CROSS | STEAM_UI_CIRCLE);
+    if (button == STEAM_UI_CIRCLE) return;
+    if (button == STEAM_UI_UP || button == STEAM_UI_DOWN) {
+      const int count = static_cast<int>(view.rows.size());
+      selected = (selected + (button == STEAM_UI_UP ? count - 1 : 1)) % count;
+      continue;
+    }
+    if (button != STEAM_UI_CROSS) continue;
+    if (selected == static_cast<int>(std::size(kExecutionChoices))) {
+      DllOverridesMenu(game, page, program, &settings);
+      continue;
+    }
+    settings.execution = kExecutionChoices[selected];
+    if ((settings.execution == "auto" || settings.execution == "guest") && NeedsSeparateProcess(program, settings)) {
+      settings.execution = "separate";
+      settings.execution_set = true;
+      if (!WriteGameSettings(program, settings)) {
+        StorageMessage("GAME OPTIONS\n" + game.name + "\nSEPARATE PROCESS MODE COULD NOT BE SAVED BESIDE THE EXECUTABLE.");
+        return;
+      }
+      StorageMessage("GAME OPTIONS\nTHIS DLL OVERRIDE CANNOT BE APPLIED INSIDE THE SHARED DESKTOP GUEST. EXECUTION MODE WAS SET TO SEPARATE PROCESSES.");
+      continue;
+    }
+    settings.execution_set = true;
+    if (!WriteGameSettings(program, settings)) {
+      StorageMessage("GAME OPTIONS\n" + game.name + "\nTHE SETTING COULD NOT BE SAVED BESIDE THE EXECUTABLE.");
+      return;
+    }
+  }
+}
+
 #include "steam_nonsteam_ui.inc.cpp"
 
 // the page's view and the action behind each button
@@ -2147,6 +2596,7 @@ bp::GameView GameViewFor(Shell& shell, const Game& game, std::vector<Action>* ac
       add("MOVE", kMove);
       add("LANGUAGE", kLanguage, other_download);
       if (readable && InOrbisDesk()) add("EXECUTABLE", kExecutable);
+      if (readable && InOrbisDesk() && entry.ok) add("GAME OPTIONS", kGameOptions);
       if (InOrbisDesk() && HomeTilesAvailable()) {
         const bool tile = HomeTileMade(game.app);
         add(tile ? "REMOVE PS4 TILE" : "ADD TO PS4 HOME", kHomeTile, !tile && !entry.ok);
@@ -2303,6 +2753,13 @@ void GameScreen(Shell& shell, const Game& game) {
       case kCheckDrives: break;
       case kExecutable: SteamExecutableScreen(shell, game, record); break;
       case kHomeTile: HomeTileAction(shell, game, record); break;
+      case kGameOptions: {
+        const std::string root = GameRoot(game.app);
+        const bool full_emulation = ReadColdClient(root).on || CurrentLaunchMode(root) == kModeOnline;
+        const auto entry = orbisdesk::ChooseLaunchEntry(record.launches, record.checks, root, record.language, full_emulation);
+        if (entry.ok) GameOptionsMenu(game, view, entry.image);
+        break;
+      }
       case kPauseDownload:
         if (download) download->cancel = true;
         break;

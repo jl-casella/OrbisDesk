@@ -90,8 +90,8 @@ static const char *orbis_overlay_share_mode(const WCHAR *exe)
         return "exclusive";
     return "auto";
 }
-/* AppDefaults\<exe>\DllOverrides as "name:order|...", raw; d3d8 and d3d9 are RENDERER's and stay out. The native
- * side (native/hw_share.h pw_share_dlls) normalizes and keeps only valid names and Wine's load orders. */
+/* AppDefaults\<exe>\DllOverrides as "name:order|...", raw. The native side (native/hw_share.h pw_share_dlls)
+ * normalizes and keeps only valid names and Wine's load orders, including per-program d3d8/d3d9 overrides. */
 static void orbis_overlay_share_dlls(const WCHAR *exe,char *out,size_t size)
 {
     WCHAR key[160],name[64],data[64];
@@ -107,7 +107,7 @@ static void orbis_overlay_share_dlls(const WCHAR *exe,char *out,size_t size)
         memset(data,0,sizeof(data));
         status=RegEnumValueW(dlls,index,name,&name_size,NULL,&type,(BYTE *)data,&data_size);
         if(status==ERROR_NO_MORE_ITEMS) break;
-        if(status || type!=REG_SZ || !wcsicmp(name,L"d3d8") || !wcsicmp(name,L"d3d9")) continue;
+        if(status || type!=REG_SZ) continue;
         if(!WideCharToMultiByte(CP_UTF8,0,name,-1,name8,sizeof(name8),NULL,NULL) ||
            !WideCharToMultiByte(CP_UTF8,0,data,-1,data8,sizeof(data8),NULL,NULL)) continue;
         int written=snprintf(out+at,size-at,"%s%s:%s",at?"|":"",name8,data8);
@@ -117,10 +117,10 @@ static void orbis_overlay_share_dlls(const WCHAR *exe,char *out,size_t size)
     RegCloseKey(dlls);
 }
 /* "<overlay-share-poll>": "get <exe>" or "-"; answered "<status> <mode> <renderer choice> <exe>\t<dlls>", at most
- * the native call's 260 bytes */
+ * the 1024-byte xinput profile buffer */
 static void orbis_overlay_share_poll(void)
 {
-    char request[160],result[260],dlls[150],ignore[8];
+    char request[160],result[1024],dlls[800],ignore[8];
     const char *name,*mode="-";
     WCHAR exe[64];
     LSTATUS status=0;

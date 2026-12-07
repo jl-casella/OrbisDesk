@@ -34,6 +34,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cctype>
 #include <chrono>
 #include <cstdint>
 #include <map>
@@ -43,6 +44,7 @@
 #include <set>
 #include <string>
 #include <functional>
+#include <iterator>
 #include <thread>
 #include <vector>
 

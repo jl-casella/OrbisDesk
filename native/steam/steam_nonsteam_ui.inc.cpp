@@ -728,7 +728,7 @@ void AddNonSteam(Shell& shell) {
 }
 
 // ---- the game page of a non-Steam game ----
-enum NonSteamAction { kNsPlay, kNsResume, kNsCover, kNsEdit, kNsRemove, kNsCheck, kNsHomeTile };
+enum NonSteamAction { kNsPlay, kNsResume, kNsCover, kNsEdit, kNsRemove, kNsCheck, kNsHomeTile, kNsOptions };
 
 // What PLAY starts (PlayGame): the program, its launch options, and its folder or the program's own
 orbisdesk::LaunchEntry NonSteamEntry(const Game& game) {
@@ -789,6 +789,7 @@ bp::GameView NonSteamView(Shell& shell, const Game& game, std::vector<NonSteamAc
     if (InOrbisDesk()) add("PLAY", kNsPlay);
     add("CHANGE COVER", kNsCover);
     add("EDIT", kNsEdit);
+    if (InOrbisDesk()) add("GAME OPTIONS", kNsOptions);
     if (InOrbisDesk() && HomeTilesAvailable()) add(HomeTileMade(game.app) ? "REMOVE PS4 TILE" : "ADD TO PS4 HOME", kNsHomeTile);
     view.note = "Play starts the program through the desktop, the same way Play starts a Steam game. Big Picture comes back when "
                 "the game closes. No Steam emulator is used for a non-Steam game.";
@@ -950,6 +951,7 @@ void NonSteamScreen(Shell& shell, const Game& game) {
       case kNsEdit:
         if (EditNonSteam(shell, game)) return;
         break;
+      case kNsOptions: GameOptionsMenu(game, view, game.ns.program); break;
       case kNsRemove:
         if (RemoveNonSteam(shell, game)) return;
         break;

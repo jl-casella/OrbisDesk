@@ -3136,7 +3136,7 @@ revise('kernelbase','process','#include "kernelbase.h"\n#include "ps4_guest.h"',
  * winecrt0's __wine_load_unix_lib/__wine_unix_call are not linked into kernelbase, so this does
  * what they do: load the library by name through NtQueryVirtualMemory, and call it through
  * ntdll's exported __wine_unix_call_dispatcher. */
-struct ps4_pad_profile_params { char exe[260]; UINT32 load; };
+struct ps4_pad_profile_params { char exe[1024]; UINT32 load; }; /* tools/build-xinput-hw.py's xinput_profile_params */
 static void ps4_guest_pad_profile( const WCHAR *path, BOOL load )
 {
     static NTSTATUS (WINAPI *dispatcher)( UINT64, unsigned int, void * );

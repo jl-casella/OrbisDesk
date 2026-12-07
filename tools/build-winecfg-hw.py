@@ -113,7 +113,14 @@ revise('''            case IDC_APP_REMOVEAPP:
               break;
             case IDC_ORBIS_EXECUTION:
               if (HIWORD(wParam) == CBN_SELCHANGE) orbis_on_execution_change(hDlg);
-              break;''','Handle execution-mode selection.','appdefaults.c')
+              break;
+            case IDC_ORBIS_DLL_OVERRIDES:
+              if (HIWORD(wParam) == EN_KILLFOCUS && orbis_save_dll_overrides(hDlg))
+                  SendMessageW(GetParent(hDlg), PSM_CHANGED, (WPARAM) hDlg, 0);
+              break;
+            case IDC_ORBIS_DLL_PRESET:
+              if (HIWORD(wParam) == CBN_SELCHANGE) orbis_on_dll_preset(hDlg);
+              break;''','Handle execution-mode and import-matched DLL-preset selection.','appdefaults.c')
 
 UNITS=('theme.c','appdefaults.c')
 dry=subprocess.run(['make','-n']+[arg for unit in UNITS for arg in ('-W','../../source/programs/winecfg/'+unit)]+

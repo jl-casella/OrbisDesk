@@ -1635,13 +1635,13 @@ revise('startmenu.c','#define MENU_ID_STEAM 3\n','''#define MENU_ID_STEAM 3
 #define MENU_ID_ROOT 4
 
 /* W292: the title's native side (native/hw_pad.c pw_wine_pad_profile) through xinput1_3's Unix library,
- * call 3, as C:\\\\orbis\\\\steam-open.exe asks it; the 260-byte request is answered in place */
+ * call 3, as C:\\\\orbis\\\\steam-open.exe asks it; the 1024-byte profile request is answered in place */
 static BOOL orbis_native_call( const char *request, char *reply, size_t size )
 {
     typedef LONG (WINAPI *query_fn)( HANDLE, LPCVOID, ULONG, PVOID, SIZE_T, SIZE_T * );
     typedef LONG (WINAPI *dispatch_fn)( UINT64, unsigned int, void * );
     struct { USHORT Length, MaximumLength; WCHAR *Buffer; } name = { 18, 20, (WCHAR *)L"xinput1_3" };
-    struct { char exe[260]; UINT32 load; } params;
+    struct { char exe[1024]; UINT32 load; } params;
     /* 04.94: loaded once, as ps4_overlay_call and ps4_guest_pad_profile do. The overlay registry worker
      * (04.58) calls this every 150 ms; loading by name each time preceded every THAW/CS abort (04.90-04.93). */
     static void **dispatcher;
