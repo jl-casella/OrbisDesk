@@ -882,6 +882,18 @@ text=substitute(text,'''    if (host_start < host_end) anon_mmap_fixed( host_sta
 #else
     if (host_start < host_end) anon_mmap_fixed( host_start, host_end - host_start, PROT_NONE, 0 );
 #endif''','virtual.c')
+# W303: the high-address fallback for very large PROT_NONE reservations can return a range
+# beyond the 34 GiB host allocation cap above. Wine's protection table is sized only to that
+# cap, so create_view() asserts while recording the reservation (observed with Cyberpunk's
+# 64 GiB reservation at 128 GiB). Grow only the table's index range to the same ceiling as
+# pw_anon_reserve_high; keep host_addr_space_limit unchanged for ordinary placement policy.
+text=substitute(text,'''    pages_vprot_size = ((size_t)host_addr_space_limit >> page_shift >> pages_vprot_shift) + 1;''','''    {
+        size_t pw_vprot_limit = (size_t)host_addr_space_limit;
+#ifdef __ORBIS__
+        if (pw_vprot_limit < 0x700000000000ULL) pw_vprot_limit = 0x700000000000ULL;
+#endif
+        pages_vprot_size = (pw_vprot_limit >> page_shift >> pages_vprot_shift) + 1;
+    }''','virtual.c')
 selected=work/'virtual.c';selected.write_text(text)
 obj=work/'virtual.o'
 command=[str(selected) if arg==str(original) else str(obj) if arg==str(ROOT/'build/wine-boot/virtual.o') else arg
