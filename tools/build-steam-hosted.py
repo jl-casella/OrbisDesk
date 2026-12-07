@@ -69,7 +69,7 @@ NEW_IMPORTS={'sceNetRecv','sceNetResolverAbort','sceNetGetDnsInfo','__pthread_cl
              '__pthread_cleanup_pop_imp','pthread_equal','pw_hw_root_mode','pw_hw_steam_exe_running',
              # Steam Big Picture's native side (native/wine_hardware.c, native/hw_overlay.c), weak
              'pw_hw_bigpicture_boot','pw_hw_bigpicture_ready','pw_hw_restart_mode','pw_hw_close_title',
-             'pw_hw_open_programs',
+             'pw_hw_open_programs','pw_hw_share_steam',
              # PS4 Home-screen tiles (native/home_link_manager.c in OrbisDesk's ELF, docs/HOME_TILES.md), weak
              'pw_home_link_available','pw_home_link_lookup','pw_home_link_create','pw_home_link_remove','pw_home_link_create_icon'}
 sha=lambda p:hashlib.sha256(p.read_bytes()).hexdigest()

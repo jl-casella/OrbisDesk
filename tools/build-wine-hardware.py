@@ -26,6 +26,9 @@ parser.add_argument('--allow-build-paths',action='store_true',
                     help='development builds only: ship even if binaries still hold the build PC\'s paths (recorded in the manifest)')
 parser.add_argument('--mangohud',choices=('enabled','disabled'),default='enabled',
                     help='load the MangoHud layer (default enabled; disabled is a diagnostic control)')
+parser.add_argument('--home-forwarder',choices=('existing','build'),default='existing',
+                    help='PS4 Home tiles: existing bundles out/home-forwarder when it is there; build makes it from this '
+                         "build's wine.elf (tools/build-home-forwarder.py) and requires it (product builds)")
 args=parser.parse_args()
 for output in ('build/wine-hardware-w303','out/wine-hardware-w303','build/wine-optrace','build/pop-wine-child'):
     if (ROOT/output).is_symlink():parser.error('Writable output must be private, not a symlink: '+output)
@@ -299,6 +302,11 @@ def symbols(elf,flag):
     return {line.split()[-1] for line in listing.splitlines() if line.strip()}
 captured=sorted(symbols(ROOT/'build/wine-boot/bootstrap.elf','--undefined-only')&symbols(work/'wine.elf','--defined-only'))
 if captured:raise SystemExit('kernel imports of the proven ELF became static definitions: '+', '.join(captured))
+# PS4 Home tiles: the forwarder may import only what a running eboot imports, and this build's wine.elf is that eboot.
+# A clean workspace (the CI product build) has no earlier wine.elf, so the forwarder is made here, after the link.
+if args.home_forwarder=='build':
+    run([sys.executable,str(ROOT/'tools/build-home-forwarder.py'),'--proven-from',str(work/'wine.elf'),
+         '--proven-imports',str(ROOT/'tools/home-forwarder-proven-imports.txt')])
 env=dict(os.environ,OO_PS4_TOOLCHAIN=str(sdk))
 # W303: relative paths from the work folder: create-fself records its -in path in the SELF
 with (work/'build.log').open('a') as log:subprocess.run([str(sdk/'bin/linux/create-fself'),'-in=wine.elf',
@@ -1611,6 +1619,8 @@ if home_manifest.is_file():
         if sha(source)!=entry['sha256']:raise SystemExit('forwarder file differs from its build: '+entry['path'])
         embedded['home-links/forwarder/'+name]=source
     home_tiles['generator_files']=forwarders['generator_files']
+elif args.home_forwarder=='build':
+    raise SystemExit('--home-forwarder build: tools/build-home-forwarder.py left no out/home-forwarder/manifest.json')
 pkg=package_app(ROOT,app,out,'OrbisDesk','ORBW00002',content,version=args.app_version,filename='OrbisDesk.pkg',extra=embedded)
 manifest={'build':'W303','app_version':args.app_version,'title_id':'ORBW00002','package':str(pkg.relative_to(ROOT)),'package_sha256':sha(pkg),
     'package_bytes':pkg.stat().st_size,'eboot_sha256':sha(app/'eboot.bin'),'base_wine_elf_sha256':base['bootstrap_sha256'],

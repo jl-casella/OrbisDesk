@@ -1475,6 +1475,18 @@ void AfterPlay(Shell& shell, const Game& game, const std::string& root, const or
   }
 }
 
+// The environment an Online game starts with: what Steam gives a game it starts on a PC. steam_api's
+// RestartAppIfNecessary reads SteamAppId first (2026-12-04: Silksong, with its steam_appid.txt in place, still asked
+// Steam to start it again and quit). Not for a SteamStub game: given SteamAppId/SteamGameId, its stub asked Steam to
+// start it again (steam://run/<app>) and quit with status 53 (dev 04.51, Alice: Madness Returns, which has no
+// steam_api.dll); without them it ran on 05.64, before the variables were added.
+std::string OnlineEnvironment(std::uint32_t app, const orbisdesk::InstalledRecord& record) {
+  const bool steamstub = HasSteamStub(record);
+  note("PWSTEAM online environment app=%u steamstub=%d set=%d", app, steamstub, !steamstub);
+  if (steamstub) return "";
+  return "SteamAppId=" + std::to_string(app) + "\tSteamGameId=" + std::to_string(app);
+}
+
 // Valve Steam (Online) up to a signed-in host, as Play and an Online request (ServeOnlineRequest) both need it: the
 // entry to start, its steam_appid.txt files, and the host ready. False when it said on screen why not.
 bool PrepareOnline(Shell& shell, const Game& game, const orbisdesk::InstalledRecord& record, const std::string& root,
@@ -1488,9 +1500,7 @@ bool PrepareOnline(Shell& shell, const Game& game, const orbisdesk::InstalledRec
     StorageMessage("PLAY\n" + game.name + "\nTHE STEAM APP ID OR STARTUP PROFILE COULD NOT BE PREPARED.");
     return false;
   }
-  // what Steam gives a game it starts on a PC: steam_api's RestartAppIfNecessary reads SteamAppId first (2026-12-04:
-  // Silksong, with its steam_appid.txt in place, still asked Steam to start it again and quit)
-  entry->environment = "SteamAppId=" + std::to_string(game.app) + "\tSteamGameId=" + std::to_string(game.app);
+  entry->environment = OnlineEnvironment(game.app, record);
   return StartSteamHost(shell, game);
 }
 
@@ -1547,7 +1557,7 @@ bool ServeOnlineRequest(Shell& shell) {
     if (shell.running_app == request.app && SteamHostInUse()) {
       auto entry = orbisdesk::ChooseLaunchEntry(record.launches, record.checks, root, record.language, true);
       if (entry.ok && !args.empty()) entry.arguments += (entry.arguments.empty() ? "" : " ") + args;
-      entry.environment = "SteamAppId=" + std::to_string(request.app) + "\tSteamGameId=" + std::to_string(request.app);
+      entry.environment = OnlineEnvironment(request.app, record);
       unsigned token = 0;
       const bool sent = entry.ok && LaunchThroughExplorer(entry, &token);
       note("PWSTEAM online request beside_running=1 sent=%d", sent);
@@ -1710,6 +1720,9 @@ bool PlayGame(Shell& shell, const Game& game, const std::string& extra_arguments
   return outcome.ended;
 }
 
+// native/hw_overlay.c in OrbisDesk's ELF (weak: absent from the Steam client's own builds)
+extern "C" void pw_hw_share_steam(unsigned long app, const char* mode) __attribute__((weak));
+
 // Starts `entry` through Explorer and stays out of the way until the game ends.
 LaunchOutcome LaunchAndWait(Shell& shell, const Game& game, const orbisdesk::LaunchEntry& entry,
                             bool claim_registration) {
@@ -1753,7 +1766,13 @@ LaunchOutcome LaunchAndWait(Shell& shell, const Game& game, const orbisdesk::Lau
   shell.running_app = game.app;
   shell.running_token = token;
   shell.running_baseline = baseline < 0 ? 0 : baseline;
+  // the overlay's SHARE SETTINGS puts a Steam game's app id and launch mode in its snippet while it runs
+  if (pw_hw_share_steam && !game.non_steam) {
+    const std::string root = GameRoot(game.app);
+    pw_hw_share_steam(game.app, root.empty() ? "" : kModeNames[CurrentLaunchMode(root)]);
+  }
   outcome.ended = WaitForGame(shell);
+  if (pw_hw_share_steam) pw_hw_share_steam(0, "");
   outcome.seconds = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - launched).count();
   unsigned ended_value = 0;
   const int ended_state = LaunchReply(token, &ended_value);

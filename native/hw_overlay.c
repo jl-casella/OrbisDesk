@@ -1587,6 +1587,18 @@ static int share_write(const char *text,size_t length)
     if(!ok) unlink(temporary);
     return ok;
 }
+/* The Steam game Big Picture started (native/steam/steam_bigpicture.inc.cpp LaunchAndWait): its app id and launch
+ * mode, for SHARE SETTINGS while it runs. app 0 clears them (the game ended, or a non-Steam game). */
+static unsigned long share_steam_app;
+static char share_steam_mode[16];
+void pw_hw_share_steam(unsigned long app,const char *mode);
+void pw_hw_share_steam(unsigned long app,const char *mode)
+{
+    pthread_mutex_lock(&lock);
+    share_steam_app=app;
+    snprintf(share_steam_mode,sizeof(share_steam_mode),"%s",app && mode?mode:"");
+    pthread_mutex_unlock(&lock);
+}
 /* lock held: everything known about share_program, with or without the registry's answer */
 static void share_finish(void)
 {
@@ -1616,6 +1628,8 @@ static void share_finish(void)
     if(keys) fclose(keys);
     if(pw_hw_app_version) snprintf(share.version,sizeof(share.version),"%s",pw_hw_app_version());
     if(pw_hw_app_release) snprintf(share.release,sizeof(share.release),"%s",pw_hw_app_release());
+    share.steam_app=share_steam_app;
+    snprintf(share.steam_mode,sizeof(share.steam_mode),"%s",share_steam_mode);
     pw_share_snippet(&share,share_snippet,sizeof(share_snippet));
     pw_share_url(&share,share_snippet,share_url,sizeof(share_url));
     /* the form URL; when it does not fit version 20, the snippet alone, which a phone can still paste */
