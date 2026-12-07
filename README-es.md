@@ -10,6 +10,8 @@ Empezar con IA: [guía de trabajo](AGENTS-es.md) e [índice completo](docs/INDEX
 
 Escritorio y aplicaciones Windows para PS4, basado en Wine, WoW64 y gráficos nativos. Desde W283, la interfaz, los paquetes y el código propio usan OrbisDesk. Ver [cambio de nombre y compatibilidad](docs/REBRANDING_ORBISDESK-es.md).
 
+Comunidad: únete al [Discord de Playden](https://discord.gg/wd8UjExpPA) y busca el subgrupo de OrbisDesk.
+
 
 Base experimental para portar prospero-win a PS4 y medir sus requisitos en shadPS4. **Ya ejecuta un EXE PE32 que llama a una DLL propia por su IAT en el fork local de shadPS4**, con retorno 42 y relocaciones verificadas. El ELF incorpora el traductor x86 real de prospero-win y adaptadores de memoria, TLS y proceso para PS4. Se compilan DLL PE32 reales de Wine. En el fork Linux, Wine arranca dentro del proceso y ejecuta console32-bare.exe con el traductor como proveedor WoW64 (incremento 23); el oficial sigue bloqueado en esa campaña histórica. Ya hay validación posterior en PS4 real, detallada a continuación.
 
@@ -34,6 +36,9 @@ Base experimental para portar prospero-win a PS4 y medir sus requisitos en shadP
 
 Juegos reportados funcionando en PS4 física. Los resultados dependen del juego y
 la build; esta lista no implica compatibilidad completa ni haber terminado cada juego.
+Los jugadores también pueden reportar juegos, con la configuración que usaron, con el
+formulario de [reportes de compatibilidad](docs/COMPATIBILITY_REPORTS-es.md); los reportes aceptados aparecen en el
+[sitio de compatibilidad](https://jl-casella.github.io/OrbisDesk/).
 
 - Age of Empires 2
 - Alan Wake's American Nightmare — descargado mediante el cliente no oficial de Steam incluido, con su emulador de Steam (gbe_fork) activado desde la página del juego y Gráficos del overlay en wined3d + OpenGL (con DXVK y con wined3d + Vulkan se cuelga).

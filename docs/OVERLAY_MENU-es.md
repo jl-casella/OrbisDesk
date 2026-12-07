@@ -12,7 +12,7 @@ Todas las secciones tienen un encabezado seleccionable del EXE. Subí desde el p
 
 **Agregar EXE** abre un campo local con teclado en pantalla: ingresá un nombre como `hl2.exe`, no una ruta, y apretá OPTIONS o Enter. Este teclado no envía teclas a la aplicación en ejecución. Círculo vuelve a la lista; L1/R1 mueven el cursor, Cuadrado borra, L2 cambia Shift y R2 cambia los símbolos.
 
-Al abrirse, el editor elige el programa actual del runtime, o el último nombre elegible si está al frente el escritorio. El perfil permanece fijo hasta elegir otro o reabrir el menú, aunque arranque o cierre un programa. EN EJECUCIÓN refleja el seguimiento de inicios/cierres, no una detección independiente de la ventana al frente. El historial conserva 128 nombres y su arquitectura conocida como `profile.<exe>=0|32|64` en `overlay.ini`, separados de los 64 lugares de preferencias; las preferencias guardadas también aparecen si salen del historial. Los inicios anteriores a esta función necesitan una preferencia del overlay ya guardada o agregar el nombre manualmente. No se enumeran AppDefaults que sólo existan en el registro.
+Al abrirse, el editor elige el programa actual del runtime, o el último nombre elegible si está al frente el escritorio. El perfil permanece fijo hasta elegir otro o reabrir el menú, aunque arranque o cierre un programa. EN EJECUCIÓN refleja el seguimiento de inicios/cierres, no una detección independiente de la ventana al frente. Los hosts de servicios y dispositivos de Wine en segundo plano (`services.exe`, `winedevice.exe`, `plugplay.exe`, `rpcss.exe`, `svchost.exe`, `wineboot.exe`, `winemenubuilder.exe`, `conhost.exe`) no se siguen: cambiar el CONTROL reinicia el dispositivo del mando y arranca `services.exe`, que no debe quedarse con los ajustes en curso del juego (ALPHA-4 04.44, GTA III). El historial conserva 128 nombres y su arquitectura conocida como `profile.<exe>=0|32|64` en `overlay.ini`, separados de los 64 lugares de preferencias; las preferencias guardadas también aparecen si salen del historial. Los inicios anteriores a esta función necesitan una preferencia del overlay ya guardada o agregar el nombre manualmente. No se enumeran AppDefaults que sólo existan en el registro.
 
 FPS, generación de cuadros, estirar, cursor, tipo de control y mapeo de teclas editan el EXE elegido. Los cambios se aplican de inmediato sólo si es dueño de los ajustes actuales del runtime; otro perfil aplica en su próximo inicio sin alterar los ajustes ni la entrada en curso. El pie indica este alcance. Renderer siempre aplica al próximo inicio, mediante el puente existente de Wine AppDefaults del escritorio; un EXE conocido como de 64 bits conserva la restricción de sólo 32 bits después de reiniciar. Un pedido de renderer en curso impide cambiar de perfil hasta completarse/vencer y sobrevive al cierre del programa. Si falla el guardado de preferencias, conserva los valores anteriores en memoria y en disco. Los mapeos se guardan de forma atómica.
 
@@ -29,6 +29,8 @@ Todos los pedidos GET y SET tienen ahora un límite de tres segundos, incluso un
 ### Intercambios del control
 
 CONTROLES suma dos interruptores independientes, apagados por defecto y guardados para el EXE elegido: **INTERCAMBIAR STICKS** (`swapsticks.<exe>=on`) intercambia los dos ejes de los sticks izquierdo/derecho y L3/R3; **INVERTIR A/B Y X/Y** (`swapbuttons.<exe>=on`) intercambia Cruz/Círculo y Cuadrado/Triángulo. Intercambiar sticks pasa una función de mouse del stick izquierdo al stick físico derecho y viceversa, sin reescribir el perfil de teclas.
+
+**MOUSE STICK DERECHO** (05.22) reemplaza el interruptor MOUSE de toda la sesión. Viene apagado y se guarda por EXE como `rstickmouse.<exe>=on`. Encendido, el stick derecho mueve el mouse con movimiento relativo, también en modo juego, y eso pisa el uso que el juego hace de ese stick: XInput, DirectInput y el reporte DualSense lo ven centrado, y R3 sigue siendo un botón. Sin él, un juego que lee XInput (modo juego, por ejemplo GTA III) no tiene puntero por stick y sólo el touchpad mueve el mouse. El touchpad sigue siendo mouse en ambos casos. Con INTERCAMBIAR STICKS también encendido, primero se aplica el intercambio, así que cada stick conserva el rol que se le dio: el stick físico izquierdo es el mouse y el físico derecho es el stick izquierdo del juego.
 
 Ambos usan el mismo alcance inmediato/al próximo inicio que los demás ajustes del perfil. La entrada se transforma una sola vez, después de que el overlay y los menús nativos de Steam lean el mando físico y antes de publicar el estado del control o generar eventos de mouse/teclas. Así XInput, las rutas HID/DualSense y los perfiles de teclas/mouse comparten la misma disposición lógica. Los botones de confirmar/volver y la navegación del overlay no cambian; el teclado/mouse USB tampoco. No se agregan lecturas de configuración durante el sondeo de entrada. Las pruebas de host cubren todas las combinaciones de botones frontales/clics, direcciones de ejes, ambos interruptores juntos, persistencia, reversión ante fallos y aislamiento de perfiles inactivos; falta probar el comportamiento en consola.
 
@@ -61,11 +63,12 @@ Los colores son los del cliente de Steam: página `#1b2838`, franja `#171a21`, r
 | CONTROLES | CONTROL: genérico, Xbox 360, Xbox One, DualSense | deslizador | por programa, `pad.<exe>=` |
 | | INTERCAMBIAR STICKS | interruptor | por programa, `swapsticks.<exe>=on` |
 | | INVERTIR A/B Y X/Y | interruptor | por programa, `swapbuttons.<exe>=on` |
-| | MOUSE | interruptor | sólo esta sesión |
+| | MOUSE STICK DERECHO (05.22) | interruptor, apagado por defecto | por programa, `rstickmouse.<exe>=on` |
 | | CURSOR: juego, siempre, oculto | deslizador | por programa, `cursor.<exe>=` |
 | | MAPEO DE TECLAS (04.36) | acción: una pantalla con los botones del mando y sus teclas | por programa, `C:\orbis\padmaps\<exe>.ini` |
 | | TECLADO | acción: el teclado en pantalla | no |
 | SISTEMA | IDIOMA: español, inglés | deslizador | `lang=` |
+| | COMPARTIR AJUSTES | acción: un código QR con los ajustes del perfil elegido para un reporte de compatibilidad | `C:\orbis\compat\<exe>.txt` (solo lectura) |
 | SALIR | CERRAR EL PROGRAMA (VOLVER AL ESCRITORIO para un programa que corre solo) | acción | no |
 
 `overlay.ini`, `padtype.txt` y los valores del registro se escriben igual que antes. Los archivos existentes no necesitan cambios.
@@ -94,6 +97,35 @@ RENDERIZADO sólo se aplica a programas de 32 bits, así que queda en gris para 
 
 SALIR pide dos pulsaciones: X en la barra entra a la sección, y X en CERRAR EL PROGRAMA lo cierra. La ayuda avisa que el programa no pregunta y que lo no guardado se pierde.
 
+## COMPARTIR AJUSTES
+
+SISTEMA → COMPARTIR AJUSTES (X) abre una pantalla sobre toda la salida para el perfil de EXE elegido, como MAPEO DE
+TECLAS. Le pide al worker de registro de Explorer el modo de ejecución y los DLL overrides, espera hasta tres segundos
+(`LEYENDO EL REGISTRO...`) y después muestra:
+
+- a la izquierda, un código QR sobre blanco del formulario de reporte de compatibilidad con los ajustes de este perfil
+  ya completos ([reportes de compatibilidad](COMPATIBILITY_REPORTS-es.md#exportar-la-configuración-compartir-ajustes));
+- a la derecha, los valores que contiene: versión, arquitectura, modo de ejecución, renderizado, límite de FPS,
+  generación de cuadros, estirar, control, cursor, los intercambios, mouse en el stick derecho, mapeo de teclas y los
+  DLL overrides, y después dónde se guardó el archivo de texto, `C:\orbis\compat\<exe>.txt`.
+
+Mientras corre un juego de Steam que inició Steam Big Picture, la línea de configuración también lleva su app id y su
+modo de inicio (`app=…;steam=…`), que completan los campos Steam app id y Steam launch mode del formulario. Big Picture
+se los pasa al overlay cuando el juego arranca y los borra cuando termina (`pw_hw_share_steam`); un juego que no es de
+Steam no lleva ninguno.
+
+X vuelve a leer todo y reescribe el archivo; O vuelve a SISTEMA. Solo lee ajustes, así que la banda dice
+`PERFIL ELEGIDO: SOLO LECTURA`. Sin respuesta del registro, la pantalla lo dice y deja afuera el modo y los DLL
+overrides. El intercambio con el registro es `<overlay-share-poll>` / `<overlay-share-result>` (native/hw_pad.c,
+platform/ps4/pw_overlay_registry_guest.inc.c); la línea de configuración, el link y el texto del archivo los arma
+[hw_share.h](../native/hw_share.h). Log: `PWOVERLAY share exe=… registry=0|1 mode=… dlls=… render=… url=…
+qr=<versión> saved=0|1`.
+
+Validación: `tests/test_overlay_share_host.py` maneja el overlay real en el host (el ítem, un pedido, su respuesta,
+una respuesta equivocada o tardía, el vencimiento, el archivo, un perfil de 64 bits, sin perfil), decodifica el QR con
+un lector independiente y controla la línea de configuración con `tools/compat_report.py`. Todavía no está en un
+paquete ni se probó en una consola.
+
 ## MAPEO DE TECLAS (04.36)
 
 CONTROLES → MAPEO DE TECLAS le da a cada botón y dirección de stick una tecla o un clic del mouse para el perfil de EXE elegido. Es para juegos que sólo leen el teclado y el mouse. X abre una pantalla sobre toda la salida, incluso con ese programa cerrado; primero elegí/agregá un EXE si no hay un perfil seleccionado.
@@ -120,7 +152,7 @@ CONTROLES → MAPEO DE TECLAS le da a cada botón y dirección de stick una tecl
 - **El valor a la derecha de una fila** es uno de estos:
   - su tecla, en color de acento mientras difiere del archivo guardado;
   - `--`, si no tiene tecla. Va en color de acento cuando se está quitando una tecla guardada;
-  - `AUTO: <flecha>`, apagado, en una dirección del stick izquierdo sin tecla. Cuando un perfil tiene teclas, `hw_pad.c` le da al stick izquierdo las flechas;
+  - `AUTO: W`, `AUTO: S`, `AUTO: A` o `AUTO: D`, apagado, en una dirección del stick izquierdo sin asignación. Cuando un perfil tiene teclas, `hw_pad.c` asigna WASD al stick izquierdo; las líneas explícitas `stick_up/down/left/right` reemplazan esos valores predeterminados;
   - `PUNTERO`, apagado, en un stick que `stick = mouse` o `rstick = mouse` deja como puntero o como vista con el mouse;
   - `SISTEMA`, en SHARE. El sistema se queda con ese botón: el estado del mando del SDK no tiene un bit para él, así que no se puede mapear. X sobre él sólo muestra un aviso.
 - **La franja de abajo, como en el menú.** Lleva la ayuda y la línea de botones:
@@ -163,8 +195,9 @@ L3+R3 cierra todo desde cualquiera de los dos lugares, y se descartan los cambio
 - Las direcciones del stick derecho no valen con `rstick = mouse`. La pantalla quita esa línea, y lo mismo `stick = mouse`, cuando una dirección de ese stick recibe una tecla.
 - Las reglas de W181 no cambian:
   - cuando un perfil tiene una tecla, los botones sin tecla no mandan nada;
-  - el stick izquierdo manda las flechas salvo que se lo nombre o haya `stick = mouse`;
-  - las teclas no van mientras un programa lee el mando por XInput (modo juego).
+  - el stick izquierdo manda W/S/A/D salvo que se lo nombre o haya `stick = mouse`;
+  - mientras un programa lee el mando por XInput (modo juego), las direcciones de los sticks no mandan teclas y el juego lee los sticks.
+- 05.23: un botón con tecla manda su tecla también en modo juego (en GTA III, OPTIONS = escape antes no hacía nada). XInput, DirectInput y el reporte DualSense ven ese botón suelto, y L2/R2 también como gatillos, así el juego no recibe dos veces la misma pulsación; los botones sin tecla y los sticks llegan al juego como antes.
 - La ayuda de la pantalla lo dice.
 
 Límites:

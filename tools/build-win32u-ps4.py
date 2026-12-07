@@ -2019,6 +2019,133 @@ revise('dlls/win32u/ps5drv.c','''        if (background)
                                                  0, screen_width, screen_height};
         for (i = full >= 0 ? (UINT)full : 0; i < (full >= 0 ? (UINT)full + 1 : window_count); i++)
         {''','Show a window covering the monitor full screen (W248).')
+# W305 (run-0143: Half-Life set 640x480 and its window 0x5006c was full screen; when a game started, focus went to
+# another of its windows and the full screen window was lost, PoP D.6 finding no shown window at 0,0 covering the
+# mode, while the game kept presenting 640x480 frames into 0x5006c: the desktop showed, as if there were no viewport):
+# the window last full screen at a mode a game set stays full screen while that mode holds and its Vulkan image is
+# at the mode's size, drawn over the whole view whatever its stacking, rect or visibility became.
+revise('dlls/win32u/ps5drv.c','''        for (i = full >= 0 ? (UINT)full : 0; i < (full >= 0 ? (UINT)full + 1 : window_count); i++)
+        {''','''        /* W305: the kept window and the windows above it */
+        for (i = full >= 0 ? (UINT)full : 0; i < (kept >= 0 ? window_count : full >= 0 ? (UINT)full + 1 : window_count); i++)
+        {''','Draw the windows above the kept window (W305).')
+revise('dlls/win32u/ps5drv.c','''        BOOL mode_full = FALSE;  /* PoP D.6: found at the mode a game set */
+''','''        BOOL mode_full = FALSE;  /* PoP D.6: found at the mode a game set */
+        INT kept = -1;  /* W305: the window kept full screen */
+''','The window kept full screen (W305).')
+revise('dlls/win32u/ps5drv.c','''        if (full >= 0)
+        {
+            view_width = min( (UINT)monitor_rect.right, screen_width );''','''        {
+            extern UINT pw_mode_set_width, pw_mode_set_height;
+            static HWND last_full;  /* W305: the window last full screen at a mode a game set */
+            static HWND traced;
+
+            if (!fit && full < 0 && last_full && pw_mode_set_width && pw_mode_set_height &&
+                (pw_mode_set_width < screen_width || pw_mode_set_height < screen_height))
+                for (i = 0; i < window_count; i++)
+                {
+                    const struct ps5_window *window = &windows[i];
+
+                    if (window->hwnd != last_full) continue;
+                    if (window->vk_pixels && window->vk_width == pw_mode_set_width &&
+                        window->vk_height == pw_mode_set_height)
+                    {
+                        full = kept = i;
+                        mode_full = TRUE;
+                    }
+                    /* why D.6 lost it: once per window */
+                    if (traced != window->hwnd)
+                    {
+                        traced = window->hwnd;
+                        fprintf( stderr, "PWSINK W305 kept=%d hwnd=%p shown=%d topmost=%d index=%u/%u visible %d,%d-%d,%d "
+                                 "client %d,%d-%d,%d vk=%ux%u mode %ux%u monitor %d,%d-%d,%d\\n", kept >= 0, window->hwnd,
+                                 (int)window->shown, (int)window->topmost, i, window_count, (int)window->visible.left,
+                                 (int)window->visible.top, (int)window->visible.right, (int)window->visible.bottom,
+                                 (int)window->client.left, (int)window->client.top, (int)window->client.right,
+                                 (int)window->client.bottom, window->vk_pixels ? window->vk_width : 0,
+                                 window->vk_pixels ? window->vk_height : 0, pw_mode_set_width, pw_mode_set_height,
+                                 (int)monitor_rect.left, (int)monitor_rect.top, (int)monitor_rect.right,
+                                 (int)monitor_rect.bottom );
+                    }
+                    break;
+                }
+            if (!fit && full >= 0 && kept < 0)
+            {
+                if (pw_mode_set_width && (pw_mode_set_width < screen_width || pw_mode_set_height < screen_height))
+                    last_full = windows[full].hwnd;
+                else last_full = NULL;
+                traced = NULL;
+            }
+        }
+        if (full >= 0)
+        {
+            view_width = min( (UINT)monitor_rect.right, screen_width );''','Keep the full screen window while its game presents at the mode (W305).')
+revise('dlls/win32u/ps5drv.c','''            if (!window->shown) continue;
+            if (window->pixels)
+                layers[count++] = (struct ps5_layer){window->pixels, window->visible.left, window->visible.top,
+                    right, bottom, window->pixels_width, 0, right - window->visible.left, bottom - window->visible.top};
+            /* W152: its Vulkan frame over the client area, right above the window */
+            if (window->vk_pixels)''','''            if ((INT)i == kept)
+            {
+                /* W305: its image over the whole view, as the game set the mode */
+                layers[count++] = (struct ps5_layer){window->vk_pixels, 0, 0, view_width, view_height, window->vk_stride,
+                    PS5_LAYER_IMAGE | window->vk_flags, window->vk_width, window->vk_height};
+                continue;
+            }
+            /* W305: over it, the game's other windows above it (run-0161: Half-Life's Esc menu stayed invisible);
+             * not the topmost ones, the taskbar left out as for W248 */
+            if (kept >= 0 && window->topmost) continue;
+            if (!window->shown) continue;
+            if (window->pixels)
+                layers[count++] = (struct ps5_layer){window->pixels, window->visible.left, window->visible.top,
+                    right, bottom, window->pixels_width, 0, right - window->visible.left, bottom - window->visible.top};
+            /* W152: its Vulkan frame over the client area, right above the window */
+            if (window->vk_pixels)''','Draw the kept window over the view (W305).')
+# W307 (run-0165: Half-Life's Esc menu showed its last game frame full screen instead of the menu): one window holds
+# both its OpenGL (Vulkan through Zink) frames and its GDI menu. Its last Vulkan image stayed a layer over the client
+# area after the game stopped presenting, hiding what GDI painted there. On Windows GDI painting into the window replaces
+# the stopped frame. A GDI flush into a window whose Vulkan frames stopped 250 ms ago or more drops the image layer;
+# the next frame brings it back.
+revise('dlls/win32u/ps5drv.c','''    UINT64 vk_swapchain;
+''','''    UINT64 vk_swapchain;
+    DWORD vk_time;          /* W307: NtGetTickCount of its last Vulkan frame */
+''','When the window last presented a Vulkan frame (W307).')
+revise('dlls/win32u/ps5drv.c','''        window->vk_swapchain = swapchain;
+        present_screen();''','''        window->vk_swapchain = swapchain;
+        window->vk_time = NtGetTickCount();  /* W307 */
+        present_screen();''','When the window last presented a Vulkan frame (W307).')
+revise('dlls/win32u/ps5drv.c','''            if (shape_bits && gpu_layers) apply_shape( window, rect, &target, shape_info, shape_bits );
+''','''            if (shape_bits && gpu_layers) apply_shape( window, rect, &target, shape_info, shape_bits );
+            /* W307: GDI paints over a Vulkan image the program no longer presents */
+            if (window->vk_pixels && NtGetTickCount() - window->vk_time >= 250)
+            {
+                if (pw_trace_enabled())
+                    fprintf( stderr, "PWSINK W307 stale image dropped hwnd=%p %ux%u idle_ms=%u\\n", window->hwnd,
+                             window->vk_width, window->vk_height, (UINT)(NtGetTickCount() - window->vk_time) );
+                window->vk_pixels = NULL;
+            }
+''','A GDI paint replaces a stopped Vulkan image (W307).')
+# W308 (run-0167: Half-Life went black once a game started): it renders its OpenGL in its menu window and shows the
+# engine's own window, a popup it never paints (no background brush), over it. On Windows a window that never paints
+# leaves the screen as it was, so the game shows through it; here W248 chose the popup as the full screen window and
+# drew it alone: black. A window that never had a GDI paint or a Vulkan image is see-through for the full screen choice.
+revise('dlls/win32u/ps5drv.c','''    DWORD vk_time;          /* W307: NtGetTickCount of its last Vulkan frame */
+''','''    DWORD vk_time;          /* W307: NtGetTickCount of its last Vulkan frame */
+    BOOL painted;           /* W308: a GDI flush reached it */
+''','Whether a window ever painted (W308).')
+revise('dlls/win32u/ps5drv.c','''            if (shape_bits && gpu_layers) apply_shape( window, rect, &target, shape_info, shape_bits );
+            /* W307: GDI paints over a Vulkan image the program no longer presents */''','''            window->painted = TRUE;  /* W308 */
+            if (shape_bits && gpu_layers) apply_shape( window, rect, &target, shape_info, shape_bits );
+            /* W307: GDI paints over a Vulkan image the program no longer presents */''','Whether a window ever painted (W308).')
+revise('dlls/win32u/ps5drv.c','''                if (!window->shown) continue;
+                if (window->visible.left <= 0 && window->visible.top <= 0 && window->visible.right >= monitor_rect.right &&''','''                if (!window->shown) continue;
+                if (!window->painted && !window->vk_pixels) continue;  /* W308: never painted, see-through */
+                if (window->visible.left <= 0 && window->visible.top <= 0 && window->visible.right >= monitor_rect.right &&''',
+       'A window that never painted is not the full screen window (W308).')
+revise('dlls/win32u/ps5drv.c','''                    /* topmost ones too (d23 on hardware: Prince of Persia's window under DXVK is topmost) */
+                    if (!window->shown) continue;''','''                    /* topmost ones too (d23 on hardware: Prince of Persia's window under DXVK is topmost) */
+                    if (!window->shown) continue;
+                    if (!window->painted && !window->vk_pixels) continue;  /* W308 */''',
+       'A window that never painted is not the full screen window (W308).')
 # W248: every display mode change, with its thread (the guests share explorer's process; kernelbase's PWGUEST
 # lines name their threads and it restores the mode when the guest ends).
 revise('dlls/win32u/sysparams.c','''    if (is_virtual_desktop() || emulate_modeset) ret = DISP_CHANGE_SUCCESSFUL;
@@ -2038,6 +2165,85 @@ revise('dlls/win32u/sysparams.c','''    if (is_virtual_desktop() || emulate_mode
         pw_mode_set_height = displays->dmPelsHeight;
     }
 ''','Log display mode changes (W248).')
+# W310 (Half-Life's Esc menu, W303 run-0172: cut to 512x384 at 640x480): wined3d pins a full-screen window's visible rect
+# to the mode it set (D3DKMT_ESCAPE_SET_PRESENT_RECT_WINE). Half-Life grew its window to 640x480 while 400x300 held,
+# then set 640x480 with ChangeDisplaySettings; the rect kept 400x300 and the surface stayed 512x384. Each mode a
+# thread sets moves its windows' pinned rects to the new mode and gives them their surfaces again.
+revise('dlls/win32u/sysparams.c','''        pw_mode_set_width = displays->dmPelsWidth;
+        pw_mode_set_height = displays->dmPelsHeight;
+    }
+''','''        pw_mode_set_width = displays->dmPelsWidth;
+        pw_mode_set_height = displays->dmPelsHeight;
+    }
+    if (ret == DISP_CHANGE_SUCCESSFUL)
+    {
+        RECT mode_rect = {0, 0, (INT)displays->dmPelsWidth, (INT)displays->dmPelsHeight};
+        DWORD tid = GetCurrentThreadId();
+        HWND *list = list_window_children( NtUserGetDesktopWindow() );
+        UINT n;
+
+        for (n = 0; list && list[n]; n++)
+        {
+            WND *win;
+            BOOL pinned = FALSE;
+            RECT was = {0};
+
+            if (get_window_thread( list[n], NULL ) != tid) continue;
+            if (!(win = get_win_ptr( list[n] )) || win == WND_OTHER_PROCESS || win == WND_DESKTOP) continue;
+            if (!IsRectEmpty( &win->present_rect ) && !EqualRect( &win->present_rect, &mode_rect ))
+            {
+                was = win->present_rect;
+                win->present_rect = mode_rect;
+                pinned = TRUE;
+            }
+            release_win_ptr( win );
+            if (!pinned) continue;
+            ERR( "PWSINK W310 present rect hwnd=%p %s -> %s\\n", list[n], wine_dbgstr_rect( &was ),
+                 wine_dbgstr_rect( &mode_rect ) );
+            list[framed++] = list[n];
+        }
+        if (list) list[framed] = 0;
+        w310_frames = list;
+    }
+''',"A mode change moves the pinned full-screen rects of a thread's windows (W310).")
+# W314 (Half-Life froze opening its pause menu, W303 run-0201): W310's SetWindowPos ran with the display devices
+# locked; its WM_NCCALCSIZE reached the game's window procedure, which asked for display information and waited on
+# that lock in the same thread. The frames change once the lock is released and the new mode is announced.
+revise('dlls/win32u/sysparams.c','''    if (ret == DISP_CHANGE_SUCCESSFUL)
+    {
+        RECT mode_rect = {0, 0, (INT)displays->dmPelsWidth, (INT)displays->dmPelsHeight};
+        DWORD tid = GetCurrentThreadId();
+        HWND *list = list_window_children( NtUserGetDesktopWindow() );
+        UINT n;
+''','''    HWND *w310_frames = NULL;  /* W314: given their frames after unlock_display_devices */
+    if (ret == DISP_CHANGE_SUCCESSFUL)
+    {
+        RECT mode_rect = {0, 0, (INT)displays->dmPelsWidth, (INT)displays->dmPelsHeight};
+        DWORD tid = GetCurrentThreadId();
+        HWND *list = list_window_children( NtUserGetDesktopWindow() );
+        UINT n, framed = 0;
+''',"W310's window list is kept for after the display lock (W314).")
+revise('dlls/win32u/sysparams.c','''    display_mode_changed( TRUE );
+    return ret;
+}
+''','''    display_mode_changed( TRUE );
+    if (w310_frames)  /* W314 */
+    {
+        UINT n;
+
+        for (n = 0; w310_frames[n]; n++)
+            NtUserSetWindowPos( w310_frames[n], 0, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER |
+                                SWP_NOACTIVATE | SWP_FRAMECHANGED );
+        free( w310_frames );
+    }
+    return ret;
+}
+''',"Windows whose pinned rects moved get their frames after the display lock is released (W314).")
+# W315 (Half-Life's menu buttons black, W303 run-0201): with the display at 16 bits, CreateCompatibleBitmap makes
+# 16-bit device bitmaps; GetDIBits refused every one (ret=0) as upstream only expects 1 and 32-bit ones, so the
+# button blend read nothing. A 16 or 24-bit device bitmap is stored as plain BI_RGB, which converts like any DIB.
+revise('dlls/win32u/dib.c','''    if (!is_bitmapobj_dib( bmp ) && (src_info->bmiHeader.biBitCount != 1 && src_info->bmiHeader.biBitCount != 32))''','''    if (!is_bitmapobj_dib( bmp ) && (src_info->bmiHeader.biBitCount != 1 && src_info->bmiHeader.biBitCount != 16 &&
+                                     src_info->bmiHeader.biBitCount != 24 && src_info->bmiHeader.biBitCount != 32))''',"GetDIBits reads 16 and 24-bit device bitmaps (W315).")
 # W251 (W249: SuperMarioKart's 64 MiB placed map found no flexible memory next to explorer): the placed range is
 # a reservation until RADV maps its alias there; then it is read/write.
 revise('dlls/win32u/vulkan.c','''        if (NtAllocateVirtualMemory( GetCurrentProcess(), &placed_info.pPlacedAddress, zero_bits,
@@ -2448,10 +2654,12 @@ revise('dlls/win32u/sysparams.c','''    static SIZE default_sizes[] =
         {1280, 1024},
         /* 5:3 */
         {1280,  768},
-    };''','''    /* OrbisDesk W265: the sizes a game may choose; ps5drv shows the one set full screen, scaled (W248) */
+    };''','''    /* OrbisDesk W265: the sizes a game may choose; ps5drv shows the one set full screen, scaled (W248).
+     * W306 (run-0161: Half-Life's saved 400x300 was refused, DISP_CHANGE_BADMODE, and it drew 400x300 in the corner of
+     * the 640x480 it had set before): the small 4:3 modes Windows drivers offer too */
     static SIZE default_sizes[] =
     {
-        { 640,  480}, { 800,  600}, {1024,  768}, {1152,  864}, {1280,  720},
+        { 320,  240}, { 400,  300}, { 512,  384}, { 640,  480}, { 800,  600}, {1024,  768}, {1152,  864}, {1280,  720},
         {1280,  960}, {1280, 1024}, {1366,  768}, {1600,  900}, {1920, 1080},
     };''','The display mode sizes offered (W265).')
 revise('dlls/win32u/sysparams.c','''static DEVMODEW *get_virtual_modes( const DEVMODEW *initial, const DEVMODEW *maximum,
@@ -3438,6 +3646,62 @@ revise('dlls/win32u/ps5drv.c','''    RECT vk_rect;
 revise('dlls/win32u/ps5drv.c','''        window->vk_rect = fit_image( child || IsRectEmpty( &window->client ) ? client : &window->client, width, height );''',
        '''        window->vk_rect = fit_image( child || IsRectEmpty( &window->client ) ? client : &window->client, width, height );
         window->vk_child = child;''','Whose image a layer is (ESTIRAR).')
+# Home tiles (05.28 run-0064, 05.29 run-0076/0078: NFSMW started from a PS4 Home tile, steam-open the title's program
+# and no explorer, stayed 4:3 over the wallpaper and ESTIRAR did nothing). The game set 1280x960 and the monitor
+# rect took it, but its window kept the desktop's 1280x720: its 1280x960 Vulkan image was fitted inside the client,
+# (160,0)-(1120,720). No window covered the monitor and the mode is not below the desktop, so neither W248 nor
+# PoP D.6 found it. From explorer (PLAY, the desktop) the same window grows to the mode. The highest shown window
+# covering the desktop at 0,0 with its own Vulkan image, while a mode other than the desktop's is set, is full
+# screen too: as an emulated mode, its image becomes the view (ESTIRAR above), so the aspect is kept or, with
+# ESTIRAR, the output filled, no wallpaper or other window around it.
+# 05.30 (run-0081/0083, from a tile): the rule found the window ("fullscreen desktop_window") but the view stayed
+# 1280x720 with the image at (160,0)-(1120,720), still 4:3. Without explorer's desktop Wine emulates 1280x960 by
+# scaling it into the 1280x720 screen, so the window's client (screen pixels) is already (160,0)-(1120,720): the
+# image fills its client, and the ESTIRAR block took that as "no bars". A window found here has its image made the
+# view even when it fills its client; the bars are Wine's, between the client and the screen.
+revise('dlls/win32u/ps5drv.c','''        if (mode_full)  /* PoP D.6 */
+''','''        BOOL desktop_full = FALSE;  /* found below: its image is the view even when it fills its client (05.30) */
+        {
+            extern UINT pw_mode_set_width, pw_mode_set_height;
+
+            if (!fit && full < 0 && pw_mode_set_width && pw_mode_set_height &&
+                (pw_mode_set_width != screen_width || pw_mode_set_height != screen_height))
+                for (i = window_count; i-- > 0;)
+                {
+                    const struct ps5_window *window = &windows[i];
+
+                    if (!window->shown) continue;
+                    if (window->vk_pixels && !window->vk_child && window->visible.left <= 0 && window->visible.top <= 0 &&
+                        window->visible.right >= (INT)screen_width && window->visible.bottom >= (INT)screen_height)
+                    {
+                        static HWND logged;
+
+                        full = i;
+                        desktop_full = TRUE;
+                        if (logged != window->hwnd)
+                        {
+                            logged = window->hwnd;
+                            fprintf( stderr, "PWSINK fullscreen desktop_window hwnd=%p mode=%ux%u image=%ux%u client=%d,%d-%d,%d "
+                                     "at=%d,%d-%d,%d\\n", window->hwnd, pw_mode_set_width, pw_mode_set_height,
+                                     window->vk_width, window->vk_height, (int)window->client.left,
+                                     (int)window->client.top, (int)window->client.right, (int)window->client.bottom,
+                                     (int)window->vk_rect.left, (int)window->vk_rect.top, (int)window->vk_rect.right,
+                                     (int)window->vk_rect.bottom );
+                        }
+                        break;
+                    }
+                    if (!window->topmost) break;
+                }
+        }
+        if (mode_full)  /* PoP D.6 */
+''','A window kept at the desktop size under a larger mode is full screen (home tiles, 05.29).')
+revise('dlls/win32u/ps5drv.c','''                if (image.left <= window->client.left && image.top <= window->client.top &&
+                    image.right >= window->client.right && image.bottom >= window->client.bottom)
+                    SetRectEmpty( &image );  /* it fills its window: no bars */''','''                if (!desktop_full &&  /* 05.30: Wine's scaled mode puts the bars outside the client */
+                    image.left <= window->client.left && image.top <= window->client.top &&
+                    image.right >= window->client.right && image.bottom >= window->client.bottom)
+                    SetRectEmpty( &image );  /* it fills its window: no bars */''',
+       'A window kept at the desktop size under a larger mode has its image as the view (home tiles, 05.30).')
 # 04.19 (SeaMonkey on OpenGL through Zink: a blue area over its title bar, run-0219 has no line that places it): the
 # first frame of each swapchain in a window logs where its image goes, and the next two stacks are listed.
 revise('dlls/win32u/ps5drv.c','''        window->vk_rect = fit_image( child || IsRectEmpty( &window->client ) ? client : &window->client, width, height );
@@ -3697,6 +3961,25 @@ manifest['revisions'].append({'path':'dlls/win32u/vulkan.c + ps5drv.c',
 
 target=overlay/'dlls/win32u/freetype.c'
 target.write_text(target.read_text().replace('dlclose(ft_handle);','/* Static FreeType: no dynamic library handle to close. */'))
+# 05.18 (GTA IV slowdown after the first touchpad move, 05.17 run-0169/0170): every thread with a window has its own
+# wake socket (native/hw_pad.c wake_all writes them all) but the input queue is one. The thread that loses the race
+# drains its socket and finds no event; returning FALSE then leaves QS_DRIVER set with the fd's POLLIN off
+# (server/queue.c set_queue_mask clears and re-arms them only for a drained driver), so its waits return at once
+# and it spins for good, 1 ms per round in the drain's receive timeout. A drained wake counts as drained.
+revise('dlls/win32u/ps5drv.c','''    UINT processed = 0;
+''','''    UINT processed = 0;
+    BOOL woken = FALSE;
+''','05.18: a drained wake socket re-arms the queue fd')
+revise('dlls/win32u/ps5drv.c','''        if (fd != -1) while (read( fd, buffer, sizeof(buffer) ) > 0) {}
+''','''        if (fd != -1) while (read( fd, buffer, sizeof(buffer) ) > 0) woken = TRUE;
+''','05.18: a drained wake socket re-arms the queue fd')
+revise('dlls/win32u/ps5drv.c','''    return processed != 0;
+}
+
+static BOOL ps5_GetCursorPos''','''    return processed != 0 || woken;
+}
+
+static BOOL ps5_GetCursorPos''','05.18: a drained wake socket re-arms the queue fd')
 makefile=(UNIX/'Makefile').read_text().splitlines()
 def recipe(target):
     index=next((i for i,line in enumerate(makefile) if line.startswith(target+': ') and i+1<len(makefile)

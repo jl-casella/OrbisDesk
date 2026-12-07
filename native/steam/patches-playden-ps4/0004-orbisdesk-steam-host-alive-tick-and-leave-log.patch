@@ -1,0 +1,63 @@
+--- a/tools/steam-host/win/host.c
++++ b/tools/steam-host/win/host.c
+@@ -199,6 +199,7 @@
+ /* A failure the game should not wait for: say so and leave cleanly. A crash here would end the game with it. */
+ static void Fail(const char* reason) {
+   Line line = {{0}, 0};
++  Log(reason);  /* OrbisDesk: why it leaves, also once the game may have started (Ready is then written already) */
+   Put(&line, "failed ");
+   Put(&line, reason);
+   line.text[line.n] = 0;
+@@ -895,8 +896,9 @@
+ }
+ 
+ /* OrbisDesk: the host stays between games (docs/STEAM_ONLINE.md). While it stays it writes steam-host.alive every
+- * second, "alive <signed in: 0|1> <app>", which Big Picture reads with the file's age to reuse a live, signed-in host
+- * for the next game instead of signing in again. No account data in it. */
++ * second, "alive <signed in: 0|1> <app> <tick>", which Big Picture reads twice: a tick that moved is a live host
++ * (05.61: the file's time on the console did not move with its writes, so a live host was taken for a dead one).
++ * No account data in it. */
+ #define kAlivePath L"Z:\\orbisdesk\\steam\\steam-host.alive"
+ #define kNextPath L"Z:\\orbisdesk\\steam\\steam-host.next"
+ static void Alive(void) {
+@@ -907,12 +909,21 @@
+   PutNumber(&line, (int)(intptr_t)CALL0(g_user, kUserLoggedOn) ? 1 : 0);
+   Put(&line, " ");
+   PutNumber(&line, g_session.app_id);
++  Put(&line, " ");
++  PutNumber(&line, GetTickCount64());
+   Put(&line, "\n");
+   file = CreateFileW(kAlivePath L".tmp", GENERIC_WRITE, 0, 0, CREATE_ALWAYS, 0, 0);
+-  if (file == INVALID_HANDLE) return;
++  if (file == INVALID_HANDLE) {
++    static int told;
++    if (!told++) LogValue("alive: cannot write the file, error=", GetLastError());
++    return;
++  }
+   WriteFile(file, line.text, (DWORD)line.n, &count, 0);
+   CloseHandle(file);
+-  MoveFileExW(kAlivePath L".tmp", kAlivePath, MOVEFILE_REPLACE_EXISTING);
++  if (!MoveFileExW(kAlivePath L".tmp", kAlivePath, MOVEFILE_REPLACE_EXISTING)) {
++    static int told_move;
++    if (!told_move++) LogValue("alive: cannot replace the file, error=", GetLastError());
++  }
+ }
+ 
+ /* OrbisDesk: steam-host.next, "app=<id>": the next game Big Picture starts through this host, once the last one has
+@@ -1037,7 +1048,7 @@
+       Log("logon: skipped, steam-host.no-sign-in is there");
+       Ready("ok no sign-in");
+       for (;;) {
+-        if (StopRequested()) { Stopped(); ExitProcess(0); }
++        if (StopRequested()) { Log("stay: leaving, OrbisDesk asked the host to stop (steam-host.stop)"); Stopped(); ExitProcess(0); }
+         Pump();
+         SleepEx(50, 1);
+       }
+@@ -1100,6 +1111,7 @@
+     uint64_t next_answer = 0, next_alive = 0;
+     for (;;) {
+       if (StopRequested()) {
++        Log("stay: leaving, OrbisDesk asked the host to stop (steam-host.stop)");
+         DeleteFileW(kAlivePath);
+         CALL0(g_user, kUserLogOff);
+         Pump();

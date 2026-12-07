@@ -12,16 +12,19 @@ What differs from the standalone build, for living in Wine's ELF:
     (native/steam/orbis/orbis_net_fix.h);
   - clock_gettime/clock_getres renamed in the Steam objects only (objcopy --redefine-sym) to
     native/steam/orbis/orbis_clock.c's pw_steam_* (a global --wrap would also turn Wine's and Mesa's);
-  - every defined symbol made local except the four OrbisDesk calls: pw_hw_steam_open,
-    pw_hw_steam_draw, pw_hw_steam_pad and pw_hw_steam_active. Nothing else can clash with Wine's.
+  - every defined symbol made local except the six OrbisDesk calls: pw_hw_steam_open,
+    pw_hw_steam_draw, pw_hw_steam_pad, pw_hw_steam_active, and pw_hw_steam_online and
+    pw_hw_steam_online_end (an Online game's shortcut, tile or steam://run, native/hw_pad.c).
+    Nothing else can clash with Wine's.
 Then every symbol the object still needs must be defined or imported by the newest
 build/wine-hardware-w*/wine.elf, or be one of S2's console-proven imports (NEW_IMPORTS).
 Outputs, in build/steam-hosted/:
   steam_client_hosted.o   for the hardware ELF's link (staged patch: notes, steam-hosted-integration.md)
-  prefix/orbis/steam/     cacert.pem, gbe-x86-steam_api.dll, gbe-x64-steam_api64.dll and their
-                          licence and source notes, for C:\\orbis\\steam in the uploaded prefix; coldclient/:
+  prefix/orbis/steam/     cacert.pem, Playden's pinned Valve-client host, gbe-x86-steam_api.dll,
+                          gbe-x64-steam_api64.dll and their licence/source notes; coldclient/:
                           gbe's experimental steamclient(64).dll, GameOverlayRenderer(64).dll and loaders
   prefix/orbis/steam-open.exe   the Desktop link's and Start menu's helper (native/steam/orbis_steam_open.c)
+  prefix/orbis/ubisoft/   OrbisDesk's offline stand-ins for Ubisoft's ubiorbitapi_r2.dll and uplay_r1.dll (native/ubisoft)
   manifest.json
 This builder never uploads and never touches the hardware ELF's build."""
 import hashlib,json,os,pathlib,shutil,subprocess
@@ -29,10 +32,17 @@ ROOT=pathlib.Path(__file__).resolve().parents[1];SDK=ROOT/'.deps/sdk/OpenOrbis/P
 # Keep the checkout and $HOME out of __FILE__ strings and debug info.
 PREFIX_MAP=['-ffile-prefix-map=%s=.'%ROOT,'-ffile-prefix-map=%s=vk-h0'%(pathlib.Path.home()/'vk-h0')]
 PLAYDEN=ROOT/'upstream/playden-ps5';REVISION='fb74dbfd6bb96fc19a96afc1f48a4e40a885216b'
+# Playden PS4's Valve-client host and installer: the commit is dependencies.lock.json's, the one restore-dependencies.py
+# checks out (one place to update it)
+PLAYDEN_PS4_LOCK='playden-ps4-steam-host'
+PLAYDEN_PS4_SPEC=json.loads((ROOT/'dependencies.lock.json').read_text())['repositories'][PLAYDEN_PS4_LOCK]
+PLAYDEN_PS4=ROOT/PLAYDEN_PS4_SPEC['path'];PLAYDEN_PS4_REVISION=PLAYDEN_PS4_SPEC['commit']
 VK=pathlib.Path.home()/'vk-h0'
 STB=(ROOT/'.deps/steam/downloads/stb/stb_image.h','594c2fe35d49488b4382dbfaec8f98366defca819d916ac95becf3e75f4200b3')
 # Big Picture's text (native/steam/steam_draw.c): the OpenOrbis SDK's stb_truetype, compiled static there
 STBTT=(SDK/'include/stb/stb_truetype.h','97233cfddd15dc96ea28d73b10599887584c38e3166b4cd3ef62934cb79b20e6')
+# a PS4 Home tile's icon0.png (native/steam/steam_covers.cpp TileIcon): the SDK's stb_image_write v1.14, static there
+STBIW=(SDK/'include/stb/stb_image_write.h','f96e1bc909f52534b891c2b757374df2bbeb54f9dac9e2b3459e413d3a2ad9e3')
 CACERT=(ROOT/'.deps/steam/downloads/cacert-2026-09-25.pem','a41b5d356aea97a529fe27e0f7316d2f9d946d75927476cf9cf1b90637d00505')
 QRDIR=ROOT/'.deps/steam/downloads/qrcodegen-1.8.0'
 QRCODEGEN={'qrcodegen.c':'300eff07ee25baaa7578f20284411638154716379437391e7e689c0e6ce81403',
@@ -41,23 +51,37 @@ GBEDIR=ROOT/'.deps/steam/downloads/gbe_fork-2026_09_27';GBE_TAG='release-2026_09
 GBE={'emu-win-release-vs22.7z':'300186c34f49a9ea75b33ce2af299267cc1dad0225cf45e81a229578d4e11c85',
      'gbe_fork-release-2026_09_27-source.tar.gz':'ce3ce7aee0439f1b7aff2404106fe68184185a8d0b7ca5ab2677a046ea464cbd'}
 BUILD='SH1'
+AR=shutil.which('llvm-ar-19') or shutil.which('llvm-ar-14') or shutil.which('llvm-ar') or shutil.which('ar')
+if not AR:raise SystemExit('no LLVM or system archiver found')
+NM=shutil.which('llvm-nm-19') or shutil.which('llvm-nm-14') or shutil.which('llvm-nm')
+if not NM:raise SystemExit('no LLVM symbol inspector found')
 BACKEND=['proto_wire','auth_messages','cm_messages','json','token_claims','http_client','ws_client','native_network',
          'cm_client','app_info_http','binary_kv','vdf','app_info','content_language','cdn_client','depot_manifest',
-         'depot_chunk','gzip','game_path','auth_client','password_crypto','library_client']
-EXPORTS=['pw_hw_steam_open','pw_hw_steam_draw','pw_hw_steam_pad','pw_hw_steam_active']
+         'depot_chunk','gzip','game_path','auth_client','password_crypto','library_client','family_groups',
+         # Steam Cloud is the same protocol engine Playden uses. Keep it in the hosted client bundle
+         # so the native client can reconcile the installed game's saves with the signed-in account.
+         'cloud_messages','cloud_mapping','cloud_sync','steam_cloud_runner']
+EXPORTS=['pw_hw_steam_open','pw_hw_steam_draw','pw_hw_steam_pad','pw_hw_steam_active','pw_hw_steam_online',
+         'pw_hw_steam_online_end']
 # what the object may need that Wine's ELF doesn't have yet: the S2 imports the standalone title proved
 # on the console (docs/STEAM_S2.md), and OrbisDesk's optional ROOT accessor (weak)
 NEW_IMPORTS={'sceNetRecv','sceNetResolverAbort','sceNetGetDnsInfo','__pthread_cleanup_push_imp',
              '__pthread_cleanup_pop_imp','pthread_equal','pw_hw_root_mode','pw_hw_steam_exe_running',
              # Steam Big Picture's native side (native/wine_hardware.c, native/hw_overlay.c), weak
              'pw_hw_bigpicture_boot','pw_hw_bigpicture_ready','pw_hw_restart_mode','pw_hw_close_title',
-             'pw_hw_open_programs'}
+             'pw_hw_open_programs','pw_hw_share_steam',
+             # PS4 Home-screen tiles (native/home_link_manager.c in OrbisDesk's ELF, docs/HOME_TILES.md), weak
+             'pw_home_link_available','pw_home_link_lookup','pw_home_link_create','pw_home_link_remove','pw_home_link_create_icon'}
 sha=lambda p:hashlib.sha256(p.read_bytes()).hexdigest()
 # an export carries REVISION; a clone from tools/restore-dependencies.py (the clean product build) its HEAD
 playden_revision=((PLAYDEN/'REVISION').read_text().strip() if (PLAYDEN/'REVISION').is_file() else
                   subprocess.run(['git','-C',str(PLAYDEN),'rev-parse','HEAD'],capture_output=True,text=True).stdout.strip())
 if playden_revision!=REVISION:raise SystemExit('upstream/playden-ps5 is not at '+REVISION)
-for path,expected in (STB,STBTT,CACERT,*((QRDIR/n,h) for n,h in QRCODEGEN.items()),*((GBEDIR/n,h) for n,h in GBE.items())):
+playden_ps4_revision=subprocess.run(['git','-C',str(PLAYDEN_PS4),'rev-parse','HEAD'],capture_output=True,text=True).stdout.strip()
+if playden_ps4_revision!=PLAYDEN_PS4_REVISION:
+    raise SystemExit('%s is not at %s (found %s): run python3 tools/restore-dependencies.py --fetch --only %s'
+                     %(PLAYDEN_PS4,PLAYDEN_PS4_REVISION,playden_ps4_revision or 'no checkout',PLAYDEN_PS4_LOCK))
+for path,expected in (STB,STBTT,STBIW,CACERT,*((QRDIR/n,h) for n,h in QRCODEGEN.items()),*((GBEDIR/n,h) for n,h in GBE.items())):
     if not path.is_file() or sha(path)!=expected:raise SystemExit('missing or changed: %s'%path)
 deps=ROOT/'build/steam-deps-ps4/prefix';curl_src=ROOT/'build/steam-deps-ps4/src/curl-8.22.0'
 if not (deps/'lib/libmbedtls.a').is_file() or not curl_src.is_dir():
@@ -65,6 +89,8 @@ if not (deps/'lib/libmbedtls.a').is_file() or not curl_src.is_dir():
 if not (VK/'sysroot/include/c++/v1/__config').is_file():raise SystemExit('no ~/vk-h0/sysroot libc++ headers')
 work=ROOT/'build/steam-hosted';shutil.rmtree(work,ignore_errors=True);work.mkdir(parents=True)
 env=dict(os.environ,OO_PS4_TOOLCHAIN=str(SDK))
+DLLTOOL=shutil.which('llvm-dlltool') or shutil.which('llvm-dlltool-19')
+if not DLLTOOL:raise SystemExit('llvm-dlltool (or llvm-dlltool-19) is required to build the Steam host import libraries')
 def run(command,cwd=work):
     with (work/'build.log').open('a') as log:
         log.write('+ '+' '.join(map(str,command))+'\n');log.flush()
@@ -75,6 +101,7 @@ for part in ('steam','platform','library'):shutil.copytree(PLAYDEN/'src'/part,sr
 for patch in sorted((ROOT/'native/steam/patches').glob('*.patch')):run(['patch','--fuzz=0','-p1','-i',patch],cwd=work/'playden')
 (work/'third_party').mkdir();shutil.copyfile(STB[0],work/'third_party/stb_image.h')
 shutil.copyfile(STBTT[0],work/'third_party/stb_truetype.h')
+shutil.copyfile(STBIW[0],work/'third_party/stb_image_write.h')
 
 target=['--target=x86_64-pc-freebsd12-elf','-D__ORBIS__','-fPIC','-funwind-tables','-march=btver2','-O2','-g',
         *PREFIX_MAP,'-ffile-prefix-map=%s/='%work,'-DSTEAM_UI_HOSTED','-DMBEDTLS_USER_CONFIG_FILE="mbedtls_user_config.h"',
@@ -85,7 +112,8 @@ target=['--target=x86_64-pc-freebsd12-elf','-D__ORBIS__','-fPIC','-funwind-table
 # when the libc++ the hardware ELF links was built
 include=['-D_GNU_SOURCE','-D__PS4__','-D__OPENORBIS__','-D__BSD_VISIBLE','-D_BSD_SOURCE','-isysroot',SDK,
          '-isystem',VK/'sysroot/libc-overlay-wine',
-         '-isystem',SDK/'include','-I',src,'-I',deps/'include','-I',work/'third_party','-I',QRDIR,'-I',ROOT/'native/steam']
+         '-isystem',SDK/'include','-I',src,'-I',PLAYDEN_PS4/'src','-I',PLAYDEN_PS4/'third_party/miniz',
+         '-I',deps/'include','-I',work/'third_party','-I',QRDIR,'-I',ROOT/'native/steam']
 cc=['clang',*target,*include]
 cxx=['clang++-19',*target,'-nostdinc++','-isystem',VK/'sysroot/include/c++/v1',*include,'-std=c++17','-D_DEFAULT_SOURCE',
      '-DPLAYDEN_PLATFORM_PS5=1','-include',ROOT/'native/steam/orbis/orbis_net_fix.h']
@@ -102,13 +130,22 @@ compile(cc,ROOT/'native/steam/steam_ui.c',strict=True)
 compile(cc,ROOT/'native/steam/steam_draw.c',strict=True)
 for name in ('steam_session','steam_install','steam_storage','steam_shortcut','steam_emu','steam_bp','steam_covers','steam_nonsteam','steam_client'):
     compile(cxx,ROOT/'native/steam'/(name+'.cpp'),strict=True,extra=('-Wframe-larger-than=32768',) if name=='steam_storage' else ())
+for source in (PLAYDEN_PS4/'src/platform/managed_directory.cpp',PLAYDEN_PS4/'src/runtime/artifact_hash.cpp',
+               PLAYDEN_PS4/'src/update/file_ops.cpp',PLAYDEN_PS4/'src/update/zip_extract.cpp',
+               PLAYDEN_PS4/'src/runtime/steam_client_install.cpp'):
+    # their stat, lstat and fstat read the PS4 kernel's struct stat (native/steam/orbis/orbis_stat_fix.h)
+    compile(cxx,source,strict=True,extra=('-include',ROOT/'native/steam/orbis/orbis_stat_fix.h'))
+compile(cc,PLAYDEN_PS4/'third_party/miniz/miniz.c',strict=True)
+compile(cxx,ROOT/'native/steam/steam_valve_client.cpp',strict=True,
+        extra=('-include',ROOT/'native/steam/orbis/orbis_stat_fix.h'))
+compile(cxx,ROOT/'native/steam/steam_valve_host.cpp',strict=True)
 # curl again, with STEAM_UI_HOSTED's TCP option numbers (orbis_net_fix.h, through curl_config.h)
 lib=curl_src/'lib';curl_objects=[]
 for source in sorted([*lib.glob('*.c'),*[s for d in ('curlx','vauth','vdns','vquic','vssh','vtls') for s in (lib/d).glob('*.c')]]):
     obj=work/'curl'/(source.parent.name+'_'+source.stem+'.o');obj.parent.mkdir(exist_ok=True)
     run([*cc,'-w','-DHAVE_CONFIG_H','-DBUILDING_LIBCURL','-I',ROOT/'native/steam/orbis','-I',curl_src/'include','-I',lib,
          '-c',source,'-o',obj]);curl_objects.append(obj)
-run(['llvm-ar-14','rcs',work/'libcurl-hosted.a',*curl_objects])
+run([AR,'rcs',work/'libcurl-hosted.a',*curl_objects])
 
 # one object: what the client pulls from the libraries, clocks renamed, then orbis_clock's pw_steam_*
 bundle=work/'bundle.o'
@@ -128,7 +165,7 @@ out=work/'steam_client_hosted.o'
 # failed with "R_X86_64_PC32 out of range" for basic_string's and __hash_table's members. Global and
 # weak, the link keeps one copy that every object reaches.
 def strong_globals(path):
-    listing=subprocess.run(['llvm-nm-14','--defined-only','--extern-only',str(path)],capture_output=True,text=True,check=True).stdout
+    listing=subprocess.run([NM,'--defined-only','--extern-only',str(path)],capture_output=True,text=True,check=True).stdout
     names=[]
     for line in listing.splitlines():
         parts=line.split()
@@ -141,7 +178,7 @@ run(['objcopy','--strip-debug','--localize-symbols='+str(localize),joined,out])
 
 def symbols(path,undefined):
     flag=['--undefined-only'] if undefined else ['--defined-only']
-    listing=subprocess.run(['llvm-nm-14',*flag,'--extern-only',str(path)],capture_output=True,text=True,check=True).stdout
+    listing=subprocess.run([NM,*flag,'--extern-only',str(path)],capture_output=True,text=True,check=True).stdout
     return {line.split()[-1] for line in listing.splitlines() if line.strip()}
 exported=set(strong_globals(out))
 if exported!=set(EXPORTS):raise SystemExit('strong global symbols of the object: %s (want %s)'%(sorted(exported),EXPORTS))
@@ -162,7 +199,7 @@ wine=wine_elves[-1]
 # hold that wine.elf hasn't pulled yet (libc++'s regex and locale, libc's getaddrinfo), in its link order
 # (tools/link-wine-boot.py, tools/build-wine-hardware.py)
 def every_name(path):
-    listing=subprocess.run(['llvm-nm-14',str(path)],capture_output=True,text=True,check=True).stdout
+    listing=subprocess.run([NM,str(path)],capture_output=True,text=True,check=True).stdout
     return {line.split()[-1] for line in listing.splitlines() if line.strip() and len(line.split())>=2}
 # (and the libkernel stubs both links name, -lkernel -lkernel_sys: the hardware ELF imports pthread_cond_*
 # and stat from them through its wrapper, which the bootstrap ELF does not, so they are not its imports)
@@ -232,6 +269,37 @@ shutil.copyfile(unpack/'gbe_fork-release-2026_09_27/LICENSE',steam/'gbe-LICENSE-
     'with guest-context guards, checked writes and hook restoration by tools/build-steamstub-addon.py.\n'
     'Optional per executable; changes memory at startup, never the game EXE on disk.\n'
 )
+# Playden's Valve-client host, adapted only for OrbisDesk's private data paths. This is a headless
+# Windows helper: it loads Valve's unmodified steamclient DLLs and holds the authenticated session
+# beside a game. Valve's proprietary client files still arrive from Valve's CDN at runtime; only
+# this GPL-licensed host executable is included in the product.
+steam_host_src=PLAYDEN_PS4/'tools/steam-host'
+# The OrbisDesk adaptation (handoff paths under Z:\orbisdesk\steam, the stop handshake) is
+# native/steam/patches-playden-ps4, applied without fuzz like Playden PS5's patches.
+host_tree=work/'playden-ps4';host_work=host_tree/'tools/steam-host'
+shutil.copytree(steam_host_src,host_work)
+for patch in sorted((ROOT/'native/steam/patches-playden-ps4').glob('*.patch')):run(['patch','--fuzz=0','-p1','-i',patch],cwd=host_tree)
+host_text=(host_work/'win/host.c').read_text()
+if 'C:\\\\playden\\\\' in host_text:
+    raise SystemExit('Steam host still contains a Playden handoff path')
+if host_text.count('if (StopRequested())') != 2 or host_text.count('steam-host.stopped') != 1:
+    raise SystemExit('could not add the Steam host stop handshake')
+host_libs=host_work/'lib';host_libs.mkdir()
+run([DLLTOOL,'-m','i386:x86-64','-k','-d',host_work/'kernel32.def','-l',host_libs/'kernel32.lib'])
+run([DLLTOOL,'-m','i386:x86-64','-k','-d',host_work/'advapi32.def','-l',host_libs/'advapi32.lib'])
+host_objects=[]
+for source in (host_work/'core/shc.c',host_work/'win/host.c'):
+    obj=host_work/(source.stem+'.o')
+    run(['clang-19','--target=x86_64-pc-windows-msvc','-O2','-ffreestanding','-fno-builtin','-fno-stack-protector',
+         '-mno-stack-arg-probe','-Wall','-Wextra','-Werror','-I',host_work/'core','-c',source,'-o',obj])
+    host_objects.append(obj)
+host_exe=steam/'steam-host.exe'
+run(['lld-link-19','/nodefaultlib','/entry:Entry','/subsystem:windows','/brepro','/opt:ref','/debug:none',
+     '/out:'+str(host_exe),*host_objects,host_libs/'kernel32.lib',host_libs/'advapi32.lib'])
+(steam/'steam-host-SOURCE.txt').write_text(
+    'Playden steam-host adapted for OrbisDesk, GPL-3.0-or-later.\n'
+    'Source: upstream Playden tools/steam-host at '+PLAYDEN_PS4_REVISION+'; OrbisDesk handoff files are under Z:\\orbisdesk\\steam.\n'
+    'This helper loads Valve client DLLs downloaded from Valve at runtime. It does not include Valve binaries.\n')
 # The helper's icon. Wine's explorer (programs/explorer/desktop.c, add_launcher) leaves out a Desktop
 # link whose IconLocation and target have no icon, so the helper carries one: the Start menu glyph's blue
 # disc (RGB 0x66c0f4) with a white hub, drawn here at 16, 32 and 48 pixels with 4x4 supersampling.
@@ -264,6 +332,15 @@ ico+=b''.join(data for _,data in images)
 run(['x86_64-w64-mingw32-windres','-O','coff','steam-open.rc','-o','steam-open-res.o'])
 run(['x86_64-w64-mingw32-gcc','-O2','-Wall','-Wextra','-Werror','-mwindows','-Wl,--no-insert-timestamp',*PREFIX_MAP,
      ROOT/'native/steam/orbis_steam_open.c',work/'steam-open-res.o','-o',prefix/'steam-open.exe','-lntdll'])
+# Ubisoft's launcher, offline (docs/UBISOFT_STANDIN.md): OrbisDesk's own stand-ins for ubiorbitapi_r2.dll (AC2) and
+# uplay_r1.dll (Far Cry 3, Blood Dragon), 32-bit, in C:\orbis\ubisoft; steam-open.exe names that folder as the launcher's
+# only for those games (register_ubisoft)
+UBISOFT=[('ubiorbitapi_r2.dll','orbit_r2'),('uplay_r1.dll','uplay_r1')]
+ubisoft=prefix/'ubisoft';ubisoft.mkdir()
+for dll,stem in UBISOFT:
+    run(['i686-w64-mingw32-gcc','-O2','-Wall','-Wextra','-Werror','-shared','-static-libgcc','-Wl,--no-insert-timestamp',
+         *PREFIX_MAP,ROOT/'native/ubisoft'/(stem+'.c'),ROOT/'native/ubisoft/ubi_common.c',
+         ROOT/'native/ubisoft'/(stem+'.def'),'-o',ubisoft/dll])
 # the Desktop link, in tools/make-start-menu.py's .lnk format (the Start menu's item is explorer's own,
 # tools/build-explorer-hw.py)
 LINK_CLSID=bytes.fromhex('0114020000000000c000000000000046')
@@ -284,14 +361,19 @@ sources=['native/steam/steam_client.cpp','native/steam/steam_storage_ui.inc.cpp'
          'native/steam/steam_nonsteam.h','native/steam/steam_nonsteam_ui.inc.cpp','native/steam/steam_draw.c','native/steam/steam_draw.h',
          'native/steam/steam_ui.h','native/steam/steam_install.cpp','native/steam/steam_storage.cpp','native/steam/steam_storage.h','native/steam/steam_install.h','native/steam/steam_shortcut.h','native/steam/steam_shortcut.cpp',
          'native/steam/steam_emu.cpp','native/steam/steam_session.cpp','native/steam/steam_ui.c','native/steam/steam_tls.c',
-         'native/steam/orbis/orbis_clock.c','native/steam/orbis/orbis_net_fix.h','native/steam/orbis/curl_config.h',
-         'native/steam/orbis_steam_open.c','native/steam/mbedtls_user_config.h',
-         'platform/ps4/pw_steamstub_profile.h','tools/build-steamstub-addon.py','LICENSES/Detours-MIT.txt']
+         'native/steam/orbis/orbis_clock.c','native/steam/orbis/orbis_net_fix.h','native/steam/orbis/orbis_stat_fix.h','native/steam/orbis/curl_config.h',
+         'native/steam/orbis_steam_open.c','platform/ps4/pw_shell_open.h','native/steam/steam_computer_name.h','native/steam/mbedtls_user_config.h',
+         'native/steam/steam_valve_client.cpp','native/steam/steam_valve_client.h','native/steam/steam_valve_host.cpp','native/steam/steam_valve_host.h',
+         'platform/ps4/pw_steamstub_profile.h','tools/build-steamstub-addon.py','LICENSES/Detours-MIT.txt',
+         'native/ubisoft/ubi_common.h','native/ubisoft/ubi_common.c','native/ubisoft/orbit_r2.c','native/ubisoft/orbit_r2.def','native/ubisoft/orbit_osi.h','native/ubisoft/orbit_osi_frame.h',
+         'native/ubisoft/uplay_r1.c','native/ubisoft/uplay_r1.def']
 manifest={'build':BUILD,'object':str(out.relative_to(ROOT)),'object_sha256':sha(out),'exports':EXPORTS,
     'checked_against':str(wine.relative_to(ROOT)),'new_imports':new,'playden_revision':REVISION,
+    'playden_ps4_steam_host_revision':PLAYDEN_PS4_REVISION,
     'patches':{p.name:sha(p) for p in sorted((ROOT/'native/steam/patches').glob('*.patch'))},
+    'playden_ps4_patches':{p.name:sha(p) for p in sorted((ROOT/'native/steam/patches-playden-ps4').glob('*.patch'))},
     'gbe_fork':{'tag':GBE_TAG,**GBE},'steamstub_addon':addon_manifest,
-    'qrcodegen':QRCODEGEN,'stb_truetype_sha256':STBTT[1],'sources_sha256':{s:sha(ROOT/s) for s in sources},
+    'qrcodegen':QRCODEGEN,'stb_truetype_sha256':STBTT[1],'stb_image_write_sha256':STBIW[1],'sources_sha256':{s:sha(ROOT/s) for s in sources},
     'prefix_files':{str(p.relative_to(work/'prefix')):sha(p) for p in sorted((work/'prefix').rglob('*')) if p.is_file()},
     'link_needs':['the vk sysroot libc++/libc++abi the hardware ELF already links','-lSceNet','-lScePad (types only)']}
 (work/'manifest.json').write_text(json.dumps(manifest,indent=1))

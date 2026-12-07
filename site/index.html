@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OrbisDesk compatibility</title>
+<meta name="description" content="Windows games reported on OrbisDesk for PS4, with the settings each one needs.">
+<link rel="icon" type="image/png" href="icon.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="bar">
+  <div class="brand"><img class="logo" src="icon.png" alt="" width="32" height="32"><h1 data-t="title">OrbisDesk compatibility</h1></div>
+  <div class="tools">
+    <label for="version" data-t="yourVersion">Your version</label>
+    <select id="version"></select>
+    <span class="chip neutral" id="latest"></span>
+    <button id="lang" type="button" aria-label="Español / English">ES</button>
+  </div>
+</header>
+<main>
+  <p class="intro" data-t="intro">Games players reported on OrbisDesk, the settings they used, and the version they tested.</p>
+  <div class="filters">
+    <input id="search" type="search" data-tp="search" placeholder="Search a game or .exe">
+    <select id="status"></select>
+    <select id="source"></select>
+    <a class="button primary" id="report" href="https://github.com/jl-casella/OrbisDesk/issues/new?template=compat-report.yml" data-t="report">Report a game</a>
+  </div>
+  <p class="count" id="count" aria-live="polite"></p>
+  <div id="list" class="list"></div>
+  <p class="foot"><span data-t="foot">Reports are accepted by maintainers from GitHub issues. Nothing here is a guarantee.</span> <span data-t="art">Game art belongs to its publishers and creators; it is loaded from Steam and SteamGridDB.</span>
+    <a href="https://github.com/jl-casella/OrbisDesk/blob/dev/docs/COMPATIBILITY_REPORTS.md" data-t="how">How reports work</a></p>
+</main>
+<script src="app.js"></script>
+</body>
+</html>

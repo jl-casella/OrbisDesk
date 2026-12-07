@@ -29,6 +29,9 @@
 #include "pw_wine_net.h"
 #include "pw_trace.h"
 #include "pop_loader_spawn.h"
+#include "hw_gpu_env.h"  /* 05.09: RADV/ACO/DXVK switches without a rebuild */
+#include "hw_dxvk_defaults.h"  /* 05.18: DXVK options for every program in the title */
+#include "home_link.h"  /* PS4 Home-screen tiles: a forwarder's request, the session marker (docs/HOME_TILES.md) */
 #include <limits.h>
 #include <pthread.h>
 /* W001 and W002 sources and evidence: reports/wine-hardware-w00N/release-w00N. */
@@ -36,11 +39,16 @@
 /* the release name shown next to the version on the start screen; HW_BUILD stays the technical identity
  * (logs, state folder, update ledger) */
 #ifndef HW_RELEASE
-#define HW_RELEASE "ALPHA-3"
+#define HW_RELEASE "BETA-1"
 #endif
 #ifndef HW_VERSION
 #define HW_VERSION "04.02"
 #endif
+/* the overlay's SHARE SETTINGS puts them in a compatibility report (native/hw_overlay.c, weak references) */
+const char *pw_hw_app_version(void);
+const char *pw_hw_app_version(void) {return HW_VERSION;}
+const char *pw_hw_app_release(void);
+const char *pw_hw_app_release(void) {return HW_RELEASE;}
 #define HW_DIR "/data/orbisdesk/w303"
 #define HW_EXE "C:\\windows\\explorer.exe"
 #define HW_RESULT "text-result.txt"
@@ -249,6 +257,15 @@ static void return_to_desktop(void)
 {
     static volatile int asked;
     if(!switched || __sync_lock_test_and_set(&asked,1)) return;
+    {   /* a PS4 Home tile's game (home_link_claim) goes back to Home: the title just closes */
+        struct stat tile;
+        if(!stat(HL_SESSION,&tile)) {
+            char line[96];int removed=unlink(HL_SESSION);
+            int length=snprintf(line,sizeof(line),HW_BUILD " PWHOMELINK return_to_home session_removed=%d\n",!removed);
+            if(log_fd>=0&&length>0){__real_write(log_fd,line,(size_t)length);fsync(log_fd);}
+            return;
+        }
+    }
     char message[96];int n=snprintf(message,sizeof(message),HW_BUILD " return_to_desktop t_ms=%llu\n",
                                     (unsigned long long)(sceKernelGetProcessTime()/1000));
     if(log_fd>=0&&n>0){__real_write(log_fd,message,(size_t)n);fsync(log_fd);}
@@ -262,10 +279,15 @@ static void return_to_desktop(void)
  * desktop's run, where explorer's kernelbase closes the program in front itself. With ask 0 it only
  * says which run this is. Returns only if the system did not close the title. */
 int pw_hw_overlay_exit_title(int ask);
+void __wrap__exit(int status);
 int pw_hw_overlay_exit_title(int ask)
 {
     if(!switched) return 0;
     if(!ask) return 1;
+    {   /* a PS4 Home tile's game: Exit closes the title, back to Home (return_to_desktop drops the marker) */
+        struct stat tile;
+        if(!stat(HL_SESSION,&tile)) {note(HW_BUILD " PWHOMELINK overlay_exit return_to_home\n");__wrap__exit(0);}
+    }
     note(HW_BUILD " overlay_exit return_to_desktop\n");
     pw_hw_unjailbreak("overlay");
     return_to_desktop();
@@ -523,6 +545,88 @@ int pw_hw_switch_program(const char *image,const char *command_line)
     unlink(HW_NEXT_CONTEXT);
     return -1;
 }
+/* PS4 Home-screen tiles (native/home_link.h, docs/HOME_TILES.md): a tile's forwarder wrote HL_REQUEST and launched
+ * this title. Claimed once (renamed away before anything else reads it), checked for form and freshness, and resolved
+ * through OrbisDesk's own record of that tile, never through what the request says. The tile's game then becomes
+ * this start's program as a program started from the desktop does (W043, W262): next-context.txt, then next.txt.
+ * The session marker makes leaving it go back to Home (return_to_desktop). Runs before anything looks at HW_NEXT. */
+static void home_link_write(const char *path,const char *text,int *ok)
+{
+    char tmp[160];size_t length=strlen(text);
+    snprintf(tmp,sizeof(tmp),"%s.tmp",path);
+    int fd=open(tmp,O_WRONLY|O_CREAT|O_TRUNC,0644);
+    int written=fd>=0&&write(fd,text,length)==(ssize_t)length&&!fsync(fd);
+    if(fd>=0) close(fd);
+    if(written&&!rename(tmp,path)) return;
+    unlink(tmp);*ok=0;
+}
+/* the Steam client's launch plan of `appid` (Z:\orbisdesk\steam\launch\<id>.plan, RefreshLaunchPlan) says the client
+ * starts it: state=online or state=client, or a ColdClient loader (ini=1) */
+static int home_link_steam_via_launcher(unsigned long appid)
+{
+    char path[96],text[2048];
+    snprintf(path,sizeof(path),HL_PLAN_DIR "/%lu.plan",appid);
+    int fd=open(path,O_RDONLY);ssize_t got=fd>=0?read(fd,text,sizeof(text)-1):-1;
+    if(fd>=0) close(fd);
+    if(got<=0) return 0;
+    text[got]=0;
+    /* registry_seed: a title registry seed steam-open imports before the game's first start (STEAM_REGISTRY_SEEDS.md) */
+    return !strncmp(text,"state=online\n",13) || !strncmp(text,"state=client\n",13) || strstr(text,"\nini=1\n")!=NULL ||
+           strstr(text,"\nregistry_seed=")!=NULL;
+}
+static void home_link_claim(void)
+{
+    static const char claimed[]=HL_REQUEST ".claimed";
+    struct stat st;struct hl_request request;struct hl_tile tile;
+    char text[4096],record[96],next[4096],context[512],session[160];
+    int status,ok=1;
+    /* a marker with no program to run (power cut, crash): an ordinary start */
+    if(stat(HW_NEXT,&st) && !stat(HL_SESSION,&st)) note(HW_BUILD " PWHOMELINK session_stale removed=%d\n",!unlink(HL_SESSION));
+    if(rename(HL_REQUEST,claimed)) {if(errno!=ENOENT) note(HW_BUILD " PWHOMELINK claim errno=%d\n",errno);return;}
+    int fd=open(claimed,O_RDONLY);ssize_t got=fd>=0?read(fd,text,sizeof(text)-1):-1;
+    if(fd>=0) close(fd);
+    unlink(claimed);
+    text[got>0?got:0]=0;
+    status=got>0?hl_request_parse(text,&request):HL_BAD_FORMAT;
+    if(status==HL_OK) status=hl_request_check(&request,(long long)time(NULL));
+    if(status!=HL_OK) {note(HW_BUILD " PWHOMELINK request rejected=%s bytes=%zd\n",hl_status_name(status),got);return;}
+    if(!stat(HW_NEXT,&st)) {note(HW_BUILD " PWHOMELINK request=%s tile=%s ignored=switch_pending\n",request.id,request.tile);return;}
+    snprintf(record,sizeof(record),HL_TILES "/%s.txt",request.tile);
+    fd=open(record,O_RDONLY);got=fd>=0?read(fd,text,sizeof(text)-1):-1;
+    if(fd>=0) close(fd);
+    text[got>0?got:0]=0;
+    status=got>0?hl_tile_parse(text,&tile):HL_BAD_FORMAT;
+    if(status==HL_OK && strcmp(tile.tile,request.tile)) status=HL_BAD_TILE;
+    if(status==HL_OK) status=hl_next_files(&tile,next,sizeof(next),context,sizeof(context));
+    if(status!=HL_OK) {note(HW_BUILD " PWHOMELINK request=%s tile=%s record=%s\n",request.id,request.tile,hl_status_name(status));return;}
+    unlink(HW_NEXT_CONTEXT);
+    if(tile.kind==HL_KIND_STEAM && home_link_steam_via_launcher(tile.appid)) {
+        /* 05.71: a Steam game the client starts (Valve Steam (Online), a Steam Cloud game, a ColdClient loader) goes
+         * through steam-open as its Desktop shortcut does (ShortcutThroughLauncher); run directly it had no Steam
+         * client and no SteamAppId (Alan Wake's American Nightmare ended with status 1, Silksong without its Cloud) */
+        int n=snprintf(next,sizeof(next),HL_LAUNCHER "\n--play\n%lu\n--wait\n",tile.appid);
+        int m=snprintf(context,sizeof(context),"dir=" HL_LAUNCHER_DIR "\n");
+        if(n<0||(size_t)n>=sizeof(next)||m<0||(size_t)m>=sizeof(context)) ok=0;
+        note(HW_BUILD " PWHOMELINK claim tile=%s steam_launcher=1 ok=%d\n",request.tile,ok);
+    }
+    if(tile.kind==HL_KIND_NON_STEAM) {
+        /* a non-Steam tile runs steam-open --play <id> --wait (native/home_link.h hl_next_files): its plan, from the record */
+        char plan[2048],plan_path[96];
+        if(hl_plan_text(&tile,plan,sizeof(plan))!=HL_OK) ok=0;
+        else {
+            mkdir(HL_PLAN_PARENT,0777);mkdir(HL_PLAN_DIR,0777);
+            snprintf(plan_path,sizeof(plan_path),HL_PLAN_DIR "/%lu.plan",tile.appid);
+            home_link_write(plan_path,plan,&ok);
+        }
+        note(HW_BUILD " PWHOMELINK claim tile=%s non_steam=1 plan_written=%d\n",request.tile,ok);
+    }
+    if(ok && context[0]) home_link_write(HW_NEXT_CONTEXT,context,&ok);
+    if(ok && hl_session_format(request.tile,request.id,session,sizeof(session))) home_link_write(HL_SESSION,session,&ok);
+    if(ok) home_link_write(HW_NEXT,next,&ok);     /* last: without it nothing runs */
+    if(!ok) {unlink(HW_NEXT);unlink(HW_NEXT_CONTEXT);unlink(HL_SESSION);}
+    note(HW_BUILD " PWHOMELINK claim request=%s tile=%s appid=%lu exe=%s dir=%s written=%d age_s=%lld\n",request.id,
+         request.tile,tile.appid,tile.exe,tile.dir,ok,(long long)time(NULL)-request.time);
+}
 /* W170: the loading screen. Black, the app logo (the PS4-shaped window of
  * tools/make-app-icon.py, same 512-unit geometry) and a green bar at the real boot stage:
  * the launcher's own steps, then Wine's PWBOOT markers as they reach the run log
@@ -533,6 +637,34 @@ static volatile int screen_handed;
 static int boot_percent;
 static const char *boot_state="PREPARING WINE";  /* the stage the bar shows, for a redraw */
 static void hw_manage_hint(void);  /* native/hw_manage.h: OPTIONS opens MANAGE INSTALLATION */
+/* Started from a PS4 Home tile (home_link_claim, or a relaunch in its session): the screen is the game's. Its picture
+ * where the logo is, the same height (the logo's 392 units at 0.6) and centred on it; no version, no stage text,
+ * no MANAGE INSTALLATION hint; the bar stays. Without a kept picture, the logo. */
+enum {TILE_COVER_SIDE=235};
+static int tile_screen;
+static uint32_t *tile_cover;
+int pw_home_link_cover(const char *tile,uint32_t *out,int side,char *why,size_t why_size);  /* native/home_link_cover.c */
+static void tile_screen_start(const char *tile)
+{
+    char why[128]="";
+    tile_screen=1;
+    tile_cover=malloc(TILE_COVER_SIDE*TILE_COVER_SIDE*4);
+    int cover=tile_cover&&pw_home_link_cover(tile,tile_cover,TILE_COVER_SIDE,why,sizeof(why));
+    if(!cover){free(tile_cover);tile_cover=NULL;}
+    note(HW_BUILD " PWHOMELINK screen tile=%s cover=%d why=%s\n",tile,cover,why[0]?why:"-");
+}
+/* after home_link_claim: a tile session with a program pending is a tile's start (a claim, or its relaunch) */
+static void tile_screen_check(void)
+{
+    struct stat st;char text[160]={0},tile[10]={0};
+    if(stat(HW_NEXT,&st))return;
+    int fd=open(HL_SESSION,O_RDONLY);
+    if(fd<0)return;
+    ssize_t got=read(fd,text,sizeof(text)-1);
+    close(fd);
+    if(got>0&&!strncmp(text,"tile=",5)){memcpy(tile,text+5,9);tile[9]=0;}
+    if(hl_tile_id_valid(tile))tile_screen_start(tile);
+}
 typedef struct {float x,y;} LogoPoint;
 static int logo_inside(const LogoPoint *p,float x,float y)
 {
@@ -587,7 +719,11 @@ static void draw_screen(int percent,const char *state,const char *detail)
     if(!pixels)pixels=malloc(WIDTH*HEIGHT*4);
     if(!pixels)return;
     for(int i=0;i<WIDTH*HEIGHT;i++)pixels[i]=0xff000000;
-    draw_logo(WIDTH/2-81,110,0.6f);
+    if(tile_cover) {  /* a tile's start: the game's picture where the logo is */
+        const int left=WIDTH/2-TILE_COVER_SIDE/2,top=110;
+        for(int y=0;y<TILE_COVER_SIDE;y++)
+            memcpy(pixels+(top+y)*WIDTH+left,tile_cover+y*TILE_COVER_SIDE,TILE_COVER_SIDE*4);
+    } else draw_logo(WIDTH/2-81,110,0.6f);
     centred_text(370,"ORBISDESK",0xffffffff,4);
     if(percent>=0){
         enum {BAR_X=390,BAR_Y=450,BAR_W=500,BAR_H=12};
@@ -596,10 +732,12 @@ static void draw_screen(int percent,const char *state,const char *detail)
             pixels[(BAR_Y+y)*WIDTH+BAR_X+x]=x<fill?(y<BAR_H/2?0xff5be36a:0xff2ebd40):0xff1e1e1e;
         snprintf(label,sizeof(label),"%d%%",percent);
         hw_text(pixels,WIDTH,HEIGHT,BAR_X+BAR_W+16,BAR_Y-1,label,0xffb0b0b0,2);
-        centred_text(484,state,0xff8a8a8a,2);
-        /* the visible version, on the start screen since the NORMAL/ROOT screen is gone (04.10) */
-        hw_text(pixels,WIDTH,HEIGHT,24,HEIGHT-30,"VERSION " HW_VERSION " " HW_RELEASE,0xff404040,2);
-        hw_manage_hint();
+        if(!tile_screen) {  /* a tile's start shows the bar only */
+            centred_text(484,state,0xff8a8a8a,2);
+            /* the visible version, on the start screen since the NORMAL/ROOT screen is gone (04.10) */
+            hw_text(pixels,WIDTH,HEIGHT,24,HEIGHT-30,"VERSION " HW_VERSION " " HW_RELEASE,0xff404040,2);
+            hw_manage_hint();
+        }
     } else {
         centred_text(450,state,0xffff6a6a,3);
         centred_text(500,detail,0xffffffff,2);
@@ -703,8 +841,15 @@ extern int __real_vfprintf(FILE *,const char *,va_list);
 int __wrap_vfprintf(FILE *stream,const char *format,va_list ap)
 {
     if(!console_stream(stream))return __real_vfprintf(stream,format,ap);
-    char text[4096];int n=vsnprintf(text,sizeof(text),format,ap);
-    if(n<0)return n;
+    /* alpha-4: a longer message is written whole (RADV_DEBUG=asm prints each shader's
+     * disassembly with one fprintf: cut at 4 KB, run-0122). */
+    char text[4096];va_list again;va_copy(again,ap);
+    int n=vsnprintf(text,sizeof(text),format,ap);
+    if(n<0){va_end(again);return n;}
+    char *whole=n<(int)sizeof(text)?NULL:malloc((size_t)n+1);
+    if(whole)vsnprintf(whole,(size_t)n+1,format,again);
+    va_end(again);
+    if(whole){__wrap_write(STDERR_FILENO,whole,(size_t)n);free(whole);return n;}
     __wrap_write(STDERR_FILENO,text,(size_t)(n<(int)sizeof(text)?n:(int)sizeof(text)-1));return n;
 }
 int __wrap_fprintf(FILE *stream,const char *format,...)
@@ -812,6 +957,23 @@ static void shader_cache_setup(void)
     }
     const char *dir=getenv("MESA_SHADER_CACHE_DIR"),*disable=getenv("MESA_SHADER_CACHE_DISABLE");
     note(HW_BUILD " shader_cache dir=%s disable=%s mkdir_errno=%d\n",dir?dir:"-",disable?disable:"-",dir_rc);
+    /* alpha-4: ACO reads ACO_DEBUG once per process (aco::init, call_once), and the first RADV device (the
+     * sink's, long before Wine starts) already calls it through aco_get_codegen_flags. As a --env= argument
+     * (05.09) an ACO_ line of gpu-env.txt came too late and was never seen (05.15 runs 0130-0144: liveinfo
+     * printed nothing). Those lines are set here too, before any Vulkan instance; the --env= copies stay. */
+    FILE *file=fopen(HW_GPU_ENV,"r");
+    if(file) {
+        static char lines[HW_GPU_ENV_MAX][HW_GPU_ENV_LEN];
+        int rejected=0,taken=hw_gpu_env_parse(file,lines,HW_GPU_ENV_MAX,&rejected);
+        fclose(file);
+        for(int i=0;i<taken;i++) {
+            char *name=lines[i]+6,*eq=strchr(name,'=');  /* "--env=NAME=VALUE" */
+            if(strncmp(name,"ACO_",4) || !eq) continue;
+            *eq=0;
+            int rc=setenv(name,eq+1,1);
+            note(HW_BUILD " PWGPUENV early %s=%s rc=%d\n",name,eq+1,rc);
+        }
+    }
 }
 /* Platform facts the Wine path layer relies on, each with its own error code. */
 static void platform_probes(void)
@@ -929,6 +1091,37 @@ static int windows_unix_path(const char *windows_path,char *out,size_t size)
     else return 0;
     for(const char *at=windows_path+2;*at && n<size-1;++at) out[n++]=*at=='\\'?'/':*at;
     out[n]=0;return 1;
+}
+
+/* A relaunch's own settings, which kernelbase writes right before the switch (tools/build-guest-hw.py, the program
+ * reads them from its registry; this launcher reads none): "cpu=wowprospero.dll" for a 32-bit program set to
+ * "Exclusive, x86 translator" in winecfg (platform/ps4/pw_execution_mode.h), "dxgi=<order>" for a program with its
+ * own winecfg Libraries override of dxgi. Read once, only by the switch it was written for, and removed in any case. */
+#define HW_NEXT_PROFILE "/data/orbisdesk/next-profile.txt"
+static char profile_cpu[32],profile_dxgi[32];
+static void relaunch_profile_read(int switched)
+{
+    char line[96];
+    FILE *fp=switched?fopen(HW_NEXT_PROFILE,"r"):NULL;
+    profile_cpu[0]=profile_dxgi[0]=0;
+    if(fp) {
+        while(fgets(line,sizeof(line),fp)) {
+            line[strcspn(line,"\r\n")]=0;
+            if(!strcmp(line,"cpu=wowprospero.dll")) snprintf(profile_cpu,sizeof(profile_cpu),"%s",line+4);
+            else if(!strncmp(line,"dxgi=",5) && line[5] && strspn(line+5,"abcdefghijklmnopqrstuvwxyz,")==strlen(line+5))
+                snprintf(profile_dxgi,sizeof(profile_dxgi),"%s",line+5);
+        }
+        fclose(fp);
+        note(HW_BUILD " relaunch_profile cpu=%s dxgi=%s\n",profile_cpu[0]?profile_cpu:"-",profile_dxgi[0]?profile_dxgi:"-");
+    }
+    unlink(HW_NEXT_PROFILE);
+}
+static const char *pw_hw_guest_cpu(char *argument,size_t argument_size,const char **source)
+{
+    const char *backend=profile_cpu[0]?profile_cpu:"wow64native.dll";
+    *source=profile_cpu[0]?"winecfg":"default";
+    snprintf(argument,argument_size,"--wow64-cpu=%s",backend);
+    return backend;
 }
 
 /* W116: the PE machine of a program given by its Windows path on drive C: (phase 10: or D:..K:),
@@ -1138,6 +1331,17 @@ static void *log_sync(void *arg)
 }
 int main(void)
 {
+#if PW_IMAGE_VIEW_FD_RELEASE
+    /* Development candidate only; the server reads this before releasing any image fd.
+     * Respect an explicit environment override for the control run. Not access(): in this
+     * title's libc it fails for every path (04.98 on hardware kept the release on with the
+     * marker present); the kernel's stat with its own struct, as the other markers here. */
+    OrbisKernelStat fd_release_marker;
+    const int fd_release_off_rc=sceKernelStat("/data/orbisdesk/image-view-fd-release.off",&fd_release_marker);
+    if(fd_release_off_rc==0)
+        setenv("WINE_PS4_IMAGE_VIEW_FD_RELEASE","0",1);
+    else setenv("WINE_PS4_IMAGE_VIEW_FD_RELEASE","1",0);
+#endif
     /* 04.83: the native-fault lines of pw_wine_signals.c use thread-local storage, which the separate-process
      * PRX (pop-wine-child.prx, same object, no main here) cannot reach: only the title turns them on */
     extern int pw_native_fault_diag;
@@ -1155,7 +1359,26 @@ int main(void)
     {extern int pw_native_log_fd;pw_native_log_fd=log_fd;}  /* W253: platform/ps4/pw_wine_signals.c's lost-signal line */
     note(HW_BUILD " entered_launcher log=%s\n",path);
     note(HW_BUILD " app_version=" HW_VERSION " release=" HW_RELEASE "\n");
+    /* 05.17: the stall sampler (platform/ps4/pw_stall_sample.c) runs only with its marker, next to this run's log */
+    {
+        struct stat marker;
+        if(!stat("/data/orbisdesk/stallsample.on",&marker)) {
+            char sample[192];
+            snprintf(sample,sizeof(sample),"%.*s-sample.txt",(int)(strlen(path)-4),path);
+            setenv("PW_STALLSAMPLE",sample,1);
+            note(HW_BUILD " PWSAMPLE marker output=%s\n",sample);
+        }
+    }
     redirect_stderr();
+#if PW_IMAGE_VIEW_FD_RELEASE
+    {
+        const char *applied=getenv("WINE_PS4_IMAGE_VIEW_FD_RELEASE");
+        note(HW_BUILD " image_view_fd_release marker=/data/orbisdesk/image-view-fd-release.off stat_rc=0x%x marker_present=%d applied=%s\n",
+             (unsigned)fd_release_off_rc,fd_release_off_rc==0,applied?applied:"(unset)");
+        extern void pw_wine_resource_snapshot(const char *);
+        pw_wine_resource_snapshot("title-start");
+    }
+#endif
     {pthread_t sync_thread;int sync_rc=pthread_create(&sync_thread,NULL,log_sync,NULL);note(HW_BUILD " log_sync rc=%d\n",sync_rc);}
     install_crash_handler();
     trace_setup();
@@ -1180,6 +1403,8 @@ int main(void)
         if(pw_perf_level) note(HW_BUILD " PWPERF monitor rc=%d\n",pw_vk_perf_monitor_start());
     }
     shader_cache_setup();
+    home_link_claim();  /* a PS4 Home tile's game becomes this start's program (next.txt), before anything reads it */
+    tile_screen_check();  /* and the start screen is the game's, from the first frame */
     loading(5,"PREPARING WINE");
     /* not in a relaunch that runs a program from the desktop (W043): a game's OPTIONS is not this menu's */
     {struct stat next;if(stat(HW_NEXT,&next))hw_manage_start();else manage_accepting=0;}
@@ -1239,7 +1464,7 @@ int main(void)
      * with controller input (native/hw_pad.c); explorer runs until the app closes. */
     enum {MAX_LAUNCH_ARGS=16};  /* W265 (W263: PoP, Worms 3D): was 6, as the switch's */
     static char exe_arg[300],wine_args[MAX_LAUNCH_ARGS][300];
-    char *args[29+MAX_LAUNCH_ARGS+MAX_SWITCH_ENV]={"wine-" HW_BUILD,"--prepared-prefix",exe_arg,"--env=WINE_PS5_DESKTOP=1280x720"};
+    char *args[29+MAX_LAUNCH_ARGS+MAX_SWITCH_ENV+HW_GPU_ENV_MAX]={"wine-" HW_BUILD,"--prepared-prefix",exe_arg,"--env=WINE_PS5_DESKTOP=1280x720"};
     int argc=4;
     snprintf(exe_arg,sizeof(exe_arg),"--wine-exe=" HW_EXE);
     /* W043: a program started from the desktop (HW_NEXT) comes first, once */
@@ -1320,7 +1545,14 @@ int main(void)
     /* W045: the user driver draws the wallpaper under every window (the desktop window
      * itself has no surface); the same file the registry names. */
     static char wallpaper[]="--env=WINE_PS5_WALLPAPER=/data/wine-prefix/drive_c/windows/orbis-hills.bmp";
-    args[argc++]=wallpaper;
+    /* A PS4 Home tile's game (home_link_claim wrote HL_SESSION) runs without explorer, which is what puts the user's
+     * own wallpaper over this default (orbis_restore_wallpaper): 05.28 showed orbis-hills around NFSMW. No desktop
+     * belongs there, so no wallpaper: black around the game, as PLAY's full screen shows it. */
+    static char no_wallpaper[]="--env=WINE_PS5_WALLPAPER=";
+    struct stat home_session;
+    const int home_tile=!stat(HL_SESSION,&home_session);
+    args[argc++]=home_tile?no_wallpaper:wallpaper;
+    if(home_tile) note(HW_BUILD " PWHOMELINK wallpaper none\n");
     /* W052: 64-bit GUI programs started from the desktop run as guests of this process
      * (kernelbase/ntdll of tools/build-guest-hw.py) instead of relaunching the title */
     static char guests[]="--env=WINE_PS4_GUESTS=1";
@@ -1389,7 +1621,8 @@ int main(void)
      * (W015 dropped it with the PE64 fixture; W013/W014 passed it). */
     /* W137: phase 5A, 32-bit code runs natively in compatibility mode (wow64native, W135 probe);
      * wow64.dll falls back to wowprospero.dll when wow64native does not start */
-    static char wow64_cpu[]="--wow64-cpu=wow64native.dll";
+    static char wow64_cpu[40]="--wow64-cpu=wow64native.dll";
+    relaunch_profile_read(switched);
     int machine=pe_machine(exe_arg+11);
     /* W129: a program started on its own (relaunch or launch.txt) starts in its own folder, as
      * Explorer would open it; Wine takes the process's current directory from the Unix one.
@@ -1443,8 +1676,18 @@ int main(void)
      * W178: without its counters (PW_VK_BATCH_STATS, PW_VK_BATCH_FALLBACK_PROFILE) and without
      * wow64native's profiler (PW_NATIVE_PROFILE, PW_QPC_TSC_HZ), which measured the W159-W167 work. */
     static char vk_batch[]="--env=PW_VK_BATCH=1";
-    if(machine==0x14c) {args[argc++]=wow64_cpu;cpu="wow64native";if(pw_trace_on()) args[debug_arg]=pe32_log;args[d3d_arg]=d3d_vulkan;
-                        args[argc++]=native_signals;args[argc++]=fit;args[argc++]=vk_batch;}
+    if(machine==0x14c) {
+        /* PR 147: wowprospero.dll for a relaunch set to "Exclusive, x86 translator" (relaunch_profile_read); its
+         * signals are prospero-win's own, so PW_NATIVE_SIGNALS (wow64native's) is not set for it */
+        const char *source;
+        const char *backend=pw_hw_guest_cpu(wow64_cpu,sizeof(wow64_cpu),&source);
+        int translator=!strcmp(backend,"wowprospero.dll");
+        args[argc++]=wow64_cpu;cpu=translator?"wowprospero":"wow64native";
+        note(HW_BUILD " wow64_cpu backend=%s source=%s\n",backend,source);
+        if(pw_trace_on()) args[debug_arg]=pe32_log;args[d3d_arg]=d3d_vulkan;
+        if(!translator) args[argc++]=native_signals;
+        args[argc++]=fit;args[argc++]=vk_batch;
+    }
     /* B0 of the plan for 32-bit guests of explorer (pe32-en-explorer-plan.md): explorer with the raw
      * signal entry 32-bit code needs, while C:\orbis\wow64probe.txt exists; C:\orbis\wow64probe64.exe
      * then measures the low address space and initializes wow64native in this process */
@@ -1529,9 +1772,24 @@ int main(void)
          * DXVK inside it): Wine's builtin dxgi, as explorer's world (AppDefaults\\explorer.exe, W190) */
         static char gl32_native[]="--env=WINEDLLOVERRIDES=opengl32=n,b;dxgi=b";
         OrbisKernelStat gl32_marker;
+        /* PR 147: a relaunch with its own winecfg Libraries override of dxgi keeps it (relaunch_profile_read; MDK's
+         * Direct3D 11 device is DXVK's and needs DXVK's dxgi, run-0155): each mode by its first letter (n, b) */
+        static char gl32_profile[80];
         if(sceKernelStat("/data/wine-prefix/drive_c/orbis/opengl32builtin.txt",&gl32_marker)!=0) {
-            args[argc++]=gl32_native;
-            note(HW_BUILD " PWGL opengl32 native (default; opengl32builtin.txt turns it off)\n");
+            if(profile_dxgi[0]) {
+                char order[16];size_t n=0;
+                for(const char *at=profile_dxgi;*at && n<sizeof(order)-2;) {
+                    if(n) order[n++]=',';
+                    order[n++]=*at;
+                    while(*at && *at!=',') ++at;
+                    if(*at==',') ++at;
+                }
+                order[n]=0;
+                snprintf(gl32_profile,sizeof(gl32_profile),"--env=WINEDLLOVERRIDES=opengl32=n,b;dxgi=%s",order);
+                args[argc++]=gl32_profile;
+            } else args[argc++]=gl32_native;
+            note(HW_BUILD " PWGL opengl32 native (default; opengl32builtin.txt turns it off) dxgi=%s\n",
+                 profile_dxgi[0]?profile_dxgi:"b");
         }
     }
     if(pw_perf_level>0) {
@@ -1546,6 +1804,24 @@ int main(void)
         int use_cache=stat("/data/orbisdesk/perf-descriptor-cache.off",&control)!=0;
         args[argc++]=use_cache?descriptor_on:descriptor_off;
         if(!use_cache||pw_perf_on()) note(HW_BUILD " PW_DESCRIPTOR_CACHE requested=%d\n",use_cache);
+    }
+    {   /* 05.09: driver switches from /data/orbisdesk/gpu-env.txt (hw_gpu_env.h), last so they win */
+        static char gpu_env[HW_GPU_ENV_MAX][HW_GPU_ENV_LEN];
+        FILE *file=fopen(HW_GPU_ENV,"r");
+        if(file) {
+            int rejected=0,taken=hw_gpu_env_parse(file,gpu_env,HW_GPU_ENV_MAX,&rejected);
+            fclose(file);
+            for(int i=0;i<taken;i++) args[argc++]=gpu_env[i];
+            note(HW_BUILD " PWGPUENV file=%s taken=%d rejected=%d\n",HW_GPU_ENV,taken,rejected);
+        }
+    }
+    {   /* 05.18: DXVK's defaults (hw_dxvk_defaults.h), after gpu-env.txt and the starter's variables: an explicit
+         * DXVK_CONFIG keeps the options it names and gets the others */
+        static char dxvk_config[1024];
+        const char *user=NULL;
+        for(int i=4;i<argc;i++) if(!strncmp(args[i],"--env=DXVK_CONFIG=",18)) user=args[i]+18;
+        if(hw_dxvk_config(user,dxvk_config,sizeof(dxvk_config))) args[argc++]=dxvk_config;
+        else note(HW_BUILD " PWDXVKCONFIG kept=user reason=too_long\n");
     }
     args[argc]=NULL;
     for(int i=2;i<argc;i++) note(HW_BUILD " launch_arg %s\n",args[i]);

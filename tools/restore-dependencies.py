@@ -50,7 +50,16 @@ def repository(name, spec, fetch):
         path.mkdir(parents=True, exist_ok=True)
         subprocess.run(['git', 'init', str(path)], check=True)
         git(path, 'remote', 'add', 'origin', spec['url'])
-        git(path, 'fetch', '--depth', '1', 'origin', spec['commit'])
+        sparse = spec.get('sparse')
+        if sparse:
+            # Only the folders a build reads (check-locks.py validates them): a blob-less fetch, and the
+            # checkout downloads the files of those folders only.
+            git(path, 'config', 'remote.origin.promisor', 'true')
+            git(path, 'config', 'remote.origin.partialclonefilter', 'blob:none')
+            git(path, 'fetch', '--depth', '1', '--filter=blob:none', 'origin', spec['commit'])
+            git(path, 'sparse-checkout', 'set', '--no-cone', *sparse)
+        else:
+            git(path, 'fetch', '--depth', '1', 'origin', spec['commit'])
         git(path, 'checkout', '--detach', 'FETCH_HEAD')
     actual = git(path, 'rev-parse', 'HEAD')
     if actual != spec['commit']:

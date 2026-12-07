@@ -46,6 +46,15 @@ class Covers {
   // a landscape image (the store header) made into a portrait tile: itself across the middle, over a dark
   // blurred fill of its own colours
   static bool DecodeLandscape(const std::uint8_t* data, std::size_t size, std::vector<std::uint32_t>* pixels);
+  // A PS4 Home tile's icon0.png (docs/HOME_TILES.md): kIconSize square, the art whole and centred over a dark
+  // blurred fill of its own colours. From a JPEG or PNG, or from a kept cover's pixels (kWidth x kHeight).
+  static constexpr int kIconSize = 512;
+  static bool TileIconFromImage(const std::uint8_t* data, std::size_t size, std::vector<std::uint8_t>* png);
+  static bool TileIconFromCover(const std::vector<std::uint32_t>& pixels, std::vector<std::uint8_t>* png);
+  // the game's full-size art fetched as the covers look for it (the store's library cover, the fixed paths, the
+  // header), else <dir>/<app>.cov scaled up; source: "store", "library", "header" or "cover". Blocks on the network.
+  static bool TileIcon(std::uint32_t app, const std::string& dir, const CoverFetch& fetch, const std::atomic<bool>& cancel,
+                       std::vector<std::uint8_t>* png, std::string* source);
   // Steam's store (IStoreBrowseService/GetItems, no key): where each app's art lives. Many apps keep their
   // library cover under another name (portrait.png, a hashed folder), so the fixed library_600x900.jpg
   // path answers 404 for them (2026-11-25).

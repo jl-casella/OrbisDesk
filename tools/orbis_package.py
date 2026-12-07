@@ -33,8 +33,9 @@ def write_gp4(path,content_id,files,directories,timestamp):
         '\t</files>','\t<rootdir>',*dirs(tree,2),'\t</rootdir>','</psproject>','']
     pathlib.Path(path).write_text('\n'.join(text),encoding='utf-8')
 
-def package_app(root,app,out,title,title_id,content_id,version='01.00',filename=None,extra=None):
-    """extra: {target path in the package: source file} for files kept outside app/ (the embedded runtime)."""
+def package_app(root,app,out,title,title_id,content_id,version='01.00',filename=None,extra=None,icon=None):
+    """extra: {target path in the package: source file} for files kept outside app/ (the embedded runtime).
+    icon: the icon0.png to use instead of the app icon of tools/make-app-icon.py (PS4 Home-screen tiles)."""
     sdk=root/'.deps/sdk/OpenOrbis/PS4Toolchain';env=dict(os.environ,OO_PS4_TOOLCHAIN=str(sdk))
     app.mkdir(parents=True,exist_ok=True);out.mkdir(parents=True,exist_ok=True)
     log=app.parent/'package.log'
@@ -49,8 +50,10 @@ def package_app(root,app,out,title,title_id,content_id,version='01.00',filename=
         'SYSTEM_VER':(0,'Integer',4),'TITLE':(title,'Utf8',128),'TITLE_ID':(title_id,'Utf8',12),'VERSION':(version,'Utf8',8)}
     for name,(value,kind,size) in fields.items():run([*pkg_command,'sfo_setentry',sfo,name,'--type',kind,'--maxsize',size,'--value',value])
     # W170: the app icon of tools/make-app-icon.py (a PS4-shaped window), when it has been made
-    icon=root/'out/app-icon/icon0.png'
-    shutil.copyfile(icon if icon.exists() else root/'build/hardware-h001b/app/sce_sys/icon0.png',sys/'icon0.png')
+    if icon is None:
+        icon=root/'out/app-icon/icon0.png'
+        if not icon.exists():icon=root/'build/hardware-h001b/app/sce_sys/icon0.png'
+    shutil.copyfile(icon,sys/'icon0.png')
     sample=sdk/'samples/hello_world'
     for name in ('sce_module/libc.prx','sce_module/libSceFios2.prx','sce_sys/about/right.sprx'):
         dest=app/name;dest.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(sample/name,dest)

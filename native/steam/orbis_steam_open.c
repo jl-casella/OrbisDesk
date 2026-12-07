@@ -18,12 +18,17 @@
  * Built by tools/build-steam-hosted.py with x86_64-w64-mingw32-gcc. */
 #include <windows.h>
 #include <winternl.h>
+#include <tlhelp32.h>
 
+#include <errno.h>
 #include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
+#include "steam_computer_name.h"
+
+#include "../../platform/ps4/pw_shell_open.h"  /* the launch requests' environment line */
 
 /* Wine's MemoryWineLoadUnixLibByName (include/winternl.h), and the pad profile call's parameters
  * (tools/build-xinput-hw.py, struct xinput_profile_params) */
@@ -35,6 +40,27 @@ struct pad_profile_params {
 typedef NTSTATUS(WINAPI *unix_call_dispatcher)(UINT64 handle, unsigned int code, void *args);
 NTSTATUS WINAPI NtQueryVirtualMemory(HANDLE process, LPCVOID address, ULONG klass, PVOID buffer, SIZE_T length,
                                      SIZE_T *result);
+
+/* A request to the title's native side (native/hw_pad.c): `request` in, its answer (at most 259 bytes) out. 0 when it
+ * answered; 1 when the native side can't be reached here; 2 when the call failed. */
+static int native_request(const char *request, char *answer, size_t size)
+{
+    UNICODE_STRING name;
+    RtlInitUnicodeString(&name, L"xinput1_3");
+    UINT64 result[2] = {0};
+    void **dispatcher = (void **)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "__wine_unix_call_dispatcher");
+    const NTSTATUS status = NtQueryVirtualMemory(GetCurrentProcess(), &name, MEMORY_WINE_LOAD_UNIX_LIB_BY_NAME, result,
+                                                 sizeof(result), NULL);
+    answer[0] = 0;
+    if (status || !dispatcher || !*dispatcher) return 1;
+    struct pad_profile_params params;
+    memset(&params, 0, sizeof(params));
+    lstrcpynA(params.exe, request, sizeof(params.exe));
+    if (((unix_call_dispatcher)*dispatcher)(result[1], 3, &params)) return 2;
+    params.exe[sizeof(params.exe) - 1] = 0;
+    lstrcpynA(answer, params.exe, (int)size);
+    return 0;
+}
 
 #define OWN_EXE L"C:\\orbis\\steam-open.exe"
 #define OWN_DIR L"C:\\orbis\\steam"
@@ -72,12 +98,382 @@ static int set_dword(HKEY root, const WCHAR *path, const WCHAR *name, DWORD valu
     return rc == ERROR_SUCCESS;
 }
 
+/* A clean install's optional Z: title sidecar (native/steam/steam_install.cpp). Keep the grammar
+ * deliberately small: only value writes, and validate the entire file before changing Wine's
+ * registry. This is an OrbisDesk seed format, not an arbitrary .reg script. */
+#define SEED_MAX_BYTES (64 * 1024)
+#define SEED_MAX_VALUES 64
+struct seed_value {
+    HKEY hive;
+    REGSAM view;
+    WCHAR key[512];
+    WCHAR name[256];
+    WCHAR text[2048];
+    DWORD type;
+    DWORD number;
+};
+
+static char *seed_trim(char *text)
+{
+    while (*text == ' ' || *text == '\t') ++text;
+    size_t n = strlen(text);
+    while (n && (text[n - 1] == ' ' || text[n - 1] == '\t' || text[n - 1] == '\r')) text[--n] = 0;
+    return text;
+}
+
+static int seed_wide(const char *text, WCHAR *out, int chars)
+{
+    return MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text, -1, out, chars) != 0;
+}
+
+static int seed_quoted(char **cursor, char *out, size_t size)
+{
+    char *p = *cursor;
+    size_t n = 0;
+    if (*p++ != '"') return 0;
+    while (*p && *p != '"') {
+        char c = *p++;
+        if (c == '\\') {
+            c = *p++;
+            if (c == 'n') c = '\n';
+            else if (c == 'r') c = '\r';
+            else if (c == 't') c = '\t';
+            else if (c != '\\' && c != '"') return 0;
+        }
+        if (!c || n + 1 >= size) return 0;
+        out[n++] = c;
+    }
+    if (*p++ != '"') return 0;
+    out[n] = 0;
+    *cursor = p;
+    return 1;
+}
+
+static int seed_parse(const WCHAR *path, struct seed_value values[SEED_MAX_VALUES], size_t *count, DWORD *bad_line)
+{
+    HANDLE file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (file == INVALID_HANDLE_VALUE) return (int)GetLastError();
+    static char bytes[SEED_MAX_BYTES + 1];  /* static, not 64 KB of stack */
+    DWORD got = 0;
+    const BOOL read_ok = ReadFile(file, bytes, sizeof(bytes) - 1, &got, NULL);
+    const DWORD read_error = read_ok ? ERROR_SUCCESS : GetLastError();
+    CloseHandle(file);
+    if (!read_ok) return (int)read_error;
+    if (got == 0 || got >= SEED_MAX_BYTES) return ERROR_INVALID_DATA;
+    bytes[got] = 0;
+    char *line = bytes;
+    if (got >= 3 && (unsigned char)bytes[0] == 0xef && (unsigned char)bytes[1] == 0xbb && (unsigned char)bytes[2] == 0xbf)
+        line += 3;
+    WCHAR current_key[512] = {0};
+    HKEY current_hive = NULL;
+    REGSAM current_view = KEY_WOW64_64KEY;
+    *count = 0;
+    DWORD number = 0;
+    while (line && *line) {
+        ++number;
+        char *next = strchr(line, '\n');
+        if (next) *next++ = 0;
+        char *p = seed_trim(line);
+        if (!*p || *p == ';' || *p == '#') { line = next; continue; }
+        if (*p == '[') {
+            char *end = strchr(p, ']');
+            if (!end || end[1]) { *bad_line = number; return ERROR_INVALID_DATA; }
+            *end = 0;
+            p++;
+            char *slash = strchr(p, '\\');
+            if (!slash || !slash[1]) { *bad_line = number; return ERROR_INVALID_DATA; }
+            *slash++ = 0;
+            current_view = KEY_WOW64_64KEY;
+            if (!strcmp(p, "HKCU")) current_hive = HKEY_CURRENT_USER;
+            else if (!strcmp(p, "HKLM")) current_hive = HKEY_LOCAL_MACHINE;
+            else if (!strcmp(p, "HKCU32")) current_hive = HKEY_CURRENT_USER, current_view = KEY_WOW64_32KEY;
+            else if (!strcmp(p, "HKLM32")) current_hive = HKEY_LOCAL_MACHINE, current_view = KEY_WOW64_32KEY;
+            else { *bad_line = number; return ERROR_INVALID_DATA; }
+            if (!seed_wide(slash, current_key, (int)(sizeof(current_key) / sizeof(WCHAR)))) {
+                *bad_line = number; return ERROR_INVALID_DATA;
+            }
+        } else {
+            if (!current_hive || *count >= SEED_MAX_VALUES) { *bad_line = number; return ERROR_INVALID_DATA; }
+            struct seed_value *value = &values[(*count)];
+            memset(value, 0, sizeof(*value));
+            value->hive = current_hive;
+            value->view = current_view;
+            memcpy(value->key, current_key, sizeof(current_key));
+            char name[512], text[4096];
+            p = seed_trim(line);
+            if (!seed_quoted(&p, name, sizeof(name)) || !name[0] || *p++ != '=' || !seed_wide(name, value->name, 256)) {
+                *bad_line = number; return ERROR_INVALID_DATA;
+            }
+            if (!strncmp(p, "string:", 7)) {
+                p = seed_trim(p + 7);
+                if (!seed_quoted(&p, text, sizeof(text)) || *seed_trim(p) || !seed_wide(text, value->text, 2048)) {
+                    *bad_line = number; return ERROR_INVALID_DATA;
+                }
+                value->type = REG_SZ;
+            } else if (!strncmp(p, "dword:", 6)) {
+                char *end = NULL;
+                unsigned long parsed;
+                p = seed_trim(p + 6);
+                if (*p == '-' || *p == '+') { *bad_line = number; return ERROR_INVALID_DATA; }
+                errno = 0;
+                if (p[0] == '0' && (p[1] == 'x' || p[1] == 'X')) parsed = strtoul(p, &end, 16);
+                else parsed = strtoul(p, &end, 10);
+                if (end == p || errno == ERANGE || *seed_trim(end) || parsed > 0xffffffffUL) {
+                    *bad_line = number; return ERROR_INVALID_DATA;
+                }
+                value->type = REG_DWORD;
+                value->number = (DWORD)parsed;
+            } else { *bad_line = number; return ERROR_INVALID_DATA; }
+            ++*count;
+        }
+        line = next;
+    }
+    *bad_line = number;
+    return *count ? ERROR_SUCCESS : ERROR_INVALID_DATA;
+}
+
+static int seed_write_state(const WCHAR *path, const char *state)
+{
+    HANDLE file = CreateFileW(path, GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (file == INVALID_HANDLE_VALUE) return 0;
+    DWORD wrote = 0;
+    const DWORD size = (DWORD)strlen(state);
+    const BOOL ok = WriteFile(file, state, size, &wrote, NULL) && wrote == size && FlushFileBuffers(file);
+    CloseHandle(file);
+    return ok;
+}
+
+/* The prefix a seed was applied to: a random id kept inside the Wine prefix (/data/wine-prefix), so a new prefix (a
+ * clean OrbisDesk install, its data deleted) has another one and applies the game's seed again, while an update keeps
+ * it. The state beside the game reads "applied <id>"; Big Picture reads the same file (RegistrySeedPrefixId). */
+#define SEED_PREFIX_ID_PATH L"Z:\\wine-prefix\\orbisdesk-registry-seed.id"
+static int seed_prefix_id(char id[24], int create)
+{
+    HANDLE file = CreateFileW(SEED_PREFIX_ID_PATH, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING,
+                              FILE_ATTRIBUTE_NORMAL, NULL);
+    if (file != INVALID_HANDLE_VALUE) {
+        char text[24] = {0};
+        DWORD got = 0;
+        ReadFile(file, text, 16, &got, NULL);
+        CloseHandle(file);
+        if (got == 16 && strspn(text, "0123456789abcdef") == 16) { memcpy(id, text, 17); return 1; }
+    }
+    if (!create) return 0;
+    LARGE_INTEGER counter;
+    FILETIME now;
+    QueryPerformanceCounter(&counter);
+    GetSystemTimeAsFileTime(&now);
+    unsigned long long mix = (unsigned long long)counter.QuadPart ^
+                             ((unsigned long long)now.dwHighDateTime << 32 | now.dwLowDateTime) ^
+                             ((unsigned long long)GetCurrentProcessId() << 40) ^ (unsigned long long)(ULONG_PTR)&counter;
+    mix ^= mix >> 33; mix *= 0xff51afd7ed558ccdULL; mix ^= mix >> 33; mix *= 0xc4ceb9fe1a85ec53ULL; mix ^= mix >> 33;
+    snprintf(id, 24, "%08lx%08lx", (unsigned long)(mix >> 32), (unsigned long)(mix & 0xffffffffUL));
+    return seed_write_state(SEED_PREFIX_ID_PATH, id);
+}
+
+/* nothing to import: applied to this prefix, or a seed that never imports (none, legacy) */
+static int seed_state_done(const char *state)
+{
+    char id[24];
+    if (!strcmp(state, "none\n") || !strcmp(state, "legacy\n")) return 1;
+    if (strncmp(state, "applied ", 8) || !seed_prefix_id(id, 0)) return 0;
+    return !strncmp(state + 8, id, 16) && !strcmp(state + 24, "\n");
+}
+
+static int apply_registry_seed(const WCHAR *seed_path, const WCHAR *state_path, char *failure, size_t failure_size)
+{
+    HANDLE state_file = CreateFileW(state_path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING,
+                                    FILE_ATTRIBUTE_NORMAL, NULL);
+    if (state_file == INVALID_HANDLE_VALUE) { lstrcpynA(failure, "THE TITLE SEED STATE COULD NOT BE READ.", (int)failure_size); return 0; }
+    char state[32] = {0}; DWORD got = 0;
+    ReadFile(state_file, state, sizeof(state) - 1, &got, NULL); CloseHandle(state_file);
+    if (seed_state_done(state)) return 1;
+    /* a failed seed is read again on every Play, so fixing the file is enough to retry it; one applied to another
+     * prefix is applied again */
+    if (strcmp(state, "pending\n") && strcmp(state, "failed\n") && strncmp(state, "applied", 7)) {
+        lstrcpynA(failure, "THE TITLE SEED STATE IS NOT VALID.", (int)failure_size);
+        return 0;
+    }
+    /* static, not on the stack: 64 values of about 5.6 KB (steam-open applies one seed per process) */
+    static struct seed_value values[SEED_MAX_VALUES]; size_t count = 0; DWORD bad_line = 0;
+    DWORD error = (DWORD)seed_parse(seed_path, values, &count, &bad_line);
+    if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND) {
+        if (!seed_write_state(state_path, "none\n")) { lstrcpynA(failure, "THE TITLE SEED STATE COULD NOT BE SAVED.", (int)failure_size); return 0; }
+        return 1;
+    }
+    if (error) {
+        snprintf(failure, failure_size, "REGISTRY SEED IS INVALID (LINE %lu, ERROR %lu).", bad_line, error);
+        seed_write_state(state_path, "failed\n");
+        return 0;
+    }
+    int touched_user = 0, touched_machine = 0;
+    for (size_t i = 0; i < count; ++i) {
+        struct seed_value *value = &values[i]; HKEY key;
+        LONG rc = RegCreateKeyExW(value->hive, value->key, 0, NULL, 0, KEY_SET_VALUE | value->view, NULL, &key, NULL);
+        if (!rc) {
+            const BYTE *data = value->type == REG_SZ ? (const BYTE *)value->text : (const BYTE *)&value->number;
+            DWORD size = value->type == REG_SZ ? (DWORD)((wcslen(value->text) + 1) * sizeof(WCHAR)) : sizeof(DWORD);
+            rc = RegSetValueExW(key, value->name, 0, value->type, data, size);
+            RegCloseKey(key);
+        }
+        if (rc) {
+            snprintf(failure, failure_size, "REGISTRY SEED VALUE %u FAILED (ERROR %ld).", (unsigned)(i + 1), rc);
+            seed_write_state(state_path, "failed\n");
+            return 0;
+        }
+        if (value->hive == HKEY_CURRENT_USER) touched_user = 1; else touched_machine = 1;
+    }
+    if ((touched_user && RegFlushKey(HKEY_CURRENT_USER)) || (touched_machine && RegFlushKey(HKEY_LOCAL_MACHINE))) {
+        lstrcpynA(failure, "THE REGISTRY SEED COULD NOT BE FLUSHED TO THE PREFIX.", (int)failure_size);
+        seed_write_state(state_path, "failed\n");
+        return 0;
+    }
+    char prefix_id[24], applied[40];
+    if (!seed_prefix_id(prefix_id, 1)) {
+        lstrcpynA(failure, "THE REGISTRY WAS UPDATED, BUT ITS PREFIX ID COULD NOT BE SAVED.", (int)failure_size);
+        return 0;
+    }
+    snprintf(applied, sizeof(applied), "applied %s\n", prefix_id);
+    if (!seed_write_state(state_path, applied)) {
+        lstrcpynA(failure, "THE REGISTRY WAS UPDATED, BUT ITS TITLE STATE COULD NOT BE SAVED.", (int)failure_size);
+        return 0;
+    }
+    char line[128];
+    snprintf(line, sizeof(line), "PWSTEAM registry_seed applied values=%u\n", (unsigned)count);
+    DWORD wrote = 0; HANDLE err = GetStdHandle(STD_ERROR_HANDLE);
+    if (err && err != INVALID_HANDLE_VALUE) WriteFile(err, line, (DWORD)strlen(line), &wrote, NULL);
+    HANDLE log = CreateFileW(L"Z:\\orbisdesk\\steam\\registry-seed.txt", GENERIC_WRITE, FILE_SHARE_READ, NULL,
+                             CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (log != INVALID_HANDLE_VALUE) {
+        WriteFile(log, line, (DWORD)strlen(line), &wrote, NULL);
+        CloseHandle(log);
+    }
+    return 1;
+}
+
+static void report_seed_failure(unsigned long app, const char *failure)
+{
+    char line[384];
+    const int n = snprintf(line, sizeof(line), "PWSTEAM registry_seed failed app=%lu reason=%s\n", app,
+                           failure && failure[0] ? failure : "unknown");
+    if (n <= 0) return;
+    DWORD wrote = 0;
+    HANDLE err = GetStdHandle(STD_ERROR_HANDLE);
+    if (err && err != INVALID_HANDLE_VALUE) WriteFile(err, line, (DWORD)n, &wrote, NULL);
+    HANDLE file = CreateFileW(L"Z:\\orbisdesk\\steam\\registry-seed.txt", GENERIC_WRITE, FILE_SHARE_READ, NULL,
+                              CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (file != INVALID_HANDLE_VALUE) {
+        WriteFile(file, line, (DWORD)n, &wrote, NULL);
+        CloseHandle(file);
+    }
+}
+
+/* An imported game's plan from its PS4 Home tile (native/home_link.h hl_plan_text) carries no seed lines: the
+ * registry.seed in the game's directory, armed as Big Picture's Play arms it (PrepareNonSteamRegistrySeed: no state
+ * yet is pending; applied, none and legacy are done). Steam installs always have their plan's own lines. */
+static void imported_seed_paths(unsigned long app, const char *directory, char *seed, size_t seed_size, char *state,
+                                size_t state_size)
+{
+    char seed_path[MAX_PATH * 3], state_path[MAX_PATH * 3], current[32] = {0};
+    WCHAR wide_seed[MAX_PATH * 3], wide_state[MAX_PATH * 3];
+    if (!(app & 0x80000000UL) || !directory[0] || seed[0] || state[0]) return;
+    const size_t length = strlen(directory);
+    const char *separator = directory[length - 1] == '\\' ? "" : "\\";
+    int n = snprintf(seed_path, sizeof(seed_path), "%s%sregistry.seed", directory, separator);
+    if (n < 0 || (size_t)n >= sizeof(seed_path) || (size_t)n >= seed_size) return;
+    n = snprintf(state_path, sizeof(state_path), "%s.state", seed_path);
+    if (n < 0 || (size_t)n >= sizeof(state_path) || (size_t)n >= state_size) return;
+    if (!MultiByteToWideChar(CP_UTF8, 0, seed_path, -1, wide_seed, MAX_PATH * 3) ||
+        !MultiByteToWideChar(CP_UTF8, 0, state_path, -1, wide_state, MAX_PATH * 3) ||
+        GetFileAttributesW(wide_seed) == INVALID_FILE_ATTRIBUTES)
+        return;
+    HANDLE file = CreateFileW(wide_state, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING,
+                              FILE_ATTRIBUTE_NORMAL, NULL);
+    if (file == INVALID_HANDLE_VALUE) {
+        seed_write_state(wide_state, "pending\n");  /* if it fails, apply_registry_seed reports the unreadable state */
+    } else {
+        DWORD got = 0;
+        ReadFile(file, current, sizeof(current) - 1, &got, NULL);
+        CloseHandle(file);
+        if (seed_state_done(current)) return;
+    }
+    memcpy(seed, seed_path, strlen(seed_path) + 1);
+    memcpy(state, state_path, strlen(state_path) + 1);
+}
+
+/* The official Valve client host must live in OrbisDesk's tested headless child process. The host
+ * is named steam.exe when installed, so Wine's per-image execution profile selects the helper path
+ * already exercised by the separate-process probes. */
+static int prepare_steam_host(void)
+{
+    const int ok = set_string(HKEY_CURRENT_USER, L"Software\\Wine\\AppDefaults\\steam.exe",
+                              L"OrbisExecutionMode", L"separate");
+    const LONG flushed = RegFlushKey(HKEY_CURRENT_USER);
+    return ok && flushed == ERROR_SUCCESS ? 0 : 1;
+}
+
 static void delete_value(HKEY root, const WCHAR *path, const WCHAR *name)
 {
     HKEY key;
     if (RegOpenKeyExW(root, path, 0, KEY_SET_VALUE | KEY_WOW64_64KEY, &key)) return;
     RegDeleteValueW(key, name);
     RegCloseKey(key);
+}
+
+/* Ubisoft's launcher (2026-12-03): a game that needs Ubisoft Connect finds it through
+ * HKLM\SOFTWARE\Ubisoft\Launcher InstallDir and loads <InstallDir>\ubiorbitapi_r2.dll or uplay_r1.dll from there.
+ * For the games below the key names OrbisDesk's offline stand-ins in C:\orbis\ubisoft (native/ubisoft,
+ * docs/UBISOFT_STANDIN.md); for any other game, and with no game (app 0), the key is taken out again if it names
+ * them, so a game that carries Ubisoft's loader but starts without the launcher finds none, as before. A real Ubisoft
+ * Connect's key is left alone except for the listed games. Both registry views: 32-bit games read Wow6432Node. */
+#define UBISOFT_DIR L"C:\\orbis\\ubisoft\\"
+static const unsigned long ubisoft_games[] = {
+    33230,   /* Assassin's Creed II: ubiorbitapi_r2.dll */
+    220240,  /* Far Cry 3: uplay_r1.dll */
+    233270,  /* Far Cry 3 Blood Dragon: uplay_r1.dll */
+};
+
+static const char *register_ubisoft(unsigned long app)
+{
+    static const WCHAR *const keys[] = {L"Software\\Ubisoft\\Launcher", L"Software\\Wow6432Node\\Ubisoft\\Launcher"};
+    int listed = 0;
+    for (size_t i = 0; i < sizeof(ubisoft_games) / sizeof(ubisoft_games[0]); ++i)
+        if (ubisoft_games[i] == app) listed = 1;
+    if (listed && GetFileAttributesW(UBISOFT_DIR L"ubiorbitapi_r2.dll") == INVALID_FILE_ATTRIBUTES) return "missing";
+    int ok = 1, cleared = 0;
+    for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); ++i) {
+        if (listed) {
+            ok &= set_string(HKEY_LOCAL_MACHINE, keys[i], L"InstallDir", UBISOFT_DIR);
+            continue;
+        }
+        WCHAR dir[MAX_PATH];
+        dir[0] = 0;
+        read_string(HKEY_LOCAL_MACHINE, keys[i], L"InstallDir", dir, MAX_PATH);
+        if (!_wcsicmp(dir, UBISOFT_DIR)) {
+            delete_value(HKEY_LOCAL_MACHINE, keys[i], L"InstallDir");
+            cleared++;
+        }
+    }
+    return listed ? (ok ? "standin" : "failed") : cleared ? "cleared" : "none";
+}
+
+/* "steam-open.exe --ubisoft <app>": only the Ubisoft key, before a Valve Steam (Online) game, whose Steam registration
+ * stays as the Valve host wrote it */
+static int register_ubisoft_only(const char *args)
+{
+    const unsigned long app = strtoul(args, NULL, 10);
+    const char *ubisoft = register_ubisoft(app);
+    const LONG flushed = RegFlushKey(HKEY_LOCAL_MACHINE);
+    char line[128];
+    const int n = snprintf(line, sizeof(line), "owner=host app=%lu ubisoft=%s flushed=%d\n", app, ubisoft,
+                           flushed == ERROR_SUCCESS);
+    HANDLE file = CreateFileW(RESULT_FILE, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (file != INVALID_HANDLE_VALUE) {
+        DWORD wrote = 0;
+        WriteFile(file, line, (DWORD)(n > 0 ? n : 0), &wrote, NULL);
+        CloseHandle(file);
+    }
+    return !strcmp(ubisoft, "failed") || !strcmp(ubisoft, "missing");
 }
 
 /* "none", "orbisdesk" or "other": who a value named as Steam */
@@ -135,6 +531,8 @@ static int register_steam(const char *args)
         }
     }
 
+    const char *ubisoft = register_ubisoft(app);
+
     /* Written to disk now (hardware 2026-11-26): a launcher in the separate process (Rockstar's, for GTA IV) runs
      * its own Wine, which reads the prefix's registry files when it starts; until this title's server saved them,
      * it still found another copy's emulator as Steam (ActiveProcess's SteamClientDll) and loaded it. On the
@@ -146,8 +544,8 @@ static int register_steam(const char *args)
     char line[256];
     const int n = snprintf(line, sizeof(line),
                            "owner=orbisdesk ok=%d app=%lu previous_exe=%s previous_client_dll=%s previous_url=%s "
-                           "env_cleared=%d flushed=%d\n",
-                           ok, app, exe_owner, dll_owner, url_owner, cleared, flushed);
+                           "env_cleared=%d flushed=%d ubisoft=%s\n",
+                           ok, app, exe_owner, dll_owner, url_owner, cleared, flushed, ubisoft);
     HANDLE file = CreateFileW(RESULT_FILE, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
     if (file != INVALID_HANDLE_VALUE) {
         DWORD wrote = 0;
@@ -212,12 +610,237 @@ static void report_run(const char *how, unsigned long app, int args, const char 
     }
 }
 
+static HANDLE started_process;  /* the plan's process, kept by start_plan for --wait */
+static int game_waited;         /* start_plan has waited for the game already (an Online plan) */
+
+/* A tile's start (--wait): this program is the title's main program and no Explorer runs, so it answers the launch
+ * requests Explorer answers on the desktop (tools/patch-explorer-open.py, platform/ps4/pw_shell_open.h) while an
+ * Online game is prepared and runs: Big Picture starts the Valve Steam host through them. */
+static int serve_launches;
+#define TITLE_LAUNCH_FILE L"Z:\\orbisdesk\\process-p014\\title-launch"
+#define TITLE_LAUNCH_REPLY_FILE L"Z:\\orbisdesk\\process-p014\\title-launch-reply"
+
+static void title_launch_reply(DWORD token, const char *what, DWORD value)
+{
+    char text[64];
+    DWORD done = 0;
+    const int n = snprintf(text, sizeof(text), "%lu %s %lu\n", token, what, value);
+    HANDLE file = CreateFileW(TITLE_LAUNCH_REPLY_FILE, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_DELETE, NULL,
+                              CREATE_ALWAYS, 0, NULL);
+    if (file == INVALID_HANDLE_VALUE) return;
+    if (n > 0) WriteFile(file, text, (DWORD)n, &done, NULL);
+    CloseHandle(file);
+}
+
+struct title_launch_wait { HANDLE process; DWORD token; struct pw_launch_env_saved env; };
+
+static DWORD WINAPI title_launch_waiter(void *arg)
+{
+    struct title_launch_wait *wait = arg;
+    DWORD code = 0;
+    WaitForSingleObject(wait->process, INFINITE);
+    pw_launch_env_restore(&wait->env);  /* the request's variables stay while the program runs */
+    if (!GetExitCodeProcess(wait->process, &code) || code == STILL_ACTIVE) code = 0;
+    title_launch_reply(wait->token, "ended", code);
+    CloseHandle(wait->process);
+    HeapFree(GetProcessHeap(), 0, wait);
+    return 0;
+}
+
+/* one waiting launch request, when there is one: started with CreateProcessW, "<token> started <pid>" or
+ * "<token> failed <error>", then "<token> ended <code>" */
+static void serve_title_launch(void)
+{
+    if (!serve_launches) return;
+    char text[4096], *line[6] = {0}, *p;
+    DWORD got = 0;
+    HANDLE file = CreateFileW(TITLE_LAUNCH_FILE, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0,
+                              NULL);
+    if (file == INVALID_HANDLE_VALUE) return;
+    ReadFile(file, text, sizeof(text) - 1, &got, NULL);
+    CloseHandle(file);
+    DeleteFileW(TITLE_LAUNCH_FILE);
+    text[got] = 0;
+    int k = 0;
+    for (p = text; k < 6 && p && *p; k++) {
+        line[k] = p;
+        p = strchr(p, '\n');
+        if (p) *p++ = 0;
+    }
+    if (!line[0] || !line[0][0]) return;
+    static WCHAR image[MAX_PATH], command[1024], directory[MAX_PATH], environment[PW_LAUNCH_ENV_CHARS];
+    environment[0] = 0;
+    if (line[4]) MultiByteToWideChar(CP_UTF8, 0, line[4], -1, environment, PW_LAUNCH_ENV_CHARS - 1);
+    image[0] = command[0] = directory[0] = 0;
+    MultiByteToWideChar(CP_UTF8, 0, line[0], -1, image, MAX_PATH - 1);
+    MultiByteToWideChar(CP_UTF8, 0, line[1] ? line[1] : line[0], -1, command, 1023);
+    if (line[2]) MultiByteToWideChar(CP_UTF8, 0, line[2], -1, directory, MAX_PATH - 1);
+    const DWORD token = line[3] ? strtoul(line[3], NULL, 10) : 0;
+    /* with no folder, the program's own, as Explorer does */
+    if (!directory[0]) {
+        lstrcpynW(directory, image, MAX_PATH);
+        WCHAR *slash = wcsrchr(directory, '\\');
+        if (slash) *slash = 0;
+        else directory[0] = 0;
+    }
+    STARTUPINFOW si;
+    memset(&si, 0, sizeof(si));
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION pi;
+    memset(&pi, 0, sizeof(pi));
+    struct pw_launch_env_saved saved_env;
+    /* the request's variables (pw_shell_open.h): guests share this process's environment, so they stay until the
+     * program has ended (title_launch_waiter puts the previous values back) */
+    pw_launch_env_set(environment, &saved_env);
+    pw_play_confirmed_set(line[5] && !strcmp(line[5], "play"));  /* started with Play: no second dialog (pw_shell_open.h) */
+    const BOOL started = CreateProcessW(image, command, NULL, NULL, FALSE, 0, NULL, directory[0] ? directory : NULL, &si, &pi);
+    const DWORD error = started ? 0 : GetLastError();
+    pw_play_confirmed_set(FALSE);
+    if (!started) {
+        pw_launch_env_restore(&saved_env);
+        title_launch_reply(token, "failed", error);
+        return;
+    }
+    CloseHandle(pi.hThread);
+    title_launch_reply(token, "started", pi.dwProcessId);
+    struct title_launch_wait *wait = HeapAlloc(GetProcessHeap(), 0, sizeof(*wait));
+    HANDLE thread = NULL;
+    if (wait) {
+        wait->process = pi.hProcess;
+        wait->token = token;
+        wait->env = saved_env;
+        thread = CreateThread(NULL, 0, title_launch_waiter, wait, 0, NULL);
+    }
+    if (thread) CloseHandle(thread);
+    else {
+        pw_launch_env_restore(&saved_env);
+        if (wait) HeapFree(GetProcessHeap(), 0, wait);
+        CloseHandle(pi.hProcess);  /* no end reply: the requester's own wait ends it */
+    }
+}
+
+static void wait_pumping(HANDLE handle, DWORD time_ms);
+static int game_processes(char *first, size_t size);
+static void wait_for_game(unsigned long app, int baseline);
+
+/* plan's command line and `extra`, started with CreateProcessW into started_process: 0, or the error */
+static DWORD create_plan_process(const char *image, const char *command, const char *directory, const char *extra)
+{
+    const int args = extra && extra[0];
+    char line[4096];
+    snprintf(line, sizeof(line), "%s%s%s", command, args ? " " : "", args ? extra : "");
+    static WCHAR wide_image[MAX_PATH * 2], wide_command[4096], wide_directory[MAX_PATH * 2];
+    if (!MultiByteToWideChar(CP_UTF8, 0, image, -1, wide_image, MAX_PATH * 2) ||
+        !MultiByteToWideChar(CP_UTF8, 0, line, -1, wide_command, 4096) ||
+        !MultiByteToWideChar(CP_UTF8, 0, directory, -1, wide_directory, MAX_PATH * 2))
+        return ERROR_INVALID_DATA;
+    STARTUPINFOW si;
+    memset(&si, 0, sizeof(si));
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION pi;
+    memset(&pi, 0, sizeof(pi));
+    if (!CreateProcessW(wide_image, wide_command, NULL, NULL, FALSE, 0, NULL, wide_directory[0] ? wide_directory : NULL,
+                        &si, &pi)) {
+        const DWORD error = GetLastError();
+        return error ? error : ERROR_GEN_FAILURE;
+    }
+    CloseHandle(pi.hThread);
+    started_process = pi.hProcess;
+    return 0;
+}
+
+/* ---- Valve Steam (Online) (docs/STEAM_ONLINE.md) ----
+ * The plan says "state=online": the title's Steam client holds the signed-in account, so it starts the game as its
+ * Play does (the Valve client, the account handoff, the Valve Steam host, then the game through the title's launch
+ * requests) and says on its own screen why when it can't. This program hands it over: a steam://run's arguments in
+ * ONLINE_REQUEST_FILE, then "<steam-online> <app> <token>" to the native side (pw_hw_steam_online,
+ * native/steam/steam_client.cpp). From the desktop it ends right after: it is a guest, and the next steam-open the
+ * client starts would end it anyway (one guest per program; 05.61 run-0194: the waiting one was ended and its game
+ * never started). From a tile it is the title's main program: it answers the launch requests (serve_title_launch)
+ * and waits for ONLINE_REPLY_FILE, "<token> ended" or "<token> failed". No account data passes through here. The
+ * prefix's Steam registration stays as the host wrote it (no register_steam). */
+#define ONLINE_REPLY_FILE L"Z:\\orbisdesk\\steam\\online-reply.txt"
+#define ONLINE_REQUEST_FILE L"Z:\\orbisdesk\\steam\\online-request.txt"
+
+static unsigned long online_token(void)
+{
+    LARGE_INTEGER counter;
+    QueryPerformanceCounter(&counter);
+    unsigned long value = (unsigned long)(counter.QuadPart ^ (counter.QuadPart >> 29) ^ GetTickCount() ^
+                                          (GetCurrentProcessId() << 16));
+    value &= 0x7ffffffful;
+    return value ? value : 1;
+}
+
+/* the client's answer for token into reply ("ended" or "failed ..."), answering launch requests while it waits:
+ * 1, or 0 when the client could not be read any more */
+static int wait_online_reply(unsigned long token, char *reply, size_t size)
+{
+    for (;;) {
+        serve_title_launch();
+        char text[700] = {0};
+        DWORD got = 0;
+        HANDLE file = CreateFileW(ONLINE_REPLY_FILE, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
+                                  FILE_ATTRIBUTE_NORMAL, NULL);
+        if (file != INVALID_HANDLE_VALUE) {
+            ReadFile(file, text, sizeof(text) - 1, &got, NULL);
+            CloseHandle(file);
+            text[got] = 0;
+            char *after = NULL;
+            if (strtoul(text, &after, 10) == token && after && *after == ' ') {
+                char *end = strchr(after + 1, '\n');
+                if (end) *end = 0;
+                lstrcpynA(reply, after + 1, (int)size);
+                DeleteFileW(ONLINE_REPLY_FILE);
+                return 1;
+            }
+        }
+        wait_pumping(NULL, 250);
+    }
+}
+
+static int start_online(const char *how, unsigned long app, const char *extra)
+{
+    const int args = extra && extra[0];
+    const unsigned long token = online_token();
+    char request[64], answer[260], reply[600], text[4200];
+    DeleteFileW(ONLINE_REPLY_FILE);
+    /* the URL's arguments for the client (a shortcut or tile has none): written before the request names its token */
+    {
+        const int n = snprintf(text, sizeof(text), "token=%lu\nargs=%s\n", token, args ? extra : "");
+        DWORD wrote = 0;
+        HANDLE file = CreateFileW(ONLINE_REQUEST_FILE, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+        if (file != INVALID_HANDLE_VALUE) {
+            if (n > 0 && n < (int)sizeof(text)) WriteFile(file, text, (DWORD)n, &wrote, NULL);
+            CloseHandle(file);
+        }
+    }
+    snprintf(request, sizeof(request), "<steam-online> %lu %lu", app, token);
+    const int rc = native_request(request, answer, sizeof(answer));
+    if (rc || strcmp(answer, "accepted")) {
+        report_run(how, app, args, "online", 0, rc ? (DWORD)rc : ERROR_BUSY);
+        show_utf8(rc ? "OrbisDesk's Steam client can't be reached here, so this game can't start."
+                  : !strcmp(answer, "busy") ? "Steam is preparing another game. Try again in a moment."
+                                            : "Steam could not take this game's start.",
+                  MB_ICONWARNING);
+        return 1;
+    }
+    /* the desktop: the client starts the game through Explorer and says itself what goes wrong */
+    if (!serve_launches) {
+        report_run(how, app, args, "online", 1, 0);
+        return 0;
+    }
+    /* a tile: the title ends with this program, so it stays until the client's word that the game has gone */
+    wait_online_reply(token, reply, sizeof(reply));
+    const int ended = !strncmp(reply, "ended", 5);
+    report_run(how, app, args, "online", ended, 0);
+    game_waited = 1;
+    return ended ? 0 : 1;
+}
+
 /* Starts the plan of `app` with `extra` (UTF-8) after its command line. 0 started; 1 not (shown); 3 no plan. */
 static int start_plan(const char *how, unsigned long app, const char *extra)
 {
-    char app_text[16];
-    snprintf(app_text, sizeof(app_text), " %lu", app);
-    register_steam(app_text);
     WCHAR path[MAX_PATH];
     swprintf(path, MAX_PATH, PLAN_DIR L"%lu.plan", app);
     char plan[8192] = {0};
@@ -234,17 +857,43 @@ static int start_plan(const char *how, unsigned long app, const char *extra)
         return 3;
     }
     char state[16], message[512], image[MAX_PATH * 3], command[3072], directory[MAX_PATH * 3], ini[8];
+    char seed[MAX_PATH * 3] = {0}, seed_state[MAX_PATH * 3] = {0};
     plan_value(plan, "state", state, sizeof(state));
     plan_value(plan, "message", message, sizeof(message));
     plan_value(plan, "image", image, sizeof(image));
     plan_value(plan, "command", command, sizeof(command));
     plan_value(plan, "directory", directory, sizeof(directory));
     plan_value(plan, "ini", ini, sizeof(ini));
-    if (strcmp(state, "ok") || !image[0]) {
+    plan_value(plan, "registry_seed", seed, sizeof(seed));
+    plan_value(plan, "registry_state", seed_state, sizeof(seed_state));
+    imported_seed_paths(app, directory, seed, sizeof(seed), seed_state, sizeof(seed_state));
+    /* Valve Steam (Online), and a Steam Cloud game in the other modes ("state=client"): prepared by the title's
+     * Steam client first (start_online), after the one-time title seed below */
+    const int online = !strcmp(state, "online") || !strcmp(state, "client");
+    if ((strcmp(state, "ok") && !online) || !image[0]) {
         report_run(how, app, args, "blocked", 0, 0);
         show_utf8(message[0] ? message : "This game can't be started from here.", MB_ICONWARNING);
         return 1;
     }
+    if (seed[0] || seed_state[0]) {
+        WCHAR wide_seed[MAX_PATH * 3], wide_state[MAX_PATH * 3];
+        char failure[256] = {0};
+        if (!seed[0] || !seed_state[0] ||
+            !MultiByteToWideChar(CP_UTF8, 0, seed, -1, wide_seed, MAX_PATH * 3) ||
+            !MultiByteToWideChar(CP_UTF8, 0, seed_state, -1, wide_state, MAX_PATH * 3) ||
+            !apply_registry_seed(wide_seed, wide_state, failure, sizeof(failure))) {
+            report_run(how, app, args, "registry-seed", 0, ERROR_INVALID_DATA);
+            report_seed_failure(app, failure);
+            show_utf8(failure[0] ? failure : "THE REGISTRY SEED COULD NOT BE APPLIED.", MB_ICONERROR);
+            return 1;
+        }
+    }
+    if (online) return start_online(how, app, extra);
+    char app_text[16];
+    /* a non-Steam game's ID (its top bit; a PS4 Home tile, native/home_link.h hl_next_files) is no Steam app: no
+     * running app, as its Play in Big Picture registers (ClaimSteamRegistration(0)) */
+    snprintf(app_text, sizeof(app_text), " %lu", app & 0x80000000UL ? 0UL : app);
+    register_steam(app_text);
     if (!strcmp(ini, "1")) {
         WCHAR from[MAX_PATH];
         swprintf(from, MAX_PATH, PLAN_DIR L"%lu.ini", app);
@@ -255,40 +904,125 @@ static int start_plan(const char *how, unsigned long app, const char *extra)
             return 1;
         }
     }
-    char line[4096];
-    snprintf(line, sizeof(line), "%s%s%s", command, args ? " " : "", args ? extra : "");
-    static WCHAR wide_image[MAX_PATH * 2], wide_command[4096], wide_directory[MAX_PATH * 2];
-    if (!MultiByteToWideChar(CP_UTF8, 0, image, -1, wide_image, MAX_PATH * 2) ||
-        !MultiByteToWideChar(CP_UTF8, 0, line, -1, wide_command, 4096) ||
-        !MultiByteToWideChar(CP_UTF8, 0, directory, -1, wide_directory, MAX_PATH * 2)) {
-        report_run(how, app, args, "ok", 0, ERROR_INVALID_DATA);
-        return 1;
-    }
-    STARTUPINFOW si;
-    memset(&si, 0, sizeof(si));
-    si.cb = sizeof(si);
-    PROCESS_INFORMATION pi;
-    memset(&pi, 0, sizeof(pi));
-    const BOOL ok = CreateProcessW(wide_image, wide_command, NULL, NULL, FALSE, 0, NULL,
-                                   wide_directory[0] ? wide_directory : NULL, &si, &pi);
-    const DWORD error = ok ? 0 : GetLastError();
-    report_run(how, app, args, "ok", ok, error);
-    if (!ok) {
+    const DWORD error = create_plan_process(image, command, directory, extra);
+    report_run(how, app, args, "ok", !error, error);
+    if (error) {
+        if (error == ERROR_INVALID_DATA) return 1;
         char text[160];
         snprintf(text, sizeof(text), "Windows could not start the game: error %lu.", error);
         show_utf8(text, MB_ICONERROR);
         return 1;
     }
-    CloseHandle(pi.hThread);
-    CloseHandle(pi.hProcess);
     return 0;
+}
+
+/* Wine's own service and device hosts (as native/hw_overlay.c's program_background), the desktop, and this program:
+ * none of them is the game */
+static int background_process(const WCHAR *name, DWORD pid)
+{
+    static const WCHAR *const hosts[] = {L"services.exe", L"winedevice.exe", L"plugplay.exe", L"rpcss.exe",
+                                         L"svchost.exe", L"wineboot.exe", L"winemenubuilder.exe", L"conhost.exe",
+                                         L"explorer.exe", L"start.exe", L"cmd.exe"};
+    if (pid == GetCurrentProcessId()) return 1;
+    for (unsigned i = 0; i < sizeof(hosts) / sizeof(hosts[0]); i++)
+        if (!lstrcmpiW(name, hosts[i])) return 1;
+    return 0;
+}
+
+/* the processes other than background_process ones, and the first one's name */
+static int game_processes(char *first, size_t size)
+{
+    int count = 0;
+    first[0] = 0;
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE) return -1;
+    PROCESSENTRY32W entry;
+    entry.dwSize = sizeof(entry);
+    for (BOOL more = Process32FirstW(snap, &entry); more; more = Process32NextW(snap, &entry)) {
+        if (background_process(entry.szExeFile, entry.th32ProcessID)) continue;
+        if (!count++) WideCharToMultiByte(CP_UTF8, 0, entry.szExeFile, -1, first, (int)size, NULL, NULL);
+    }
+    CloseHandle(snap);
+    return count;
+}
+
+/* --wait (a PS4 Home tile, native/home_link.h hl_next_files): steam-open is the title's main program there, and the
+ * title ends with it (hardware 2026-12-01: GTA IV's ColdClient loader started, steam-open returned, OrbisDesk went
+ * back to Home after 5 s). It waits for the plan's process, then while any other program runs: a loader that starts
+ * the game and leaves hands the wait to the game. */
+static unsigned long pumped;  /* messages dispatched while waiting */
+
+/* Waits for handle (or only time_ms with none) while dispatching this thread's messages. Without explorer, this
+ * thread can own the desktop window, and win32u's desktop proc is what grows it to a display mode a game sets
+ * (defwnd.c WM_DISPLAYCHANGE). 05.28 run-0064: NFSMW set 1280x960 from a tile, the desktop stayed 1280x720 under a
+ * WaitForSingleObject here, its window was clipped to it, and the screen never went full screen as it does from
+ * PLAY. */
+static void wait_pumping(HANDLE handle, DWORD time_ms)
+{
+    const DWORD start = GetTickCount();
+    for (;;) {
+        DWORD left = INFINITE;
+        if (time_ms != INFINITE) {
+            const DWORD spent = GetTickCount() - start;  /* unsigned: right across the 49-day wrap */
+            if (spent >= time_ms) return;
+            left = time_ms - spent;
+        }
+        const DWORD rc = MsgWaitForMultipleObjects(handle ? 1 : 0, handle ? &handle : NULL, FALSE, left, QS_ALLINPUT);
+        if (handle && rc == WAIT_OBJECT_0) return;
+        if (rc == WAIT_OBJECT_0 + (handle ? 1 : 0)) {
+            MSG msg;
+            while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE)) {
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+                ++pumped;
+            }
+            continue;
+        }
+        if (rc == WAIT_TIMEOUT) return;
+        if (rc == WAIT_FAILED) {  /* never spin */
+            if (handle) WaitForSingleObject(handle, left);
+            else Sleep(left);
+            return;
+        }
+    }
+}
+
+/* baseline: the programs that ran before the game (an Online start from the desktop: the user's other programs) */
+static void wait_for_game(unsigned long app, int baseline)
+{
+    char first[MAX_PATH] = {0}, line[256];
+    DWORD wrote = 0, waited = 0;
+    HANDLE err = GetStdHandle(STD_ERROR_HANDLE);
+    const DWORD desktop_thread = GetWindowThreadProcessId(GetDesktopWindow(), NULL);
+    if (started_process) {
+        /* a tile's Online game: the launch requests are answered here while it runs (serve_title_launch) */
+        while (WaitForSingleObject(started_process, 0) == WAIT_TIMEOUT) {
+            serve_title_launch();
+            wait_pumping(started_process, serve_launches ? 500 : INFINITE);
+        }
+        CloseHandle(started_process);
+        started_process = NULL;
+    }
+    int count;
+    while ((count = game_processes(first, sizeof(first))) > baseline) {
+        serve_title_launch();
+        wait_pumping(NULL, 1000);
+        ++waited;
+    }
+    const int n = snprintf(line, sizeof(line), "PWSTEAM play wait app=%lu done=%d after_s=%lu last=%s desktop_thread=%04lx "
+                           "own=%d pumped=%lu\n", app, count, (unsigned long)waited, first[0] ? first : "-",
+                           (unsigned long)desktop_thread, desktop_thread == GetCurrentThreadId(), pumped);
+    if (n > 0 && err && err != INVALID_HANDLE_VALUE) WriteFile(err, line, (DWORD)n, &wrote, NULL);
 }
 
 static int play_game(const char *args)
 {
     const unsigned long app = strtoul(args, NULL, 10);
     if (!app) return 2;
+    const int wait = strstr(args, "--wait") != NULL;
+    serve_launches = wait;  /* a tile: no Explorer answers launch requests (serve_title_launch) */
     const int rc = start_plan("shortcut", app, "");
+    if (!rc && wait && !game_waited) wait_for_game(app, 0);
     if (rc == 3)
         show_utf8("This game's start is not prepared yet. Open the Steam client once, or choose Create shortcuts in its "
                   "Settings.", MB_ICONWARNING);
@@ -400,45 +1134,45 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE previous, LPSTR runtime_command
     (void)instance;
     (void)previous;
     (void)show;
+    const LONG computer_name = steam_active_computer_name(HKEY_LOCAL_MACHINE,
+            L"System\\CurrentControlSet\\Control\\ComputerName");
+    if (computer_name)
+        fprintf(stderr, "PWSTEAM active_computer_name failed=%ld\n", computer_name);
     static char command[4096];
     const char *how;
     own_arguments(command, sizeof(command), &how);
     const int matches = runtime_command && !strcmp(runtime_command, command);
-    const char *what = !strncmp(command, "--register", 10) ? "register"
+    const char *what = !strncmp(command, "--prepare-steam-host", 20) ? "prepare-steam-host"
+                       : !strncmp(command, "--register", 10) ? "register"
+                       : !strncmp(command, "--ubisoft", 9) ? "ubisoft"
                        : !strncmp(command, "--play", 6)    ? "play"
                        : _strnicmp(command, "steam://", 8) == 0 || strstr(command, "steam://") ? "url"
                        : command[0]                        ? "other"
                                                            : "none";
     report_start(what, how, strlen(command), matches);
+    if (!strncmp(command, "--prepare-steam-host", 20)) return prepare_steam_host();
     if (!strncmp(command, "--register", 10)) return register_steam(command + 10);
+    if (!strncmp(command, "--ubisoft", 9)) return register_ubisoft_only(command + 9);
     if (!strncmp(command, "--play", 6)) return play_game(command + 6);
     if (command[0]) {
         const int rc = run_url(command);
         if (rc >= 0) return rc;
     }
-    UNICODE_STRING name;
-    RtlInitUnicodeString(&name, L"xinput1_3");
-    UINT64 result[2] = {0};
-    void **dispatcher = (void **)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "__wine_unix_call_dispatcher");
-    const NTSTATUS status = NtQueryVirtualMemory(GetCurrentProcess(), &name, MEMORY_WINE_LOAD_UNIX_LIB_BY_NAME, result,
-                                                 sizeof(result), NULL);
-    if (status || !dispatcher || !*dispatcher) {
+    char answer[260];
+    const int rc = native_request("<steam-open>", answer, sizeof(answer));
+    if (rc == 1) {
         MessageBoxW(NULL, L"OrbisDesk's native side could not be reached: the Steam client is not available here.",
                     L"Open Steam Client", MB_OK | MB_ICONERROR);
         return 1;
     }
-    struct pad_profile_params params;
-    memset(&params, 0, sizeof(params));
-    strcpy(params.exe, "<steam-open>");
-    if (((unix_call_dispatcher)*dispatcher)(result[1], 3, &params)) {
+    if (rc) {
         MessageBoxW(NULL, L"The request to open the Steam client failed.", L"Open Steam Client", MB_OK | MB_ICONERROR);
         return 1;
     }
-    params.exe[sizeof(params.exe) - 1] = 0;
-    if (!strcmp(params.exe, "opened") || !strcmp(params.exe, "busy")) return 0;
+    if (!strcmp(answer, "opened") || !strcmp(answer, "busy")) return 0;
     char text[300];
     lstrcpynA(text, "The Steam client did not open: ", sizeof(text));
-    lstrcatA(text, params.exe);
+    lstrcatA(text, answer);
     MessageBoxA(NULL, text, "Open Steam Client", MB_OK | MB_ICONERROR);
     return 1;
 }

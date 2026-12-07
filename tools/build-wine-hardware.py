@@ -20,10 +20,15 @@ parser.add_argument('--reuse-built-host-tree',action='store_true',
                     help='read-only worktree builds: require host targets already up to date instead of rebuilding them')
 parser.add_argument('--performance-diagnostics',action='store_true',
                     help='enable bounded native performance summaries even when trace.txt is off')
+parser.add_argument('--image-view-fd-release',action=argparse.BooleanOptionalAction,default=True,
+                    help='release completed image backing descriptors in the server (#65, GTA IV EMFILE; on by default since 05.19, /data/orbisdesk/image-view-fd-release.off turns it off on the console)')
 parser.add_argument('--allow-build-paths',action='store_true',
                     help='development builds only: ship even if binaries still hold the build PC\'s paths (recorded in the manifest)')
 parser.add_argument('--mangohud',choices=('enabled','disabled'),default='enabled',
                     help='load the MangoHud layer (default enabled; disabled is a diagnostic control)')
+parser.add_argument('--home-forwarder',choices=('existing','build'),default='existing',
+                    help='PS4 Home tiles: existing bundles out/home-forwarder when it is there; build makes it from this '
+                         "build's wine.elf (tools/build-home-forwarder.py) and requires it (product builds)")
 args=parser.parse_args()
 for output in ('build/wine-hardware-w303','out/wine-hardware-w303','build/wine-optrace','build/pop-wine-child'):
     if (ROOT/output).is_symlink():parser.error('Writable output must be private, not a symlink: '+output)
@@ -45,6 +50,7 @@ sha=lambda p:hashlib.sha256(p.read_bytes()).hexdigest()
 for name,digest in base['object_hashes'].items():
     if sha(ROOT/name)!=digest:raise SystemExit('Wine object differs from proven link: '+name)
 flags=base['helper_compile_flags']
+flags=[*flags,'-DPW_IMAGE_VIEW_FD_RELEASE='+str(int(args.image_view_fd_release))]
 present_pixels=json.loads((ROOT/'build/win32u-ps4/report.json').read_text())['pixel_sources']
 for name,digest in present_pixels.items():
     if sha(ROOT/name)!=digest:raise SystemExit('Packed pixel presentation input differs from build: '+name)
@@ -92,6 +98,24 @@ sink_obj=work/'sink.o';run([*flags,'-I'+str(ROOT/'native'),'-DPW_SINK_MAX_DUMPS=
 pad=work/'hw_pad.o';run([*flags,'-c',ROOT/'native/hw_pad.c','-o',pad])
 # W236: the control overlay (L3+R3), driven by the pad thread and drawn by the sink
 overlay_obj=work/'hw_overlay.o';run([*flags,'-I'+str(ROOT/'native'),'-c',ROOT/'native/hw_overlay.c','-o',overlay_obj])
+# PS4 Home-screen tiles (docs/HOME_TILES.md): the manager Big Picture calls to install and remove a game's tile,
+# and the generator of the tile's package, with the game's name and picture (native/home_link_pkg.c,
+# LGPL-3.0-or-later, from LibOrbisPkg), and the tile's picture for the start screen (native/home_link_cover.c, the
+# SDK's stb_image v2.25, PNG only). One object whose only globals are the pw_home_link_* calls.
+HOME_LINK_STB={'stb_image.h':'281c4f378083e1f195cd06fb98f1ec7eb9749353eb19c915f17c2af46abbafee'}
+for header,expected in HOME_LINK_STB.items():
+    if sha(sdk/'include/stb'/header)!=expected:raise SystemExit('Unexpected SDK header: include/stb/'+header)
+home_link_parts=[]
+for name,source,extra in (('home_link_manager',ROOT/'native/home_link_manager.c',[]),
+                          ('home_link_pkg',ROOT/'native/home_link_pkg.c',[]),
+                          ('home_link_cover',ROOT/'native/home_link_cover.c',['-w'])):
+    obj=work/(name+'.o');home_link_parts.append(obj)
+    run([*flags,*extra,'-I'+str(ROOT/'native'),'-c',source,'-o',obj])
+HOME_LINK_CALLS=['pw_home_link_available','pw_home_link_lookup','pw_home_link_create','pw_home_link_create_icon',
+                 'pw_home_link_remove','pw_home_link_cover']
+home_link_joined=work/'home_link_joined.o';run(['ld.lld','-r','-o',home_link_joined,*home_link_parts])
+home_link_obj=work/'home_link.o'
+run(['objcopy',*('--keep-global-symbol='+name for name in HOME_LINK_CALLS),home_link_joined,home_link_obj])
 # W070 (H1): Mesa's RADV on GNM in Wine's ELF (tools/vk-h0, VARIANT=wine build in ~/vk-h0) and
 # the G001 Vulkan probe in its in-Wine form (native/vk_probe/main.c, PW_VK_IN_WINE), which the
 # launcher runs before Wine starts. libc++/libc++abi call pw_vk_pthread_once like Mesa does.
@@ -157,6 +181,10 @@ for part in ('virtual','driver'):
 env_build=json.loads((ROOT/'build/env-ps4/report.json').read_text())
 if env_build['builder_sha256']!=sha(ROOT/'tools/build-env-ps4.py') or sha(ROOT/env_build['object'])!=env_build['object_sha256']:
     raise SystemExit('env object differs from its build')
+# alpha-4 (05.04: an env.c change from tools/prepare-wine-boot.py built into build/wine-boot/env.o never reached the
+# title, because this link takes build/env-ps4/env.o): that object must come from the current overlay's env.c
+if env_build['original_source_sha256']!=sha(ROOT/'.deps/wine/ps4-overlay/dlls/ntdll/unix/env.c'):
+    raise SystemExit('env-ps4 object is older than the ps4-overlay env.c: run tools/build-env-ps4.py')
 env_original=str(ROOT/'build/wine-boot/env.o')
 if command.count(env_original)!=1:raise SystemExit('Expected one proven Wine env object in link')
 command=[str(ROOT/env_build['object']) if arg==env_original else arg for arg in command]
@@ -185,6 +213,10 @@ command[1:1]=['--wrap=setsockopt','--wrap=getsockopt',str(sockopt)]
 # filled from pthread_create, this link only; tools/build-wine-delete-server.py revises server/ptrace.c).
 threads=work/'pw_wine_threads.o';run([*flags,'-c',ROOT/'platform/ps4/pw_wine_threads.c','-o',threads])
 command[1:1]=['--wrap=pthread_create',str(threads)]
+# 05.17: the stall sampler (platform/ps4/pw_stall_sample.c): SIGPROF to running Wine threads, only with
+# /data/orbisdesk/stallsample.on (native/wine_hardware.c sets PW_STALLSAMPLE)
+stall_sample=work/'pw_stall_sample.o';run([*flags,'-c',ROOT/'platform/ps4/pw_stall_sample.c','-o',stall_sample])
+command[1:1]=[str(stall_sample)]
 command[command.index('--script')+1]=str(link_script)
 first_lib=next(i for i,arg in enumerate(command) if arg.startswith('-L'))
 command[first_lib:first_lib]=[str(dl_override),str(vk_probe),str(vk_runtime),str(sink_gpu),'--whole-archive',*map(str,mesa_libs),'--no-whole-archive',
@@ -263,13 +295,18 @@ if sha(steam_object)!=steam_build['object_sha256']:raise SystemExit('Steam objec
 for source,digest in steam_build['sources_sha256'].items():
     if sha(ROOT/source)!=digest:raise SystemExit('Steam source differs from its producer: '+source)
 command[1:1]=[str(steam_object)]
-command[1:1]=['--wrap=exit','--wrap=_exit','--wrap=sceKernelDebugOutText','--wrap=write','--wrap=vfprintf','--wrap=fprintf','--wrap=fputs','--wrap=fwrite',str(wrapper),str(pad),str(overlay_obj)];command+=['-lSceSysmodule','-lSceSystemService','-lScePad','-lSceUserService','-lSceRtc','-lSceAudioOut','-lSceNet']
+command[1:1]=['--wrap=exit','--wrap=_exit','--wrap=sceKernelDebugOutText','--wrap=write','--wrap=vfprintf','--wrap=fprintf','--wrap=fputs','--wrap=fwrite',str(wrapper),str(pad),str(overlay_obj),str(home_link_obj)];command+=['-lSceSysmodule','-lSceSystemService','-lScePad','-lSceUserService','-lSceRtc','-lSceAudioOut','-lSceNet']
 run(command)
 def symbols(elf,flag):
     listing=subprocess.run(['llvm-nm-14',flag,str(elf)],capture_output=True,text=True,check=True).stdout
     return {line.split()[-1] for line in listing.splitlines() if line.strip()}
 captured=sorted(symbols(ROOT/'build/wine-boot/bootstrap.elf','--undefined-only')&symbols(work/'wine.elf','--defined-only'))
 if captured:raise SystemExit('kernel imports of the proven ELF became static definitions: '+', '.join(captured))
+# PS4 Home tiles: the forwarder may import only what a running eboot imports, and this build's wine.elf is that eboot.
+# A clean workspace (the CI product build) has no earlier wine.elf, so the forwarder is made here, after the link.
+if args.home_forwarder=='build':
+    run([sys.executable,str(ROOT/'tools/build-home-forwarder.py'),'--proven-from',str(work/'wine.elf'),
+         '--proven-imports',str(ROOT/'tools/home-forwarder-proven-imports.txt')])
 env=dict(os.environ,OO_PS4_TOOLCHAIN=str(sdk))
 # W303: relative paths from the work folder: create-fself records its -in path in the SELF
 with (work/'build.log').open('a') as log:subprocess.run([str(sdk/'bin/linux/create-fself'),'-in=wine.elf',
@@ -417,6 +454,15 @@ for key,e in dxvk['files'].items():
     # W192: and as dxvk_dxgi.dll, which Wine's dxgi (tools/build-dxgi-hw.py) loads beside itself
     # to create swap chains for DXVK devices in explorer's process
     if key=='x64/dxgi.dll':copy_verified(ROOT/'out/dxvk'/e['path'],folder/'dxvk_dxgi.dll',e['sha256'])
+# alpha-4: vkd3d-proton (tools/stage-vkd3d-proton.py) as the native d3d12/d3d12core of 64-bit programs, chosen by
+# user.reg DllOverrides below: Direct3D 12 for every program, not only those that carry their own copy (VF3 recomp).
+# Its swap chains go through DXVK's dxgi (tools/build-dxgi-hw.py); x86 is not staged (the stager says why).
+vkd3d=json.loads((ROOT/'out/vkd3d-proton/manifest.json').read_text())
+if vkd3d['builder_sha256']!=sha(ROOT/'tools/stage-vkd3d-proton.py'):raise SystemExit('vkd3d-proton differs from its stager')
+for key,e in vkd3d['files'].items():
+    arch,name=key.split('/')
+    if arch!='x64':raise SystemExit('vkd3d-proton: only x64 is staged, not '+key)
+    copy_verified(ROOT/'out/vkd3d-proton'/e['path'],prefix/'drive_c/windows/system32'/name,e['sha256'])
 # W128: the hardware 32-bit ddraw (tools/build-ddraw-hw.py): with wined3d's Vulkan renderer a
 # windowed primary is presented through the back buffer (the Vulkan front buffer has no drawable).
 ddraw_hw=json.loads((ROOT/'out/ddraw-hw/manifest.json').read_text())
@@ -452,8 +498,11 @@ for name,e in wow32['modules_x64'].items():
 # W261 (W259/W260: games found Wine DLLs missing one at a time): the rest of the tree's modules a program could import,
 # in syswow64 (i386) or system32 (x86_64) only: none has a Unix side, and Wine loads a builtin found there (as the
 # sealed prefix's own modules); their registration is appended to system.reg below.
+vkd3d_system32={key.split('/')[1] for key in vkd3d['files']}
 for arch,windows in (('i386-windows','syswow64'),('x86_64-windows','system32')):
     for name,e in wow32['w261'][arch].items():
+        # alpha-4 (05.13 shipped Wine's d3d12/d3d12core over vkd3d-proton's): system32 keeps the vkd3d-proton copies
+        if windows=='system32' and name in vkd3d_system32:continue
         copy_verified(ROOT/'out/wine-i386'/e['path'],prefix/'drive_c/windows'/windows/name,e['sha256'])
 # W280 (W278: GTA San Andreas ends on wmvcore's delay-load of winegstreamer.dll, absent here): wmvcore.dll whose
 # readers fail with ERR "PWWMV" and HRESULT_FROM_WIN32 when winegstreamer.dll does not load (tools/build-wmvcore-hw.py);
@@ -783,8 +832,13 @@ HOST_TREE_MODULES=[f'dlls/{stem}/x86_64-windows/{stem}.dll' for stem in
 HOST_TREE_MODULES+=[f'dlls/{stem}/i386-windows/{stem}.dll' for stem in ('d3dcompiler_47','dwmapi')]
 require_host_targets(HOST_TREE_MODULES)
 vulkan_files={}
+# alpha-4: the 64-bit winevulkan.dll is the hardware variant (tools/build-winevulkan-hw.py): a program that loads it
+# directly (vkd3d-proton) gets the Khronos loader's vkGetInstanceProcAddr, so MangoHud's layer sees its swap chain
+winevulkan_hw=json.loads((ROOT/'out/winevulkan-hw/manifest.json').read_text())
+if winevulkan_hw['builder_sha256']!=sha(ROOT/'tools/build-winevulkan-hw.py'):raise SystemExit('winevulkan differs from its builder')
 for stem in ('winevulkan','vulkan-1'):
     source=ROOT/'.deps/wine/runtime/build/dlls'/stem/'x86_64-windows'/(stem+'.dll')
+    if stem=='winevulkan':source=ROOT/'out/winevulkan-hw'/winevulkan_hw['winevulkan']['path']
     vulkan_files[source.name]=sha(source)
     for target in (data/'wine/lib/wine/x86_64-windows'/source.name,prefix/'drive_c/windows/system32'/source.name):
         copy_verified(source,target,vulkan_files[source.name])
@@ -1020,6 +1074,9 @@ overrides=text.index('[Software\\\\Wine\\\\DllOverrides]');overrides=text.index(
 text=text[:overrides]+'"vulkan-1"="native,builtin"\n'+text[overrides:]
 # W124: Direct3D 8-11 through DXVK (staged above), for 32- and 64-bit programs
 text=text[:overrides]+''.join('"%s"="native,builtin"\n'%name for name in ('d3d10core','d3d11','d3d8','d3d9'))+text[overrides:]
+# alpha-4: Direct3D 12 through vkd3d-proton (staged above) for 64-bit programs; 32-bit ones find no native file in
+# syswow64 and keep Wine's builtin
+text=text[:overrides]+''.join('"%s"="native,builtin"\n'%name for name in ('d3d12','d3d12core'))+text[overrides:]
 # W262 set "opengl32"="native,builtin" (Mesa's opengl32 with Zink for 32-bit programs); W263 takes it out:
 # every 32-bit program that loaded the i386 Mesa (wined3d imports opengl32) ended the title (CE-34878). The Mesa
 # files stay in syswow64; Wine's builtin opengl32 is preferred again, as in W261.
@@ -1038,6 +1095,12 @@ text+='\n[Software\\\\Wine\\\\Drivers] 1793390636\n#time=1dd68a9cb52bf36\n"Audio
 # loader, MangoHud, Gecko's adapter query); system32\dxgi.dll is DXVK's (see the DXVK block).
 if '[Software\\\\Wine\\\\AppDefaults\\\\explorer.exe\\\\DllOverrides]' in text:raise SystemExit('user.reg: unexpected explorer.exe DllOverrides')
 text+='\n[Software\\\\Wine\\\\AppDefaults\\\\explorer.exe\\\\DllOverrides] 1793390636\n#time=1dd68a9cb52bf36\n"dxgi"="builtin"\n'
+# PR 147 (docs/WOW64_TRANSLATOR_MODE.md): MDK's MDKD3D.EXE runs alone with the x86 translator (wow64native faulted in its
+# initialization, run-0093) and DXVK's dxgi for its DXVK Direct3D 11 device (run-0155). The same settings winecfg writes;
+# a user can change them there. A prefix installed before keeps its own registry.
+if '[Software\\\\Wine\\\\AppDefaults\\\\MDKD3D.EXE' in text:raise SystemExit('user.reg: unexpected MDKD3D.EXE AppDefaults')
+text+=('\n[Software\\\\Wine\\\\AppDefaults\\\\MDKD3D.EXE] 1793390636\n#time=1dd68a9cb52bf36\n"OrbisExecutionMode"="translator"\n'
+       '\n[Software\\\\Wine\\\\AppDefaults\\\\MDKD3D.EXE\\\\DllOverrides] 1793390636\n#time=1dd68a9cb52bf36\n"dxgi"="native,builtin"\n')
 # d3d11test64.exe now works as a desktop guest. Do not seed an exclusive execution rule.
 # Phase B / P014: seed separate_probe64.exe to the "separate" execution mode so launching it from the
 # desktop exercises the PW_EXEC_SEPARATE path (tools/build-guest-hw.py), which spawns the separate-process
@@ -1049,6 +1112,12 @@ text+='\n[Software\\\\Wine\\\\AppDefaults\\\\separate_probe64.exe] 1793390636\n#
 # era leaves GigaCage off below Windows 8.1 (IsWindows8Point1OrGreater), so the helper reports Windows 7.
 if '[Software\\\\Wine\\\\AppDefaults\\\\SocialClubHelper.exe]' in text:raise SystemExit('user.reg: unexpected SocialClubHelper.exe AppDefaults')
 text+='\n[Software\\\\Wine\\\\AppDefaults\\\\SocialClubHelper.exe] 1793390636\n#time=1dd68a9cb52bf36\n"Version"="win7"\n'
+# alpha-4: GTA IV's execution modes as validated on the console (05.17-05.19): GTAIV.exe runs as a guest of explorer
+# and its launcher gta4Browser.exe in a separate process. By name, so any install folder gets them; a choice made in
+# winecfg or the overlay (the per-path OrbisDesk\Execution keys) still wins, and upload-hardware.py keeps the user's.
+for exe,mode in (('GTAIV.exe','guest'),('gta4Browser.exe','separate')):
+    if '[Software\\\\Wine\\\\AppDefaults\\\\%s]'%exe in text:raise SystemExit('user.reg: unexpected %s AppDefaults'%exe)
+    text+='\n[Software\\\\Wine\\\\AppDefaults\\\\%s] 1793390636\n#time=1dd68a9cb52bf36\n"OrbisExecutionMode"="%s"\n'%(exe,mode)
 # W045: a dark scheme through the system colours (the prefix's Colors key is empty, so Wine
 # used its classic grey). Light text on every dark face: buttons and taskbar, menus,
 # captions, windows, tooltips; blue selection with white text.
@@ -1511,6 +1580,23 @@ if identity_hits and not args.allow_build_paths:
     raise SystemExit('build PC paths in %d shipped files (first: %s); rebuild them with -ffile-prefix-map, '
                      'or --allow-build-paths for a development build'%(len(identity_hits),', '.join(identity_hits[:5])))
 content='IV0000-ORBW00002_00-ORBISWINW0010000'
+# PS4 Home-screen tiles (docs/HOME_TILES.md): the forwarder's files of tools/build-home-forwarder.py, from which
+# OrbisDesk makes each tile's package on the console, at /app0/home-links/forwarder/, when they were built; without
+# them Big Picture offers no tile action. No ready-made tile packages are carried.
+home_tiles={'forwarder':None,'generator_files':{}}
+home_manifest=ROOT/'out/home-forwarder/manifest.json'
+if home_manifest.is_file():
+    forwarders=json.loads(home_manifest.read_text())
+    if 'generator_files' not in forwarders or forwarders.get('slots'):
+        raise SystemExit('out/home-forwarder is an older build with tile packages: run tools/build-home-forwarder.py')
+    home_tiles['forwarder']={k:forwarders[k] for k in ('eboot_sha256','source_sha256','imports')}
+    for name,entry in forwarders['generator_files'].items():
+        source=ROOT/entry['path']
+        if sha(source)!=entry['sha256']:raise SystemExit('forwarder file differs from its build: '+entry['path'])
+        embedded['home-links/forwarder/'+name]=source
+    home_tiles['generator_files']=forwarders['generator_files']
+elif args.home_forwarder=='build':
+    raise SystemExit('--home-forwarder build: tools/build-home-forwarder.py left no out/home-forwarder/manifest.json')
 pkg=package_app(ROOT,app,out,'OrbisDesk','ORBW00002',content,version=args.app_version,filename='OrbisDesk.pkg',extra=embedded)
 manifest={'build':'W303','app_version':args.app_version,'title_id':'ORBW00002','package':str(pkg.relative_to(ROOT)),'package_sha256':sha(pkg),
     'package_bytes':pkg.stat().st_size,'eboot_sha256':sha(app/'eboot.bin'),'base_wine_elf_sha256':base['bootstrap_sha256'],
@@ -1601,8 +1687,17 @@ for source in ('platform/ps4/pw_compiler_policy.h','platform/ps4/pw_compiler_gue
 manifest['source_hashes']['fixtures/win32/orbis32host.c']=sha(ROOT/'fixtures/win32/orbis32host.c')
 manifest['source_hashes']['tools/build-pop-wine-child.py']=sha(ROOT/'tools/build-pop-wine-child.py')
 manifest['compiler_policy']['diagnostics']='DXVK INFO worker count announcements in performance builds; environment policy logs do not prove effective worker count'
-for source in ('tools/wine_guest_quiesce.py','platform/ps4/pw_thread_quiesce.h','platform/ps4/pw_guest_quiesce.inc.c','tools/build-wow64-world-ps4.py','platform/ps4/pw_wine_signals.c','platform/ps4/pw_native_fault_record.h','tools/build-wine-delete-server.py'):
+for source in ('tools/wine_guest_quiesce.py','platform/ps4/pw_thread_quiesce.h','platform/ps4/pw_guest_quiesce.inc.c','tools/build-wow64-world-ps4.py','platform/ps4/pw_wine_signals.c','platform/ps4/pw_native_fault_record.h','tools/build-wine-delete-server.py','tools/wine_server_kqueue.py','tools/wine_inproc_sync.py','platform/ps4/pw_ntsync.h','platform/ps4/pw_ntsync.inc.c'):
     manifest['source_hashes'][source]=sha(ROOT/source)
+manifest['inproc_sync']={'backend':'in-process ntsync-style device (platform/ps4/pw_ntsync.inc.c)',
+    'control_file':'/data/orbisdesk/inproc-sync.txt ("0" keeps every object on the server)',
+    'scope':'events, semaphores, mutexes and Wine internal syncs of clients in the title process; other processes use the server',
+    'report':'PWSYNC lines','hardware_validation':'pending'}
+manifest['server_loop']={'backend':'kqueue-with-poll-fallback',
+    'control_file':'/data/orbisdesk/server-kqueue.txt ("0" keeps the poll loop)',
+    'self_test':'pipe readable through kevent before first use',
+    'report':'PWSERVER loop every 5 s with traces or performance summaries',
+    'hardware_validation':'pending'}
 manifest['performance_diagnostics']['batch_reports']='first present and every 300 presents; top unbatched functions, empty housekeeping skips'
 manifest['performance_diagnostics']['fg_reports']='periodic shown_rate; generated flips confirmed, source-real submissions; startup preparation timing'
 manifest['thread_alerts']={'backend':'kernel-event-with-per-entry-server-fallback',
@@ -1658,7 +1753,7 @@ manifest['mangohud']={'library_sha256':vulkan_files['libMangoHud.dll'],
     'fix':'shared UI protected; joins and downstream teardown outside UI lock; service synchronous sent messages while joining',
     'build_proof':overlay_proof,
     'hardware_validation':'pending','cpu_gpu_telemetry_changed':True,'metric_labels':['CPU','GPU'],
-    'excluded_programs':['seamonkey.exe'],  # 04.26: no MangoHud layer (tools/build-guest-hw.py ps4_guest_no_hud)
+    'excluded_programs':['seamonkey.exe','mdkd3d.exe'],  # 04.26; MDK's i386 MangoHud AV: run-0147
     'show_hide':'Shift+F12 held until a Vulkan present (0.25-3 s); in front while the window in front last presented',
     'framegen_fps_row':{'telemetry_version':2,'value':'frames on screen, real plus generated','superscript':'FG',
                         'match':'swapchain size equals the followed image','frametime_graph_limiter_logs':'MangoHud own',
@@ -1679,6 +1774,12 @@ manifest['experiment']={'kind':'DOSBox Pure interpreted PE64 guest with GDI and 
     'not_a_validated_fix':True}
 for source in (ROOT/'tools/build-explorer-hw.py',ROOT/'tools/build-guest-hw.py'):
     manifest['source_hashes'][str(source.relative_to(ROOT))]=sha(source)
+manifest['image_view_fd_release']={'enabled':args.image_view_fd_release,
+    'disable_marker':'/data/orbisdesk/image-view-fd-release.off (read at next title start)',
+    'policy':'completed unshared non-debugged image views only; live mappings and dependencies retained',
+    'patch_sha256':sha(ROOT/'patches/wine/0004-ps4-image-view-fds.patch'),
+    'validation':'host checks and native compile; PS4 acceptance pending'}
+manifest['source_hashes']['patches/wine/0004-ps4-image-view-fds.patch']=sha(ROOT/'patches/wine/0004-ps4-image-view-fds.patch')
 manifest['native_telemetry']={'abi_version':1,'framegen_abi_version':2,'query_class':'0x50573454','cpu':'getrusage SELF user + kernel / wall / initial affinity capacity',
     'gpu':'union of title GFX submission timestamps in Crema queue order','build':telemetry_build,
     'physical_validation':'pending','standard_windows_cpu_classes_modified':['SystemProcessorPerformanceInformation','SystemPerformanceInformation.IdleTime']}
@@ -1690,7 +1791,22 @@ for source in ('tools/build-mangojuice-hw.py','mangojuice.lock.json'):  # MangoJ
     manifest['source_hashes'][source]=sha(ROOT/source)
 manifest['source_hashes']['tools/build-winecfg-hw.py']=sha(ROOT/'tools/build-winecfg-hw.py')  # W182
 manifest['source_hashes']['tools/build-dxgi-hw.py']=sha(ROOT/'tools/build-dxgi-hw.py')  # W192
+manifest['source_hashes']['tools/build-winevulkan-hw.py']=sha(ROOT/'tools/build-winevulkan-hw.py')  # alpha-4
+manifest['source_hashes']['tools/stage-vkd3d-proton.py']=sha(ROOT/'tools/stage-vkd3d-proton.py')  # alpha-4
+manifest['vkd3d_proton']={'version':vkd3d['version'],'files':vkd3d['files'],'archive_sha256':vkd3d['archive_sha256'],
+    'dll_overrides':{'d3d12':'native,builtin','d3d12core':'native,builtin'},'arch':'x64 only'}
+# alpha-4 (05.13: a later block put Wine's d3d12/d3d12core over these): what the prefix ships in the end must be
+# vkd3d-proton's, whatever staged after it. The W095 pass above rewrote it with llvm-strip-19 --strip-debug (05.14:
+# checksum cleared, section slack filled, size rounded up), so the release file through that same pass is the
+# reference; the release file itself too, for a module llvm-strip refuses (kept as it is).
+for key,e in vkd3d['files'].items():
+    staged=prefix/'drive_c/windows/system32'/key.split('/')[1];reference=ROOT/'build'/('vkd3d-proton-check-'+staged.name)
+    subprocess.run(['llvm-strip-19','--strip-debug','-o',str(reference),str(ROOT/'out/vkd3d-proton'/e['path'])],check=True)
+    accepted={e['sha256'],sha(reference)};reference.unlink()
+    if sha(staged) not in accepted:
+        raise SystemExit('system32 %s is not vkd3d-proton %s (something staged over it): %s'%(staged.name,vkd3d['version'],sha(staged)))
 manifest['source_hashes']['platform/ps4/pw_wine_threads.c']=sha(ROOT/'platform/ps4/pw_wine_threads.c')  # W195
+manifest['source_hashes']['platform/ps4/pw_stall_sample.c']=sha(ROOT/'platform/ps4/pw_stall_sample.c')  # 05.17
 manifest['source_hashes']['tools/build-nsi-hw.py']=sha(ROOT/'tools/build-nsi-hw.py')  # W174 (phase 8)
 manifest['source_hashes']['tools/stage-wine-mono.py']=sha(ROOT/'tools/stage-wine-mono.py')  # Wine Mono
 for source in ('tools/stage-wine-gecko.py','tools/stage-mshtml-hw.py','fixtures/win32/webview.c','fixtures/web/index.html',
@@ -1737,6 +1853,11 @@ for source in ('native/dos_audio.c','native/doshost_win32.c','platform/ps4/pw_do
     manifest['source_hashes'][source]=sha(ROOT/source)
 manifest['product']={'name':'OrbisDesk','slug':'orbisdesk','state_root':'/data/orbisdesk',
     'upgrade_identity_preserved':True,'legacy_evidence_unchanged':True}
+manifest['home_tiles']={**home_tiles,'hardware_validation':'pending'}
+for source in ('native/home_link.h','native/home_link_manager.c','native/home_link_forwarder.c','native/home_link_pkg.h',
+               'native/home_link_pkg.c','native/home_link_cover.c'):
+    manifest['source_hashes'][source]=sha(ROOT/source)
+manifest['home_tiles']['stb']=HOME_LINK_STB
 manifest['request_writer']={
     'client_object':str(request_client_chunked.relative_to(ROOT)),
     'client_object_sha256':sha(request_client_chunked),

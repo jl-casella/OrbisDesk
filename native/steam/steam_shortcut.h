@@ -52,11 +52,38 @@ struct LaunchEntry {
   std::string directory;  // Windows path of the working folder
   std::string language_arguments;
   std::string skipped;    // why there is none: "steamstub", "non-ASCII path", "no usable launch entry"
+  bool chosen = false;    // the user's executable (LaunchOverride), not one of Steam's entries
+  bool chosen_missing = false;  // the user chose one that is gone: Steam's entry is used meanwhile
+  std::string environment;  // NAME=VALUE pairs, tab-separated, for the started program only (platform/ps4/pw_shell_open.h)
 };
+
+// The executable the user chose for an installed Steam game on its Big Picture page (2026-11-29: GTA IV's Steam
+// entry is Rockstar's launcher, PlayGTAIV.exe, and the user starts GTAIV.exe), the way a non-Steam game's is
+// edited: the program, the folder it starts in and its launch options. Kept in the game's folder
+// (kLaunchOverrideFile), game-relative with '/' separators, so it moves with the game and outlives restarts, library
+// refreshes and Verify; uninstalling removes it with the folder. ChooseLaunchEntry uses it in place of Steam's entries,
+// so Play, the launch plan (steam-open --play, steam://run), ColdClient and the shortcuts all start it.
+constexpr char kLaunchOverrideFile[] = ".orbisdesk-launch-exe.txt";
+struct LaunchOverride {
+  bool set = false;
+  std::string program;    // game-relative, '/' separators
+  std::string folder;     // game-relative; empty: the program's folder
+  std::string arguments;  // used as they are, Steam's and the language's left out
+};
+LaunchOverride ReadLaunchOverride(const std::string& root);
+// `override.set` false removes the file (Steam's entry again)
+bool WriteLaunchOverride(const std::string& root, const LaunchOverride& override);
 // allow_steamstub: a SteamStub entry is usable too (Big Picture's full emulation, which starts it through
 // gbe_fork's ColdClient loader; the shortcut never does)
 LaunchEntry ChooseLaunchEntry(const std::vector<Launch>& launches, const std::vector<LaunchCheck>& checks,
                               const std::string& root, const std::string& language, bool allow_steamstub = false);
+
+// What a game's desktop shortcut starts (WriteGameShortcuts): its first usable launch entry, or steam-open.exe
+// --play <app> (kLauncherImage) for a SteamStub game or one started through the launcher; *launcher says which.
+// icon (when not null): the game's own entry, for the launcher's icon. PS4 Home-screen tiles start the same thing.
+LaunchEntry ShortcutLaunchEntry(std::uint32_t app, const std::vector<Launch>& launches,
+                                const std::vector<LaunchCheck>& checks, const std::string& root,
+                                const std::string& language, bool through_launcher, LaunchEntry* icon, bool* launcher);
 
 // Writes the shortcuts of the first usable launch entry of an installed game (present, a PE, no
 // SteamStub); when every entry has SteamStub, the launcher's (ShortcutResult::launcher). `name` is the game's name, for the file and the description. `root`: the game's folder;

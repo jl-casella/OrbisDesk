@@ -1,0 +1,50 @@
+name: Compatibility report check
+# Checks a compatibility report issue (.github/ISSUE_TEMPLATE/compat-report.yml) and answers in one comment.
+# The issue text is read from the event file by tools/compat_report.py; it is never placed in a shell line.
+on:
+  issues:
+    types: [opened, edited, reopened]
+permissions:
+  contents: read
+  issues: write
+concurrency:
+  group: compat-validate-${{ github.event.issue.number }}
+  cancel-in-progress: true
+jobs:
+  check:
+    if: contains(github.event.issue.labels.*.name, 'compatibility') && github.event.issue.state == 'open'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - name: Validate the report
+        id: parse
+        run: |
+          if python3 tools/compat_report.py parse --event "$GITHUB_EVENT_PATH" --out "$RUNNER_TEMP/report.json" \
+              --comment "$RUNNER_TEMP/comment.md"; then
+            echo "valid=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "valid=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Label and comment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          ISSUE: ${{ github.event.issue.number }}
+          VALID: ${{ steps.parse.outputs.valid }}
+        run: |
+          gh label create compat:valid --color 0e8a16 --description "Compatibility report passed the checks" --force
+          gh label create compat:needs-fix --color d93f0b --description "Compatibility report needs changes" --force
+          gh label create compat:accepted --color 1d76db --description "Maintainer accepted: add to the site" --force
+          if [ "$VALID" = true ]; then
+            gh issue edit "$ISSUE" --add-label compat:valid --remove-label compat:needs-fix
+          else
+            gh issue edit "$ISSUE" --add-label compat:needs-fix --remove-label compat:valid
+          fi
+          gh issue comment "$ISSUE" --body-file "$RUNNER_TEMP/comment.md" --edit-last --create-if-none

@@ -10,11 +10,36 @@
 #include <errno.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <signal.h>
 #include <stdio.h>
 #include <string.h>
 
+/* Wine uses thread-directed SIGQUIT to terminate a guest thread, and SIGUSR1 to suspend one (SuspendThread,
+ * Mono's and Unity's GC stop the world with it). Either one, taken by the thread that owns this allocator,
+ * deadlocks: an ended owner never releases the lock, and a suspended one is resumed only after the thread
+ * that suspended it (the GC) allocates. Blocking both signals around the lock costs two sigmask system calls
+ * per outermost allocation. Without a system call: the title's signal dispatcher (platform/ps4/
+ * pw_wine_signals.c) asks pw_native_heap_defer_signal first. The owner's own SIGQUIT/SIGUSR1 is recorded
+ * in the lock word's low bits and sent again (pw_wine_signal_redeliver) once the lock is released. */
+extern void pw_wine_signal_redeliver(unsigned bits);
+
 extern void *scePthreadSelf(void);
 extern int sceKernelUsleep(unsigned int usec);
+extern uint64_t sceKernelGetTscFrequency(void);
+
+/* the longest a waiter spins for the allocator lock before it sleeps (heap_enter) */
+#define HEAP_SPIN_US 50
+static uint64_t heap_tsc_per_us(void)
+{
+    static uint64_t per_us;
+    uint64_t known = __atomic_load_n(&per_us, __ATOMIC_RELAXED);
+    if (!known) {
+        uint64_t hz = sceKernelGetTscFrequency();
+        known = hz >= 1000000 ? hz / 1000000 : 1;
+        __atomic_store_n(&per_us, known, __ATOMIC_RELAXED);
+    }
+    return known;
+}
 extern void *__real_malloc(size_t);
 extern void *__real_calloc(size_t, size_t);
 extern void *__real_realloc(void *, size_t);
@@ -24,9 +49,13 @@ extern void *__real___memalign(size_t, size_t);
 extern void *__real_aligned_alloc(size_t, size_t);
 extern int __real_posix_memalign(void **, size_t, size_t);
 
+/* the owner's scePthreadSelf handle shifted left by 2 (a user address, below 2^47), with the signals deferred
+ * while it owns the lock in the two low bits: 1 SIGQUIT, 2 SIGUSR1 */
 static uintptr_t owner;
+#define HEAP_DEFER_MASK ((uintptr_t)3)
+#define HEAP_OWNER(self) ((uintptr_t)(self) << 2)
 static unsigned int depth;
-static unsigned long long operations, nested, waits;
+static unsigned long long operations, nested, waits, deferred_signals;
 
 /* Alice 04.87: std::bad_alloc precedes an abort, but says neither how much was
  * requested nor who requested it. Record failed allocations after releasing the
@@ -63,24 +92,37 @@ static void heap_failure(uint64_t kind,size_t size,size_t count,int error,uintpt
 
 static void heap_enter(void)
 {
-    uintptr_t self = (uintptr_t)scePthreadSelf();
+    uintptr_t self = HEAP_OWNER(scePthreadSelf());
     uintptr_t expected;
 
     /* Allocation-family functions may call each other through wrapped symbols.
      * Owner identity comes from libkernel, independently of Wine's GS/TEB.
      * scePthreadSelf returns the current kernel thread's non-null handle. */
-    if (__atomic_load_n(&owner, __ATOMIC_ACQUIRE) == self)
+    if ((__atomic_load_n(&owner, __ATOMIC_ACQUIRE) & ~HEAP_DEFER_MASK) == self)
     {
         ++depth;
         ++nested;
         ++operations;
         return;
     }
+    /* A waiter does not own the lock: its signals stay immediate, so a blocked waiter remains terminable.
+     * It spins (reads the word, pause) for up to HEAP_SPIN_US before it sleeps: sceKernelUsleep(1) sleeps for a
+     * scheduler tick, far longer than most holds. In GTA IV on a PS4 Pro, ~10,000 contended acquisitions in
+     * 7 minutes waited 7 s in total that way (0.7 ms each); with the spin, 99.6% were taken over without
+     * sleeping and the total was 0.07 s. */
     for (;;)
     {
         expected = 0;
         if (__atomic_compare_exchange_n(&owner, &expected, self, 0,
-                                        __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) break;
+                                        __ATOMIC_ACQUIRE, __ATOMIC_RELAXED))
+            break;
+        const uint64_t until = __builtin_ia32_rdtsc() + heap_tsc_per_us() * HEAP_SPIN_US;
+        int released = 0;
+        do {
+            __builtin_ia32_pause();
+            if (!__atomic_load_n(&owner, __ATOMIC_RELAXED)) { released = 1; break; }
+        } while (__builtin_ia32_rdtsc() < until);
+        if (released) continue;
         __atomic_add_fetch(&waits, 1, __ATOMIC_RELAXED);
         sceKernelUsleep(1);
     }
@@ -91,7 +133,33 @@ static void heap_enter(void)
 static void heap_leave(void)
 {
     if (--depth) return;
-    __atomic_store_n(&owner, 0, __ATOMIC_RELEASE);
+    /* One exchange releases the lock and collects what was deferred: a signal before it was recorded in the
+     * word, one after it finds another owner (or none) and runs at once */
+    uintptr_t deferred = __atomic_exchange_n(&owner, 0, __ATOMIC_RELEASE) & HEAP_DEFER_MASK;
+    if (deferred)
+        pw_wine_signal_redeliver((unsigned)deferred);
+}
+
+/* From the signal dispatcher, on the interrupted thread: 1 = deferred (do not run the handler now).
+ * bit: 1 SIGQUIT, 2 SIGUSR1. Only the owner's own signals; nothing else touches the word's low bits. */
+int pw_native_heap_defer_signal(unsigned bit);
+int pw_native_heap_defer_signal(unsigned bit)
+{
+    if (!(bit & HEAP_DEFER_MASK)) return 0;
+    uintptr_t self = HEAP_OWNER(scePthreadSelf());
+    if (!self ||
+        (__atomic_load_n(&owner, __ATOMIC_ACQUIRE) & ~HEAP_DEFER_MASK) != self)
+        return 0;
+    __atomic_fetch_or(&owner, (uintptr_t)(bit & HEAP_DEFER_MASK), __ATOMIC_ACQ_REL);
+    __atomic_add_fetch(&deferred_signals, 1, __ATOMIC_RELAXED);
+    return 1;
+}
+
+/* platform/ps4/pw_wine_signals.c asks this before running Wine's SIGQUIT/SIGUSR1 handler */
+extern int (*pw_wine_signal_defer_hook)(unsigned bit);
+__attribute__((constructor)) static void heap_signal_hook(void)
+{
+    __atomic_store_n(&pw_wine_signal_defer_hook, pw_native_heap_defer_signal, __ATOMIC_RELEASE);
 }
 
 #define HEAP_RETURN(type, expression, failure, kind, size, count, block) do { \
@@ -235,14 +303,15 @@ int __wrap___munmap(void *addr, size_t len)
 
 void pw_native_heap_report(void)
 {
-    unsigned long long calls, recursion, contention;
+    unsigned long long calls, recursion, contention, deferred;
     int heap_errno = errno;
     heap_enter();
     calls = operations;
     recursion = nested;
     contention = __atomic_load_n(&waits, __ATOMIC_RELAXED);
+    deferred = __atomic_load_n(&deferred_signals, __ATOMIC_RELAXED);
     heap_leave();
-    fprintf(stderr, "PWHEAP serialized_sdk_allocator entries=8 operations=%llu nested=%llu waits=%llu\n",
-            calls, recursion, contention);
+    fprintf(stderr, "PWHEAP serialized_sdk_allocator entries=8 signal_guard=defer signals=quit,usr1 operations=%llu "
+            "nested=%llu waits=%llu deferred=%llu\n", calls, recursion, contention, deferred);
     errno = heap_errno;
 }

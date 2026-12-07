@@ -76,7 +76,7 @@ static GameView game_installed() {
   g.cover = cover(220, "Half-Life 2", true, "E:", -1, false, true);
   g.state = kInstalled;
   g.status = "INSTALLED ON E: USB 1  \xc2\xb7  CROSS TO PLAY";
-  g.buttons = {"PLAY", "VERIFY & UPDATE", "MOVE", "LANGUAGE", "UNINSTALL"};
+  g.buttons = {"PLAY", "VERIFY & UPDATE", "MOVE", "LANGUAGE"};
   g.facts = {{"SIZE", "6.2 GB"}, {"LOCATION", "E:\\Steam Games\\220"}, {"STARTS", "hl2.exe \xc2\xb7 32-bit"},
              {"LANGUAGE", "English"}, {"STEAM API EMULATOR", "On  \xc2\xb7  TRIANGLE TURNS IT OFF"}};
   g.chip = "USB 1";
@@ -131,9 +131,10 @@ int main(int argc, char** argv) {
     LibraryView l;
     l.frame = frame(kLibrary);
     l.subtitle = "DUALSHOCK 4 CONNECTED \xc2\xb7 42 GAMES WITH WINDOWS CONTENT";
-    l.views = {{"Installed", 6}, {"All games", 42}, {"Not installed", 36}, {"Favorites", 3}, {"Z: Internal", 4}, {"E: USB 1", 2}};
+    l.views = {{"Steam Games", 42}, {"Steam Installed", 6}, {"Non-Steam", 0}, {"Favorites", 3}, {"Z: Internal", 4},
+               {"E: USB 1", 2}};
     l.separator = 4;
-    l.view = 1;
+    l.view = 0;
     l.sort = "NAME A\xe2\x80\x93Z";
     const char* names[] = {"Alan Wake", "Borderlands 2", "Counter-Strike: Source", "DOOM 3", "Dishonored", "Fallout: New Vegas",
                            "Grand Theft Auto IV", "Half-Life 2", "Left 4 Dead 2", "Mirror's Edge", "Portal 2",
@@ -145,7 +146,8 @@ int main(int argc, char** argv) {
     }
     l.games[3].favorite = true;
     l.index = 7;
-    shot("02-library", [&](Painter& p) { DrawLibrary(p, l); }, {"LIBRARY", "GAMES 1", "OF 14", "All games", "DRIVE OFFLINE", "SORT"});
+    shot("02-library", [&](Painter& p) { DrawLibrary(p, l); },
+         {"LIBRARY", "GAMES 1", "OF 14", "Steam Games", "Steam Installed", "Favorites", "DRIVE OFFLINE", "SORT"});
     l.views_focus = true;
     l.view = 4;
     shot("02b-library-views", [&](Painter& p) { DrawLibrary(p, l); }, {"Z: Internal"});
@@ -167,7 +169,7 @@ int main(int argc, char** argv) {
     GameView r = game_installed();
     r.state = kRunning;
     r.status = "RUNNING  \xc2\xb7  STARTED FROM STEAM";
-    r.buttons = {"RESUME GAME", "VERIFY & UPDATE", "MOVE", "UNINSTALL"};
+    r.buttons = {"RESUME GAME", "VERIFY & UPDATE", "MOVE"};
     r.disabled = {false, true, true, true};
     r.note = "Close the game before verifying, moving or uninstalling it.";
     r.hints = {{kCross, "", "RESUME GAME"}, {kCircle, "", "BACK"}};
@@ -353,9 +355,10 @@ int main(int argc, char** argv) {
     LibraryView l;
     l.frame = frame(kLibrary);
     l.subtitle = "48 GAMES WITH WINDOWS CONTENT \xc2\xb7 48 OWNED \xc2\xb7 3 NON-STEAM";
-    l.views = {{"Installed", 11}, {"All games", 51}, {"Not installed", 40}, {"Favorites", 0}, {"Non-Steam", 3}, {"E: USB 1", 8}};
-    l.separator = 5;
-    l.view = 4;
+    l.views = {{"Steam Games", 48}, {"Steam Installed", 11}, {"Non-Steam", 3}, {"Favorites", 0}, {"Z: Internal", 4},
+               {"E: USB 1", 8}};
+    l.separator = 4;
+    l.view = 2;
     l.sort = "NAME A\xe2\x80\x93Z";
     const char* names[] = {"Grand Theft Auto IV", "Need for Speed\xe2\x84\xa2 Most Wanted", "Worms Armageddon"};
     for (int i = 0; i < 3; ++i) {
@@ -369,6 +372,20 @@ int main(int argc, char** argv) {
          {"Non-Steam", "ADD A", "NON-STEAM", "GAME", "ADD A GAME", "GAMES 1"});
     l.index = 1;
     shot("15b-nonsteam-library-game", [&](Painter& p) { DrawLibrary(p, l); }, {"DETAILS", "Worms Armageddon"});
+    // Steam Games on top: the library without the non-Steam entries, and no add tile; Steam Installed below it
+    LibraryView s = l;
+    s.view = 0;
+    s.views_focus = true;
+    s.add_tile = false;
+    s.index = 0;
+    s.games = {cover(220, "Half-Life 2", true, "E:", -1, false, true), cover(33230, "Assassin's Creed II", true, "E:"),
+               cover(12210, "Grand Theft Auto IV", true), cover(620, "Portal 2", false, "", 620)};
+    shot("15c-steam-library", [&](Painter& p) { DrawLibrary(p, s); },
+         {"Steam Games", "Steam Installed", "Non-Steam", "Favorites", "Z: Internal", "Half-Life 2", "Portal 2", "SHOW"});
+    s.view = 1;
+    s.games.pop_back();
+    shot("15d-steam-installed-library", [&](Painter& p) { DrawLibrary(p, s); },
+         {"Steam Installed", "GAMES 1\xe2\x80\x93" "3 OF 3"});
 
     FoundView f;
     f.subtitle = "FROM DESKTOP AND START SHORTCUTS, AND GAME FOLDERS ON C: AND THE USB DRIVES \xc2\xb7 STEAM GAMES LEFT OUT";
@@ -432,6 +449,7 @@ int main(int argc, char** argv) {
     shot("19b-nonsteam-keyboard-shift", [&](Painter& p) { DrawKeyboard(p, k); }, {"Q", "DONE"});
     std::string ch;
     const bool keys = KeyAt(1, 0, false, &ch) == kKeyChar && ch == "q" && KeyAt(1, 0, true, &ch) == kKeyChar && ch == "Q" &&
+                      KeyAt(3, 8, true, &ch) == kKeyChar && ch == "@" &&
                       KeyAt(4, 1, false, &ch) == kKeyShift && KeyAt(4, 3, false, &ch) == kKeySpace &&
                       KeyAt(4, 6, false, &ch) == kKeyDelete && KeyAt(4, 9, false, &ch) == kKeyDone;
     std::cout << (keys ? "PASS" : "FAIL") << " keyboard keys\n";
@@ -451,7 +469,7 @@ int main(int argc, char** argv) {
          {"COVER", "FROM STEAM'S STORE", "IMAGE ON THE CONSOLE", "PLAIN TILE", "USE THIS COVER"});
   }
   {
-    // full emulation for a SteamStub game: the page with it on, and Triangle's menu
+    // SteamStub recommends Valve Steam Online; full emulation remains a separate experimental option.
     GameView g = game_installed();
     g.cover = cover(33230, "Assassin's Creed II", true, "E:");
     g.status = "INSTALLED ON USB 1  \xc2\xb7  CROSS TO PLAY";
@@ -459,11 +477,38 @@ int main(int argc, char** argv) {
     g.facts = {{"SIZE", "7.9 GB"}, {"LOCATION", "E:\\Steam Games\\33230"},
                {"STARTS", "AssassinsCreedIIGame.exe \xc2\xb7 32-bit \xc2\xb7 through the ColdClient loader"},
                {"STEAM EMULATION", "Full (ColdClient)  \xc2\xb7  TRIANGLE CHANGES IT"}, {"LAST RUN", "Closed after 6 s"}};
-    g.note = "Play starts the game through gbe_fork's ColdClient loader, so SteamStub finds a Steam client. "
-             "Experimental: it may not start, and other launchers this game needs are not provided.";
+    g.note = "Full emulation is active and experimental. For Steam's real online and SteamStub entitlement checks, "
+             "choose Valve Steam (Online) in Launch Mode.";
     g.hints = {{kCross, "", "PLAY"}, {kNoButton, kLeftRight, "ACTIONS"}, {kTriangle, "", "STEAM EMULATION"}, {kCircle, "", "BACK"}};
     shot("21-coldclient-page", [&](Painter& p) { DrawGame(p, g); },
          {"Assassin's Creed II", "COLDCLIENT", "EXPERIMENTAL", "STEAM EMULATION", "LAST RUN"});
+    {
+      // every action an installed Steam game can show (Steam Cloud declared, a PS4 tile made): the row wraps inside
+      // the panel instead of running past it; CLOUD SAVES focused on the second line
+      GameView a = g;
+      a.buttons = {"PLAY", "VERIFY & UPDATE", "MOVE", "LANGUAGE", "EXECUTABLE", "REMOVE PS4 TILE", "CLOUD SAVES"};
+      a.facts = {{"SIZE", "7.9 GB"}, {"LOCATION", "E:\\Steam Games\\33230"},
+                 {"STARTS", "AssassinsCreedIIGame.exe \xc2\xb7 32-bit \xc2\xb7 through the ColdClient loader"},
+                 {"LANGUAGE", "English"},
+                 {"LAUNCH MODE", "Full emulation (ColdClient)  \xc2\xb7  YOUR CHOICE \xc2\xb7 RECOMMENDED: VALVE STEAM (ONLINE)  "
+                                 "\xc2\xb7  TRIANGLE CHANGES IT"},
+                 {"LAST RUN", "Closed after 6 s"}};
+      a.note = "Play starts the game through gbe_fork's ColdClient loader with its own Steam client. "
+               "Experimental: it may not start, and other launchers this game needs are not provided.";
+      a.focus = 6;
+      shot("21b-game-all-actions", [&](Painter& p) { DrawGame(p, a); },
+           {"PLAY", "EXECUTABLE", "REMOVE PS4 TILE", "CLOUD SAVES", "LAST RUN", "ColdClient loader with"});
+      a.buttons[5] = "ADD TO PS4 HOME";
+      a.status_chip.clear();
+      a.focus = 0;
+      a.facts[2].second = "AssassinsCreedIIGame.exe \xc2\xb7 32-bit";
+      a.facts[4].second = "Valve Steam (Online)  \xc2\xb7  RECOMMENDED  \xc2\xb7  TRIANGLE CHANGES IT";
+      a.facts.pop_back();
+      a.note = "Play signs in to Valve's Steam client, then opens AssassinsCreedIIGame.exe. Its shortcuts and PS4 tile "
+               "sign in first the same way.";
+      shot("21c-game-all-actions-online", [&](Painter& p) { DrawGame(p, a); },
+           {"ADD TO PS4 HOME", "CLOUD SAVES", "Valve Steam (Online)", "sign in first"});
+    }
     ChoiceView m;
     m.backdrop = g;
     m.label = "STEAM EMULATION";
@@ -486,7 +531,8 @@ int main(int argc, char** argv) {
     lm.rows = {{"Direct", "THE GAME'S OWN STEAM FILES", false, false, {}},
                {"Steam API emulator", "", false, false, {{"RECOMMENDED", 0}, {"CURRENT", 1}}},
                {"Full emulation (ColdClient)", "", false, false, {{"EXPERIMENTAL", 2}}},
-               {"ColdClient + SteamStub compatibility", "ONLY FOR STEAMSTUB GAMES", true, false, {}}};
+               {"ColdClient + SteamStub compatibility", "ONLY FOR STEAMSTUB GAMES", true, false, {}},
+               {"Valve Steam (Online)", "", false, false, {}}};
     lm.selected = 1;
     lm.text = "Steam API emulator: gbe_fork's steam_api.dll in place of the game's, so it starts without a Steam client. "
               "Recommended for this game. Play, its Desktop and Start shortcuts and Steam links use the mode chosen here.";
@@ -498,10 +544,14 @@ int main(int argc, char** argv) {
     ls.rows = {{"Direct", "STEAMSTUB: PLAY STAYS OFF", false, true, {}},
                {"Steam API emulator", "THE GAME HAS NO STEAM_API.DLL", true, false, {}},
                {"Full emulation (ColdClient)", "", false, false, {{"EXPERIMENTAL", 2}}},
-               {"ColdClient + SteamStub compatibility", "", false, false, {{"RECOMMENDED", 0}, {"CURRENT", 1}, {"EXPERIMENTAL", 2}}}};
-    ls.selected = 3;
+               {"ColdClient + SteamStub compatibility", "", false, false, {{"EXPERIMENTAL", 2}}},
+               {"Valve Steam (Online)", "", false, false, {{"RECOMMENDED", 0}}}};
+    ls.selected = 4;
+    ls.text = "Valve's own Steam client signs in with this account in the background. The game keeps its Steam files, "
+              "so its online features and ownership checks reach Valve. Recommended for this game. Play, its Desktop and "
+              "Start shortcuts, its PS4 tile and Steam links use the mode chosen here.";
     shot("24-launch-mode-steamstub", [&](Painter& p) { DrawChoice(p, ls); },
-         {"STEAMSTUB: PLAY STAYS OFF", "THE GAME HAS NO STEAM_API.DLL", "RECOMMENDED"});
+         {"STEAMSTUB: PLAY STAYS OFF", "THE GAME HAS NO STEAM_API.DLL", "Valve Steam (Online)", "RECOMMENDED", "ownership checks"});
   }
   {
     // covers: a PNG written here, decoded and box-filtered to 144x216, saved and read back as Big Picture does
@@ -554,6 +604,68 @@ int main(int argc, char** argv) {
     }
     std::cout << (boxed && middle && dark ? "PASS" : "FAIL") << " landscape cover letterbox\n";
     if (!boxed || !middle || !dark) ++failures;
+
+    // a PS4 Home tile's icon0.png (docs/HOME_TILES.md): 512x512, the art whole and centred over a dark fill. Read
+    // back through the covers' own decoders: Decode takes the square's 2:3 middle (a portrait art's exact place),
+    // DecodeLandscape the whole square across the tile's width (its sides: the fill)
+    {
+      auto ihdr = [](const std::vector<uint8_t>& p, unsigned w, unsigned h) {
+        auto be = [&](std::size_t at) { return unsigned(p[at]) << 24 | unsigned(p[at + 1]) << 16 | unsigned(p[at + 2]) << 8 | p[at + 3]; };
+        return p.size() > 33 && p[0] == 0x89 && p[1] == 'P' && !memcmp(&p[12], "IHDR", 4) && be(16) == w && be(20) == h;
+      };
+      auto save = [&](const std::vector<uint8_t>& p, const char* name) {
+        if (FILE* o = fopen((out_dir + "/" + name).c_str(), "wb")) {
+          fwrite(p.data(), 1, p.size(), o);
+          fclose(o);
+        }
+      };
+      std::vector<uint8_t> portrait_png, icon, header_png, from_cover, fetched;
+      if ((f = fopen(png.c_str(), "rb"))) {
+        int ch;
+        while ((ch = fgetc(f)) != EOF) portrait_png.push_back(static_cast<uint8_t>(ch));
+        fclose(f);
+      }
+      header_png = bytes;  // cover-header.png, read above
+      const bool made = orbisdesk::Covers::TileIconFromImage(portrait_png.data(), portrait_png.size(), &icon) && ihdr(icon, 512, 512);
+      std::vector<uint32_t> middle_part, whole;
+      const bool art = made && orbisdesk::Covers::Decode(icon.data(), icon.size(), &middle_part) &&
+                       middle_part[10 * 144 + 72] == 0xffff0000u && middle_part[200 * 144 + 72] == 0xff0000ffu;
+      const int band = (216 - 144) * 2 / 5;
+      const bool sides = made && orbisdesk::Covers::DecodeLandscape(icon.data(), icon.size(), &whole) &&
+                         red(whole[static_cast<std::size_t>((band + 70) * 144 + 3)]) < 140 &&
+                         (whole[static_cast<std::size_t>((band + 70) * 144 + 3)] & 255) < 140 &&
+                         whole[static_cast<std::size_t>((band + 20) * 144 + 72)] == 0xffff0000u;
+      if (made) save(icon, "tile-icon-portrait.png");
+      const bool wide_ok = orbisdesk::Covers::TileIconFromImage(header_png.data(), header_png.size(), &icon) && ihdr(icon, 512, 512);
+      if (wide_ok) save(icon, "tile-icon-header.png");
+      const bool cover_ok = orbisdesk::Covers::TileIconFromCover(pixels, &from_cover) && ihdr(from_cover, 512, 512);
+      const bool refused = !orbisdesk::Covers::TileIconFromImage(reinterpret_cast<const uint8_t*>("not an image"), 12, &icon) &&
+                           !orbisdesk::Covers::TileIconFromCover(std::vector<uint32_t>(10), &icon);
+      // the fetch order: the store answers nothing and the library paths 404, so the header is taken
+      const std::atomic<bool> cancel{false};
+      std::vector<std::string> asked;
+      std::string source;
+      orbisdesk::CoverFetch header_only = [&](const std::string& url, std::vector<uint8_t>* body, const std::atomic<bool>&) -> long {
+        asked.push_back(url);
+        if (url.find("/header.jpg") == std::string::npos) return url.find("IStoreBrowseService") != std::string::npos ? 500 : 404;
+        *body = header_png;
+        return 200;
+      };
+      const bool via_header = orbisdesk::Covers::TileIcon(42, out_dir, header_only, cancel, &fetched, &source) &&
+                              source == "header" && ihdr(fetched, 512, 512) && asked.size() == 4 &&
+                              asked[1].find("/42/library_600x900.jpg") != std::string::npos;
+      // no network at all: the kept cover (42.cov, saved above) scaled up; none kept: nothing
+      orbisdesk::CoverFetch offline = [](const std::string&, std::vector<uint8_t>*, const std::atomic<bool>&) -> long { return 0; };
+      const bool via_cover = orbisdesk::Covers::TileIcon(42, out_dir, offline, cancel, &fetched, &source) && source == "cover";
+      const bool none = !orbisdesk::Covers::TileIcon(43, out_dir, offline, cancel, &fetched, &source);
+      const bool all = made && art && sides && wide_ok && cover_ok && refused && via_header && via_cover && none;
+      std::cout << (all ? "PASS" : "FAIL") << " tile icon (512x512 PNG; portrait, header, kept cover; fetch order)\n";
+      if (!all) {
+        std::cout << "  made=" << made << " art=" << art << " sides=" << sides << " wide=" << wide_ok << " cover=" << cover_ok
+                  << " refused=" << refused << " header=" << via_header << " kept=" << via_cover << " none=" << none << "\n";
+        ++failures;
+      }
+    }
 
     // the store's answer: a renamed cover, a hashed folder, an app without a library cover, an unknown app,
     // and a path that tries to leave Steam's asset host

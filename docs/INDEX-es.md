@@ -32,6 +32,8 @@ Regenerar ambos idiomas: `python3 tools/build-doc-index.py`.
 - [GAMES-es.md](GAMES-es.md) — W114: juegos en Start → Programs → Games
 - [STEAM_BIG_PICTURE-es.md](STEAM_BIG_PICTURE-es.md) — Steam Big Picture
 - [STEAM_HOSTED-es.md](STEAM_HOSTED-es.md) — El cliente de Steam dentro de OrbisDesk
+- [STEAM_ONLINE-es.md](STEAM_ONLINE-es.md) — Modo de lanzamiento de Steam Online nativo
+- [STEAM_REGISTRY_SEEDS-es.md](STEAM_REGISTRY_SEEDS-es.md) — Semillas de registro por título
 - [STEAM_S1-es.md](STEAM_S1-es.md) — S1: HTTPS nativo para el cliente de Steam (ORBS00001)
 - [STEAM_S2-es.md](STEAM_S2-es.md) — S2: descarga anónima de un depot de Steam
 - [STEAM_S3-es.md](STEAM_S3-es.md) — S3: login del usuario por QR y biblioteca
@@ -222,12 +224,16 @@ Regenerar ambos idiomas: `python3 tools/build-doc-index.py`.
 ## Otras notas públicas
 
 - [CI-es.md](CI-es.md) — Ejecutar CI y medir la matriz de plataforma
+- [COMPATIBILITY_REPORTS-es.md](COMPATIBILITY_REPORTS-es.md) — Reportes y sitio de compatibilidad
 - [DESKTOP_BACKGROUND-es.md](DESKTOP_BACKGROUND-es.md) — Diálogo de fondo de escritorio: tus propias imágenes como fondo (borrador)
 - [FPS_LIMIT-es.md](FPS_LIMIT-es.md) — Límite de FPS (por programa)
 - [FRAME_GENERATION-es.md](FRAME_GENERATION-es.md) — Generación de fotogramas (experimental)
 - [GUEST_COMPATIBILITY-es.md](GUEST_COMPATIBILITY-es.md) — Compatibilidad al iniciar guests: candidata 04.59
+- [HOME_TILES-es.md](HOME_TILES-es.md) — Íconos de juegos en la pantalla de inicio de la PS4
+- [INPROC_SYNC-es.md](INPROC_SYNC-es.md) — Sincronización dentro del proceso (eventos, semáforos y mutex sin el wineserver)
 - [MANAGE_INSTALLATION-es.md](MANAGE_INSTALLATION-es.md) — Administrar la instalación
 - [MANGOJUICE-es.md](MANGOJUICE-es.md) — MangoJuice: el programa de ajustes de MangoHud
+- [OBLIVION_MP3-es.md](OBLIVION_MP3-es.md) — Música MP3 de Oblivion sin GStreamer
 - [OVERLAY_MENU-es.md](OVERLAY_MENU-es.md) — El menú del overlay con L3+R3 (04.31)
 - [POP_SEPARATE_PROCESS-es.md](POP_SEPARATE_PROCESS-es.md) — Procesos de Windows separados (fases B–D de PoP)
 - [PROCESS_FAMILY_PROBES-es.md](PROCESS_FAMILY_PROBES-es.md) — Sondas de familias de procesos para launchers de base fija
@@ -240,7 +246,10 @@ Regenerar ambos idiomas: `python3 tools/build-doc-index.py`.
 - [SEAMONKEY_FLEXIBLE_MEMORY-es.md](SEAMONKEY_FLEXIBLE_MEMORY-es.md) — SeaMonkey y la memoria flexible
 - [SEAMONKEY_GPU-es.md](SEAMONKEY_GPU-es.md) — Composición por GPU en SeaMonkey
 - [SEAMONKEY_RESPONSIVENESS-es.md](SEAMONKEY_RESPONSIVENESS-es.md) — La respuesta de SeaMonkey en la consola
+- [SERVER_KQUEUE-es.md](SERVER_KQUEUE-es.md) — El wineserver en proceso espera con kqueue
 - [SHADER_CACHE-es.md](SHADER_CACHE-es.md) — Compilación de shaders, tiempo de cuadro y la caché de shaders en disco
+- [UBISOFT_STANDIN-es.md](UBISOFT_STANDIN-es.md) — Launcher de Ubisoft: reemplazos sin conexión
 - [VCRUNTIME_FALLBACK-es.md](VCRUNTIME_FALLBACK-es.md) — Las DLL del runtime de Visual C++ después de desinstalar un redistribuible (04.92)
 - [WARCRAFT3-es.md](WARCRAFT3-es.md) — Warcraft III 1.07: las importaciones estáticas de Storm y los videos AVI de introducción
 - [WINE_MONO-es.md](WINE_MONO-es.md) — Wine Mono: programas .NET
+- [WOW64_TRANSLATOR_MODE-es.md](WOW64_TRANSLATOR_MODE-es.md) — Modo con traductor de 32 bits y ajustes del reinicio

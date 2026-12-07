@@ -342,6 +342,18 @@ static void *pop_separate_watch(void *arg){
             char app[8192];size_t got=fread(app,1,sizeof(app)-1,req);app[got]=0;fclose(req);
             unlink(POP_SEP_REQUEST);
             pop_sep_log(log,"spawn_requested",(long)got);
+#if PW_IMAGE_VIEW_FD_RELEASE
+            {
+                extern void pw_wine_resource_snapshot(const char *);
+                pw_wine_resource_snapshot("title-before-child");
+            }
+#endif
+            /* 05.46: the console's network settings for the child, which cannot load libSceNetCtl
+             * (platform/ps4/pw_wine_netctl.c NETCTL_SHARED) */
+            {
+                extern int pw_wine_netctl_publish(void);
+                pop_sep_log(log,"netctl_published",pw_wine_netctl_publish());
+            }
             /* D.3: the request is the child's job (it reads and removes it before running Wine) */
             FILE *job=fopen(POP_SEP_JOB ".tmp","wb");
             int job_ok=job&&fwrite(app,1,got,job)==got;if(job)fclose(job);
@@ -353,6 +365,12 @@ static void *pop_separate_watch(void *arg){
             if(sent<0&&elf&&pop_loader_bootstrap(log)>0)
                 for(int attempt=0;attempt<10&&sent<0;attempt++){sleep(1);sent=pop_loader_spawn_elf(elf,log);}
             pop_sep_log(log,"spawn_done",sent);
+#if PW_IMAGE_VIEW_FD_RELEASE
+            {
+                extern void pw_wine_resource_snapshot(const char *);
+                pw_wine_resource_snapshot("title-after-child-spawn");
+            }
+#endif
             if(sent<0){
                 /* PoP D.7: kernelbase stops waiting for started-<token> (30 s with the desktop thread held) */
                 char failed[256];unsigned long token=strtoul(app,NULL,10);

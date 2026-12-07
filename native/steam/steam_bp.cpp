@@ -102,11 +102,14 @@ void Painter::Row(float x, float y, float w, float h, const std::string& label, 
   if (!value.empty()) TextRight(x + w - 24, ty, size, Alpha(value_color, alpha), value);
 }
 
+float Painter::ButtonWidth(const std::string& label, bool primary, int icon) const {
+  return 56 + Width(20, label, primary) + (icon >= 0 ? 32 : 0);
+}
+
 float Painter::ButtonAt(float x, float y, const std::string& label, bool primary, bool focus, bool disabled, int icon) {
   const float size = 20, h = 60;
-  const float text_w = Width(size, label, primary);
   const float icon_w = icon >= 0 ? 32 : 0;
-  const float w = 56 + text_w + icon_w;
+  const float w = ButtonWidth(label, primary, icon);
   const unsigned alpha = disabled ? 0x66 : 0xff;
   if (focus) {
     sd_round(c_, x - 7, y - 7, w + 14, h + 14, 14, Alpha(primary ? kAccent : kHi, alpha));
@@ -387,19 +390,22 @@ void DrawGame(Painter& p, const GameView& view) {
                                                                                                                  : kAccent;
   const float status_w = p.TextFit(532, 330, 21, status_color, view.status, view.status_chip.empty() ? 1170 : 900);
   if (!view.status_chip.empty()) p.Chip(532 + status_w + 14, 330, view.status_chip, true);
-  float x = 530;
+  // the actions: a button that would pass the panel's text edge (1700, its focus ring included) starts a second line
+  float x = 530, row_y = 384;
   for (std::size_t i = 0; i < view.buttons.size(); ++i) {
     const bool disabled = i < view.disabled.size() && view.disabled[i];
     int icon = -1;
     if (i == 0 && (view.state == kInstalled || view.state == kRunning)) icon = SD_ICON_PLAY;
     if (i == 0 && (view.state == kNotInstalled || view.state == kPaused)) icon = SD_ICON_DOWNLOAD;
     if (i == 0 && (view.state == kOffline || view.state == kMovePending)) icon = SD_ICON_REFRESH;
-    x += p.ButtonAt(x, 384, view.buttons[i], i == 0, static_cast<int>(i) == view.focus, disabled, icon) + 16;
+    if (i > 0 && x + p.ButtonWidth(view.buttons[i], false, icon) + 7 > 1700) x = 530, row_y += 80;
+    x += p.ButtonAt(x, row_y, view.buttons[i], i == 0, static_cast<int>(i) == view.focus, disabled, icon) + 16;
   }
-  float y = 492;
+  const float below = row_y - 384;  // a second line of actions pushes the rest down
+  float y = 492 + below;
   if (view.progress >= 0) {
-    p.Bar(532, 486, 1150, 20, view.progress);
-    y = 530;
+    p.Bar(532, 486 + below, 1150, 20, view.progress);
+    y = 530 + below;
   }
   for (const auto& [label, value] : view.facts) {
     p.Text(532, y + 2, 16, kDim, label);
@@ -407,7 +413,8 @@ void DrawGame(Painter& p, const GameView& view) {
     if (label == "LOCATION" && !view.chip.empty()) p.Chip(812 + w + 10, y, view.chip);
     y += 36;
   }
-  p.Wrap(532, 810, 1150, 17, 25, view.note_warn ? kWarn : kDim, view.note, 3);
+  // the note stays under the facts when a second line of actions pushed them down
+  p.Wrap(532, std::max(810.0f, y + 14), 1150, 17, 25, view.note_warn ? kWarn : kDim, view.note, 3);
   p.HintBar(view.hints);
 }
 
@@ -716,10 +723,12 @@ void DrawChoice(Painter& p, const ChoiceView& view) {
   backdrop.hints.clear();
   DrawGame(p, backdrop);
   p.Scrim();
-  p.Modal(300, 190, 1320, 690);
-  p.Text(370, 236, 22, kAccent, view.label);
-  p.TextFit(370, 276, 40, kInk, view.title, 1180);
-  float y = 350;
+  // the panel runs from y 140 to 900, above the hint bar (950); the text under the rows gets the lines left inside it
+  constexpr float kTop = 140, kBottom = 900, kLine = 27;
+  p.Modal(300, kTop, 1320, kBottom - kTop);
+  p.Text(370, kTop + 46, 22, kAccent, view.label);
+  p.TextFit(370, kTop + 86, 40, kInk, view.title, 1180);
+  float y = kTop + 156;
   for (std::size_t i = 0; i < view.rows.size(); ++i, y += 84) {
     const auto& row = view.rows[i];
     const bool sel = static_cast<int>(i) == view.selected;
@@ -735,18 +744,35 @@ void DrawChoice(Painter& p, const ChoiceView& view) {
     if (row.warn && !row.value.empty()) p.Chip(right - p.ChipWidth(row.value), y + 24, row.value, true);
     else if (noted && !row.value.empty()) p.TextRight(right - 4, y + 26, 16, row.disabled ? 0x7397a4b2 : kDim, row.value);
   }
-  p.Wrap(372, y + 16, 1180, 18, 27, kDim, view.text, 5);
+  const int lines = static_cast<int>((kBottom - 20 - (y + 16)) / kLine);
+  if (lines > 0) p.Wrap(372, y + 16, 1180, 18, kLine, kDim, view.text, lines);
   p.HintBar(view.hints);
 }
 
-void DrawSplash(Painter& p, const std::string& what) {
+void DrawSplash(Painter& p, const std::string& what, int percent) {
   sd_rect(p.canvas(), 0, 0, 1920, 1080, 0xff05080c);
   sd_icon(p.canvas(), SD_ICON_LOGO, 865, 330, 190, 0);
   const std::string who = "ORBISDESK";
   p.Text((1920 - p.Width(40, who, true)) / 2, 548, 40, kInk, who, true);
   p.Text((1920 - p.Width(22, what)) / 2, 612, 22, 0xff8fa0b2, what);
-  sd_round(p.canvas(), 840, 676, 240, 6, 3, 0xff16202b);
-  sd_round(p.canvas(), 900, 676, 96, 6, 3, kAccent);
+  if (percent < 0) {
+    sd_round(p.canvas(), 840, 676, 240, 6, 3, 0xff16202b);
+    sd_round(p.canvas(), 900, 676, 96, 6, 3, kAccent);
+    return;
+  }
+  // a bar that fills, its percentage to its right, as OrbisDesk's own loading screen. Bar, gap and percentage are
+  // one block centred under the logo, measured with "100%" so it never moves as the number grows. Centred on x 960 it
+  // still looked left of the logo on the console (05.51, about 8 px at 1080p, mostly a two-digit number being narrower
+  // than "100%"), so the block sits 8 px right of that.
+  constexpr float kBarW = 240, kGap = 16, kNudge = 8;
+  const float block = kBarW + kGap + p.Width(20, "100%");
+  const float bar_x = 960 + kNudge - block / 2;
+  sd_round(p.canvas(), bar_x, 676, kBarW, 6, 3, 0xff16202b);
+  const int clamped = std::min(100, percent);
+  if (clamped > 0) sd_round(p.canvas(), bar_x, 676, std::max(6.0f, kBarW * static_cast<float>(clamped) / 100.0f), 6, 3, kAccent);
+  // y is the top of the text's 1.25 em line box: at 666 Tahoma's digits (cap height ~0.73 em, baseline ~20.4 below
+  // the top at 20 px) have their middle at 679, the bar's middle (676 + 6 / 2)
+  p.Text(bar_x + kBarW + kGap, 666, 20, 0xff8fa0b2, std::to_string(clamped) + "%");
 }
 
 // ---- adding a non-Steam game ----
@@ -877,7 +903,7 @@ void DrawDetails(Painter& p, const DetailsView& view) {
 
 KeyKind KeyAt(int row, int col, bool shift, std::string* text) {
   static const char* const kLower[4] = {"1234567890", "qwertyuiop", "asdfghjkl'", "zxcvbnm-:."};
-  static const char* const kUpper[4] = {"!&()+,?/#_", "QWERTYUIOP", "ASDFGHJKL\"", "ZXCVBNM;!."};
+  static const char* const kUpper[4] = {"!&()+,?/#_", "QWERTYUIOP", "ASDFGHJKL\"", "ZXCVBNM;@."};
   if (row < 0 || row >= kKeyRows || col < 0 || col >= kKeyCols) return kKeyDone;
   if (row < 4) {
     if (text) *text = std::string(1, (shift ? kUpper : kLower)[row][col]);

@@ -27,7 +27,7 @@ def main():
     (report/'stdout.jsonl').write_text(result.stdout);(report/'stderr.log').write_text(result.stderr)
     cases=[json.loads(line) for line in result.stdout.splitlines() if line.startswith('{')]
     data={'classification':'host_wine_registry_policy','ps4_validated':False,'work':str(work),'exit_code':result.returncode,
-          'cases':cases,'passed':result.returncode==0 and len(cases)==14 and all(c['passed'] for c in cases),
+          'cases':cases,'passed':result.returncode==0 and len(cases)==15 and all(c['passed'] for c in cases),
           'sources':{str(p.relative_to(ROOT)):hashlib.sha256(p.read_bytes()).hexdigest() for p in
                      [ROOT/'tests/execution_modes.c',ROOT/'platform/ps4/pw_execution_mode.h',ROOT/'platform/ps4/pw_execution_policy.h']}}
     (report/'report.json').write_text(json.dumps(data,indent=2)+'\n')

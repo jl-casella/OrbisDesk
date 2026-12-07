@@ -1,0 +1,68 @@
+name: Compatibility site
+# Builds the page from dev (site/ and its tools) and the reports on the compat-data branch, then deploys it to GitHub
+# Pages. Started by a push that changes the page on dev, by compat-ingest after it adds a report, or by hand after a
+# maintainer edits compat-data. Needs Settings > Pages > Source: GitHub Actions. Public versions come from the
+# orbisdesk-NN.NN-<sha> release tags.
+on:
+  push:
+    branches: [dev]
+    paths:
+      - 'site/**'
+      - 'tools/compat_report.py'
+      - 'tools/build-compat-site.py'
+      - 'tools/compat_covers.py'
+      - 'tools/make-app-icon.py'
+      - 'tests/test_compat_report.py'
+      - '.github/workflows/compat-pages.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: compat-pages
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - name: Test
+        run: python3 tests/test_compat_report.py
+      - name: Fetch the reports
+        run: |
+          mkdir -p "$RUNNER_TEMP/data/compat/reports"
+          if git ls-remote --exit-code --heads origin compat-data >/dev/null; then
+            git fetch -q --depth 1 origin compat-data
+            git --work-tree="$RUNNER_TEMP/data" checkout FETCH_HEAD -- .
+          else
+            echo "No compat-data branch yet: the site starts empty."
+          fi
+      - name: Build
+        run: |
+          releases=$(gh release list --limit 200 --json tagName \
+            --jq '[.[].tagName | select(test("^orbisdesk-[0-9]{2}\\.[0-9]{2}-")) | capture("^orbisdesk-(?<v>[0-9]{2}\\.[0-9]{2})-").v] | unique | join(",")')
+          python3 tools/build-compat-site.py --root "$RUNNER_TEMP/data" --out "$RUNNER_TEMP/site" --releases "$releases" --covers steam
+      - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9
+        with:
+          path: ${{ runner.temp }}/site
+  deploy:
+    needs: build
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346
