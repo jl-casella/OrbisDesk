@@ -513,6 +513,17 @@ for arch,windows in (('i386-windows','syswow64'),('x86_64-windows','system32')):
     e=wmvcore_hw['modules'][arch]
     for target in (data/'wine/lib/wine'/arch/'wmvcore.dll',prefix/'drive_c/windows'/windows/'wmvcore.dll'):
         copy_verified(ROOT/'out/wmvcore-hw'/e['path'],target,e['sha256'])
+# Issue #226 (05.38 run-0097: Skyrim Special Edition's music and voices silent, wmadmod.dll not found 177 times):
+# wmadmod.dll decoding WMA, xWMA and XMA2 with FFmpeg's libavcodec (tools/build-wmadmod-hw.py). Wine's own
+# wmadmod.dll stays left out (it only forwards to winegstreamer). wmadmod.dll goes where wmvcore.dll goes; its
+# FFmpeg DLLs (avcodec-pw-63.dll, avutil-pw-61.dll, named apart from any game's own) to system32/syswow64.
+wmadmod_hw=json.loads((ROOT/'out/wmadmod-hw/manifest.json').read_text())
+if wmadmod_hw['builder_sha256']!=sha(ROOT/'tools/build-wmadmod-hw.py'):raise SystemExit('wmadmod differs from its builder')
+for arch,windows in (('i386-windows','syswow64'),('x86_64-windows','system32')):
+    for name,e in wmadmod_hw['modules'][arch].items():
+        targets=[prefix/'drive_c/windows'/windows/name]
+        if name=='wmadmod.dll':targets.append(data/'wine/lib/wine'/arch/name)
+        for target in targets:copy_verified(ROOT/'out/wmadmod-hw'/e['path'],target,e['sha256'])
 # W015: the PE64 GUI closure, fixtures and fonts, staged as run-linux-wine.py --wine-gui does.
 gui=json.loads((ROOT/'out/wine-gui/manifest.json').read_text())
 for e in gui['modules'].values():

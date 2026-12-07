@@ -47,6 +47,8 @@ def build(version, cache_mode='reuse'):
                  'build-wfm', 'build-dos-runtime', 'build-games', 'make-icons', 'make-start-menu', 'make-app-icon'):
         python(name)
     python('build-guest-hw', '--process32-only')
+    # Issue #226: wmadmod.dll with FFmpeg's WMA decoders; --fetch downloads the pinned FFmpeg (tools/ffmpeg.lock.json)
+    python('build-wmadmod-hw', '--fetch')
     # MangoJuice: its pinned MSYS2 GTK4 runtime and Ubuntu host tools are downloaded here (mangojuice.lock.json)
     python('build-mangojuice-hw', '--fetch')
     step('product-assets', [sys.executable, ROOT / 'tools/ci/product-fixtures.py'])
