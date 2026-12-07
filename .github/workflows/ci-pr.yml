@@ -96,6 +96,7 @@ jobs:
           python3 tests/test_disc_image_host.py
           bash tools/test-vm.sh
           bash tools/test-pe32.sh
+          python3 tests/test_registry_keep_host.py
       - name: Host failure evidence
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
