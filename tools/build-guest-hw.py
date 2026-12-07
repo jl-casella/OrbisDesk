@@ -1275,10 +1275,22 @@ revise('kernelbase','process','''    info->hThread = info->hProcess = 0;
         status = info->hProcess ? STATUS_SUCCESS : STATUS_UNSUCCESSFUL;
         goto done;
     }
-    if (ps4_guest_launch( app_name, tidy_cmdline, flags, info ))
+    /* 05.38: a guest shares this process's current directory, and CreateProcess's was not applied: it ran in
+     * explorer's. Soul Reaver 1&2 Remastered's sr1.dll opens a .big file ("...es.big" on the stack) by a relative path; the open failed and
+     * SRX.exe's fseek ended the title with c0000409 (05.37 run-0089). As on Windows, the guest starts in the
+     * directory it was given; the last guest started sets it. */
     {
-        status = STATUS_SUCCESS;
-        goto done;
+        WCHAR before[MAX_PATH];
+        DWORD had = cur_dir && *cur_dir ? GetCurrentDirectoryW( MAX_PATH, before ) : 0;
+        BOOL set = had && had < MAX_PATH && SetCurrentDirectoryW( cur_dir );
+
+        if (had) ERR( "PWGUEST cwd %s -> %s set=%d\\n", debugstr_w(before), debugstr_w(cur_dir), set );
+        if (ps4_guest_launch( app_name, tidy_cmdline, flags, info ))
+        {
+            status = STATUS_SUCCESS;
+            goto done;
+        }
+        if (set) SetCurrentDirectoryW( before );   /* not a guest: explorer's own directory back */
     }
 #ifndef _WIN64
     if (ps4_execution_mode( app_name ) == PW_EXEC_GUEST)
