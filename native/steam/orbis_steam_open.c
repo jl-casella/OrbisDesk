@@ -419,7 +419,8 @@ static int apply_game_settings(const WCHAR *program)
     }
     if (mode[0]) {
         int valid = 0;
-        for (unsigned i = 0; i < PW_EXEC_COUNT; ++i) if (!strcmp(mode, "auto") || !strcmp(mode, pw_execution_names[i])) { valid = 1; break; }
+        static const char *const modes[] = {"auto", "guest", "separate", "exclusive", "translator"};
+        for (unsigned i = 0; i < sizeof(modes) / sizeof(modes[0]); ++i) if (!_stricmp(mode, modes[i])) { valid = 1; break; }
         if (!valid || !pw_execution_key(program, normalized, execution_key)) return 0;
         HKEY key;
         LONG rc = RegCreateKeyExW(HKEY_CURRENT_USER, execution_key, 0, NULL, 0, KEY_SET_VALUE, NULL, &key, NULL);
