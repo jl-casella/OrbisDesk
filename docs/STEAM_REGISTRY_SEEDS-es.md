@@ -31,6 +31,9 @@ valor de cadena o DWORD. Se ignoran las líneas vacías y las que comienzan con 
 
 [HKLM32\Software\Bethesda Softworks\Fallout3]
 "Installed Path"=string:"D:\\orbisdesk\\Import\\Fallout 3\\"
+
+[HKLM32\Software\Electronic Arts\EA Games\American McGee's Alice\ergc]
+@=string:"replace locally with your own CD key"
 ```
 
 La sección de Half-Life y el nombre del valor coinciden con el prefijo de Wine actual. El valor es solo un marcador de
@@ -39,7 +42,9 @@ posición; no publique ni comparta una clave real.
 Se admiten las secciones `HKCU`, `HKLM`, `HKCU32` y `HKLM32`. Las ramas sin sufijo usan la vista de registro de 64 bits;
 el sufijo `32` selecciona la vista de 32 bits (la que los editores de registro de Windows de 64 bits muestran como
 `WOW6432Node`). Las cadenas van entre comillas; los escapes permitidos son `\\`, `\"`,
-`\n`, `\r` y `\t`. Los DWORD pueden ser decimales o hexadecimales (`dword:0x2a`). El archivo completo se analiza antes
+`\n`, `\r` y `\t`. Los DWORD pueden ser decimales o hexadecimales (`dword:0x2a`). `@` en lugar de un nombre entre
+comillas establece el valor predeterminado de la clave, como `@=` en un archivo `.reg`; algunos juegos guardan ahí una
+clave de CD (`ergc`). El archivo completo se analiza antes
 de escribir valores; la sintaxis no admitida y los archivos mal formados se rechazan con el número de línea. El
 importador solo crea claves y establece valores; no elimina datos ni ejecuta comandos.
 
@@ -86,8 +91,9 @@ Un programa instalado en el propio OrbisDesk (Panel de control → Agregar o qui
 
 Qué se compara: `HKCU\Software`, `HKLM\Software` y la vista de 32 bits de HKLM (escrita como `HKLM32`), sin
 `Software\Classes`, `Software\Wine`, `Wow6432Node` ni `Policies`, y sin `Software\Microsoft` salvo sus entradas
-`CurrentVersion\Uninstall` y `App Paths`. La semilla de cada juego nuevo recibe los valores que nombran su carpeta y los demás valores de las claves del mismo fabricante (por ejemplo todo lo que está bajo `Software\Crystal Dynamics` cuando uno de sus valores es la carpeta del juego, y su entrada de `Uninstall`). Los demás valores de la instalación se añaden solo cuando ese juego es el único añadido y uno de sus valores nombra su carpeta: si unos accesos directos antiguos entran en la biblioteca a la vez, no reciben nada que no sea suyo. Solo se guarda lo que una semilla admite: valores con nombre de tipo cadena
-(`REG_SZ`, y `REG_EXPAND_SZ` como cadena) y DWORD, dentro de los límites anteriores. Si hay más de 64 valores, van
+`CurrentVersion\Uninstall` y `App Paths`. La semilla de cada juego nuevo recibe los valores que nombran su carpeta y los demás valores de las claves del mismo fabricante (por ejemplo todo lo que está bajo `Software\Crystal Dynamics` cuando uno de sus valores es la carpeta del juego, y su entrada de `Uninstall`). Los demás valores de la instalación se añaden solo cuando ese juego es el único añadido y uno de sus valores nombra su carpeta: si unos accesos directos antiguos entran en la biblioteca a la vez, no reciben nada que no sea suyo. Solo se guarda lo que una semilla admite: valores de tipo cadena
+(`REG_SZ`, y `REG_EXPAND_SZ` como cadena) y DWORD, con nombre o el valor predeterminado de una clave (escrito `@=`),
+dentro de los límites anteriores. Si hay más de 64 valores, van
 primero los que nombran la carpeta del juego, luego los demás valores de las claves del mismo fabricante, luego el
 resto, y al final Uninstall / App Paths.
 

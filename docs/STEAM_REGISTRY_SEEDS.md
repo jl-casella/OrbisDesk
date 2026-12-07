@@ -29,6 +29,9 @@ value. Blank lines and lines starting with `;` or `#` are ignored.
 
 [HKLM32\Software\Bethesda Softworks\Fallout3]
 "Installed Path"=string:"D:\\orbisdesk\\Import\\Fallout 3\\"
+
+[HKLM32\Software\Electronic Arts\EA Games\American McGee's Alice\ergc]
+@=string:"replace locally with your own CD key"
 ```
 
 The Half-Life section and value name above match the existing Wine prefix. The value shown is only a placeholder; do
@@ -37,7 +40,8 @@ not commit or share a real key.
 Supported sections are `HKCU`, `HKLM`, `HKCU32`, and `HKLM32`. The unsuffixed hives use the 64-bit registry view;
 the `32` suffix selects the 32-bit view (the view shown as `WOW6432Node` by 64-bit Windows registry editors). String
 values are quoted; `\\`, `\"`, `\n`, `\r`, and `\t` are the supported
-escapes. DWORD values are decimal or hexadecimal (`dword:0x2a`). The whole file is parsed before any value is written;
+escapes. DWORD values are decimal or hexadecimal (`dword:0x2a`). `@` in place of a quoted name sets the key's default
+value, as `@=` does in a `.reg` file; some games keep a CD key there (`ergc`). The whole file is parsed before any value is written;
 unsupported syntax and malformed files are rejected with a line number. The importer only creates keys and sets
 values; it does not delete registry data or execute commands.
 
@@ -79,8 +83,9 @@ A program installed on OrbisDesk itself (Control Panel â†’ Add/Remove Programs â
 
 What is compared: `HKCU\Software`, `HKLM\Software` and HKLM's 32-bit view (written as `HKLM32`), without
 `Software\Classes`, `Software\Wine`, `Wow6432Node` and `Policies`, and without `Software\Microsoft` except its
-`CurrentVersion\Uninstall` and `App Paths` entries. Each new game's seed gets the values that name its folder and the other values of the same vendor's keys (for example everything under `Software\Crystal Dynamics` when one of its values is the game's folder, and its `Uninstall` entry). The install's other values go in too only when that game is the only one added and one of its values names its folder: when old shortcuts join the library along with it, they get nothing that is not theirs. Only what a seed can hold is kept: named string values
-(`REG_SZ`, and `REG_EXPAND_SZ` as a string) and DWORDs, within the limits above. When there are more than 64 values,
+`CurrentVersion\Uninstall` and `App Paths` entries. Each new game's seed gets the values that name its folder and the other values of the same vendor's keys (for example everything under `Software\Crystal Dynamics` when one of its values is the game's folder, and its `Uninstall` entry). The install's other values go in too only when that game is the only one added and one of its values names its folder: when old shortcuts join the library along with it, they get nothing that is not theirs. Only what a seed can hold is kept: string values
+(`REG_SZ`, and `REG_EXPAND_SZ` as a string) and DWORDs, named or a key's default value (written `@=`), within the
+limits above. When there are more than 64 values,
 values that name the game's folder come first, then the other values of the same vendor's keys, then the rest, and
 Uninstall / App Paths last.
 

@@ -13,10 +13,10 @@
  * Why: a game folder outlives OrbisDesk's Wine prefix (a clean OrbisDesk install deletes the prefix, not a game on
  * another drive), and steam-open.exe applies a game's registry.seed again to a new prefix on its next Play.
  *
- * What is compared: HKCU\Software, HKLM\Software and HKLM's 32-bit view, without Software\Classes (default values and
- * COM registrations, which a seed cannot write), Software\Wine (OrbisDesk's own settings) and Software\Microsoft
+ * What is compared: HKCU\Software, HKLM\Software and HKLM's 32-bit view, without Software\Classes (file associations
+ * and COM registrations), Software\Wine (OrbisDesk's own settings) and Software\Microsoft
  * except the Uninstall and App Paths entries an installer adds. Only what a seed can hold is written: string values
- * (REG_SZ, and REG_EXPAND_SZ as a string) and DWORDs with a name, within steam-open.exe's limits (64 values, 2047
+ * (REG_SZ, and REG_EXPAND_SZ as a string) and DWORDs, named or a key's default value (written "@="), within steam-open.exe's limits (64 values, 2047
  * characters a string, no ']' in a key). A game's seed gets the values that name its folder and the other values of
  * the same vendor's keys; the install's other values too only when it is the capture's one game and a value names its
  * folder (several games join the library at once when old shortcuts are found with the new one). An existing registry.seed keeps every line, and only values it does not set yet are
@@ -300,11 +300,12 @@ static struct seen *read_snapshot(size_t *count, char **text_out)
 
 static const char *root_name(char root) { return root == 'U' ? "HKCU" : root == 'M' ? "HKLM" : "HKLM32"; }
 
-/* a value a seed can hold, as its seed line ("name"=string:"..." or "name"=dword:N); 0 when it cannot */
+/* a value a seed can hold, as its seed line ("name"=string:"..." or "name"=dword:N, @ for the key's default value);
+ * 0 when it cannot */
 static int seed_line(const struct entry *e, char *out, size_t size)
 {
     char name[SEED_NAME_CHARS * 4 + 8], quoted_name[SEED_NAME_CHARS * 8 + 8];
-    if (!e->name[0] || wcslen(e->name) > SEED_NAME_CHARS || wcslen(e->key) > SEED_KEY_CHARS || wcschr(e->key, ']') ||
+    if (wcslen(e->name) > SEED_NAME_CHARS || wcslen(e->key) > SEED_KEY_CHARS || wcschr(e->key, ']') ||
         has_control(e->key) || has_control(e->name))
         return 0;
     utf8(e->name, name, sizeof(name));
@@ -314,10 +315,14 @@ static int seed_line(const struct entry *e, char *out, size_t size)
         quoted_name[n++] = *p;
     }
     quoted_name[n] = 0;
+    /* the default value (no name): American McGee's Alice keeps its CD key in ergc's */
+    char shown[sizeof(quoted_name) + 2];
+    if (e->name[0]) snprintf(shown, sizeof(shown), "\"%s\"", quoted_name);
+    else snprintf(shown, sizeof(shown), "@");
     if (e->type == REG_DWORD && e->size == 4) {
         DWORD v;
         memcpy(&v, e->data, 4);
-        return snprintf(out, size, "\"%s\"=dword:0x%lx", quoted_name, (unsigned long)v) < (int)size;
+        return snprintf(out, size, "%s=dword:0x%lx", shown, (unsigned long)v) < (int)size;
     }
     if ((e->type == REG_SZ || e->type == REG_EXPAND_SZ) && e->data && e->size % 2 == 0) {
         size_t chars = e->size / 2;
@@ -341,7 +346,7 @@ static int seed_line(const struct entry *e, char *out, size_t size)
             else escaped[m++] = c;
         }
         escaped[m] = 0;
-        return snprintf(out, size, "\"%s\"=string:\"%s\"", quoted_name, escaped) < (int)size;
+        return snprintf(out, size, "%s=string:\"%s\"", shown, escaped) < (int)size;
     }
     return 0;
 }
@@ -418,11 +423,14 @@ static void read_existing(const WCHAR *path, struct existing *out, char **text_o
         while (n && (line[n - 1] == '\r' || line[n - 1] == ' ' || line[n - 1] == '\t')) line[--n] = 0;
         if (!*line || *line == ';' || *line == '#') continue;
         if (*line == '[') { snprintf(section, sizeof(section), "%s", line); lower_ascii(section); continue; }
-        if (*line != '"') continue;
-        char *end = line + 1;
-        while (*end && *end != '"') end += *end == '\\' && end[1] ? 2 : 1;
-        if (!*end) continue;
-        end[1] = 0;
+        if (*line == '@') line[1] = 0;   /* the key's default value */
+        else {
+            if (*line != '"') continue;
+            char *end = line + 1;
+            while (*end && *end != '"') end += *end == '\\' && end[1] ? 2 : 1;
+            if (!*end) continue;
+            end[1] = 0;
+        }
         char id[4096];
         snprintf(id, sizeof(id), "%s%s", section, line);
         lower_ascii(id);
@@ -440,9 +448,12 @@ static void read_existing(const WCHAR *path, struct existing *out, char **text_o
 static int existing_has(const struct existing *ex, const char *section, const char *line)
 {
     char id[4096];
-    const char *end = line + 1;
-    while (*end && *end != '"') end += *end == '\\' && end[1] ? 2 : 1;
-    snprintf(id, sizeof(id), "%s%.*s", section, (int)(end - line + 1), line);
+    if (*line == '@') snprintf(id, sizeof(id), "%s@", section);   /* the key's default value */
+    else {
+        const char *end = line + 1;
+        while (*end && *end != '"') end += *end == '\\' && end[1] ? 2 : 1;
+        snprintf(id, sizeof(id), "%s%.*s", section, (int)(end - line + 1), line);
+    }
     lower_ascii(id);
     for (size_t i = 0; i < ex->count; ++i) if (ex->items[i] && !strcmp(ex->items[i], id)) return 1;
     return 0;
