@@ -585,6 +585,43 @@ LinkTarget ReadLink(const std::string& unix_path) {
 
 std::vector<std::string> ListNames(const std::string& unix_dir) { return Names(unix_dir); }
 
+// A path with DOS short names (Wine's "ORBI~G50", "SOUL~DXJ") as its real long names: each part that is not
+// there and has a "~" is the one name in its folder that starts with the part's letters before the "~" and has its
+// extension (05.26: Soul Reaver's InstallShield shortcut named z:\ORBI~G50\import\SOUL~DXJ\kain2.exe, and the game
+// was never added). The path itself when a part cannot be matched to one name.
+std::string LongPath(const std::string& unix_path) {
+  std::string out;
+  std::size_t at = 0;
+  while (at < unix_path.size()) {
+    std::size_t end = unix_path.find('/', at);
+    if (end == std::string::npos) end = unix_path.size();
+    const std::string part = unix_path.substr(at, end - at);
+    at = end + 1;
+    if (part.empty()) continue;
+    std::string next = out + "/" + part;
+    const std::size_t tilde = part.find('~');
+    if (tilde != std::string::npos && !IsDir(next) && !IsFile(next)) {
+      const std::string prefix = LowerAscii(part.substr(0, tilde));
+      const std::size_t dot = part.find('.');
+      const std::string ext = dot == std::string::npos ? "" : LowerAscii(part.substr(dot));
+      std::string match;
+      int matches = 0;
+      for (const auto& name : Names(out.empty() ? "/" : out)) {
+        std::string squeezed;
+        for (const char c : LowerAscii(name))
+          if (c != ' ' && c != '.') squeezed += c;
+        const std::size_t name_dot = name.rfind('.');
+        const std::string name_ext = name_dot == std::string::npos ? "" : LowerAscii(name.substr(name_dot));
+        if (squeezed.rfind(prefix, 0) == 0 && (ext.empty() || name_ext == ext)) match = name, ++matches;
+      }
+      if (matches != 1) return unix_path;
+      next = out + "/" + match;
+    }
+    out = next;
+  }
+  return out.empty() ? unix_path : out;
+}
+
 bool ExcludedProgram(const std::string& file_name) {
   static const char* const kWords[] = {"setup",   "unins",    "install", "update",  "patch",  "crash",  "report",
                                        "redist",  "vcredist", "dxsetup", "directx", "dotnet", "config", "helper",
@@ -633,7 +670,8 @@ std::vector<Candidate> FindNonSteamGames(const std::set<std::string>& known, con
       ++looked;
       const auto link = ReadLink(path);
       if (!link.ok || ExcludedProgram(WindowsBasename(link.target))) continue;
-      const std::string program = WindowsToUnix(link.target);
+      std::string program = WindowsToUnix(link.target);
+      if (!program.empty() && !IsFile(program)) program = LongPath(program);
       if (program.empty() || !IsFile(program)) continue;
       const auto exe = ReadExeInfo(program);
       if (!exe.pe) continue;

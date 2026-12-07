@@ -210,6 +210,27 @@ int main(int argc, char** argv) {
   CHECK(links.size() == 1 && links[0].shortcut && links[0].name == "Grand Theft Auto IV");
   CHECK(FindNonSteamGames({LowerAscii(links[0].program)}, {roots.usb[1] + "/Steam Games"}, true).empty());
   {
+    // 05.26: an InstallShield shortcut names its target with Wine's DOS short names; the game is found by its long
+    // path, and a short name matching two folders is not guessed
+    Mkdirs(roots.z + "/orbisdesk/import/soulreaver");
+    Mkdirs(roots.z + "/orbisdesk/import/soulmate");
+    Write(roots.z + "/orbisdesk/import/soulreaver/kain2.exe", Exe(false, "", ""));
+    Write(roots.z + "/orbisdesk/import/soulmate/x.exe", Exe(false, "", ""));
+    CHECK(LongPath(roots.z + "/ORBI~G50/import/SOUL~DXJ/kain2.exe") == roots.z + "/ORBI~G50/import/SOUL~DXJ/kain2.exe");
+    CHECK(LongPath(roots.z + "/ORBI~G50/import/soulreaver/kain2.exe") == roots.z + "/orbisdesk/import/soulreaver/kain2.exe");
+    CHECK(LongPath(c + "/PROGRA~2/ROCKST~1/GTAIV/GTAIV.exe") == c + "/PROGRA~2/ROCKST~1/GTAIV/GTAIV.exe");  // two Program Files
+    CHECK(LongPath(c + "/users/orbis") == c + "/users/orbis");
+    std::remove((roots.z + "/orbisdesk/import/soulmate/x.exe").c_str());
+    rmdir((roots.z + "/orbisdesk/import/soulmate").c_str());
+    const std::string start = c + "/ProgramData/Microsoft/Windows/Start Menu/Programs/Eidos Interactive/Soul Reaver";
+    Mkdirs(start);
+    Write(start + "/Play Soul Reaver.lnk", Link("z:\\ORBI~G50\\import\\SOUL~DXJ\\kain2.exe", "z:\\orbisdesk\\import\\soulreaver", ""));
+    auto reaver = FindNonSteamGames({LowerAscii(links[0].program)}, {roots.usb[1] + "/Steam Games"}, true);
+    CHECK(reaver.size() == 1 && reaver[0].name == "Play Soul Reaver" &&
+          reaver[0].program == "Z:\\orbisdesk\\import\\soulreaver\\kain2.exe");
+    std::remove((start + "/Play Soul Reaver.lnk").c_str());
+  }
+  {
     // the programs removed from the library: lower-case, 0600, a missing file is empty
     const std::string removed = root + "/data/non-steam-removed.txt";
     CHECK(LoadProgramSet(removed).empty());

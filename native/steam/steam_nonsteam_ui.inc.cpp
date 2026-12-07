@@ -374,7 +374,11 @@ std::string BrowseFor(const std::string& label, const std::vector<std::string>& 
           const std::string path = dir + "/" + e.name;
           if (exes && orbisdesk::LowerAscii(e.name).find(".lnk") != std::string::npos) {
             const auto link = orbisdesk::ReadLink(path);
-            if (link.ok && orbisdesk::LowerAscii(link.target).find(".exe") != std::string::npos) return link.target;
+            if (link.ok && orbisdesk::LowerAscii(link.target).find(".exe") != std::string::npos) {
+              const std::string program = orbisdesk::WindowsToUnix(link.target);
+              const std::string longer = program.empty() ? "" : orbisdesk::LongPath(program);
+              return longer.empty() || longer == program ? link.target : orbisdesk::UnixToWindows(longer);
+            }
             continue;
           }
           return orbisdesk::UnixToWindows(path);

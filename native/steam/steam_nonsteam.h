@@ -61,6 +61,8 @@ struct LinkTarget {
 };
 LinkTarget ReadLink(const std::string& unix_path);
 LinkTarget ParseLink(const std::string& bytes);
+// A unix path whose DOS short-name parts (ORBI~G50) are put back as their long names; the path when not found.
+std::string LongPath(const std::string& unix_path);
 
 // Setup, uninstall, updater, crash reporter and redistributable programs: never offered as a game.
 bool ExcludedProgram(const std::string& file_name);
