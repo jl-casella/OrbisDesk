@@ -713,13 +713,59 @@ static void pw_decommit_host( char *start, size_t size )
 # 1 GiB (0x40010000) with nothing mapped, and the console refused that anonymous mmap with EINVAL;
 # Pale Moon then stopped on a breakpoint and took the title with it. sceKernelReserveVirtualRange
 # holds address space without memory, as pw_wine_anon_tryfixed does for fixed addresses, and
-# commits find it the same way. If the kernel refuses, the mmap runs as before.
+# commits find it the same way. If the kernel refuses, the mmap runs as before. Cyberpunk 2077
+# requests 64 GiB and 32 GiB reservations, which the null-address kernel path refuses even though
+# fixed reservations at 64 GiB and 128 GiB+64 KiB work. W303 therefore tries monotonically chosen
+# fixed high ranges for large reserves before falling back to mmap.
+# Large PROT_NONE reservations first retain the normal kernel-chosen placement. If that fails,
+# reserve an exact high address. The atomic cursor keeps concurrent large allocations disjoint;
+# a failed reservation advances to another candidate without overwriting an existing mapping.
 text=substitute(text,'''void *anon_mmap_alloc( size_t size, int prot )
 {
     assert( !(size & host_page_mask) );
 
     return mmap( NULL, size, prot, MAP_PRIVATE | MAP_ANON, -1, 0 );
-}''','''void *anon_mmap_alloc( size_t size, int prot )
+}''','''#ifdef __ORBIS__
+static uintptr_t pw_anon_high_reserve_cursor = 0x1000000000ULL;
+
+static void *pw_anon_reserve_high( size_t size )
+{
+    extern int pw_ps4_kernel_reserve( void **address, size_t bytes, int flags, size_t alignment );
+    extern int pw_ps4_kernel_unmap( void *address, size_t bytes );
+    const uintptr_t limit = 0x700000000000ULL;
+    uintptr_t step = size + host_page_size;
+
+    if (step < size) return MAP_FAILED;
+    for (unsigned int attempt = 0; attempt < 64; attempt++)
+    {
+        uintptr_t base = __sync_fetch_and_add( &pw_anon_high_reserve_cursor, step );
+        void *ptr;
+        int rc;
+
+        if (base >= limit || size > limit - base) break;
+        ptr = (void *)base;
+        rc = pw_ps4_kernel_reserve( &ptr, size, 0x10 | 0x80, host_page_size );
+        if (!rc && ptr == (void *)base)
+        {
+            ERR( "PWVM high reserve size %#zx at %p succeeded (attempt %u)\\n", size, ptr, attempt + 1 );
+            return ptr;
+        }
+        if (!rc && ptr)
+        {
+            int unmap_rc = pw_ps4_kernel_unmap( ptr, size );
+            ERR( "PWVM high reserve size %#zx requested %p got %p; released rc=%#x\\n",
+                 size, (void *)base, ptr, unmap_rc );
+        }
+        else if (attempt < 8 || !(attempt & 15))
+            ERR( "PWVM high reserve size %#zx at %p failed rc=%#x (attempt %u)\\n",
+                 size, (void *)base, rc, attempt + 1 );
+    }
+    ERR( "PWVM high reserve exhausted for %#zx bytes\\n", size );
+    return MAP_FAILED;
+}
+#endif
+
+void *anon_mmap_alloc( size_t size, int prot )
 {
     assert( !(size & host_page_mask) );
 
@@ -731,7 +777,9 @@ text=substitute(text,'''void *anon_mmap_alloc( size_t size, int prot )
         int rc = pw_ps4_kernel_reserve( &ptr, size, 0, host_page_size );
 
         if (!rc && ptr) return ptr;
-        ERR( "PWVM reserve of %#zx bytes failed rc=%#x; trying mmap\\n", size, rc );
+        ERR( "PWVM reserve of %#zx bytes failed rc=%#x; trying high reservation/mmap\\n", size, rc );
+        if (size >= 0x400000000ULL && (ptr = pw_anon_reserve_high( size )) != MAP_FAILED)
+            return ptr;
     }
 #endif
     return mmap( NULL, size, prot, MAP_PRIVATE | MAP_ANON, -1, 0 );
