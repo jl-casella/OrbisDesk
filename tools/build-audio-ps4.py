@@ -718,8 +718,12 @@ static void pw_decommit_host( char *start, size_t size )
 # fixed reservations at 64 GiB and 128 GiB+64 KiB work. W303 therefore tries monotonically chosen
 # fixed high ranges for large reserves before falling back to mmap.
 # Large PROT_NONE reservations first retain the normal kernel-chosen placement. If that fails,
-# reserve an exact high address. The atomic cursor keeps concurrent large allocations disjoint;
-# a failed reservation advances to another candidate without overwriting an existing mapping.
+# reserve an exact high address. Cyberpunk's Windows 10 path also requests a 2.6 MiB no-access view
+# after its 64 GiB and 32 GiB reservations; the console rejects the null-address reserve and mmap,
+# then the game dereferences the failed allocation. Extend this fallback to moderate reservations in
+# a 64-bit guest, but never give a WOW64 guest an address above its 32-bit user-space limit. The
+# atomic cursor keeps concurrent allocations disjoint; a failed reservation advances without
+# overwriting an existing mapping.
 text=substitute(text,'''void *anon_mmap_alloc( size_t size, int prot )
 {
     assert( !(size & host_page_mask) );
@@ -778,7 +782,7 @@ void *anon_mmap_alloc( size_t size, int prot )
 
         if (!rc && ptr) return ptr;
         ERR( "PWVM reserve of %#zx bytes failed rc=%#x; trying high reservation/mmap\\n", size, rc );
-        if (size >= 0x400000000ULL && (ptr = pw_anon_reserve_high( size )) != MAP_FAILED)
+        if (!is_wow64() && size >= 0x200000 && (ptr = pw_anon_reserve_high( size )) != MAP_FAILED)
             return ptr;
     }
 #endif
