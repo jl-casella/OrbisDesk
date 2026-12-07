@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "game": "Hollow Knight",
+  "exe": "hollow_knight.exe",
+  "steam_app_id": 367520,
+  "source": "steam",
+  "bits": "64",
+  "status": "works",
+  "orbisdesk": {
+    "version": "04.56",
+    "release": "BETA-1"
+  },
+  "console": {
+    "model": "ps4-pro",
+    "firmware": "9.00"
+  },
+  "execution_mode": "auto",
+  "steam": {
+    "launch_mode": "api"
+  },
+  "overlay": {
+    "fps_limit": "30",
+    "renderer": "default",
+    "controller": "generic",
+    "cursor": "game",
+    "key_mapping": "none",
+    "frame_gen": false,
+    "stretch": false,
+    "swap_sticks": false,
+    "swap_buttons": false,
+    "right_stick_mouse": false
+  },
+  "comment": "",
+  "date": "2026-12-07",
+  "source_issue": 222,
+  "exported": false
+}
