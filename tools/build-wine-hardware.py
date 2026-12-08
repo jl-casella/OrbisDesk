@@ -504,6 +504,14 @@ for arch,windows in (('i386-windows','syswow64'),('x86_64-windows','system32')):
         # alpha-4 (05.13 shipped Wine's d3d12/d3d12core over vkd3d-proton's): system32 keeps the vkd3d-proton copies
         if windows=='system32' and name in vkd3d_system32:continue
         copy_verified(ROOT/'out/wine-i386'/e['path'],prefix/'drive_c/windows'/windows/name,e['sha256'])
+# ICU's data for Wine's icu.dll (time zones, locales). Wine sets WINEDATADIR in every process, and then ICU reads only
+# <WINEDATADIR>\nls\icudtl.dat (libs/icucommon/putil.cpp), which is /data/wine/share/wine/nls here (WINE_PS4_DATA_DIR).
+# Without it, MSVC's std::chrono time-zone database (msvcp140_atomic_wait.dll's __std_tzdb_get_time_zones) failed and
+# F-ZERO GLINUX's moderngekko-run.exe ended with abort() ("Internal error loading IANA database information"; 05.41
+# run-0112, exit status 3). A copy in C:\windows\globalization\icu is not read (run-0113, 0114). That folder is in
+# the read-only package, so the file cannot be added on the console.
+ICU_DATA_SHA256='9546414797ef032962d166fa2863b3e6e1053461cc19c7815a7d6d8672cb830d'
+copy_verified(ROOT/'.deps/wine/source/nls/icudtl.dat',data/'wine/share/wine/nls/icudtl.dat',ICU_DATA_SHA256)
 # W280 (W278: GTA San Andreas ends on wmvcore's delay-load of winegstreamer.dll, absent here): wmvcore.dll whose
 # readers fail with ERR "PWWMV" and HRESULT_FROM_WIN32 when winegstreamer.dll does not load (tools/build-wmvcore-hw.py);
 # it replaces the W261 copies above and goes to the builtin folders too.
@@ -1343,7 +1351,10 @@ from wine_product_seeds import declaration
 # newdev.dll)
 # dwrite.dll: its Unix side is now in the ELF (tools/build-unixlibs-ps4.py, platform/ps4/pw_dwrite_unix.c), and
 # MangoJuice's harfbuzz and pangowin32 import it; a copy only in the builtin folder still failed (run-0061).
-KEPT_LEFT_OUT={'appwiz.cpl','desk.cpl','inetcpl.cpl','joy.cpl','apisetschema.dll','newdev.dll','dwrite.dll'}
+# bthprops.cpl: listed as a Control Panel applet, but it is also the Bluetooth API (BluetoothFindFirstRadio, ...).
+# F-ZERO GLINUX's Dolphin-based moderngekko-run.exe imports it (Wii Remotes) and did not load without it (05.41
+# run-0107, 0109, 0111: "Library bthprops.cpl ... not found"). Its import, bluetoothapis.dll, is staged.
+KEPT_LEFT_OUT={'appwiz.cpl','desk.cpl','inetcpl.cpl','joy.cpl','apisetschema.dll','newdev.dll','dwrite.dll','bthprops.cpl'}
 left_out_removed=[]
 for reason,names in declaration(ROOT/'tools/stage-wine-i386.py','W261_LEFT_OUT').items():
     for folder in (('system32',) if reason.startswith('x86_64 only') else ('system32','syswow64')):
