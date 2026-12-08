@@ -1280,14 +1280,26 @@ revise('kernelbase','process','''    info->hThread = info->hProcess = 0;
     /* 05.38: a guest shares this process's current directory, and CreateProcess's was not applied: it ran in
      * explorer's. Soul Reaver 1&2 Remastered's sr1.dll opens a .big file ("...es.big" on the stack) by a relative path; the open failed and
      * SRX.exe's fseek ended the title with c0000409 (05.37 run-0089). As on Windows, the guest starts in the
-     * directory it was given; the last guest started sets it. */
+     * directory it was given; the last guest started sets it, and when the last guest ends explorer's own
+     * directory comes back (ps4_guest_live_remove), so a game's folder is not left open. */
     {
         WCHAR before[MAX_PATH];
         DWORD had = cur_dir && *cur_dir ? GetCurrentDirectoryW( MAX_PATH, before ) : 0;
-        BOOL set = had && had < MAX_PATH && SetCurrentDirectoryW( cur_dir );
+        BOOL fits = had && had < MAX_PATH, set;
+        BOOL launched;
 
-        if (had) ERR( "PWGUEST cwd %s -> %s set=%d\\n", debugstr_w(before), debugstr_w(cur_dir), set );
-        if (ps4_guest_launch( app_name, tidy_cmdline, flags, info ))
+        InterlockedIncrement( &ps4_cwd_launching );
+        if (fits)
+        {
+            RtlAcquireSRWLockShared( &ps4_live_lock );
+            if (!ps4_live_count) wcscpy( ps4_home_cwd, before );   /* no guest running: explorer's own */
+            RtlReleaseSRWLockShared( &ps4_live_lock );
+        }
+        set = fits && SetCurrentDirectoryW( cur_dir );
+        if (fits) ERR( "PWGUEST cwd %s -> %s set=%d\\n", debugstr_w(before), debugstr_w(cur_dir), set );
+        launched = ps4_guest_launch( app_name, tidy_cmdline, flags, info );
+        InterlockedDecrement( &ps4_cwd_launching );
+        if (launched)
         {
             status = STATUS_SUCCESS;
             goto done;
@@ -2870,6 +2882,43 @@ revise('kernelbase','process','''            ERR( "PWGUEST unload_end module=%p 
         }
         ps4_guest_unload_own( guest, FALSE );  /* W208 */
         ps4_guest_live_remove( guest );  /* W209 */''','Then its own modules (W208).')
+
+# 05.38 (#223 review): a guest starts in its own folder (CreateProcessInternalW), and Wine keeps the current
+# directory open without FILE_SHARE_DELETE (RtlSetCurrentDirectory_U). Left there, the last game's folder could
+# not be deleted or moved from WFM, and a program started later with no directory of its own ran in it. When the
+# last guest ends, explorer's own directory comes back, unless a guest is being launched at that moment.
+revise('kernelbase','process','''static RTL_SRWLOCK ps4_live_lock = RTL_SRWLOCK_INIT;''','''static WCHAR ps4_home_cwd[MAX_PATH];  /* 05.38: explorer's current directory while no guest runs */
+static LONG ps4_cwd_launching;        /* 05.38: guest launches setting the current directory */
+static RTL_SRWLOCK ps4_live_lock = RTL_SRWLOCK_INIT;''',"05.38: explorer's own directory.")
+revise('kernelbase','process','''    UINT i;
+
+    RtlAcquireSRWLockExclusive( &ps4_live_lock );
+    for (i = 0; i < ps4_live_count; i++)
+        if (ps4_live_guests[i] == guest)
+        {
+            ps4_live_guests[i] = ps4_live_guests[--ps4_live_count];
+            break;
+        }
+    RtlReleaseSRWLockExclusive( &ps4_live_lock );
+}''','''    UINT i;
+    BOOL last;
+
+    RtlAcquireSRWLockExclusive( &ps4_live_lock );
+    for (i = 0; i < ps4_live_count; i++)
+        if (ps4_live_guests[i] == guest)
+        {
+            ps4_live_guests[i] = ps4_live_guests[--ps4_live_count];
+            break;
+        }
+    last = !ps4_live_count;
+    RtlReleaseSRWLockExclusive( &ps4_live_lock );
+    /* 05.38: the last guest gone, explorer's own directory again */
+    if (last && ps4_home_cwd[0] && !ps4_cwd_launching)
+    {
+        BOOL set = SetCurrentDirectoryW( ps4_home_cwd );
+        ERR( "PWGUEST cwd back %s set=%d\\n", debugstr_w(ps4_home_cwd), set );
+    }
+}''',"05.38: explorer's own directory after the last guest.")
 
 # W208 (W207: Pale Moon's unhandled fault took the whole title down through ntdll's
 # NtTerminateProcess): an unhandled exception on a guest thread ends the guest only.
