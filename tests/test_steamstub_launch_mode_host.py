@@ -80,6 +80,7 @@ static Shortcuts WriteGameShortcuts(uint32_t,const std::string&,const InstallRes
 }
 constexpr const char* kColdClientFile=".orbisdesk-coldclient.txt";
 constexpr const char* kLaunchModeFile=".orbisdesk-launch-mode.txt";
+constexpr const char* kGameSettingsSuffix=".orbisdesk-settings";
 static std::string kLaunchPlanDir;
 static std::string cold_dir;
 #define kColdClientDir cold_dir
@@ -138,9 +139,10 @@ int main(int argc,char** argv){
  assert(LaunchModeUnavailable(kModeOnline,game_root,record).empty());
  assert(ShortcutThroughLauncher(game.app,game_root));  // its shortcuts and tile: steam-open --play, which asks Big Picture
  auto online_plan=PlanLaunch(game.app,record,game_root);
- assert(online_plan.ok&&online_plan.online&&online_plan.start.image==game_root+"/game.exe"&&online_plan.ini.empty());
+ assert(online_plan.ok&&online_plan.online&&online_plan.start.image==game_root+"/game.exe"&&
+        online_plan.game_program==game_root+"/game.exe"&&online_plan.ini.empty());
  pad={STEAM_UI_DOWN,STEAM_UI_CROSS};assert(LaunchModeMenu(game,page,record));
- assert(CurrentLaunchMode(game_root)==kModeDirect&&!ShortcutThroughLauncher(game.app,game_root));
+ assert(CurrentLaunchMode(game_root)==kModeDirect&&ShortcutThroughLauncher(game.app,game_root));
  std::ofstream(game_root+"/registry.seed")<<"[HKCU\\Software\\Example]\\n\"Key\"=string:\"value\"\\n";
  record.steamstub=false;for(auto& check:record.checks)check.steamstub=false;
  registry_seed_state="pending";
@@ -148,11 +150,11 @@ int main(int argc,char** argv){
  assert(seeded_plan.ok&&seeded_plan.registry_seed==game_root+"/registry.seed");
  assert(seeded_plan.registry_state==game_root+"/registry.seed.state");
  assert(ShortcutThroughLauncher(game.app,game_root));
- registry_seed_prefix="0123456789abcdef";registry_seed_state="applied 0123456789abcdef";assert(!ShortcutThroughLauncher(game.app,game_root));
+ registry_seed_prefix="0123456789abcdef";registry_seed_state="applied 0123456789abcdef";assert(ShortcutThroughLauncher(game.app,game_root));
  registry_seed_prefix="fedcba9876543210";assert(ShortcutThroughLauncher(game.app,game_root));
  registry_seed_prefix.clear();assert(ShortcutThroughLauncher(game.app,game_root));registry_seed_prefix="0123456789abcdef";
  registry_seed_state="failed";assert(ShortcutThroughLauncher(game.app,game_root));
- fs::remove(game_root+"/registry.seed");assert(!ShortcutThroughLauncher(game.app,game_root));
+ fs::remove(game_root+"/registry.seed");assert(ShortcutThroughLauncher(game.app,game_root));
  registry_seed_state.clear();
  Game imported;imported.app=0x80000001u;imported.name="imported";imported.non_steam=true;
  imported.ns.id=imported.app;imported.ns.program=game_root+"/game.exe";imported.ns.folder=game_root;imported.ns.options="-windowed";
@@ -172,6 +174,13 @@ int main(int argc,char** argv){
  assert(PrepareNonSteamRegistrySeed(imported,&retry_launch)==NonSteamSeedRoute::kReady&&registry_seed_state=="failed");
  assert(retry_launch.image=="C:\\orbis\\steam-open.exe");
  fs::remove(game_root+"/registry.seed");registry_seed_state.clear();
+ std::ofstream(game_root+"/game.exe.orbisdesk-settings")<<"execution_mode=guest\n";
+ assert(PrepareNonSteamRegistrySeed(imported,&imported_launch)==NonSteamSeedRoute::kReady);
+ assert(imported_launch.image=="C:\\orbis\\steam-open.exe");
+ assert(ReadAll(kLaunchPlanDir+"/"+std::to_string(imported.app)+".plan",&imported_plan,&error));
+ assert(imported_plan.find("program="+game_root+"/game.exe\n")!=std::string::npos&&
+        imported_plan.find("registry_seed=")==std::string::npos);
+ fs::remove(game_root+"/game.exe.orbisdesk-settings");
  record.steamstub=true;for(auto& check:record.checks)check.steamstub=true;
  orbisdesk::emulated=true;orbisdesk::restore_fail=true;
  pad={STEAM_UI_DOWN,STEAM_UI_DOWN,STEAM_UI_DOWN,STEAM_UI_CROSS};
