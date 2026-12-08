@@ -1530,6 +1530,27 @@ extern "C" const char* pw_hw_steam_open(void) {
   return StartClientThread() ? "opened" : "error thread";
 }
 
+// 05.84: a launch mode the overlay's STEAM tab kept for a Steam game started from its tile or shortcut
+// (native/hw_overlay.c when the game closes, native/wine_hardware.c's tile claim before it starts): applied here, as
+// Triangle on its page would, while the client stays closed (claimed meanwhile, its pages only logged). With the client
+// open it waits for the game's next Play there. 1 applied, 0 nothing to do (or the client is open), -1 failed.
+extern "C" int pw_hw_steam_apply_pending(unsigned long app) {
+  if (!app || app >= 0x80000000ul) return 0;
+  Game game;
+  game.app = static_cast<std::uint32_t>(app);
+  game.name = LaunchModesName(game.app);
+  if (game.name.empty()) return 0;  // the shortcuts are named after it: Big Picture applies it at Play
+  if (client_running.exchange(true)) {
+    steam_ui_poke();  // 05.87: Big Picture is open: its game page takes it at once (GameScreen)
+    return 0;
+  }
+  steam_ui_quiet = 1;
+  const int rc = ApplyPendingLaunchMode(game);
+  steam_ui_quiet = 0;
+  client_running = false;
+  return rc;
+}
+
 // "<steam-online> <app> <token>" from C:\orbis\steam-open.exe (native/hw_pad.c): an Online game's shortcut, tile or
 // steam://run. Kept for Big Picture (TakeOnlineRequest), which opens for it when it isn't open, or comes back over
 // whatever it was behind. "accepted", then the answer in kOnlineReply; "busy" while another request waits.

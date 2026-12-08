@@ -679,6 +679,14 @@ for name,e in hidstack['modules'].items():
 # already-relocated guest executables a second time, and winebus's 0xc0000001 a bogus service-manager
 # handle; build-hidstack-hw.py's overlay now relocates drivers only and loads them from their service key.
 copy_verified(ROOT/'out/hidstack-hw'/hidstack['host']['path'],prefix/'drive_c/windows/system32/pwhidhost.dll',hidstack['host']['sha256'])
+# 05.84: pwregworker.dll (tools/build-pwregworker.py), the control overlay's registry worker for a program that runs
+# alone: ntdll loads it from system32 (64-bit) or syswow64 (a 32-bit process) when the program is not explorer.exe
+regworker=json.loads((ROOT/'out/pwregworker/manifest.json').read_text())
+if regworker['builder_sha256']!=sha(ROOT/'tools/build-pwregworker.py'):raise SystemExit('pwregworker.dll differs from its builder')
+for source,digest in regworker['input_sha256'].items():
+    if sha(ROOT/source)!=digest:raise SystemExit('pwregworker.dll input differs from build: '+source)
+for arch,e in regworker['modules'].items():
+    copy_verified(ROOT/'out/pwregworker'/e['path'],prefix/'drive_c/windows'/('system32' if arch=='x86_64' else 'syswow64')/'pwregworker.dll',e['sha256'])
 # W174 (phase 7): common controls v6 and audio codecs (tools/stage-wine-extras.py) for both views:
 # each in its builtin folder and, except comctl32_v6 (loaded by that name only from the builtin
 # folder), in system32/syswow64; and the common-controls 6.0 assembly in winsxs, as Wine's
@@ -781,6 +789,8 @@ shutil.copyfile(prefix/'drive_c/windows/Fonts/tahoma.ttf',prefix/'drive_c/orbis/
 explorer_build=json.loads((ROOT/'out/explorer-hw/manifest.json').read_text())
 if explorer_build.get('registry_worker_source_sha256')!=sha(ROOT/'platform/ps4/pw_overlay_registry_guest.inc.c'):
     raise SystemExit('Explorer registry worker source differs from its compiled proof')
+if explorer_build.get('registry_worker_headers_sha256')!={h:sha(ROOT/'platform/ps4'/h) for h in ('pw_execution_mode.h','pw_dll_presets.h','pw_dll_preset_table.h')}:
+    raise SystemExit('Explorer registry worker headers differ from their compiled proof')
 explorer=explorer_build['explorer']
 protocol_sha=sha(ROOT/'platform/ps4/pw_shell_open.h')
 for proof in ('out/explorer-hw/manifest.json','out/wfm/manifest.json'):
@@ -1127,6 +1137,13 @@ text+=('\n[Software\\\\Wine\\\\AppDefaults\\\\MDKD3D.EXE] 1793390636\n#time=1dd6
 if '[Software\\\\Wine\\\\AppDefaults\\\\TQ.exe' in text:raise SystemExit('user.reg: unexpected TQ.exe AppDefaults')
 text+=('\n[Software\\\\Wine\\\\AppDefaults\\\\TQ.exe] 1793390636\n#time=1dd68a9cb52bf36\n"OrbisExecutionMode"="exclusive"\n'
        '\n[Software\\\\Wine\\\\AppDefaults\\\\TQ.exe\\\\DllOverrides] 1793390636\n#time=1dd68a9cb52bf36\n"dxgi"="native,builtin"\n')
+# Issue 216 (05.88): these seeds are the known games' presets that the overlay and winecfg offer
+# (platform/ps4/pw_dll_preset_table.h); the two must not drift apart.
+import re
+known_presets={exe:(value,mode) for value,exe,mode in re.findall(r'\{"\w+","[^"]*","([^"]*)","([^"]+)","(\w+)"\}',
+                                                                 (ROOT/'platform/ps4/pw_dll_preset_table.h').read_text())}
+if known_presets!={'TQ.exe':('dxgi=native,builtin','exclusive'),'MDKD3D.EXE':('dxgi=native,builtin','translator')}:
+    raise SystemExit('user.reg: the TQ.exe/MDKD3D.EXE seeds differ from the known-game presets: %r'%known_presets)
 # d3d11test64.exe now works as a desktop guest. Do not seed an exclusive execution rule.
 # Phase B / P014: seed separate_probe64.exe to the "separate" execution mode so launching it from the
 # desktop exercises the PW_EXEC_SEPARATE path (tools/build-guest-hw.py), which spawns the separate-process
@@ -1676,7 +1693,8 @@ manifest['overlay_profiles']['input_options']={'swapsticks':'left/right axes and
     'application':'once before shared gamepad state and keyboard/mouse emulation'}
 manifest['overlay_profiles']['registry_worker']='Explorer startup; independent of first guest launch'
 manifest['overlay_profiles']['renderer_timeout']='all GET/SET requests bounded to 3s; failed reads expose retry'
-for source in ('platform/ps4/pw_overlay_registry_guest.inc.c','tools/build-explorer-hw.py'):
+for source in ('platform/ps4/pw_overlay_registry_guest.inc.c','platform/ps4/pw_dll_presets.h','platform/ps4/pw_dll_preset_table.h',
+               'tools/build-explorer-hw.py'):
     manifest['source_hashes'][source]=sha(ROOT/source)
 for source in ('platform/ps4/pw_present_trace.h','platform/ps4/pw_present_trace.inc.c'):
     manifest['source_hashes'][source]=sha(ROOT/source)
@@ -1902,7 +1920,8 @@ manifest['source_hashes'][str(request_writer_source.relative_to(ROOT))]=sha(requ
 for source in ('platform/ps4/pw_brand.h','tools/project_brand.py','tools/orbis_package.py'):
     manifest['source_hashes'][source]=sha(ROOT/source)
 manifest['steamstub_process32']=startup32
-for source in ('platform/ps4/pw_guest_steamstub.inc.c','platform/ps4/pw_steamstub_profile.h','tools/wine_steamstub_startup.py'):
+for source in ('platform/ps4/pw_guest_steamstub.inc.c','platform/ps4/pw_steamstub_profile.h','tools/wine_steamstub_startup.py',
+               'platform/ps4/pw_regworker_start.inc.c','native/pwregworker.c'):
     manifest['source_hashes'][source]=sha(ROOT/source)
 (out/'manifest.json').write_text(json.dumps(manifest,indent=2)+'\n')
 print(json.dumps({'package':manifest['package'],'runtime_files':len(manifest['runtime_files']),
