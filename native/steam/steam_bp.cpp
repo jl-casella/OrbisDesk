@@ -608,7 +608,7 @@ void DrawDownloads(Painter& p, const DownloadsView& view) {
     }
     y += 14;
   };
-  section("QUEUED  Â·  SQUARE REMOVES", view.queued);
+  section("QUEUED GAMES - SQUARE REMOVES", view.queued);
   section("PAUSED", view.paused);
   section("FINISHED THIS SESSION", view.finished);
   p.HintBar({{kNoButton, kUpDown, "CHOOSE"}, {kCross, "", "OPEN / START NEXT"},
