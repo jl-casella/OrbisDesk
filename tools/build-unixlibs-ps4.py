@@ -112,10 +112,10 @@ for lib,units in LIBS.items():
     combined=work/(lib+'-combined.o');final=work/(lib+'.o')
     extra=[]
     if lib=='winedmo':
-        report=json.loads((ROOT/'out/winedmo-ps4/manifest.json').read_text())
-        if report['builder_sha256']!=sha(ROOT/'tools/build-winedmo-ps4.py'):
+        ffmpeg_manifest=json.loads((ROOT/'out/winedmo-ps4/manifest.json').read_text())
+        if ffmpeg_manifest['builder_sha256']!=sha(ROOT/'tools/build-winedmo-ps4.py'):
             raise SystemExit('winedmo FFmpeg artifacts differ from their builder')
-        for entry in report['archives'].values():
+        for entry in ffmpeg_manifest['archives'].values():
             archive=ROOT/entry['path']
             if sha(archive)!=entry['sha256']:
                 raise SystemExit('winedmo FFmpeg archive changed after its build')
