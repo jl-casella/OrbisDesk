@@ -70,6 +70,7 @@
 #include "pw_overlay_profiles.h"
 #include "hw_qr.h"     /* SHARE SETTINGS: the QR code */
 #include "hw_share.h"  /* SHARE SETTINGS: the snippet, the form URL and the text file */
+#include "pw_dll_preset_table.h"  /* DLL OVERRIDES: the presets winecfg offers */
 
 extern void pw_hw_pad_key(uint32_t vk,int down);     /* native/hw_pad.c */
 extern void pw_hw_cursor_moved(void);                /* the sink shows the last frame again */
@@ -94,11 +95,11 @@ extern void pw_hw_pad_profile_reload(const char *exe);  /* 04.36: native/hw_pad.
 #endif
 /* 04.31: the items, grouped in sections (section_items below); EXIT is the rail's last section, drawn at its foot */
 enum {IT_FPS,IT_FRAMEGEN,IT_STATS,IT_RENDER,IT_STRETCH,IT_CONTROL,IT_SWAPSTICKS,IT_SWAPBUTTONS,IT_KEYMAP,IT_MOUSE,IT_CURSOR,IT_KEYBOARD,IT_LANG,IT_EXIT,
-      IT_STEAM,IT_SHARE,ITEMS};
-enum {SEC_PERF,SEC_GRAPHICS,SEC_CONTROLS,SEC_SYSTEM,SEC_EXIT,SECTIONS};
+      IT_STEAM,IT_SHARE,IT_EXECMODE,IT_DLLPRESET,IT_STEAMMODE,ITEMS};
+enum {SEC_PERF,SEC_GRAPHICS,SEC_CONTROLS,SEC_SYSTEM,SEC_STEAM,SEC_EXIT,SECTIONS};
 enum {FOCUS_RAIL,FOCUS_ITEMS,FOCUS_PROFILE};
 enum {NAV_UP=1,NAV_DOWN=2,NAV_LEFT=4,NAV_RIGHT=8};
-enum {VIEW_CLOSED,VIEW_PANEL,VIEW_KEYBOARD,VIEW_MAPPER,VIEW_PROFILES,VIEW_PROFILE_NAME,VIEW_SHARE};  /* 04.36: VIEW_MAPPER, KEY MAPPING's screen */
+enum {VIEW_CLOSED,VIEW_PANEL,VIEW_KEYBOARD,VIEW_MAPPER,VIEW_PROFILES,VIEW_PROFILE_NAME,VIEW_SHARE,VIEW_DLLS,VIEW_DLL_ADD,VIEW_DLL_NAME};  /* 04.36: VIEW_MAPPER, KEY MAPPING's screen */
 enum {TYPE_GENERIC,TYPE_X360,TYPE_XONE,TYPE_DUALSENSE,TYPES};  /* 04.26: generic first */
 enum {VK_BACK=0x08,VK_TAB=0x09,VK_RETURN=0x0d,VK_SHIFT=0x10,VK_ESCAPE=0x1b,VK_SPACE=0x20,VK_END=0x23,VK_HOME=0x24,
       VK_LEFT=0x25,VK_RIGHT=0x27,VK_DELETE=0x2e,VK_F12=0x7b,VK_F24=0x87};
@@ -144,9 +145,81 @@ enum {S_ENTRY_EXIT,S_ENTRY_STATS,S_ENTRY_KEYBOARD,S_ENTRY_MOUSE,S_ENTRY_CONTROL,
       S_PROFILE_SESSION,S_PROFILE_EMPTY,S_PROFILE_READING,S_PROFILE_NAME_HINT,
       S_SWAPSTICKS,S_SWAPBUTTONS,S_HELP_SWAPSTICKS,S_HELP_SWAPBUTTONS,S_RENDER_RETRY,S_RENDER_RETRY_FOOT,S_ITEM_STEAM,S_HELP_STEAM,
       S_ITEM_SHARE,S_HELP_SHARE,S_SHARE_READING,S_SHARE_HELP,S_SHARE_FOOT,S_SHARE_SAVED,S_SHARE_NOT_SAVED,S_SHARE_NO_ANSWER,
-      S_SHARE_TOO_LONG,S_SHARE_NOT_READ,S_SHARE_MODE,S_SHARE_BITS,S_SHARE_DLLS,S_SHARE_VERSION,S_SHARE_NONE,S_SHARE_NA,S_SHARE_SCOPE,STRINGS};
+      S_SHARE_TOO_LONG,S_SHARE_NOT_READ,S_SHARE_MODE,S_SHARE_BITS,S_SHARE_DLLS,S_SHARE_VERSION,S_SHARE_NA,S_SHARE_SCOPE,
+      S_ITEM_EXEC,S_HELP_EXEC,S_EXEC_AUTO,S_EXEC_GUEST,S_EXEC_SEPARATE,S_EXEC_EXCLUSIVE,S_EXEC_TRANSLATOR,
+      S_EXEC_SHORT_AUTO,S_EXEC_SHORT_GUEST,S_EXEC_SHORT_SEPARATE,S_EXEC_SHORT_EXCLUSIVE,S_EXEC_SHORT_TRANSLATOR,
+      S_ITEM_PRESET,S_HELP_PRESET,S_PRESET_WINE,S_PRESET_D3D11,S_PRESET_D3D12,S_PRESET_DDRAW,S_PRESET_DINPUT,
+      S_PRESET_OPENGL,S_PRESET_DINPUT8,S_PRESET_CUSTOM,
+      S_DLLS_SUBTITLE,S_DLLS_WINE,S_DLLS_NATIVE,S_DLLS_NONE,S_DLLS_HELP,S_DLLS_FOOT,S_DLLS_FOOT_DIRTY,S_DLLS_OK,
+      S_DLLS_TO_SEPARATE,S_DLLS_SAVING,S_DLLS_READING,S_DLLS_RETRY,
+      S_DLLS_ADD,S_DLLS_ADD_TITLE,S_DLLS_ADD_TYPE,S_DLLS_ADD_HELP,S_DLLS_ADD_NONE,S_DLLS_ADD_FOOT,S_DLLS_FOOT_ADD,
+      S_DLLS_FOOT_ADD_DIRTY,S_DLL_NAME,S_DLL_NAME_HELP,S_T_DLL_INVALID,S_T_DLL_RENDERER,S_T_DLL_FULL,
+      S_SEC_STEAM,S_ITEM_STEAMMODE,S_HELP_STEAMMODE,S_STEAM_SCOPE,S_STEAM_REC,S_STEAM_APPLY,S_STEAM_SAVED_NOW,
+      S_STEAM_DIRECT,S_STEAM_API,S_STEAM_COLD,S_STEAM_COMPAT,S_STEAM_ONLINE,
+      S_STEAM_DESC_DIRECT,S_STEAM_DESC_API,S_STEAM_DESC_COLD,S_STEAM_DESC_COMPAT,S_STEAM_DESC_ONLINE,
+      S_T_STEAM_NEXT,S_T_STEAM_KEEP,S_T_STEAM_NONE,S_STEAM_APPLY_CLOSED,S_T_STEAM_NEXT_CLOSED,
+      S_T_EXEC_SAVED,S_T_EXEC_NEEDS_SEPARATE,S_T_PRESET_SAVED,S_T_PRESET_SEPARATE,S_T_WINE_FAILED,
+      S_T_WINE_NO_ANSWER,S_T_WINE_NO_PROGRAM,S_WINE_WAIT,STRINGS};
 static const char *const strings[LANGS][STRINGS]={
     [LANG_ES]={
+        [S_ITEM_EXEC]="MODO DE EJECUCIÓN",
+        [S_HELP_EXEC]="CÓMO CORRE ESTE EXE, COMO EN WINECFG: AUTOMÁTICO, DENTRO DEL ESCRITORIO, EN PROCESOS SEPARADOS "
+                      "(CARGADOR DE GOLDHEN), EXCLUSIVO (REINICIA EL ESCRITORIO) O EXCLUSIVO CON EL TRADUCTOR X86 (32 BITS).",
+        [S_EXEC_AUTO]="AUTOMÁTICO",[S_EXEC_GUEST]="EN EL ESCRITORIO",[S_EXEC_SEPARATE]="PROCESOS SEPARADOS",
+        [S_EXEC_EXCLUSIVE]="EXCLUSIVO",[S_EXEC_TRANSLATOR]="EXCLUSIVO X86",
+        [S_EXEC_SHORT_AUTO]="AUTO",[S_EXEC_SHORT_GUEST]="ESCR",[S_EXEC_SHORT_SEPARATE]="SEP",
+        [S_EXEC_SHORT_EXCLUSIVE]="EXCL",[S_EXEC_SHORT_TRANSLATOR]="X86",
+        [S_ITEM_PRESET]="DLL OVERRIDES",
+        [S_HELP_PRESET]="ABRE LOS OVERRIDES DE DLL DE ESTE EXE, LOS MISMOS DE WINECFG (BIBLIOTECAS): CADA DLL QUE USA, EN "
+                        "WINE O NATIVA, Y LOS PRESETS COMO ATAJO. D3D8 Y D3D9 QUEDAN EN RENDERIZADO.",
+        [S_PRESET_WINE]="WINE, SIN OVERRIDES",[S_PRESET_D3D11]="DXVK D3D11",[S_PRESET_D3D12]="VKD3D-PROTON D3D12",
+        [S_PRESET_DDRAW]="DIRECTDRAW POR HARDWARE",[S_PRESET_DINPUT]="DIRECTINPUT DE ORBISDESK",
+        [S_PRESET_OPENGL]="OPENGL NATIVO",[S_PRESET_DINPUT8]="SU DINPUT8 PRIMERO",
+        [S_PRESET_CUSTOM]="PERSONALIZADO",
+        [S_DLLS_SUBTITLE]="DLL QUE USA EL EXE Y ESTÁN INSTALADAS, Y SUS OTROS OVERRIDES",[S_DLLS_WINE]="WINE",
+        [S_DLLS_NATIVE]="NATIVA",[S_DLLS_NONE]="ESTE EXE NO USA NINGUNA DLL QUE TENGA PRESET.",
+        [S_DLLS_HELP]="CADA DLL DEL EXE EN WINE O NATIVA, LO MISMO QUE BIBLIOTECAS EN WINECFG. EL PRESET LLENA LA LISTA DE "
+                      "UNA VEZ; LO QUE NO ES UN PRESET QUEDA COMO PERSONALIZADO. + AGREGAR DLL SUMA OTRA. D3D8/D3D9 SE "
+                      "ELIGEN EN RENDERIZADO.",
+        [S_DLLS_ADD]="+ AGREGAR DLL",[S_DLLS_ADD_TITLE]="AGREGAR UNA DLL",[S_DLLS_ADD_TYPE]="ESCRIBIR UN NOMBRE...",
+        [S_DLLS_ADD_HELP]="Primero las del EXE, después las de Wine y del sistema (como winecfg). Entra como NATIVA.",
+        [S_DLLS_ADD_NONE]="Sin sugerencias: escribí el nombre.",
+        [S_DLLS_ADD_FOOT]="X: ELEGIR     IZQ/DER: PÁGINA     O: VOLVER",
+        [S_DLLS_FOOT_ADD]="X: AGREGAR     O: VOLVER",[S_DLLS_FOOT_ADD_DIRTY]="X: AGREGAR     O: DESCARTAR",
+        [S_DLL_NAME]="NOMBRE DE LA DLL",
+        [S_DLL_NAME_HELP]="Solo el nombre, por ejemplo dinput8. R1 al final completa la sugerencia. D3D8/D3D9: RENDERIZADO.",
+        [S_T_DLL_INVALID]="NOMBRE DE DLL NO VÁLIDO",[S_T_DLL_RENDERER]="D3D8/D3D9: EN RENDERIZADO",
+        [S_T_DLL_FULL]="LISTA LLENA: 12 DLL",
+        [S_SEC_STEAM]="STEAM",[S_ITEM_STEAMMODE]="MODO DE INICIO",
+        [S_HELP_STEAMMODE]="PARA UN JUEGO DE LA BIBLIOTECA DE STEAM, INICIADO DESDE BIG PICTURE, SU ACCESO O SU TILE. "
+                           "OTRO PROGRAMA NO TIENE MODO DE INICIO.",
+        [S_STEAM_SCOPE]="JUEGO DE STEAM: PRÓXIMO INICIO",[S_STEAM_REC]=" RECOMENDADO PARA ESTE JUEGO.",
+        [S_STEAM_APPLY]=" SE APLICA AL CERRAR EL JUEGO, IGUAL QUE TRIÁNGULO EN BIG PICTURE: PLAY, ACCESOS Y TILE LO USAN.",
+        [S_STEAM_SAVED_NOW]=" ES EL MODO CON EL QUE CORRE AHORA.",
+        [S_STEAM_DIRECT]="DIRECTO",[S_STEAM_API]="EMULADOR STEAM API",[S_STEAM_COLD]="EMULACIÓN COMPLETA",
+        [S_STEAM_COMPAT]="COLDCLIENT + STEAMSTUB",[S_STEAM_ONLINE]="VALVE (ONLINE)",
+        [S_STEAM_DESC_DIRECT]="DIRECTO: LOS ARCHIVOS DE STEAM DEL PROPIO JUEGO.",
+        [S_STEAM_DESC_API]="EMULADOR DE STEAM API: EL STEAM_API DE GBE_FORK EN LUGAR DEL DE STEAM.",
+        [S_STEAM_DESC_COLD]="EMULACIÓN COMPLETA, EXPERIMENTAL: EL LOADER COLDCLIENT Y EL CLIENTE DE GBE_FORK. SIN "
+                            "FUNCIONES ONLINE.",
+        [S_STEAM_DESC_COMPAT]="COLDCLIENT + STEAMSTUB, EXPERIMENTAL: EMULACIÓN COMPLETA CON COMPATIBILIDAD DE INICIO EN "
+                              "MEMORIA.",
+        [S_STEAM_DESC_ONLINE]="STEAM DE VALVE (ONLINE): EL CLIENTE DE VALVE CORRE AL LADO DEL JUEGO, CON BIG PICTURE "
+                              "CONECTADO.",
+        [S_T_STEAM_NEXT]="MODO GUARDADO: SE APLICA AL CERRAR EL JUEGO",[S_T_STEAM_KEEP]="EL MODO QUEDA COMO ESTABA",
+        [S_T_STEAM_NONE]="NO ES UN JUEGO DE LA BIBLIOTECA DE STEAM",
+        [S_STEAM_APPLY_CLOSED]=" EL JUEGO ESTÁ CERRADO: SE APLICA EN SU PRÓXIMO INICIO, DESDE BIG PICTURE, SU ACCESO O SU TILE.",
+        [S_T_STEAM_NEXT_CLOSED]="MODO GUARDADO: SE APLICA EN EL PRÓXIMO INICIO",
+        [S_DLLS_FOOT]="< >: ELEGIR     O: VOLVER",[S_DLLS_FOOT_DIRTY]="< >: ELEGIR     X: GUARDAR     O: DESCARTAR",
+        [S_DLLS_OK]="%s RESPETA ESTOS OVERRIDES.",
+        [S_DLLS_TO_SEPARATE]="%s NO RESPETA ESTOS OVERRIDES: AL GUARDAR, EL EXE PASA A PROCESOS SEPARADOS.",
+        [S_DLLS_SAVING]="GUARDANDO...",[S_DLLS_READING]="LEYENDO EL REGISTRO...",
+        [S_DLLS_RETRY]="EL REGISTRO NO RESPONDIÓ. O: VOLVER Y PROBAR DE NUEVO.",
+        [S_T_EXEC_SAVED]="MODO: AL PRÓXIMO INICIO",[S_T_EXEC_NEEDS_SEPARATE]="MODO: SUS DLL NECESITAN PROCESOS SEPARADOS",
+        [S_T_PRESET_SAVED]="OVERRIDES: AL PRÓXIMO INICIO",[S_T_PRESET_SEPARATE]="OVERRIDES OK. MODO: PROCESOS SEPARADOS",
+        [S_T_WINE_FAILED]="NO SE GUARDÓ EL AJUSTE",
+        [S_T_WINE_NO_ANSWER]="SIN RESPUESTA DEL REGISTRO",[S_T_WINE_NO_PROGRAM]="NINGÚN PROGRAMA ELEGIDO",
+        [S_WINE_WAIT]="ESPERÁ LA RESPUESTA DEL REGISTRO",
         [S_ITEM_SHARE]="COMPARTIR AJUSTES",
         [S_HELP_SHARE]="UN QR CON LOS AJUSTES DEL EXE ELEGIDO PARA REPORTAR SU COMPATIBILIDAD. SE GUARDA EN "
                        "C:\\ORBIS\\COMPAT.",
@@ -159,7 +232,7 @@ static const char *const strings[LANGS][STRINGS]={
         [S_SHARE_NO_ANSWER]="SIN RESPUESTA DEL REGISTRO: FALTAN EL MODO Y LAS DLL",
         [S_SHARE_TOO_LONG]="DEMASIADO LARGO PARA UN QR: USA EL ARCHIVO",[S_SHARE_NOT_READ]="SIN LEER",
         [S_SHARE_MODE]="MODO DE EJECUCIÓN",[S_SHARE_BITS]="ARQUITECTURA",[S_SHARE_DLLS]="DLL OVERRIDES",
-        [S_SHARE_VERSION]="VERSIÓN",[S_SHARE_NONE]="NINGUNO",[S_SHARE_NA]="NO APLICA (64 BITS)",
+        [S_SHARE_VERSION]="VERSIÓN",[S_SHARE_NA]="NO APLICA (64 BITS)",
         [S_RENDER_RETRY]="SIN RESPUESTA; X: REINTENTAR",
         [S_RENDER_RETRY_FOOT]="X: REINTENTAR     O: VOLVER",
         [S_ITEM_STEAM]="STEAM BIG PICTURE",
@@ -263,6 +336,60 @@ static const char *const strings[LANGS][STRINGS]={
         [S_T_KM_NO_PROGRAM]="MAPEO: NINGÚN PROGRAMA ABIERTO",[S_T_KM_SHARE]="SHARE ES DEL SISTEMA",
         [S_T_KM_DEFAULT]="PREDETERMINADO: OPTIONS LO GUARDA",[S_T_KM_NO_DEFAULT]="SIN PERFIL PREDETERMINADO: VACÍO"},
     [LANG_EN]={
+        [S_ITEM_EXEC]="EXECUTION MODE",
+        [S_HELP_EXEC]="HOW THIS EXE RUNS, AS IN WINECFG: AUTOMATIC, INSIDE THE DESKTOP, SEPARATE PROCESSES (GOLDHEN "
+                      "LOADER), EXCLUSIVE (RESTARTS THE DESKTOP) OR EXCLUSIVE WITH THE X86 TRANSLATOR (32-BIT).",
+        [S_EXEC_AUTO]="AUTOMATIC",[S_EXEC_GUEST]="INSIDE THE DESKTOP",[S_EXEC_SEPARATE]="SEPARATE PROCESSES",
+        [S_EXEC_EXCLUSIVE]="EXCLUSIVE",[S_EXEC_TRANSLATOR]="EXCLUSIVE X86",
+        [S_EXEC_SHORT_AUTO]="AUTO",[S_EXEC_SHORT_GUEST]="DESK",[S_EXEC_SHORT_SEPARATE]="SEP",
+        [S_EXEC_SHORT_EXCLUSIVE]="EXCL",[S_EXEC_SHORT_TRANSLATOR]="X86",
+        [S_ITEM_PRESET]="DLL OVERRIDES",
+        [S_HELP_PRESET]="OPENS THIS EXE'S DLL OVERRIDES, THE SAME AS WINECFG'S LIBRARIES: EACH DLL IT USES AS WINE OR "
+                        "NATIVE, WITH THE PRESETS AS A SHORTCUT. D3D8 AND D3D9 STAY IN RENDERER.",
+        [S_PRESET_WINE]="WINE DEFAULTS",[S_PRESET_D3D11]="DXVK D3D11",[S_PRESET_D3D12]="VKD3D-PROTON D3D12",
+        [S_PRESET_DDRAW]="HARDWARE DIRECTDRAW",[S_PRESET_DINPUT]="ORBISDESK DIRECTINPUT",
+        [S_PRESET_OPENGL]="NATIVE OPENGL",[S_PRESET_DINPUT8]="ITS DINPUT8 FIRST",
+        [S_PRESET_CUSTOM]="CUSTOM",
+        [S_DLLS_SUBTITLE]="DLLS THE EXE USES THAT ARE INSTALLED, AND ITS OTHER OVERRIDES",[S_DLLS_WINE]="WINE",
+        [S_DLLS_NATIVE]="NATIVE",[S_DLLS_NONE]="THIS EXE USES NO DLL THAT HAS A PRESET.",
+        [S_DLLS_HELP]="EACH OF THE EXE'S DLLS AS WINE OR NATIVE, THE SAME AS WINECFG'S LIBRARIES. A PRESET FILLS THE LIST "
+                      "AT ONCE; ANYTHING ELSE IS CUSTOM. + ADD DLL ADDS ANOTHER. D3D8/D3D9 ARE CHOSEN IN RENDERER.",
+        [S_DLLS_ADD]="+ ADD DLL",[S_DLLS_ADD_TITLE]="ADD A DLL",[S_DLLS_ADD_TYPE]="TYPE A NAME...",
+        [S_DLLS_ADD_HELP]="The EXE's own first, then Wine's and the system's (as winecfg). Added as NATIVE.",
+        [S_DLLS_ADD_NONE]="No suggestions: type the name.",
+        [S_DLLS_ADD_FOOT]="X: CHOOSE     LEFT/RIGHT: PAGE     O: BACK",
+        [S_DLLS_FOOT_ADD]="X: ADD     O: BACK",[S_DLLS_FOOT_ADD_DIRTY]="X: ADD     O: DISCARD",
+        [S_DLL_NAME]="DLL NAME",
+        [S_DLL_NAME_HELP]="Name only, for example dinput8. R1 at the end completes the suggestion. D3D8/D3D9: RENDERER.",
+        [S_T_DLL_INVALID]="NOT A DLL NAME",[S_T_DLL_RENDERER]="D3D8/D3D9: IN RENDERER",
+        [S_T_DLL_FULL]="LIST FULL: 12 DLLS",
+        [S_SEC_STEAM]="STEAM",[S_ITEM_STEAMMODE]="LAUNCH MODE",
+        [S_HELP_STEAMMODE]="FOR A GAME OF THE STEAM LIBRARY, STARTED FROM BIG PICTURE, ITS SHORTCUT OR ITS TILE. "
+                           "OTHER PROGRAMS HAVE NO LAUNCH MODE.",
+        [S_STEAM_SCOPE]="STEAM GAME: NEXT START",[S_STEAM_REC]=" RECOMMENDED FOR THIS GAME.",
+        [S_STEAM_APPLY]=" APPLIED WHEN THE GAME CLOSES, AS TRIANGLE IN BIG PICTURE: PLAY, SHORTCUTS AND TILE USE IT.",
+        [S_STEAM_SAVED_NOW]=" IT IS THE MODE THE GAME RUNS WITH NOW.",
+        [S_STEAM_DIRECT]="DIRECT",[S_STEAM_API]="STEAM API EMULATOR",[S_STEAM_COLD]="FULL EMULATION",
+        [S_STEAM_COMPAT]="COLDCLIENT + STEAMSTUB",[S_STEAM_ONLINE]="VALVE STEAM (ONLINE)",
+        [S_STEAM_DESC_DIRECT]="DIRECT: THE GAME'S OWN STEAM FILES.",
+        [S_STEAM_DESC_API]="STEAM API EMULATOR: GBE_FORK'S STEAM_API IN PLACE OF STEAM'S.",
+        [S_STEAM_DESC_COLD]="FULL EMULATION, EXPERIMENTAL: GBE_FORK'S COLDCLIENT LOADER AND CLIENT. NO ONLINE FEATURES.",
+        [S_STEAM_DESC_COMPAT]="COLDCLIENT + STEAMSTUB, EXPERIMENTAL: FULL EMULATION WITH STARTUP COMPATIBILITY IN MEMORY.",
+        [S_STEAM_DESC_ONLINE]="VALVE STEAM (ONLINE): VALVE'S CLIENT RUNS BESIDE THE GAME, WITH BIG PICTURE SIGNED IN.",
+        [S_T_STEAM_NEXT]="MODE SAVED: APPLIED WHEN THE GAME CLOSES",[S_T_STEAM_KEEP]="THE MODE STAYS AS IT WAS",
+        [S_T_STEAM_NONE]="NOT A GAME OF THE STEAM LIBRARY",
+        [S_STEAM_APPLY_CLOSED]=" THE GAME IS CLOSED: APPLIED AT ITS NEXT START, FROM BIG PICTURE, ITS SHORTCUT OR ITS TILE.",
+        [S_T_STEAM_NEXT_CLOSED]="MODE SAVED: APPLIED AT THE NEXT START",
+        [S_DLLS_FOOT]="< >: CHOOSE     O: BACK",[S_DLLS_FOOT_DIRTY]="< >: CHOOSE     X: SAVE     O: DISCARD",
+        [S_DLLS_OK]="%s HONORS THESE OVERRIDES.",
+        [S_DLLS_TO_SEPARATE]="%s DOES NOT HONOR THESE OVERRIDES: SAVING SWITCHES THE EXE TO SEPARATE PROCESSES.",
+        [S_DLLS_SAVING]="SAVING...",[S_DLLS_READING]="READING THE REGISTRY...",
+        [S_DLLS_RETRY]="THE REGISTRY DID NOT ANSWER. O: BACK, THEN TRY AGAIN.",
+        [S_T_EXEC_SAVED]="MODE: AT THE NEXT START",[S_T_EXEC_NEEDS_SEPARATE]="MODE: ITS DLLS NEED SEPARATE PROCESSES",
+        [S_T_PRESET_SAVED]="OVERRIDES: AT THE NEXT START",[S_T_PRESET_SEPARATE]="OVERRIDES SAVED. MODE: SEPARATE PROCESSES",
+        [S_T_WINE_FAILED]="SETTING NOT SAVED",
+        [S_T_WINE_NO_ANSWER]="NO ANSWER FROM THE REGISTRY",[S_T_WINE_NO_PROGRAM]="NO PROGRAM SELECTED",
+        [S_WINE_WAIT]="WAIT FOR THE REGISTRY RESPONSE",
         [S_ITEM_SHARE]="SHARE SETTINGS",
         [S_HELP_SHARE]="A QR CODE WITH THE SELECTED EXE'S SETTINGS FOR A COMPATIBILITY REPORT. SAVED IN "
                        "C:\\ORBIS\\COMPAT.",
@@ -275,7 +402,7 @@ static const char *const strings[LANGS][STRINGS]={
         [S_SHARE_NO_ANSWER]="NO REGISTRY ANSWER: MODE AND DLLS MISSING",
         [S_SHARE_TOO_LONG]="TOO LONG FOR A QR CODE: USE THE FILE",[S_SHARE_NOT_READ]="NOT READ",
         [S_SHARE_MODE]="EXECUTION MODE",[S_SHARE_BITS]="ARCHITECTURE",[S_SHARE_DLLS]="DLL OVERRIDES",
-        [S_SHARE_VERSION]="VERSION",[S_SHARE_NONE]="NONE",[S_SHARE_NA]="N/A (64-BIT)",
+        [S_SHARE_VERSION]="VERSION",[S_SHARE_NA]="N/A (64-BIT)",
         [S_RENDER_RETRY]="NO RESPONSE; X: RETRY",
         [S_RENDER_RETRY_FOOT]="X: RETRY     O: BACK",
         [S_ITEM_STEAM]="STEAM BIG PICTURE",
@@ -391,15 +518,19 @@ static const struct {int name,help,kind;} item_info[ITEMS]={
     [IT_MOUSE]={S_ENTRY_MOUSE,S_HELP_MOUSE,KIND_TOGGLE},[IT_CURSOR]={S_ENTRY_CURSOR,S_HELP_CURSOR,KIND_CHOICE},
     [IT_KEYBOARD]={S_ENTRY_KEYBOARD,S_HELP_KEYBOARD,KIND_ACTION},[IT_LANG]={S_ITEM_LANG,S_HELP_CONFIG,KIND_CHOICE},
     [IT_EXIT]={S_ITEM_EXIT,S_HELP_EXIT,KIND_ACTION},[IT_STEAM]={S_ITEM_STEAM,S_HELP_STEAM,KIND_ACTION},
-    [IT_SHARE]={S_ITEM_SHARE,S_HELP_SHARE,KIND_ACTION}};
+    [IT_SHARE]={S_ITEM_SHARE,S_HELP_SHARE,KIND_ACTION},
+    [IT_EXECMODE]={S_ITEM_EXEC,S_HELP_EXEC,KIND_CHOICE},[IT_DLLPRESET]={S_ITEM_PRESET,S_HELP_PRESET,KIND_ACTION},
+    [IT_STEAMMODE]={S_ITEM_STEAMMODE,S_HELP_STEAMMODE,KIND_CHOICE}};
 /* each section's items, -1 after the last; PERFORMANCE, GRAPHICS and CONTROLS hold per-program settings and show
  * the program they are saved for at their top */
 enum {SECTION_ITEMS=7};
 static const int section_items[SECTIONS][SECTION_ITEMS]={
     [SEC_PERF]={IT_FPS,IT_FRAMEGEN,IT_STATS,-1,-1,-1,-1},[SEC_GRAPHICS]={IT_RENDER,IT_STRETCH,-1,-1,-1,-1,-1},
     [SEC_CONTROLS]={IT_CONTROL,IT_SWAPSTICKS,IT_SWAPBUTTONS,IT_KEYMAP,IT_MOUSE,IT_CURSOR,IT_KEYBOARD},
-    [SEC_SYSTEM]={IT_LANG,IT_STEAM,IT_SHARE,-1,-1,-1,-1},[SEC_EXIT]={IT_EXIT,-1,-1,-1,-1,-1,-1}};
-static const int section_names[SECTIONS]={S_SEC_PERF,S_SEC_GRAPHICS,S_SEC_CONTROLS,S_SEC_SYSTEM,S_ENTRY_EXIT};
+    [SEC_SYSTEM]={IT_EXECMODE,IT_DLLPRESET,IT_SHARE,IT_LANG,-1,-1,-1},
+    [SEC_STEAM]={IT_STEAMMODE,IT_STEAM,-1,-1,-1,-1,-1},  /* 05.86: STEAM BIG PICTURE only here, not in EXIT */
+    [SEC_EXIT]={IT_EXIT,-1,-1,-1,-1,-1,-1}};
+static const int section_names[SECTIONS]={S_SEC_PERF,S_SEC_GRAPHICS,S_SEC_CONTROLS,S_SEC_SYSTEM,S_SEC_STEAM,S_ENTRY_EXIT};
 
 static int section_count(int sec)
 {
@@ -977,6 +1108,7 @@ static int program_background(const char *base)
     for(unsigned i=0;i<sizeof(hosts)/sizeof(hosts[0]);i++) if(!strcasecmp(base,hosts[i])) return 1;
     return 0;
 }
+static void steam_program(const char *base,int load);
 void pw_hw_overlay_program(const char *exe,int load);
 void pw_hw_overlay_program(const char *exe,int load)
 {
@@ -1006,6 +1138,7 @@ void pw_hw_overlay_program(const char *exe,int load)
     changed|=busy_program_event(base,load);  /* W293 */
     want=pad_type;  /* 04.32: the type pad_apply just wrote (or kept) for this program */
     pthread_mutex_unlock(&lock);
+    steam_program(base,load);  /* 05.84 */
     if(changed) pw_hw_cursor_moved();
     if(load) pad_wait(base,want);  /* 04.30 */
 }
@@ -1125,6 +1258,486 @@ static int render_expire(uint64_t now)
     fprintf(stderr,"PWOVERLAY render %s for %s timeout taken=%d\n",render_request==RENDER_SET?"set":"get",render_program,render_taken);
     set_toast(str(S_T_RENDER_NO_ANSWER));render_error=1;
     render_request=RENDER_NONE;render_taken=0;return 1;
+}
+
+/* EXECUTION MODE and DLL PRESET (SYSTEM) for the selected profile's program: Explorer's registry worker
+ * (platform/ps4/pw_overlay_registry_guest.inc.c) reads and writes what winecfg keeps, through native/hw_pad.c. One
+ * request at a time: get when the program changes, mode or preset on X. The worker also gets the program's full path,
+ * when this session saw it start, to read its imports and keep its execution profile by path. */
+enum {EXEC_MODES=5,WINE_PRESETS=8};  /* a slider shows at most 8 */
+enum {WINE_NONE,WINE_GET,WINE_MODE,WINE_SAVE};
+static const int exec_names[EXEC_MODES]={S_EXEC_AUTO,S_EXEC_GUEST,S_EXEC_SEPARATE,S_EXEC_EXCLUSIVE,S_EXEC_TRANSLATOR};
+static const int exec_short[EXEC_MODES]={S_EXEC_SHORT_AUTO,S_EXEC_SHORT_GUEST,S_EXEC_SHORT_SEPARATE,S_EXEC_SHORT_EXCLUSIVE,
+                                         S_EXEC_SHORT_TRANSLATOR};
+static const char *const exec_words[EXEC_MODES]={"auto","guest","separate","exclusive","translator"};
+static const struct {const char *id,*short_name;int name;} preset_info[]={
+    {"wine","WINE",S_PRESET_WINE},{"d3d11","D3D11",S_PRESET_D3D11},{"d3d12","D3D12",S_PRESET_D3D12},
+    {"ddraw","DDRAW",S_PRESET_DDRAW},{"dinput","DINP",S_PRESET_DINPUT},{"opengl","GL",S_PRESET_OPENGL},
+    {"dinput8","DI8",S_PRESET_DINPUT8},{"custom",NULL,S_PRESET_CUSTOM}};
+static int wine_request,wine_request_value,wine_taken,wine_error,wine_known;
+static int wine_mode=-1,wine_mode_choice,wine_preset=-1,wine_preset_count;
+static char wine_presets[WINE_PRESETS][12];
+/* DLL OVERRIDES: each row's DLL, its order in the registry ("" for none) and the one chosen on the screen; kept is
+ * what the d3d8/d3d9 overrides alone ask of the mode (registry worker's orbis_wine_kept: +1 separate, +2 not exclusive) */
+enum {DLL_ROWS=12};
+static struct {char name[32],saved[32],chosen[32];} dll_rows[DLL_ROWS];
+static int dll_count,dll_cursor,dll_kept;
+static char dll_save_list[512];
+/* 05.83: "+ ADD DLL": the registry worker's suggestions (orbis_wine_suggest), the picker's row and the typed name */
+enum {DLL_SUGGEST=24};
+static char dll_suggest[DLL_SUGGEST][32],dll_name[32];
+static int dll_suggest_count,dll_add_row,dll_add_scroll,dll_name_caret;
+static uint64_t wine_deadline_us;
+enum {PROGRAM_PATHS=16};
+static struct {char name[64],path[260];} program_paths[PROGRAM_PATHS];
+static int program_paths_next;
+void pw_hw_overlay_program_path(const char *path);
+void pw_hw_overlay_program_path(const char *path)
+{
+    const char *base=path;
+    int i;
+    for(const char *at=path;at && *at;at++) if(*at=='\\' || *at=='/') base=at+1;
+    if(!base || base==path || !base[0] || strlen(path)>=sizeof(program_paths[0].path) || strpbrk(path,"\t\n")) return;
+    pthread_mutex_lock(&lock);
+    for(i=0;i<PROGRAM_PATHS && strcasecmp(program_paths[i].name,base);i++) ;
+    if(i==PROGRAM_PATHS) {
+        i=program_paths_next;program_paths_next=(program_paths_next+1)%PROGRAM_PATHS;
+        snprintf(program_paths[i].name,sizeof(program_paths[i].name),"%s",base);
+    }
+    snprintf(program_paths[i].path,sizeof(program_paths[i].path),"%s",path);
+    pthread_mutex_unlock(&lock);
+}
+/* lock held: the full path this session saw the program start from, "-" for none */
+static const char *program_path(const char *name)
+{
+    for(int i=0;i<PROGRAM_PATHS;i++) if(program_paths[i].name[0] && !strcasecmp(program_paths[i].name,name)) return program_paths[i].path;
+    return "-";
+}
+static int preset_index(const char *id)
+{
+    for(unsigned i=0;i<sizeof(preset_info)/sizeof(preset_info[0]);i++) if(!strcmp(preset_info[i].id,id)) return (int)i;
+    return -1;
+}
+/* lock held: forget the program's settings and ask for them (profile_select) */
+static void wine_get(void)
+{
+    wine_known=wine_taken=wine_error=0;wine_mode=wine_preset=-1;wine_mode_choice=wine_preset_count=0;
+    wine_request=render_program[0]?WINE_GET:WINE_NONE;
+    wine_deadline_us=sceKernelGetProcessTime()+RENDER_ANSWER_US;
+}
+/* Explorer's registry worker, every 150 ms: "-", or "get|mode <n> <exe>\t<path|->", "save <exe>\t<path|->\t<list>" */
+void pw_hw_overlay_wine_poll(char *reply,size_t size);
+void pw_hw_overlay_wine_poll(char *reply,size_t size)
+{
+    pthread_once(&once,init);
+    pthread_mutex_lock(&lock);
+    if(wine_request==WINE_NONE || wine_taken) snprintf(reply,size,"-");
+    else {
+        const char *path=program_path(render_program);
+        if(wine_request==WINE_GET) snprintf(reply,size,"get %s\t%s",render_program,path);
+        else if(wine_request==WINE_MODE) snprintf(reply,size,"mode %d %s\t%s",wine_request_value,render_program,path);
+        else snprintf(reply,size,"save %s\t%s\t%s",render_program,path,dll_save_list);
+        wine_taken=1;wine_deadline_us=sceKernelGetProcessTime()+RENDER_ANSWER_US;
+    }
+    pthread_mutex_unlock(&lock);
+}
+/* lock held: the rows of an answer, "name=order;..." with an empty order for none */
+static void dll_rows_read(const char *rows)
+{
+    char list[512];
+    dll_count=0;
+    snprintf(list,sizeof(list),"%s",rows);
+    for(char *pair=strtok(list,";");pair && dll_count<DLL_ROWS;pair=strtok(NULL,";")) {
+        char *equals=strchr(pair,'=');
+        if(!equals || equals==pair || (size_t)(equals-pair)>=sizeof(dll_rows[0].name)) continue;
+        *equals++=0;
+        snprintf(dll_rows[dll_count].name,sizeof(dll_rows[0].name),"%s",pair);
+        snprintf(dll_rows[dll_count].saved,sizeof(dll_rows[0].saved),"%s",equals);
+        snprintf(dll_rows[dll_count].chosen,sizeof(dll_rows[0].chosen),"%s",equals);
+        dll_count++;
+    }
+    if(dll_cursor>dll_count+1) dll_cursor=0;
+}
+/* its answer: "<get|mode|save> <status> <mode, - unknown> <preset id|custom|-> <kept|-> <exe>\t<ids offered>\t<rows>" */
+void pw_hw_overlay_wine_result(const char *result);
+void pw_hw_overlay_wine_result(const char *result)
+{
+    char what[8],mode_text[4],preset[16],kept[4],exe[64],ids[200]="",rows[512]="",suggest[512]="";
+    const char *tab=strchr(result,'\t');
+    long status;
+    int toast_text=-1,before;
+    if(sscanf(result,"%7s %ld %3s %15s %3s %63[^\t\n]",what,&status,mode_text,preset,kept,exe)!=6) {
+        fprintf(stderr,"PWOVERLAY wine result unreadable: %s\n",result);return;
+    }
+    if(tab) {
+        const char *second=strchr(tab+1,'\t');
+        snprintf(ids,sizeof(ids),"%.*s",(int)(second?second-tab-1:(long)strlen(tab+1)),tab+1);
+        if(second) {
+            const char *third=strchr(second+1,'\t');  /* 05.83: the suggestions for + ADD DLL */
+            snprintf(rows,sizeof(rows),"%.*s",(int)(third?third-second-1:(long)strlen(second+1)),second+1);
+            if(third) snprintf(suggest,sizeof(suggest),"%s",third+1);
+        }
+    }
+    pthread_mutex_lock(&lock);
+    static const char *const kinds[]={"-","get","mode","save"};
+    if(!wine_taken || strcasecmp(exe,render_program) || strcmp(what,kinds[wine_request])) {
+        fprintf(stderr,"PWOVERLAY wine %s for %s ignored: not the request waiting (%s)\n",what,exe,
+                render_program[0]?render_program:"-");
+        pthread_mutex_unlock(&lock);return;
+    }
+    before=wine_mode;
+    if(strcmp(preset,"-")) {  /* the worker read the program back, whether or not the write went */
+        wine_known=1;
+        wine_mode=mode_text[0]>='0' && mode_text[0]<'0'+EXEC_MODES && !mode_text[1]?mode_text[0]-'0':-1;
+        wine_preset_count=0;wine_preset=-1;
+        for(char *id=strtok(ids,",");id && wine_preset_count<WINE_PRESETS-1;id=strtok(NULL,",")) {
+            if(preset_index(id)<0) continue;
+            snprintf(wine_presets[wine_preset_count++],sizeof(wine_presets[0]),"%s",id);
+        }
+        for(int i=0;i<wine_preset_count;i++) if(!strcmp(wine_presets[i],preset)) wine_preset=i;
+        if(wine_preset<0) {  /* overrides that are no preset */
+            snprintf(wine_presets[wine_preset_count],sizeof(wine_presets[0]),"custom");wine_preset=wine_preset_count++;
+        }
+        dll_kept=kept[0]>='0' && kept[0]<='3'?kept[0]-'0':0;
+        dll_rows_read(rows);
+        dll_suggest_count=0;
+        for(char *name=strtok(suggest,",");name && dll_suggest_count<DLL_SUGGEST;name=strtok(NULL,","))
+            if(strlen(name)<sizeof(dll_suggest[0])) snprintf(dll_suggest[dll_suggest_count++],sizeof(dll_suggest[0]),"%s",name);
+    }
+    if(!strcmp(what,"mode")) toast_text=!status?S_T_EXEC_SAVED:status==13 /* ERROR_INVALID_DATA */?S_T_EXEC_NEEDS_SEPARATE:S_T_WINE_FAILED;
+    else if(!strcmp(what,"save")) {
+        toast_text=status?S_T_WINE_FAILED:wine_mode==2 && before!=2?S_T_PRESET_SEPARATE:S_T_PRESET_SAVED;
+        if(!status && view==VIEW_DLLS) view=VIEW_PANEL;  /* saved: back to SYSTEM, which shows it */
+    }
+    wine_error=!wine_known;
+    wine_mode_choice=wine_mode>=0?wine_mode:0;
+    wine_request=WINE_NONE;wine_taken=0;
+    if(toast_text>=0) set_toast(str(toast_text));
+    fprintf(stderr,"PWOVERLAY wine %s program=%s status=%ld mode=%s preset=%s offered=%d rows=%d kept=%d\n",what,exe,status,
+            wine_mode>=0?exec_words[wine_mode]:"-",preset,wine_preset_count,dll_count,dll_kept);
+    pthread_mutex_unlock(&lock);
+    pw_hw_cursor_moved();
+}
+/* lock held: X on EXECUTION MODE asks the worker to write the choice for the selected program */
+static void wine_choose(int it)
+{
+    if(!render_program[0]) {set_toast(str(S_T_WINE_NO_PROGRAM));return;}
+    if(wine_request) {set_toast(str(S_WINE_WAIT));return;}
+    if(!wine_known) {wine_get();return;}  /* the read failed: X tries again */
+    if(it!=IT_EXECMODE || wine_mode_choice==wine_mode) return;
+    wine_request=WINE_MODE;wine_request_value=wine_mode_choice;
+    wine_taken=0;wine_deadline_us=sceKernelGetProcessTime()+RENDER_ANSWER_US;
+    if(pw_trace_on()) fprintf(stderr,"PWOVERLAY wine mode for %s requested\n",render_program);
+}
+/* ---- DLL OVERRIDES: one row per DLL (WINE: no override; NATIVE; or the order winecfg left, kept until changed) ---- */
+static int dll_native(const char *order) {return !strncmp(order,"native",6);}
+/* lock held: the row's choices, in order: WINE, NATIVE, then the saved order when it is neither */
+static int dll_choices(int row,const char **orders)
+{
+    int n=0;
+    orders[n++]="";
+    orders[n++]=dll_native(dll_rows[row].saved)?dll_rows[row].saved:"native,builtin";
+    if(dll_rows[row].saved[0] && !dll_native(dll_rows[row].saved)) orders[n++]=dll_rows[row].saved;
+    return n;
+}
+static int dll_choice_index(int row)
+{
+    const char *orders[3];
+    int n=dll_choices(row,orders);
+    for(int i=0;i<n;i++) if(!strcmp(orders[i],dll_rows[row].chosen) || (i==1 && dll_native(dll_rows[row].chosen))) return i;
+    return 0;
+}
+/* lock held: the rows chosen, "name=order;..." of those with an override */
+static void dll_list(char *list,size_t size,int chosen)
+{
+    size_t at=0;
+    list[0]=0;
+    for(int i=0;i<dll_count;i++) {
+        const char *order=chosen?dll_rows[i].chosen:dll_rows[i].saved;
+        int written;
+        if(!order[0]) continue;
+        written=snprintf(list+at,size-at,"%s%s=%s",at?";":"",dll_rows[i].name,order);
+        if(written<0 || (size_t)written>=size-at) {list[at]=0;return;}
+        at+=(size_t)written;
+    }
+}
+static int dll_dirty(void)
+{
+    for(int i=0;i<dll_count;i++) if(strcmp(dll_rows[i].chosen,dll_rows[i].saved)) return 1;
+    return 0;
+}
+/* lock held: the offered preset the chosen rows are, -1 for none (custom) */
+static int dll_preset_now(void)
+{
+    char list[512];
+    dll_list(list,sizeof(list),1);
+    for(int i=0;i<wine_preset_count;i++) {
+        const struct pw_dll_preset *preset=pw_dll_preset_find(wine_presets[i]);
+        if(preset && pw_dll_same_pairs(list,preset->value)) return i;
+    }
+    return -1;
+}
+/* lock held: the rows become the offered preset's (its DLLs that have a row) */
+static void dll_preset_apply(int index)
+{
+    const struct pw_dll_preset *preset=pw_dll_preset_find(wine_presets[index]);
+    char value[256];
+    if(!preset) return;
+    for(int i=0;i<dll_count;i++) dll_rows[i].chosen[0]=0;
+    snprintf(value,sizeof(value),"%s",preset->value);
+    for(char *pair=strtok(value,";");pair;pair=strtok(NULL,";")) {
+        char *equals=strchr(pair,'=');
+        if(!equals) continue;
+        *equals++=0;
+        for(int i=0;i<dll_count;i++)
+            if(!strcasecmp(dll_rows[i].name,pair)) snprintf(dll_rows[i].chosen,sizeof(dll_rows[0].chosen),"%s",equals);
+    }
+}
+/* lock held: the presets offered (WINE DEFAULTS first), not counting custom */
+/* 05.83: the "+ ADD DLL" row's cursor position, -1 when the list is full */
+static int dll_add_at(void) {return dll_count<DLL_ROWS?dll_count+1:-1;}
+static int dll_offered(void)
+{
+    int offered=0;
+    for(int i=0;i<wine_preset_count;i++) if(strcmp(wine_presets[i],"custom")) offered++;
+    return offered;
+}
+/* lock held: 1 when the screen has something to change: another preset, or a DLL row (05.82: a program that uses no
+ * DLL with a preset only has WINE DEFAULTS, and the PRESET row showed arrows that did nothing) */
+static int dll_choosable(void)
+{
+    return dll_count>0 || dll_offered()>1 || dll_preset_now()<0 || dll_add_at()>0;
+}
+
+/* lock held: the positions the cursor goes through: PRESET, the rows, + ADD DLL */
+static int dll_positions(void) {return dll_count+1+(dll_count<DLL_ROWS);}
+/* lock held: a DLL name as winecfg takes it: letters, digits and "_.-", ".dll" dropped, lowercase */
+static int dll_name_clean(const char *typed,char *name,size_t size)
+{
+    size_t length=strlen(typed);
+    if(length>4 && !strcasecmp(typed+length-4,".dll")) length-=4;
+    if(!length || length>=size || length>31) return 0;
+    for(size_t i=0;i<length;i++) {
+        char c=typed[i];
+        if(c>='A' && c<='Z') c=(char)(c-'A'+'a');
+        if(!((c>='a' && c<='z') || (c>='0' && c<='9') || c=='_' || c=='.' || c=='-')) return 0;
+        name[i]=c;
+    }
+    name[length]=0;
+    return 1;
+}
+/* lock held: a name that is not a row (the rows change on the screen) */
+static int dll_name_free(const char *name)
+{
+    for(int r=0;r<dll_count;r++) if(!strcasecmp(dll_rows[r].name,name)) return 0;
+    return 1;
+}
+/* 05.84 (05.83 offered Titan Quest nothing, winecfg 17 names): "+ ADD DLL" offers, after the program's own suggestions,
+ * what winecfg's Libraries offers (the DLLs in Wine's builtin folder, wine/lib/wine/<arch>-windows) and the prefix's
+ * system DLLs of the program's architecture (system32, syswow64; both while it is not known), filtered as winecfg's
+ * show_dll_in_list: no 16-bit ones, no wine*, none of its builtin_only list; RENDERER's d3d8/d3d9 aside. Read once per
+ * architecture, sorted */
+static int program_bits_of(const char *name);
+#ifndef WINE_DLL_ROOT  /* a host test points them elsewhere */
+#define WINE_DLL_ROOT "/data/wine/lib/wine"
+#define WINE_WINDOWS_DIR "/data/wine-prefix/drive_c/windows"
+#endif
+enum {DLL_CATALOG=1024};
+static char (*dll_catalog)[32];
+static int dll_catalog_count,dll_catalog_bits=-1;
+static int dll_catalog_offered(const char *name)
+{
+    static const char *const builtin_only[]={"advapi32","capi2032","dbghelp","ddraw","gdi32","icmp","iphlpapi",
+        "kernel32","mswsock","ntdll","opengl32","secur32","twain_32","unicows","user32","vdmdbg","w32skrnl","winmm",
+        "wintab32","wnaspi32","wow32","ws2_32","wsock32"};  /* winecfg's, programs/winecfg/libraries.c */
+    size_t length=strlen(name);
+    if(!strncmp(name,"wine",4) || (length>2 && !strcmp(name+length-2,"16")) || pw_dll_renderer_name(name)) return 0;
+    for(unsigned i=0;i<sizeof(builtin_only)/sizeof(builtin_only[0]);i++) if(!strcmp(name,builtin_only[i])) return 0;
+    return 1;
+}
+static void dll_catalog_dir(const char *path)
+{
+    DIR *dir=opendir(path);
+    if(!dir) return;
+    for(struct dirent *e;(e=readdir(dir)) && dll_catalog_count<DLL_CATALOG;) {
+        char name[32];
+        size_t length=strlen(e->d_name);
+        if(length<5 || strcasecmp(e->d_name+length-4,".dll") || !dll_name_clean(e->d_name,name,sizeof(name))) continue;
+        if(dll_catalog_offered(name)) snprintf(dll_catalog[dll_catalog_count++],sizeof(dll_catalog[0]),"%s",name);
+    }
+    closedir(dir);
+}
+static int dll_catalog_order(const void *a,const void *b) {return strcmp((const char *)a,(const char *)b);}
+/* lock held: the catalog for a 32- or 64-bit program, 0 for one not known */
+static void dll_catalog_load(int bits)
+{
+    if(dll_catalog && bits==dll_catalog_bits) return;
+    if(!dll_catalog && !(dll_catalog=malloc(DLL_CATALOG*sizeof(*dll_catalog)))) return;
+    dll_catalog_count=0;dll_catalog_bits=bits;
+    if(bits!=32) {dll_catalog_dir(WINE_DLL_ROOT "/x86_64-windows");dll_catalog_dir(WINE_WINDOWS_DIR "/system32");}
+    if(bits!=64) {dll_catalog_dir(WINE_DLL_ROOT "/i386-windows");dll_catalog_dir(WINE_WINDOWS_DIR "/syswow64");}
+    qsort(dll_catalog,(size_t)dll_catalog_count,sizeof(dll_catalog[0]),dll_catalog_order);
+    int kept=0;
+    for(int i=0;i<dll_catalog_count;i++)
+        if(!kept || strcmp(dll_catalog[kept-1],dll_catalog[i])) memmove(dll_catalog[kept++],dll_catalog[i],sizeof(dll_catalog[0]));
+    dll_catalog_count=kept;
+    if(pw_trace_on()) fprintf(stderr,"PWOVERLAY dlls catalog bits=%d names=%d\n",bits,kept);
+}
+/* lock held: the picker's names after TYPE A NAME... (row 0): the free suggestions, then the free catalog names that
+ * are not suggestions; those that start with `prefix` only when it is given. Their count */
+static const char *dll_entries[DLL_SUGGEST+DLL_CATALOG];
+static int dll_add_list(const char *prefix)
+{
+    int n=0;
+    size_t length=prefix?strlen(prefix):0;
+    for(int i=0;i<dll_suggest_count;i++)
+        if(dll_name_free(dll_suggest[i]) && !strncmp(dll_suggest[i],prefix?prefix:"",length)) dll_entries[n++]=dll_suggest[i];
+    for(int i=0;dll_catalog && i<dll_catalog_count;i++) {
+        int suggested=0;
+        if(strncmp(dll_catalog[i],prefix?prefix:"",length) || !dll_name_free(dll_catalog[i])) continue;
+        for(int k=0;k<dll_suggest_count && !suggested;k++) suggested=!strcmp(dll_suggest[k],dll_catalog[i]);
+        if(!suggested) dll_entries[n++]=dll_catalog[i];
+    }
+    return n;
+}
+static int dll_add_entries(int *unused) {(void)unused;return dll_add_list(NULL);}
+/* lock held: a new row, NATIVE (native,builtin) and not saved yet; an existing one only gets the cursor */
+static void dll_add(const char *typed)
+{
+    char name[32];
+    if(!dll_name_clean(typed,name,sizeof(name))) {set_toast(str(S_T_DLL_INVALID));return;}
+    if(pw_dll_renderer_name(name)) {set_toast(str(S_T_DLL_RENDERER));return;}
+    view=VIEW_DLLS;
+    for(int r=0;r<dll_count;r++) if(!strcasecmp(dll_rows[r].name,name)) {dll_cursor=r+1;return;}
+    if(dll_count==DLL_ROWS) {set_toast(str(S_T_DLL_FULL));return;}
+    snprintf(dll_rows[dll_count].name,sizeof(dll_rows[0].name),"%s",name);
+    dll_rows[dll_count].saved[0]=0;
+    snprintf(dll_rows[dll_count].chosen,sizeof(dll_rows[0].chosen),"native,builtin");
+    dll_cursor=++dll_count;
+    if(pw_trace_on()) fprintf(stderr,"PWOVERLAY dlls add exe=%s dll=%s\n",render_program,name);
+}
+static void dll_add_open(void)
+{
+    dll_catalog_load(program_bits_of(render_program));
+    dll_add_row=dll_add_scroll=0;
+    view=VIEW_DLL_ADD;
+}
+/* lock held: the picker; row 0 opens the keyboard, a name is added; left and right turn a page; O goes back */
+static void dll_add_input(uint32_t pressed,uint32_t nav)
+{
+    enum {PAGE=8};
+    int rows=dll_add_list(NULL)+1;
+    if(pressed&ORBIS_PAD_BUTTON_CIRCLE) {view=VIEW_DLLS;return;}
+    if(nav&NAV_UP) dll_add_row=(dll_add_row+rows-1)%rows;
+    if(nav&NAV_DOWN) dll_add_row=(dll_add_row+1)%rows;
+    if(nav&NAV_LEFT) dll_add_row=dll_add_row>PAGE?dll_add_row-PAGE:0;
+    if(nav&NAV_RIGHT) dll_add_row=dll_add_row+PAGE<rows?dll_add_row+PAGE:rows-1;
+    if(dll_add_row>=rows) dll_add_row=rows-1;
+    if(dll_add_row<dll_add_scroll) dll_add_scroll=dll_add_row;
+    if(dll_add_row>=dll_add_scroll+PAGE) dll_add_scroll=dll_add_row-PAGE+1;
+    if(!(pressed&ORBIS_PAD_BUTTON_CROSS)) return;
+    if(dll_add_row) dll_add(dll_entries[dll_add_row-1]);
+    else {dll_name[0]=0;dll_name_caret=0;kb_row=1;kb_col=0;kb_page=kb_shift=0;view=VIEW_DLL_NAME;}
+}
+/* lock held: the name the keyboard's text would complete to (the first one it starts), NULL for none */
+static const char *dll_name_completion(int *matches)
+{
+    char typed[32];
+    int n=0;
+    if(dll_name_clean(dll_name,typed,sizeof(typed))) n=dll_add_list(typed);
+    if(matches) *matches=n;
+    return n?dll_entries[0]:NULL;
+}
+/* lock held: the DLL name keyboard, as the EXE name one (profile_name_key); OPTIONS adds it */
+static void dll_name_key(uint32_t vk,const char *label)
+{
+    size_t length=strlen(dll_name);
+    if(vk==VK_ESCAPE) {view=VIEW_DLL_ADD;return;}
+    if(vk==VK_LEFT) {if(dll_name_caret) dll_name_caret--;return;}
+    if(vk==VK_RIGHT) {
+        const char *done;
+        if(dll_name_caret<(int)length) dll_name_caret++;
+        else if((done=dll_name_completion(NULL)) && strlen(done)>length) {  /* 05.84: the end completes */
+            snprintf(dll_name,sizeof(dll_name),"%s",done);
+            dll_name_caret=(int)strlen(dll_name);
+        }
+        return;
+    }
+    if(vk==VK_HOME) {dll_name_caret=0;return;}
+    if(vk==VK_END) {dll_name_caret=(int)length;return;}
+    if(vk==VK_BACK || vk==VK_DELETE) {
+        if(vk==VK_BACK) {if(!dll_name_caret) return;dll_name_caret--;}
+        if(dll_name_caret<(int)length) memmove(dll_name+dll_name_caret,dll_name+dll_name_caret+1,length-(size_t)dll_name_caret);
+        return;
+    }
+    if(vk==VK_RETURN) {dll_add(dll_name);return;}
+    if(!label[0] || label[1]) return;
+    {
+        char c=label[0];
+        if(c>='A' && c<='Z') c=(char)(c-'A'+'a');
+        if(!((c>='a' && c<='z') || (c>='0' && c<='9') || c=='_' || c=='.' || c=='-')) return;
+        if(length>=sizeof(dll_name)-1) return;
+        memmove(dll_name+dll_name_caret+1,dll_name+dll_name_caret,length-(size_t)dll_name_caret+1);
+        dll_name[dll_name_caret++]=c;
+    }
+}
+/* lock held: whether saving the chosen rows moves the program to Separate processes, as the registry worker does */
+static int dll_to_separate(void)
+{
+    int any=0,dxgi_only=1;
+    for(int i=0;i<dll_count;i++) if(dll_rows[i].chosen[0]) {any=1;if(strcasecmp(dll_rows[i].name,"dxgi")) dxgi_only=0;}
+    int need=(dll_kept&1) || any,exclusive_ok=!(dll_kept&2) && dxgi_only;
+    return wine_mode!=2 && !((wine_mode==3 || wine_mode==4) && exclusive_ok) && need;
+}
+/* lock held: X on DLL OVERRIDES opens its screen, which reads the program again */
+static void dlls_open(void)
+{
+    if(!render_program[0]) {set_toast(str(S_T_WINE_NO_PROGRAM));return;}
+    if(wine_request) {set_toast(str(S_WINE_WAIT));return;}
+    wine_get();dll_cursor=0;dll_count=0;
+    view=VIEW_DLLS;
+    if(pw_trace_on()) fprintf(stderr,"PWOVERLAY dlls open exe=%s\n",render_program);
+}
+/* lock held. Up and down choose a row (the preset first); left and right change it; X saves what changed; O goes
+ * back to SYSTEM and drops it */
+static void dlls_input(uint32_t pressed,uint32_t nav)
+{
+    if(pressed&ORBIS_PAD_BUTTON_CIRCLE) {view=VIEW_PANEL;return;}
+    if(!wine_known || wine_request) return;
+    int positions=dll_positions();
+    if(nav&NAV_UP) dll_cursor=(dll_cursor+positions-1)%positions;
+    if(nav&NAV_DOWN) dll_cursor=(dll_cursor+1)%positions;
+    if(dll_cursor==dll_add_at()) {  /* 05.83: + ADD DLL */
+        if(pressed&ORBIS_PAD_BUTTON_CROSS) dll_add_open();
+        return;
+    }
+    if(nav&(NAV_LEFT|NAV_RIGHT)) {
+        int step=nav&NAV_LEFT?-1:1;
+        if(!dll_cursor) {
+            int now=dll_preset_now(),offered=dll_offered(),next;
+            if(!offered) return;
+            next=now<0?(step>0?0:offered-1):now+step;
+            if(next<0 || next>=offered) return;
+            dll_preset_apply(next);
+        } else {
+            const char *orders[3];
+            int row=dll_cursor-1,n=dll_choices(row,orders),at=dll_choice_index(row)+step;
+            if(at<0 || at>=n) return;
+            snprintf(dll_rows[row].chosen,sizeof(dll_rows[0].chosen),"%s",orders[at]);
+        }
+    }
+    if((pressed&ORBIS_PAD_BUTTON_CROSS) && dll_dirty()) {
+        dll_list(dll_save_list,sizeof(dll_save_list),1);
+        wine_request=WINE_SAVE;wine_taken=0;wine_deadline_us=sceKernelGetProcessTime()+RENDER_ANSWER_US;
+        if(pw_trace_on()) fprintf(stderr,"PWOVERLAY dlls save exe=%s list=%s\n",render_program,dll_save_list);
+    }
+}
+static int wine_expire(uint64_t now)
+{
+    if(!wine_request || now<wine_deadline_us) return 0;
+    fprintf(stderr,"PWOVERLAY wine request %d for %s timeout taken=%d\n",wine_request,render_program,wine_taken);
+    set_toast(str(S_T_WINE_NO_ANSWER));wine_error=1;
+    wine_request=WINE_NONE;wine_taken=0;return 1;
 }
 
 #include "hw_overlay_profiles.inc.c"
@@ -1313,6 +1926,7 @@ static void press_key(void)
     if(kb_row==4 && kb_col/2==1) {kb_page=!kb_page;if(row_wide(kb_row)) kb_col&=~1;return;}
     if(!key.vk) return;
     if(view==VIEW_PROFILE_NAME) profile_name_key(key.vk,key.label);
+    else if(view==VIEW_DLL_NAME) dll_name_key(key.vk,key.label);  /* 05.83 */
     else type_vk(key.vk,key.shift);
     if(key.shift && kb_row<4 && key.label[0]>='A' && key.label[0]<='Z') kb_shift=0;  /* one letter, as on a phone */
 }
@@ -1558,7 +2172,7 @@ static void map_default(void)
  * overrides are in Wine's registry: Explorer's registry worker reads them (platform/ps4/pw_overlay_registry_guest.inc.c)
  * through "<overlay-share-poll>" and "<overlay-share-result>" (native/hw_pad.c), as RENDERER's requests go. */
 enum {SHARE_IDLE,SHARE_WAITING,SHARE_READY};
-static char share_program[64],share_mode[16],share_dlls_raw[200],share_snippet[400],share_url[800],share_path[160];
+static char share_program[64],share_mode[16],share_dlls_raw[PW_SHARE_DLL_TEXT],share_snippet[2048],share_url[4096],share_path[160];
 static int share_state,share_taken,share_answered,share_render=-1,share_saved,share_qr_ok,share_qr_of_url;
 static uint64_t share_deadline_us;
 static struct pw_share share;
@@ -1599,10 +2213,257 @@ void pw_hw_share_steam(unsigned long app,const char *mode)
     snprintf(share_steam_mode,sizeof(share_steam_mode),"%s",app && mode?mode:"");
     pthread_mutex_unlock(&lock);
 }
+/* 05.84: STEAM's LAUNCH MODE. Big Picture (LaunchAndWait) gives the game's modes when it starts it: the one in
+ * effect, the recommended one and those it cannot use (bit per mode, steam_bigpicture.inc.cpp kModeNames' order).
+ * X keeps a choice; Big Picture takes it when the game closes (pw_hw_steam_mode_take) and applies it with its own
+ * code, as Triangle on the game's page: the game's folder stays the only record of the mode. app 0 clears it. */
+enum {STEAM_MODES=5};
+static const int steam_mode_names[STEAM_MODES]={S_STEAM_DIRECT,S_STEAM_API,S_STEAM_COLD,S_STEAM_COMPAT,S_STEAM_ONLINE};
+static const int steam_mode_descs[STEAM_MODES]={S_STEAM_DESC_DIRECT,S_STEAM_DESC_API,S_STEAM_DESC_COLD,S_STEAM_DESC_COMPAT,
+                                                S_STEAM_DESC_ONLINE};
+static const char *const steam_mode_short[STEAM_MODES]={"DIRECT","API","COLD","STUB","ONLINE"};
+static unsigned long steam_app;
+static unsigned steam_mode_off;
+/* 05.84: a Steam game started from its tile or a Desktop shortcut, without Big Picture: known by the program that
+ * opens, from the file Big Picture keeps beside each installed game's launch plan (steam_bigpicture.inc.cpp
+ * WriteLaunchModes). X's choice goes to <app>.next; the Steam client applies it when the game closes
+ * (pw_hw_steam_apply_pending), at its tile (native/wine_hardware.c), or at Play in Big Picture */
+#ifndef STEAM_LAUNCH_DIR  /* a host test points it elsewhere */
+#define STEAM_LAUNCH_DIR "/data/orbisdesk/steam/launch"
+#endif
+static const char *const steam_mode_words[]={"direct","api","coldclient","compat","online"};
+static int steam_found;           /* steam_app came from steam_find, not from Big Picture */
+static char steam_found_exe[64];  /* the program it was found by */
+/* lock held: X's choice for a found game, in <app>.next (none: the file goes) */
+static void steam_pending_write(unsigned long app,int mode)
+{
+    char path[96];
+    snprintf(path,sizeof(path),STEAM_LAUNCH_DIR "/%lu.next",app);
+    if(mode<0) {unlink(path);return;}
+    FILE *file=fopen(path,"w");
+    int ok=file && fprintf(file,"%s\n",steam_mode_words[mode])>0;
+    if(file && fclose(file)) ok=0;
+    if(!ok) fprintf(stderr,"PWOVERLAY steam pending app=%lu save failed errno=%d\n",app,errno);
+}
+static int steam_mode_now=-1,steam_mode_rec=-1,steam_mode_next=-1,steam_mode_choice;
+/* 05.86: what the STEAM tab shows: the game of the program in EXE PROFILE. The running game's state when the profile is
+ * that game (live), else the installed game the profile's program belongs to, closed: X's choice goes to <app>.next,
+ * for its next start. Speed2 showed Balatro's modes while Balatro ran; a closed Balatro in Big Picture showed none */
+static struct {unsigned long app;int live,now,rec,next;unsigned off;} steam_tab;
+void pw_hw_steam_modes(unsigned long app,int current,int recommended,unsigned unavailable);
+void pw_hw_steam_modes(unsigned long app,int current,int recommended,unsigned unavailable)
+{
+    pthread_mutex_lock(&lock);
+    int known=app && current>=0 && current<STEAM_MODES;
+    if(!known || app!=steam_app) steam_found_exe[0]=0;  /* 05.86: kept as the running game's program */
+    steam_app=known?app:0;
+    steam_found=0;  /* Big Picture's game: it takes the choice itself */
+    steam_mode_now=known?current:-1;
+    steam_mode_rec=known && recommended>=0 && recommended<STEAM_MODES?recommended:-1;
+    steam_mode_off=known?unavailable:0;
+    steam_mode_next=-1;
+    steam_mode_choice=known?current:0;
+    pthread_mutex_unlock(&lock);
+    if(pw_trace_on()) fprintf(stderr,"PWOVERLAY steam modes app=%lu now=%d recommended=%d unavailable=%#x\n",app,current,
+                              recommended,unavailable);
+}
+/* the choice X kept for app, once; -1 when there is none */
+int pw_hw_steam_mode_take(unsigned long app);
+int pw_hw_steam_mode_take(unsigned long app)
+{
+    pthread_mutex_lock(&lock);
+    int next=app && app==steam_app?steam_mode_next:-1;
+    if(next>=0) steam_mode_next=-1;
+    pthread_mutex_unlock(&lock);
+    if(next>=0) fprintf(stderr,"PWOVERLAY steam mode taken app=%lu mode=%d\n",app,next);
+    return next;
+}
+static void steam_tab_refresh(void);
+/* lock held: a live tab follows the running game (Big Picture takes the choice, the game ends) */
+static void steam_tab_sync(void)
+{
+    if(!steam_tab.live) return;
+    if(steam_app!=steam_tab.app) {steam_tab_refresh();return;}
+    steam_tab.now=steam_mode_now;steam_tab.rec=steam_mode_rec;steam_tab.next=steam_mode_next;steam_tab.off=steam_mode_off;
+}
+/* lock held: the mode STEAM shows as in effect: the kept choice, else the game's */
+static int steam_mode_shown(void) {steam_tab_sync();return steam_tab.next>=0?steam_tab.next:steam_tab.now;}
+/* lock held: left or right to the next mode the game can use (the one in effect always can) */
+static void steam_mode_step(int step)
+{
+    steam_tab_sync();
+    for(int m=steam_mode_choice+step;m>=0 && m<STEAM_MODES;m+=step)
+        if(!(steam_tab.off&(1u<<m)) || m==steam_tab.now) {steam_mode_choice=m;return;}
+}
+static void steam_apply_spawn(unsigned long app);
+/* lock held: X on LAUNCH MODE */
+static void steam_choose(void)
+{
+    steam_tab_sync();
+    if(!steam_tab.app) {set_toast(str(S_T_STEAM_NONE));return;}
+    if(steam_mode_choice==steam_mode_shown()) return;
+    steam_tab.next=steam_mode_choice==steam_tab.now?-1:steam_mode_choice;
+    if(steam_tab.live) {
+        steam_mode_next=steam_tab.next;
+        if(steam_found) steam_pending_write(steam_app,steam_mode_next);
+        set_toast(str(steam_mode_next<0?S_T_STEAM_KEEP:S_T_STEAM_NEXT));
+    } else {
+        /* 05.86: a closed game: its next start takes it (Play, the tile), or the client puts it in now when closed */
+        steam_pending_write(steam_tab.app,steam_tab.next);
+        if(steam_tab.next>=0) steam_apply_spawn(steam_tab.app);
+        set_toast(str(steam_tab.next<0?S_T_STEAM_KEEP:S_T_STEAM_NEXT_CLOSED));
+    }
+    fprintf(stderr,"PWOVERLAY steam mode app=%lu next=%d now=%d live=%d\n",steam_tab.app,steam_tab.next,steam_tab.now,
+            steam_tab.live);
+}
+/* lock held: LAUNCH MODE's help: what the pending mode does, whether it is recommended, when it applies */
+static const char *steam_help(void)
+{
+    static char help[512];
+    int m=steam_mode_choice;
+    steam_tab_sync();
+    if(!steam_tab.app || m<0 || m>=STEAM_MODES) return str(S_HELP_STEAMMODE);
+    snprintf(help,sizeof(help),"%s%s%s",str(steam_mode_descs[m]),m==steam_tab.rec?str(S_STEAM_REC):"",
+             m==steam_tab.now && steam_tab.next<0?(steam_tab.live?str(S_STEAM_SAVED_NOW):""):
+             str(steam_tab.live?S_STEAM_APPLY:S_STEAM_APPLY_CLOSED));
+    return help;
+}
+/* 05.84: the installed Steam game whose executables (<app>.modes' exe= lines) include `base`: its app id and the
+ * modes of the file into the out values. 0 for none, or when two games share the name (no guess) */
+static unsigned long steam_find(const char *base,int *current,int *recommended,unsigned *unavailable)
+{
+    DIR *dir=opendir(STEAM_LAUNCH_DIR);
+    unsigned long found=0;
+    int games=0;
+    if(!dir) return 0;
+    for(struct dirent *e;(e=readdir(dir));) {
+        char path[sizeof(STEAM_LAUNCH_DIR)+300],line[160];
+        size_t n=strlen(e->d_name);
+        if(n<7 || n>40 || strcmp(e->d_name+n-6,".modes")) continue;
+        snprintf(path,sizeof(path),STEAM_LAUNCH_DIR "/%s",e->d_name);
+        FILE *file=fopen(path,"r");
+        if(!file) continue;
+        int now=-1,rec=-1,match=0;
+        unsigned off=0;
+        while(fgets(line,sizeof(line),file)) {
+            line[strcspn(line,"\r\n")]=0;
+            if(!strncmp(line,"current=",8)) now=atoi(line+8);
+            else if(!strncmp(line,"recommended=",12)) rec=atoi(line+12);
+            else if(!strncmp(line,"unavailable=",12)) off=(unsigned)strtoul(line+12,NULL,10);
+            else if(!strncmp(line,"exe=",4) && !strcasecmp(line+4,base)) match=1;
+        }
+        fclose(file);
+        if(!match || now<0 || now>=STEAM_MODES) continue;
+        if(++games>1) break;
+        found=strtoul(e->d_name,NULL,10);
+        *current=now;*recommended=rec;*unavailable=off;
+    }
+    closedir(dir);
+    return games==1?found:0;
+}
+/* the mode in <app>.next, -1 without one */
+static int steam_pending_read(unsigned long app)
+{
+    char path[96],word[32]={0};
+    snprintf(path,sizeof(path),STEAM_LAUNCH_DIR "/%lu.next",app);
+    FILE *file=fopen(path,"r");
+    if(!file) return -1;
+    if(!fgets(word,sizeof(word),file)) word[0]=0;
+    fclose(file);
+    word[strcspn(word,"\r\n")]=0;
+    for(int m=0;m<STEAM_MODES;m++) if(!strcmp(word,steam_mode_words[m])) return m;
+    return -1;
+}
+static void *steam_apply_later(void *arg)
+{
+    extern int pw_hw_steam_apply_pending(unsigned long app) __attribute__((weak));
+    unsigned long app=(unsigned long)(uintptr_t)arg;
+    /* a launcher may close before its game opens: the game found again in the meantime keeps its files busy */
+    sleep(3);
+    pthread_mutex_lock(&lock);
+    int again=steam_app==app;
+    pthread_mutex_unlock(&lock);
+    int rc=again || !pw_hw_steam_apply_pending?0:pw_hw_steam_apply_pending(app);
+    fprintf(stderr,"PWOVERLAY steam pending app=%lu applied=%d running=%d\n",app,rc,again);
+    return NULL;
+}
+/* the Steam client puts app's kept choice in effect, from a thread (the lock may be held) */
+static void steam_apply_spawn(unsigned long app)
+{
+    pthread_t thread;
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    pthread_attr_setdetachstate(&attr,PTHREAD_CREATE_DETACHED);
+    if(pthread_create(&thread,&attr,steam_apply_later,(void *)(uintptr_t)app))
+        fprintf(stderr,"PWOVERLAY steam pending app=%lu thread failed\n",app);
+    pthread_attr_destroy(&attr);
+}
+/* lock held: the STEAM tab's game for the EXE PROFILE shown (05.86) */
+static void steam_tab_refresh(void)
+{
+    const char *exe=edit_program;
+    int live=steam_app && exe[0] && (steam_found_exe[0]?!strcasecmp(exe,steam_found_exe):profile_live());
+    memset(&steam_tab,0,sizeof(steam_tab));
+    steam_tab.now=steam_tab.rec=steam_tab.next=-1;
+    if(live) {
+        steam_tab.app=steam_app;steam_tab.live=1;steam_tab.now=steam_mode_now;steam_tab.rec=steam_mode_rec;
+        steam_tab.next=steam_mode_next;steam_tab.off=steam_mode_off;
+        return;
+    }
+    if(!exe[0]) return;
+    int now=-1,rec=-1;
+    unsigned off=0;
+    unsigned long app=steam_find(exe,&now,&rec,&off);
+    if(!app) return;
+    int next=steam_pending_read(app);
+    steam_tab.app=app;steam_tab.now=now;steam_tab.rec=rec>=0 && rec<STEAM_MODES?rec:-1;steam_tab.off=off;
+    steam_tab.next=next==now?-1:next;
+}
+/* a program opened or closed (pw_hw_overlay_program, without the lock): a Steam game of the library that Big Picture
+ * did not start is found by its program; when that program closes with a choice kept, the choice is applied */
+static void steam_program(const char *base,int load)
+{
+    if(!load) {
+        unsigned long app=0;
+        pthread_mutex_lock(&lock);
+        if(steam_found && !strcasecmp(base,steam_found_exe)) {
+            if(steam_mode_next>=0) app=steam_app;
+            steam_found=0;steam_app=0;steam_mode_now=steam_mode_rec=steam_mode_next=-1;steam_mode_off=0;
+            steam_found_exe[0]=0;
+        }
+        pthread_mutex_unlock(&lock);
+        if(app) steam_apply_spawn(app);
+        return;
+    }
+    int current=-1,recommended=-1;
+    unsigned unavailable=0;
+    unsigned long app=steam_find(base,&current,&recommended,&unavailable);
+    if(!app) return;
+    int pending=steam_pending_read(app);
+    pthread_mutex_lock(&lock);
+    if(steam_app && !steam_found) {
+        /* Big Picture's game: 05.86 its program, for the EXE PROFILE that shows it */
+        if(app==steam_app) snprintf(steam_found_exe,sizeof(steam_found_exe),"%s",base);
+        pthread_mutex_unlock(&lock);
+        return;
+    }
+    if(!steam_app || steam_found) {
+        steam_app=app;steam_found=1;
+        snprintf(steam_found_exe,sizeof(steam_found_exe),"%s",base);
+        steam_mode_now=current;
+        steam_mode_rec=recommended>=0 && recommended<STEAM_MODES?recommended:-1;
+        steam_mode_off=unavailable;
+        steam_mode_next=pending==current?-1:pending;
+        steam_mode_choice=steam_mode_shown();
+    }
+    pthread_mutex_unlock(&lock);
+    fprintf(stderr,"PWOVERLAY steam found app=%lu now=%d recommended=%d unavailable=%#x pending=%d\n",app,current,
+            recommended,unavailable,pending);
+}
 /* lock held: everything known about share_program, with or without the registry's answer */
 static void share_finish(void)
 {
-    char text[2048],keys_path[256];
+    char text[4096],keys_path[256];
     FILE *keys;
     int render=share_answered?share_render:render_saved>=0 && !strcasecmp(render_program,share_program)?render_saved:-1;
     memset(&share,0,sizeof(share));
@@ -1725,6 +2586,9 @@ static void reset_choices(void)
 {
     type_choice=profile_value(IT_CONTROL);lang_choice=lang;cursor_choice=profile_value(IT_CURSOR);
     render_choice=render_saved>=0?render_saved:0;fps_choice=fps_index(profile_value(IT_FPS));
+    wine_mode_choice=wine_mode>=0?wine_mode:0;
+    steam_tab_refresh();
+    steam_mode_choice=steam_tab.app?steam_mode_shown():0;
 }
 /* 04.31, lock held: a choice item's pending value, how many values it has and the value in effect (-1: none known);
  * NULL for an item that is not a choice */
@@ -1736,6 +2600,8 @@ static int *choice_of(int it,int *count,int *current)
     case IT_CONTROL: *count=TYPES;*current=profile_value(IT_CONTROL);return &type_choice;
     case IT_CURSOR: *count=CURSOR_MODES;*current=profile_value(IT_CURSOR);return &cursor_choice;
     case IT_LANG: *count=LANGS;*current=lang;return &lang_choice;
+    case IT_EXECMODE: *count=EXEC_MODES;*current=wine_mode;return &wine_mode_choice;
+    case IT_STEAMMODE: *count=STEAM_MODES;*current=steam_tab.app?steam_mode_shown():-1;return &steam_mode_choice;
     }
     *count=0;*current=-1;
     return NULL;
@@ -1765,6 +2631,8 @@ static int panel_input(uint32_t pressed,uint32_t nav)
     it=section_items[section][item];
     choice=choice_of(it,&count,&current);
     if(it==IT_RENDER && render_unavailable()) choice=NULL;  /* a 64-bit program: nothing to choose */
+    if(it==IT_EXECMODE && !wine_known) choice=NULL;  /* nothing read yet */
+    if(it==IT_STEAMMODE && !steam_tab.app) choice=NULL;  /* 05.86: the profile's program is no Steam game */
     if(nav&(NAV_UP|NAV_DOWN)) {
         int n=section_count(section);
         if((nav&NAV_UP) && !item) focus=FOCUS_PROFILE;
@@ -1773,6 +2641,7 @@ static int panel_input(uint32_t pressed,uint32_t nav)
         return 0;
     }
     if(pressed&ORBIS_PAD_BUTTON_CIRCLE) {focus=FOCUS_RAIL;reset_choices();return 0;}
+    if(it==IT_STEAMMODE && choice && (nav&(NAV_LEFT|NAV_RIGHT))) {steam_mode_step(nav&NAV_LEFT?-1:1);return 0;}
     if(choice && (nav&NAV_LEFT)) {*choice=*choice<=0?0:*choice-1;return 0;}
     if(choice && (nav&NAV_RIGHT)) {*choice=*choice<0?0:*choice>=count-1?count-1:*choice+1;return 0;}
     if(nav&NAV_LEFT) {focus=FOCUS_RAIL;reset_choices();return 0;}
@@ -1817,6 +2686,9 @@ static int panel_input(uint32_t pressed,uint32_t nav)
         }
         render_choose();
         break;
+    case IT_EXECMODE: wine_choose(it);break;
+    case IT_DLLPRESET: dlls_open();break;
+    case IT_STEAMMODE: steam_choose();break;  /* 05.84 */
     case IT_FPS: fps_choose();break;
     case IT_FRAMEGEN: framegen_toggle();break;
     case IT_CONTROL: pad_choose();break;
@@ -1830,7 +2702,8 @@ static int panel_input(uint32_t pressed,uint32_t nav)
 /* lock held */
 static void keyboard_input(uint32_t pressed,uint32_t nav)
 {
-    int name_input=view==VIEW_PROFILE_NAME;
+    int name_input=view==VIEW_PROFILE_NAME || view==VIEW_DLL_NAME;
+    void (*name_key)(uint32_t,const char *)=view==VIEW_DLL_NAME?dll_name_key:profile_name_key;
     if(nav&NAV_UP) kb_row=(kb_row+4)%5;
     if(nav&NAV_DOWN) kb_row=(kb_row+1)%5;
     if(nav&(NAV_UP|NAV_DOWN) && row_wide(kb_row)) kb_col&=~1;
@@ -1843,15 +2716,15 @@ static void keyboard_input(uint32_t pressed,uint32_t nav)
     }
     if(pressed&ORBIS_PAD_BUTTON_CROSS) press_key();
     if(name_input) {
-        if(view!=VIEW_PROFILE_NAME) return;
-        if(pressed&ORBIS_PAD_BUTTON_SQUARE) profile_name_key(VK_BACK,"");
-        if(pressed&ORBIS_PAD_BUTTON_TRIANGLE) profile_name_key(VK_SPACE," ");
-        if(pressed&ORBIS_PAD_BUTTON_L1) profile_name_key(VK_LEFT,"");
-        if(pressed&ORBIS_PAD_BUTTON_R1) profile_name_key(VK_RIGHT,"");
+        if(view!=VIEW_PROFILE_NAME && view!=VIEW_DLL_NAME) return;
+        if(pressed&ORBIS_PAD_BUTTON_SQUARE) name_key(VK_BACK,"");
+        if(pressed&ORBIS_PAD_BUTTON_TRIANGLE) name_key(VK_SPACE," ");
+        if(pressed&ORBIS_PAD_BUTTON_L1) name_key(VK_LEFT,"");
+        if(pressed&ORBIS_PAD_BUTTON_R1) name_key(VK_RIGHT,"");
         if(pressed&ORBIS_PAD_BUTTON_L2) kb_shift=!kb_shift;
         if(pressed&ORBIS_PAD_BUTTON_R2) {kb_page=!kb_page;if(row_wide(kb_row)) kb_col&=~1;}
-        if(pressed&ORBIS_PAD_BUTTON_OPTIONS) profile_name_key(VK_RETURN,"");
-        if(pressed&ORBIS_PAD_BUTTON_CIRCLE) view=VIEW_PROFILES;
+        if(pressed&ORBIS_PAD_BUTTON_OPTIONS) name_key(VK_RETURN,"");
+        if(pressed&ORBIS_PAD_BUTTON_CIRCLE) view=view==VIEW_DLL_NAME?VIEW_DLL_ADD:VIEW_PROFILES;
         return;
     }
     if(pressed&ORBIS_PAD_BUTTON_SQUARE) type_vk(VK_BACK,0);
@@ -1948,6 +2821,7 @@ int pw_hw_overlay_pad(const OrbisPadData *data)
     else if(busy_since_us && now>=busy_next_us) {busy_next_us=now+BUSY_FRAME_US;changed=1;}
     /* Every request is bounded, including a GET not taken by a registry worker. */
     changed|=render_expire(now);
+    changed|=wine_expire(now);
     changed|=share_expire(now);
     /* a direction acts when pressed, then repeats while held */
     if(dirs&~nav_held) {nav=dirs&~nav_held;nav_next_us=now+REPEAT_FIRST_US;}
@@ -1961,10 +2835,12 @@ int pw_hw_overlay_pad(const OrbisPadData *data)
         } else close_overlay();
         changed=1;
     } else if(view==VIEW_PANEL && (pressed || nav)) {exit_chosen=panel_input(pressed,nav);changed=1;}
-    else if((view==VIEW_KEYBOARD || view==VIEW_PROFILE_NAME) && (pressed || nav)) {keyboard_input(pressed,nav);changed=1;}
+    else if((view==VIEW_KEYBOARD || view==VIEW_PROFILE_NAME || view==VIEW_DLL_NAME) && (pressed || nav)) {keyboard_input(pressed,nav);changed=1;}
     else if(view==VIEW_MAPPER && (pressed || nav)) {mapper_input(pressed,nav);changed=1;}  /* 04.36 */
     else if(view==VIEW_PROFILES && (pressed || nav)) {profile_picker_input(pressed,nav);changed=1;}
     else if(view==VIEW_SHARE && pressed) {share_input(pressed);changed=1;}
+    else if(view==VIEW_DLLS && (pressed || nav)) {dlls_input(pressed,nav);changed=1;}
+    else if(view==VIEW_DLL_ADD && (pressed || nav)) {dll_add_input(pressed,nav);changed=1;}
     mine=view!=VIEW_CLOSED || swallow;
     if(swallow && view==VIEW_CLOSED && !buttons) swallow=0;
     if(toast_until_us && now>=toast_until_us) {toast_until_us=0;changed=1;}
@@ -2090,11 +2966,58 @@ static void text(const struct surface *s,int x,int y,const char *t,uint32_t colo
         if(mark) glyph_rows(s,x,y,mark,lower?-1:-2,2,color,scale);  /* a lowercase one: rows -1 and 0, row 1 left free */
     }
 }
-/* words wrapped to columns characters (W294: characters, not bytes); returns the y below the last line */
+/* one glyph's rows into a grid of thirds of a source pixel: each lit pixel is 3x3 cells, row -2 first */
+static void glyph_cells(unsigned char cells[27][15],const unsigned char *rows,int first,int count)
+{
+    for(int r=0;r<count;r++)
+        for(int col=0;col<5;col++)
+            if(rows[r]&(1<<(4-col)))
+                for(int i=0;i<3;i++) for(int j=0;j<3;j++) cells[(first+r+2)*3+i][col*3+j]=1;
+}
+/* the 5x7 glyphs at 1.5x, each pixel blended by how much of it the glyph covers (2x2 cells of a thirds grid);
+ * 9 pixels a character. The help band's text, a little smaller than scale 2 (2026-12-08 console capture) */
+static void text_small(const struct surface *s,int x,int y,const char *t,uint32_t color)
+{
+    for(;*t;x+=9) {
+        unsigned c=next_char(&t);
+        const unsigned char *g=glyph(c),*mark=NULL;
+        int lower=0;
+        for(unsigned i=0;i<sizeof(marked_glyphs)/sizeof(marked_glyphs[0]);i++)
+            if(marked_glyphs[i].c==c) {
+                g=glyph((unsigned char)marked_glyphs[i].base);mark=marks[marked_glyphs[i].mark];
+                lower=marked_glyphs[i].base>='a';
+            }
+        if(!g) continue;
+        unsigned char cells[27][15]={{0}};
+        if(lower) glyph_cells(cells,g+2,2,5);
+        else glyph_cells(cells,g,0,7);
+        if(mark) glyph_cells(cells,mark,lower?-1:-2,2);
+        /* cell row 0 is source row -2, 3 pixels above y */
+        for(int py=0;py<14;py++)
+            for(int px=0;px<8;px++) {
+                int cover=0;
+                for(int i=0;i<2;i++) for(int j=0;j<2;j++) {
+                    int r=py*2+i,q=px*2+j;
+                    if(r<27 && q<15) cover+=cells[r][q];
+                }
+                int dx=x+px,dy=y-3+py;
+                if(!cover || dx<0 || dy<0 || dx>=s->width || dy>=s->height) continue;
+                uint32_t *p=&s->pixels[(size_t)dy*s->pitch+dx],bg=*p,out=0;
+                for(int b=0;b<32;b+=8) {
+                    int from=(int)(bg>>b&0xff),to=(int)(color>>b&0xff);
+                    out|=(uint32_t)(from+(to-from)*cover/4)<<b;
+                }
+                *p=out;
+            }
+    }
+}
+/* words wrapped to columns characters (W294: characters, not bytes); returns the y below the last line.
+ * scale 0 is text_small's 1.5x, 15 pixels a line */
 static int wrapped(const struct surface *s,int x,int y,int columns,const char *t,uint32_t color,int scale,int bottom)
 {
     char line[160];
-    while(*t && y+7*scale<=bottom) {
+    int height=scale?7*scale:11,step=scale?7*scale+5:15;
+    while(*t && y+height<=bottom) {
         const char *at=t,*cut=NULL;
         int n=0;
         while(*at && n<columns) {if(*at==' ') cut=at;next_char(&at);n++;}
@@ -2102,9 +3025,10 @@ static int wrapped(const struct surface *s,int x,int y,int columns,const char *t
         size_t bytes=(size_t)(at-t);
         if(bytes>=sizeof(line)) bytes=sizeof(line)-1;
         memcpy(line,t,bytes);line[bytes]=0;
-        text(s,x,y,line,color,scale);
+        if(scale) text(s,x,y,line,color,scale);
+        else text_small(s,x,y,line,color);
         t+=bytes;while(*t==' ') t++;
-        y+=7*scale+5;
+        y+=step;
     }
     return y;
 }
@@ -2134,6 +3058,11 @@ static const char *const icons[SECTIONS][16]={
         "####..........##","####..........##","..##..........##","..##..........##","####..........##",
         "####..........##","...####..####...","..############..",".####.####.####.","..##..####..##..",
         "......####......"},
+    [SEC_STEAM]={  /* 05.84: a play sign in a ring */
+        ".....######.....","...##......##...","..#..........#..",".#....#.......#.",".#....##......#.",
+        "#.....###......#","#.....####.....#","#.....#####....#","#.....####.....#","#.....###......#",
+        ".#....##......#.",".#....#.......#.","..#..........#..","...##......##...",".....######.....",
+        "................"},
     [SEC_EXIT]={  /* a power symbol */
         ".......##.......",".......##.......","...##..##..##...","..##...##...##..",".##....##....##.",
         ".#.....##.....#.","##.....##.....##","##............##","##............##","##............##",
@@ -2182,6 +3111,8 @@ static void choice_names(int it,const char **names)
     case IT_CONTROL: names[0]=type_name(TYPE_GENERIC);names[1]="360";names[2]="ONE";names[3]=type_name(TYPE_DUALSENSE);break;
     case IT_CURSOR: for(int m=0;m<CURSOR_MODES;m++) names[m]=str(cursor_names[m]);break;
     case IT_LANG: for(int l=0;l<LANGS;l++) names[l]=lang_names[l];break;
+    case IT_EXECMODE: for(int m=0;m<EXEC_MODES;m++) names[m]=str(exec_short[m]);break;
+    case IT_STEAMMODE: for(int m=0;m<STEAM_MODES;m++) names[m]=steam_mode_short[m];break;
     }
 }
 /* lock held: the pending choice's full name, at the right of its item's name */
@@ -2191,6 +3122,8 @@ static const char *choice_value(int it,int pending)
     if(pending<0) return "--";
     if(it==IT_RENDER) return str(render_names[pending]);
     if(it==IT_CONTROL) return type_name(pending);
+    if(it==IT_EXECMODE) return pending<EXEC_MODES?str(exec_names[pending]):"--";
+    if(it==IT_STEAMMODE) return pending<STEAM_MODES?str(steam_mode_names[pending]):"--";
     choice_names(it,names);
     return names[pending]?names[pending]:"--";
 }
@@ -2199,6 +3132,7 @@ static const char *item_help(int it,int alone,int hud)
 {
     if(it==IT_STATS && hud) return str(S_HELP_STATS_HUD);
     if(it==IT_EXIT && alone) return str(S_HELP_EXIT_ALONE);
+    if(it==IT_STEAMMODE) return steam_help();
     return str(item_info[it].help);
 }
 static const char *item_buttons(int it,int hud)
@@ -2206,11 +3140,31 @@ static const char *item_buttons(int it,int hud)
     int count,current,*choice=choice_of(it,&count,&current);
     if(it==IT_RENDER && render_unavailable()) return str(S_FOOT_BACK);
     if(it==IT_RENDER && render_error && render_saved<0) return str(S_RENDER_RETRY_FOOT);
+    if((it==IT_EXECMODE || it==IT_DLLPRESET) && !wine_known) return str(wine_error?S_RENDER_RETRY_FOOT:S_FOOT_BACK);
+    if(it==IT_STEAMMODE && !steam_tab.app) return str(S_FOOT_BACK);
     if(choice) return str(*choice!=current?S_FOOT_SAVE:S_FOOT_CHOICE);
     if(it==IT_STATS && hud) return str(S_FOOT_HUD);
-    if(it==IT_KEYBOARD || it==IT_KEYMAP || it==IT_STEAM || it==IT_SHARE) return str(S_FOOT_OPEN);
+    if(it==IT_KEYBOARD || it==IT_KEYMAP || it==IT_STEAM || it==IT_SHARE || it==IT_DLLPRESET) return str(S_FOOT_OPEN);
     if(it==IT_EXIT) return str(S_FOOT_EXIT);
     return str(S_FOOT_TOGGLE);
+}
+/* lock held: DLL OVERRIDES' value on SYSTEM, at most width pixels at scale 2: the saved preset's name, or CUSTOM and
+ * the DLLs it makes native when they fit */
+static void dll_summary(char *value,size_t size,int width)
+{
+    int at=wine_preset>=0 && wine_preset<wine_preset_count?preset_index(wine_presets[wine_preset]):-1;
+    size_t used;
+    if(at<0) {snprintf(value,size,"--");return;}
+    snprintf(value,size,"%s",str(preset_info[at].name));
+    if(strcmp(preset_info[at].id,"custom")) return;
+    used=strlen(value);
+    for(int i=0,first=1;i<dll_count && used+40<size;i++) {
+        if(!dll_native(dll_rows[i].saved)) continue;
+        used+=(size_t)snprintf(value+used,size-used,"%s%s",first?": ":" ",dll_rows[i].name);
+        first=0;
+    }
+    for(char *c=value;*c;c++) if(*c>='a' && *c<='z') *c=(char)(*c-'a'+'A');
+    if(text_width(value,2)>width) snprintf(value,size,"%s",str(S_PRESET_CUSTOM));
 }
 /* 04.31: flush with the output's top, right and bottom edges, an accent edge on the left. The rail of section icons
  * (EXIT at its foot), the section's title and, for per-program sections, the program its settings are saved for (the
@@ -2255,6 +3209,7 @@ static void draw_panel(const struct surface *s,int alone,int hud)
         int it=section_items[section][i],off=it==IT_RENDER && render_unavailable();  /* 04.31: a 64-bit program */
         int kind=item_info[it].kind,rh=kind==KIND_CHOICE && !off?CHOICE_H:ROW_H;
         int selected=in_items && i==item,right=cx+cw-12;
+        if(it==IT_LANG && i==count-1 && i && foot-GAP-rh>y) y=foot-GAP-rh;  /* LANGUAGE at SYSTEM's foot */
         const char *name=str(item_info[it].name);
         if(it==IT_EXIT && alone) name=str(S_ITEM_EXIT_ALONE);
         if(selected) fill(s,cx,y,cw,rh,C_SELECTED);
@@ -2264,6 +3219,11 @@ static void draw_panel(const struct surface *s,int alone,int hud)
             text(s,right-text_width(str(S_PROFILE_READING),2),y+15,str(S_PROFILE_READING),C_DIM,2);
         } else if(it==IT_RENDER && render_error && render_saved<0) {
             text(s,right-text_width(str(S_RENDER_RETRY),1),y+15,str(S_RENDER_RETRY),C_DIM,1);
+        } else if((it==IT_EXECMODE || it==IT_DLLPRESET) && !wine_known) {
+            const char *state=wine_error?str(S_RENDER_RETRY):wine_request?str(S_PROFILE_READING):"--";
+            text(s,right-text_width(state,wine_error?1:2),y+15,state,C_DIM,wine_error?1:2);
+        } else if(it==IT_STEAMMODE && !steam_tab.app) {  /* 05.84 */
+            text(s,right-text_width("--",2),y+15,"--",C_DIM,2);
         } else if(kind==KIND_CHOICE) {
             const char *names[8]={0};
             int n,current,*choice=choice_of(it,&n,&current),pending=*choice;
@@ -2274,7 +3234,14 @@ static void draw_panel(const struct surface *s,int alone,int hud)
         } else if(kind==KIND_TOGGLE) {
             if(it==IT_STATS && hud) text(s,right-text_width("MANGOHUD",2),y+15,"MANGOHUD",C_ON,2);
             else toggle(s,right,y+11,it==IT_STATS?stats_on:profile_value(it));
-        } else text(s,right-text_width(">",2),y+15,">",selected?C_TEXT:C_DIM,2);
+        } else {
+            text(s,right-text_width(">",2),y+15,">",selected?C_TEXT:C_DIM,2);
+            if(it==IT_DLLPRESET) {  /* what is saved: the preset, or CUSTOM and its native DLLs when they fit */
+                char value[96];
+                dll_summary(value,sizeof(value),cw-48-text_width(name,2));
+                text(s,right-24-text_width(value,2),y+15,value,C_TEXT,2);
+            }
+        }
         y+=rh;
         fill(s,cx,y+GAP/2,cw,1,C_ITEM);
         y+=GAP;
@@ -2284,12 +3251,14 @@ static void draw_panel(const struct surface *s,int alone,int hud)
     fill(s,x0+EDGE,foot+2,W-EDGE,FOOT_H-2,C_RAIL);
     {
         int it=section_items[section][in_items && item<count?item:0];
-        int scoped=it==IT_FPS || it==IT_FRAMEGEN || it==IT_RENDER || it==IT_STRETCH || it==IT_CONTROL || it==IT_KEYMAP || it==IT_CURSOR || it==IT_SWAPSTICKS || it==IT_SWAPBUTTONS || it==IT_MOUSE;
-        const char *scope=scoped?str(it==IT_RENDER || !profile_live()?S_PROFILE_NEXT:S_PROFILE_NOW):
+        int wine=it==IT_EXECMODE || it==IT_DLLPRESET;
+        int scoped=wine || it==IT_FPS || it==IT_FRAMEGEN || it==IT_RENDER || it==IT_STRETCH || it==IT_CONTROL || it==IT_KEYMAP || it==IT_CURSOR || it==IT_SWAPSTICKS || it==IT_SWAPBUTTONS || it==IT_MOUSE;
+        const char *scope=it==IT_STEAMMODE?str(S_STEAM_SCOPE):scoped?str(wine || it==IT_RENDER || !profile_live()?S_PROFILE_NEXT:S_PROFILE_NOW):
             str(it==IT_SHARE?S_SHARE_SCOPE:S_PROFILE_SESSION);  /* SHARE SETTINGS reads the selected profile */
         text(s,x0+16,foot+10,scope,C_EDGE,1);
-        if(!scoped && it!=IT_SHARE && cursor_program[0]) text(s,x0+16,foot+23,cursor_program,C_DIM,1);
-        wrapped(s,x0+16,foot+40,(W-32)/12,focus==FOCUS_PROFILE?str(S_PROFILE_PICK_HELP):item_help(it,alone,hud),C_DIM,2,h-40);
+        if(!scoped && it!=IT_SHARE && it!=IT_STEAMMODE && cursor_program[0]) text(s,x0+16,foot+23,cursor_program,C_DIM,1);
+        /* 1.5x text: 56 columns and 5 lines, room for the longest help (about 200 characters) */
+        wrapped(s,x0+16,foot+40,(W-32)/9,focus==FOCUS_PROFILE?str(S_PROFILE_PICK_HELP):item_help(it,alone,hud),C_DIM,0,h-38);
         text(s,x0+16,h-28,focus==FOCUS_PROFILE?"X: EXE     O: <":in_items?item_buttons(it,hud):str(S_FOOT_RAIL),C_TEXT,2);
     }
 }
@@ -2301,15 +3270,30 @@ static void draw_keyboard(const struct surface *s)
     int total_w=10*KEY_W+9*GAP,x0=(s->width-total_w)/2,area_h=TOP_PAD+5*KEY_H+4*GAP+BOTTOM_PAD,y0=s->height-area_h-10;
     int row=kb_row,col=kb_col;
     box(s,x0-20,y0,total_w+40,area_h,C_PANEL,C_EDGE);
-    if(view==VIEW_PROFILE_NAME) {
+    int name_input=view==VIEW_PROFILE_NAME || view==VIEW_DLL_NAME,dll=view==VIEW_DLL_NAME;
+    if(name_input) {
         char line[68];
         box(s,x0-20,y0-110,total_w+40,100,C_PANEL,C_EDGE);
-        text(s,x0,y0-94,str(S_PROFILE_NAME),C_TEXT,2);
-        snprintf(line,sizeof(line),"%.*s|%s",profile_caret,profile_name,profile_name+profile_caret);
+        text(s,x0,y0-94,str(dll?S_DLL_NAME:S_PROFILE_NAME),C_TEXT,2);
+        if(dll) snprintf(line,sizeof(line),"%.*s|%s",dll_name_caret,dll_name,dll_name+dll_name_caret);
+        else snprintf(line,sizeof(line),"%.*s|%s",profile_caret,profile_name,profile_name+profile_caret);
         text(s,x0,y0-62,line,C_EDGE,2);
-        text(s,x0,y0-30,str(S_PROFILE_NAME_HELP),C_DIM,1);
+        int matches=0;
+        const char *done=dll && dll_name[0]?dll_name_completion(&matches):NULL;
+        if(done) {  /* 05.84: what the right arrow at the end completes to, dim after the text, and the other matches */
+            char list[160];
+            size_t at=0;
+            if(strlen(done)>strlen(dll_name) && dll_name_caret==(int)strlen(dll_name))
+                text(s,x0+text_width(line,2),y0-62,done+strlen(dll_name),C_DIM,2);
+            for(int i=0;i<matches && at<sizeof(list)-40;i++) {
+                int w=snprintf(list+at,sizeof(list)-at,"%s%s",i?"  ":"",dll_entries[i]);
+                if(w<0 || (size_t)w>=sizeof(list)-at) {list[at]=0;break;}
+                at+=(size_t)w;
+            }
+            if(at<sizeof(list)-1 && matches>0) text(s,x0,y0-30,list,C_DIM,1);
+        } else text(s,x0,y0-30,str(dll?S_DLL_NAME_HELP:S_PROFILE_NAME_HELP),C_DIM,1);
     }
-    text(s,x0,y0+14,str(view==VIEW_PROFILE_NAME?S_PROFILE_NAME:S_KB_TITLE),C_DIM,2);
+    text(s,x0,y0+14,str(dll?S_DLL_NAME:name_input?S_PROFILE_NAME:S_KB_TITLE),C_DIM,2);
     text(s,x0+total_w-text_width(str(kb_shift?S_KB_CAPS:S_KB_LOWER),2),y0+14,str(kb_shift?S_KB_CAPS:S_KB_LOWER),
          kb_shift?C_ON:C_DIM,2);
     for(int r=0;r<5;r++) {
@@ -2325,8 +3309,8 @@ static void draw_keyboard(const struct surface *s)
         }
     }
     int hy=y0+TOP_PAD+5*KEY_H+4*GAP+10;
-    text(s,x0,hy,str(view==VIEW_PROFILE_NAME?S_PROFILE_NAME_FOOT:S_KB_HINT1),C_DIM,view==VIEW_PROFILE_NAME?1:2);
-    text(s,x0,hy+22,str(view==VIEW_PROFILE_NAME?S_PROFILE_NAME_HINT:S_KB_HINT2),C_DIM,view==VIEW_PROFILE_NAME?1:2);
+    text(s,x0,hy,str(name_input?S_PROFILE_NAME_FOOT:S_KB_HINT1),C_DIM,name_input?1:2);
+    text(s,x0,hy+22,str(name_input?S_PROFILE_NAME_HINT:S_KB_HINT2),C_DIM,name_input?1:2);
 }
 /* MangoHud's default colours (overlay_params.cpp) */
 enum {HUD_BG=0xff020202,HUD_TEXT=0xffffffff,HUD_GPU=0xff2e9762,HUD_CPU=0xff2e97cb,HUD_VRAM=0xffad64c1,
@@ -2707,10 +3691,16 @@ static void draw_share(const struct surface *s)
             text(s,right-text_width(rows[i][1],2),y,rows[i][1],C_TEXT,2);
             y+=ROW;
         }
-        text(s,x,y,str(S_SHARE_DLLS),C_DIM,2);y+=ROW;
-        snprintf(value,sizeof(value),"%s",!share.dlls_read?str(S_SHARE_NOT_READ):share.dlls[0]?share.dlls:str(S_SHARE_NONE));
+        /* "none" as KEY MAPPING's and the report's own value; a list that fits stays on the label's row, at the
+         * right as every other value, a longer one wraps under it */
+        text(s,x,y,str(S_SHARE_DLLS),C_DIM,2);
+        snprintf(value,sizeof(value),"%s",!share.dlls_read?str(S_SHARE_NOT_READ):share.dlls[0]?share.dlls:"none");
         for(char *c=value;*c;c++) {if(*c=='|') *c=' ';else if(*c==':') *c='=';}
-        y=wrapped(s,x,y,(right-x)/12,value,C_TEXT,2,FOOT-8-ROW);
+        if(text_width(value,2)<=right-x-text_width(str(S_SHARE_DLLS),2)-24) {
+            text(s,right-text_width(value,2),y,value,C_TEXT,2);
+            y+=ROW;
+        }
+        else y=wrapped(s,x,y+ROW,(right-x)/12,value,C_TEXT,2,FOOT-8-ROW);
         if(share_saved) snprintf(line,sizeof(line),"%s C:\\orbis\\compat\\%s.txt",str(S_SHARE_SAVED),share_program);
         else snprintf(line,sizeof(line),"%s",str(S_SHARE_NOT_SAVED));
         wrapped(s,x,y+6,(right-x)/12,line,share_saved?C_EDGE:C_OFF,2,FOOT-8);
@@ -2719,6 +3709,92 @@ static void draw_share(const struct surface *s)
     fill(s,0,FOOT+2,s->width,s->height-FOOT-2,C_RAIL);
     wrapped(s,40,FOOT+12,(s->width-80)/12,str(S_SHARE_HELP),C_DIM,2,s->height-34);
     text(s,40,s->height-28,str(share_state==SHARE_READY?S_SHARE_FOOT:S_FOOT_BACK),C_TEXT,2);
+}
+/* DLL OVERRIDES' screen: the preset, then a row per DLL with its two (or three) choices, the mode a save leaves */
+static void draw_dlls(const struct surface *s)
+{
+    enum {TOP=72,FOOT=624,ROW=40,CHOICE_W=200};
+    int right=s->width-40,x=40,y=TOP+14,cx=right-3*CHOICE_W;
+    char line[200];
+    fill(s,0,0,s->width,s->height,C_PANEL);
+    text(s,40,18,str(S_ITEM_PRESET),C_TEXT,3);
+    snprintf(line,sizeof(line),"%s %s",str(S_CURSOR_PROGRAM),render_program);
+    text(s,right-text_width(line,2),24,line,C_DIM,2);
+    fill(s,40,56,s->width-80,1,C_ITEM);
+    if(!wine_known) text(s,x,y,str(wine_error?S_DLLS_RETRY:S_DLLS_READING),wine_error?C_OFF:C_DIM,2);
+    else {
+        int now=dll_preset_now(),offered=dll_offered(),at=now>=0?preset_index(wine_presets[now]):preset_index("custom");
+        const char *preset=at>=0?str(preset_info[at].name):"--";
+        /* 05.82: an arrow only toward a preset there is (custom: both ends) */
+        int before=offered && (now<0 || now>0),after=offered && (now<0 || now<offered-1);
+        if(!dll_cursor) fill(s,x-8,y-10,right-x+16,ROW-4,C_SELECTED);
+        text(s,x,y,"PRESET",C_TEXT,2);
+        snprintf(line,sizeof(line),"%s  %s  %s",before?"<":" ",preset,after?">":" ");
+        text(s,cx+(3*CHOICE_W-text_width(line,2))/2,y,line,dll_cursor?C_TEXT:C_EDGE,2);
+        y+=ROW+8;
+        text(s,x,y,str(S_DLLS_SUBTITLE),C_DIM,1);
+        y+=32;  /* room between the subtitle and the first row's highlight */
+        if(!dll_count) {text(s,x,y,str(S_DLLS_NONE),C_DIM,2);y+=ROW;}
+        for(int i=0;i<dll_count;i++) {
+            const char *orders[3];
+            int n=dll_choices(i,orders),chosen=dll_choice_index(i),selected=dll_cursor==i+1;
+            if(selected) fill(s,x-8,y-10,right-x+16,ROW-4,C_SELECTED);
+            text(s,x,y,dll_rows[i].name,C_TEXT,2);
+            if(strcmp(dll_rows[i].chosen,dll_rows[i].saved)) text(s,x+text_width(dll_rows[i].name,2)+12,y,"*",C_EDGE,2);
+            for(int c=0;c<n;c++) {
+                char label[32];
+                snprintf(label,sizeof(label),"%s",c==0?str(S_DLLS_WINE):c==1?str(S_DLLS_NATIVE):orders[c]);
+                for(char *l=label;*l;l++) if(*l>='a' && *l<='z') *l=(char)(*l-'a'+'A');
+                int cell=cx+(c==2?0:c+1)*CHOICE_W,w=text_width(label,2);
+                if(c==chosen) fill(s,cell+CHOICE_W/2-w/2-10,y-6,w+20,26,selected?C_KEYSEL:C_KEY);
+                text(s,cell+CHOICE_W/2-w/2,y,label,c==chosen?C_TEXT:C_DIM,2);
+            }
+            fill(s,x,y+ROW-14,right-x,1,C_ITEM);
+            y+=ROW;
+        }
+        if(dll_add_at()>0) {  /* 05.83 */
+            if(dll_cursor==dll_add_at()) fill(s,x-8,y-10,right-x+16,ROW-4,C_SELECTED);
+            text(s,x,y,str(S_DLLS_ADD),C_EDGE,2);
+            y+=ROW;
+        }
+        y+=10;
+        if(wine_mode>=0) {
+            int separate=dll_to_separate(),verdict=dll_count>0 || (dll_kept&1);  /* 05.82: nothing to honor: no verdict */
+            snprintf(line,sizeof(line),"%s: %s",str(S_SHARE_MODE),str(exec_names[wine_mode]));
+            text(s,x,y,line,C_TEXT,2);
+            snprintf(line,sizeof(line),separate?str(S_DLLS_TO_SEPARATE):str(S_DLLS_OK),str(exec_names[wine_mode]));
+            if(verdict) wrapped(s,x,y+28,(right-x)/9,line,separate?C_OFF:C_ON,0,FOOT-8);
+        }
+        if(wine_request==WINE_SAVE) text(s,right-text_width(str(S_DLLS_SAVING),2),y,str(S_DLLS_SAVING),C_EDGE,2);
+    }
+    fill(s,0,FOOT,s->width,2,C_EDGE);
+    fill(s,0,FOOT+2,s->width,s->height-FOOT-2,C_RAIL);
+    wrapped(s,40,FOOT+12,(s->width-80)/9,str(S_DLLS_HELP),C_DIM,0,s->height-34);
+    int on_add=wine_known && dll_cursor==dll_add_at();
+    text(s,40,s->height-28,str(on_add?(dll_dirty()?S_DLLS_FOOT_ADD_DIRTY:S_DLLS_FOOT_ADD):
+                               wine_known && dll_dirty()?S_DLLS_FOOT_DIRTY:
+                               wine_known && !dll_cursor && dll_offered()<=1 && dll_preset_now()==0?S_FOOT_BACK:S_DLLS_FOOT),
+         C_TEXT,2);
+}
+/* 05.83: + ADD DLL's picker over the DLL list, as the EXE profile one (draw_profiles) */
+static void draw_dll_add(const struct surface *s)
+{
+    enum {W=760,H=488,ROW=44,VISIBLE=8};
+    int x=(s->width-W)/2,y=(s->height-H)/2,n=dll_add_list(NULL),own=0;
+    char line[96];
+    for(int i=0;i<dll_suggest_count;i++) own+=dll_name_free(dll_suggest[i]);
+    box(s,x,y,W,H,C_PANEL,C_EDGE);
+    text(s,x+20,y+18,str(S_DLLS_ADD_TITLE),C_TEXT,3);
+    snprintf(line,sizeof(line),"%d / %d",dll_add_row+1,n+1);
+    text(s,x+W-20-text_width(line,2),y+24,line,C_DIM,2);
+    for(int row=dll_add_scroll;row<n+1 && row<dll_add_scroll+VISIBLE;row++) {
+        int at=y+64+(row-dll_add_scroll)*ROW;
+        if(row==dll_add_row) fill(s,x+12,at,W-24,ROW-4,C_SELECTED);
+        if(!row) text(s,x+24,at+12,str(S_DLLS_ADD_TYPE),C_EDGE,2);
+        else {snprintf(line,sizeof(line),"%s.dll",dll_entries[row-1]);text(s,x+24,at+12,line,row<=own?C_TEXT:C_DIM,2);}
+    }
+    text(s,x+20,y+H-52,str(S_DLLS_ADD_FOOT),C_TEXT,1);
+    text(s,x+20,y+H-30,str(n?S_DLLS_ADD_HELP:S_DLLS_ADD_NONE),C_DIM,1);
 }
 /* the sink, on each output frame before the flip (its lock held) */
 void pw_hw_overlay_draw(uint32_t *pixels,unsigned pitch,unsigned width,unsigned height);
@@ -2743,6 +3819,9 @@ void pw_hw_overlay_draw(uint32_t *pixels,unsigned pitch,unsigned width,unsigned 
     if(shown_view==VIEW_KEYBOARD || shown_view==VIEW_PROFILE_NAME) draw_keyboard(&s);
     if(shown_view==VIEW_MAPPER) draw_mapper(&s);  /* 04.36 */
     if(shown_view==VIEW_SHARE) draw_share(&s);
+    if(shown_view==VIEW_DLLS || shown_view==VIEW_DLL_ADD || shown_view==VIEW_DLL_NAME) draw_dlls(&s);
+    if(shown_view==VIEW_DLL_ADD) draw_dll_add(&s);  /* 05.83 */
+    if(shown_view==VIEW_DLL_NAME) draw_keyboard(&s);
     pthread_mutex_unlock(&lock);
     if(toast_on) {  /* W240: at the bottom, away from the readout's and MangoHud's corner */
         int w=text_width(message,3)+40,x=((int)width-w)/2,y=(int)height-24-46;

@@ -83,6 +83,14 @@ Desde la revisión aprobada el 2026-11-26, Triángulo en la página de cualquier
 | Valve Steam (Online) | El exe con sus DLL originales de Valve, tras login del host oficial sin interfaz | No hay exe utilizable | Juegos que necesitan red o entitlement de Steam, incluido SteamStub (experimental hasta probar en consola) |
 
 El modo queda en `.orbisdesk-launch-mode.txt` dentro de la carpeta del juego (se mueve junto con el juego); el emulador y ColdClient también conservan su estado. Un modo que no aplica sigue atenuado con el motivo, y el cursor lo saltea. Al cambiar de modo se restaura o activa el emulador y se quita el perfil de inicio de ColdClient cuando se deja ese modo. ColdClient pide confirmación. Online arranca el host oficial de Valve como proceso Wine separado, le pasa el token de la cuenta con un archivo privado y temporal, espera el login de Steam, escribe el AppID del juego y luego ejecuta el exe con sus propios DLL; no reclama el registro activo de Steam durante ese inicio. Al terminar el juego, OrbisDesk pide al host cerrar sesión y salir. Un error de inicio, timeout o fallo al lanzar el juego también pide que el host salga. El plan de accesos directos y `steam://run` se bloquea en Online porque no lleva la sesión autenticada; estos juegos se inician desde Big Picture. Online no saltea las verificaciones de Valve ni hace funcionar lanzadores externos. Los planes y accesos se actualizan al cambiar de modo. Si un juego iniciado con Jugar termina antes de 30 segundos, en cualquier modo aparece "Choose another mode". Logs: `PWSTEAM valve_client`, `PWSTEAM valve_host`, `PWSTEAM launch_mode` y `PWSTEAM play ended`; el log detallado sin token queda en `/data/orbisdesk/steam/steam-host.log`.
+
+Desde 05.85, un juego al que nadie le eligió modo ya no arranca en Direct cuando su modo recomendado es el emulador de
+Steam API. En Direct su propio `steam_api` no encuentra un cliente de Steam, y un juego que lo necesita se cierra solo:
+Balatro presentaba unos frames y terminaba con código 0 a los 9 segundos, en 05.80 y 05.83. Jugar en Big Picture y su
+tile de PS4 Home ponen primero el emulador, como lo haría Triángulo. Después el juego lo guarda en
+`.orbisdesk-launch-mode.txt` y sus accesos directos se reescriben. Un modo elegido a mano, Direct incluido, se queda. Un
+juego con SteamStub no pasa solo a Online, porque Online necesita el login de Valve. Un registro que necesita un Verify
+tampoco cambia. Registro: `PWSTEAM launch_mode default app=... mode=api applied=... quiet=...`.
 ### Elegir el ejecutable
 
 Desde el 2026-11-29 la página de un juego de Steam instalado tiene un botón EXECUTABLE que edita lo que arranca Jugar, igual que Editar en un juego no-Steam. La entrada de Steam no siempre es el programa a arrancar: la de GTA IV es el lanzador de Rockstar, `PlayGTAIV.exe`, y una copia con downgrade tiene que arrancar `GTAIV\GTAIV.exe`. La pantalla tiene tres filas: Program (el explorador abre en la carpeta del juego, que aparece primera como "Game folder"; solo se acepta un PE dentro de la carpeta del juego), Start in (se escribe; por defecto la carpeta del programa, la del juego o una dentro de ella) y Launch options (se escriben; reemplazan los argumentos de Steam). Elegir un exe que también es una entrada de Steam trae los argumentos de esa entrada. SAVE guarda la elección; USE STEAM'S vuelve a la entrada de Steam.
@@ -110,6 +118,13 @@ Cargar la biblioteca le pide a Steam tres cosas seguidas (los juegos de la cuent
 - El archivo guarda una clave derivada del SteamID, no el SteamID, y no se usa el de otra cuenta. Cerrar sesión, o iniciar sin sesión guardada (nunca iniciada, revocada), lo borra; así los juegos de una cuenta que cerró sesión nunca aparecen en el siguiente inicio.
 - Salir del cliente o reiniciar al escritorio o a Big Picture cancela la recarga y espera a su hilo antes de que se vayan la sesión y la biblioteca, así el hilo nunca sobrevive a lo que usa.
 - Un archivo cortado o dañado se ignora y la biblioteca carga como antes, con "LOADING THE LIBRARY...".
+
+Desde 05.83 Biblioteca tiene **REFRESH LIBRARY**: Triángulo en sus vistas (la columna de la izquierda) vuelve a
+correr esa misma carga, para un juego comprado con el cliente abierto. Si ya hay una carga en curso (la del inicio), se
+espera a esa en lugar de empezar otra. El subtítulo de Biblioteca dice `ASKING STEAM AGAIN...` hasta que vuelve, y
+después `UPDATED: n NEW`, `UPDATED: NOTHING NEW` o `STEAM DID NOT ANSWER: THE LIST STAYS`. Triángulo sobre los juegos
+sigue ordenándolos. Registro: `PWSTEAM library refresh asked threaded=…` y `library refresh asked complete=… games=…
+new=…`.
 
 El registro solo tiene cuentas: `PWSTEAM library cache hit owned=… windows=…` o `cache none`, `library refresh start threaded=…`, `library refresh end complete=… canceled=… ms=…`, `library refresh applied games=… changed=…` y `library cache write=…`.
 

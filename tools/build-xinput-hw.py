@@ -76,7 +76,7 @@ struct xinput_rumble_params
 /* W213: kernelbase's guest launch/exit, for the pad's key profiles (native/hw_pad.c) */
 struct xinput_profile_params
 {
-    char exe[260];  /* UTF-8 path or name of the guest program */
+    char exe[1024]; /* UTF-8 path or name of the guest program; long enough for 16 DLL overrides in SHARE SETTINGS */
     UINT32 load;    /* 1: a guest started, 0: it ended */
 };
 

@@ -100,8 +100,13 @@ code += part('struct LaunchPlan {','bool RefreshLaunchPlan(')
 code += part('enum class NonSteamSeedRoute {','bool PlayGame(')
 code += part('enum LaunchMode {','bool LaunchModeMenu(const Game& game, const bp::GameView& page, const orbisdesk::InstalledRecord& record);')
 code += part('std::string LaunchModeText(', '// Triangle on an installed')
+code += 'bool ApplyLaunchMode(const Game& game, const orbisdesk::InstalledRecord& record, int selected);\n'  # 05.84
+code += 'void WriteLaunchModes(const Game&) {}\n'  # 05.84: the overlay's file, not part of this check
+code += ('std::string LaunchModesPath(std::uint32_t app, const char* suffix) '
+         '{return kLaunchPlanDir+"/"+std::to_string(app)+suffix;}\n')  # 05.87: ApplyLaunchMode drops <app>.next
 code += part('bool LaunchModeMenu(const Game& game, const bp::GameView& page, const orbisdesk::InstalledRecord& record) {',
              'std::string ArchName(')
+code += part('int DefaultLaunchMode(', '// 1 when a pending mode')  # 05.85
 code += r'''
 int main(int argc,char** argv){
  assert(argc==2);game_root=std::string(argv[1])+"/one";cold_dir=std::string(argv[1])+"/cold";
@@ -184,6 +189,19 @@ int main(int argc,char** argv){
  assert(!LaunchModeUnavailable(kModeCompat,game_root,record).empty());
  assert(ColdClientFilesReady()&&!ColdClientFilesReady(true));
  assert(ReadAll(game_root+"/game.exe",&contents,&error)&&contents=="EXE unchanged");
+ {/* 05.85: unchosen, a Steam API game (Balatro) starts with the emulator; a SteamStub one (Online) or a chosen mode stays */
+  std::string fresh=std::string(argv[1])+"/fresh";fs::create_directories(fresh);std::string kept=game_root;game_root=fresh;
+  orbisdesk::InstalledRecord api;api.steamstub=false;for(auto& check:api.checks)check.steamstub=false;
+  assert(RecommendedLaunchMode(api)==kModeApi&&DefaultLaunchMode(fresh,api)==kModeApi);
+  assert(DefaultLaunchMode(fresh,record)==-1);  /* SteamStub: Online is the recommended one, not put in by itself */
+  orbisdesk::InstalledRecord old=api;old.format=1;assert(DefaultLaunchMode(fresh,old)==-1);  /* Verify first */
+  assert(ApplyLaunchMode(game,api,kModeApi)&&orbisdesk::emulated&&CurrentLaunchMode(fresh)==kModeApi);
+  assert(DefaultLaunchMode(fresh,api)==-1);
+  fs::create_directories(kLaunchPlanDir);std::ofstream(kLaunchPlanDir+"/19680.next")<<"coldclient\n";
+  pad={STEAM_UI_UP,STEAM_UI_CROSS};assert(LaunchModeMenu(game,page,api)&&CurrentLaunchMode(fresh)==kModeDirect);
+  assert(!fs::exists(kLaunchPlanDir+"/19680.next"));  /* 05.87: Triangle's choice drops the overlay's older one */
+  assert(UserChoseLaunchMode(fresh)&&DefaultLaunchMode(fresh,api)==-1);  /* Direct chosen by hand stays */
+  game_root=kept;}
  assert(!fs::exists(std::string(argv[1])+"/two/game.exe"+PW_STEAMSTUB_SUFFIX));
  puts("PASS actual launch modes: old ColdClient unchanged, Online Steam mode and its online launch plan, protected DLL restore failure, opt-in, Play and plan, disable, failures/rollback, missing payload, EXE unchanged");
 }
