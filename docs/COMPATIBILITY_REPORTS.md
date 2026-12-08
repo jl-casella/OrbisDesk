@@ -24,10 +24,10 @@ game** on the site. The form asks for:
 | Setting | Where it is set | Values |
 | --- | --- | --- |
 | Architecture | the program | `32`, `64`, `dos`, `unknown` |
-| Execution mode | winecfg → Applications → Execution mode; Big Picture → Game Options ([pw_execution_mode.h](../platform/ps4/pw_execution_mode.h)) | `auto`, `guest`, `separate`, `exclusive`, `translator` |
+| Execution mode | winecfg → Applications → Execution mode; L3+R3 → SYSTEM → EXECUTION MODE ([pw_execution_mode.h](../platform/ps4/pw_execution_mode.h)) | `auto`, `guest`, `separate`, `exclusive`, `translator` |
 | Steam launch mode | Big Picture → Triangle → Launch mode ([STEAM_BIG_PICTURE.md](STEAM_BIG_PICTURE.md)) | `direct`, `api`, `coldclient`, `compat`, `online` |
 | Steam launch executable | Big Picture → EXECUTABLE | a path inside the game folder |
-| DLL overrides | winecfg → Applications → DLL preset / Overrides; Big Picture → Game Options (`AppDefaults\<exe>\DllOverrides`) | `dll=order`, order `native`, `builtin`, `native,builtin`, `builtin,native`, `disabled` |
+| DLL overrides | winecfg → Libraries (program at the left, preset and overrides at the right); L3+R3 → SYSTEM → DLL OVERRIDES (`AppDefaults\<exe>\DllOverrides`) | `dll=order`, order `native`, `builtin`, `native,builtin`, `builtin,native`, `disabled` |
 | Renderer | L3+R3 → GRAPHICS → RENDERER ([OVERLAY_MENU.md](OVERLAY_MENU.md)) | `default`, `dxvk-vulkan`, `dxvk-gl`, `wined3d-vulkan`, `wined3d-gl` |
 | FPS limit | L3+R3 → PERFORMANCE | `30` (default), `off`, `60`, `auto` |
 | Frame generation, stretch, swap sticks, swap A/B and X/Y, right stick mouse | L3+R3 | on or off |

@@ -182,66 +182,6 @@ std::uint32_t U16(const std::string& d, std::size_t at) {
 std::uint32_t U32(const std::string& d, std::size_t at) {
   return at + 4 <= d.size() ? U16(d, at) | U16(d, at + 2) << 16 : 0;
 }
-bool ReadAt(int fd, std::uint64_t offset, std::size_t size, std::string* out);
-
-std::vector<std::string> PeImports(const std::string& path) {
-  std::vector<std::string> names;
-  const int fd = open(path.c_str(), O_RDONLY);
-  if (fd < 0) return names;
-  std::string dos, nt;
-  if (!ReadAt(fd, 0, 64, &dos) || dos.compare(0, 2, "MZ") != 0) { close(fd); return names; }
-  const std::uint32_t pe = U32(dos, 0x3c);
-  if (pe > (1u << 20) || !ReadAt(fd, pe, 24, &nt) || nt.compare(0, 4, std::string("PE\0\0", 4)) != 0) {
-    close(fd); return names;
-  }
-  const std::uint32_t sections = U16(nt, 6), optional_size = U16(nt, 20);
-  if (!optional_size || optional_size > 4096) { close(fd); return names; }
-  std::string optional;
-  if (!ReadAt(fd, pe + 24, optional_size, &optional)) { close(fd); return names; }
-  const std::uint32_t magic = U16(optional, 0);
-  if ((magic != 0x10b && magic != 0x20b) || sections == 0 || sections > 96) { close(fd); return names; }
-  const std::size_t count_offset = magic == 0x20b ? 108 : 92;
-  const std::size_t directories = magic == 0x20b ? 112 : 96;
-  if (count_offset + 4 > optional.size() || directories + 16 > optional.size() || U32(optional, count_offset) <= 1) {
-    close(fd); return names;
-  }
-  const std::uint32_t import_rva = U32(optional, directories + 8), import_size = U32(optional, directories + 12);
-  if (!import_rva || !import_size || import_size > (1u << 20)) {
-    close(fd); return names;
-  }
-  std::string section_data;
-  if (!ReadAt(fd, pe + 24 + optional_size, sections * 40u, &section_data)) { close(fd); return names; }
-  auto raw_offset = [&](std::uint32_t rva, std::uint64_t* raw) {
-    for (std::uint32_t i = 0; i < sections; ++i) {
-      const std::size_t at = i * 40u;
-      const std::uint32_t va = U32(section_data, at + 12), raw_size = U32(section_data, at + 16), file = U32(section_data, at + 20);
-      const std::uint32_t span = std::max(U32(section_data, at + 8), raw_size);
-      if (rva >= va && rva - va < span && rva - va < raw_size) { *raw = static_cast<std::uint64_t>(file) + rva - va; return true; }
-    }
-    return false;
-  };
-  std::uint64_t table = 0;
-  if (!raw_offset(import_rva, &table)) { close(fd); return names; }
-  const unsigned descriptor_count = std::min(256u, import_size / 20u);
-  for (unsigned i = 0; i < descriptor_count; ++i) {
-    std::string descriptor;
-    if (!ReadAt(fd, table + i * 20u, 20, &descriptor)) break;
-    const std::uint32_t name_rva = U32(descriptor, 12);
-    if (!name_rva) break;
-    std::uint64_t name_at = 0;
-    if (!raw_offset(name_rva, &name_at)) continue;
-    std::string name;
-    if (!ReadAt(fd, name_at, 260, &name)) continue;
-    const auto nul = name.find('\0');
-    if (nul == std::string::npos) continue;
-    name.resize(nul);
-    name = LowerAscii(name);
-    if (name.size() > 4 && name.compare(name.size() - 4, 4, ".dll") == 0) name.resize(name.size() - 4);
-    if (!name.empty() && std::find(names.begin(), names.end(), name) == names.end()) names.push_back(name);
-  }
-  close(fd);
-  return names;
-}
 
 bool ReadAt(int fd, std::uint64_t offset, std::size_t size, std::string* out) {
   out->assign(size, '\0');
@@ -359,33 +299,6 @@ bool UnderAny(const std::string& unix_path, const std::vector<std::string>& root
 std::string LowerAscii(std::string text) {
   for (auto& c : text) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
   return text;
-}
-
-std::vector<std::string> ReadProgramImports(const std::string& unix_path) {
-  std::vector<std::string> imports = PeImports(unix_path);
-  const auto program_info = ReadExeInfo(unix_path);
-  const auto slash = unix_path.find_last_of('/');
-  const std::string directory = slash == std::string::npos ? "." : unix_path.substr(0, slash);
-  unsigned inspected = 0;
-  for (const auto& item : Items(directory)) {
-    const std::string name = LowerAscii(item.name);
-    if (item.type == DirItem::kDir || item.type == DirItem::kLink || name.size() < 5 ||
-        name.compare(name.size() - 4, 4, ".dll") != 0) continue;
-    // Games often LoadLibrary their own input/audio/graphics DLLs through another plugin rather than
-    // importing them from the main EXE. Include matching-architecture local DLLs as candidates and inspect their
-    // imports too, with a strict cap for large folders.
-    if (++inspected > 128) break;
-    const std::string local_path = directory + "/" + item.name;
-    const auto local_info = ReadExeInfo(local_path);
-    if (!local_info.pe || local_info.arch != program_info.arch) continue;
-    const std::string local_name = name.substr(0, name.size() - 4);
-    if (std::find(imports.begin(), imports.end(), local_name) == imports.end()) imports.push_back(local_name);
-    for (const auto& imported : PeImports(local_path))
-      if (std::find(imports.begin(), imports.end(), imported) == imports.end()) imports.push_back(imported);
-    if (imports.size() >= 256) break;
-  }
-  std::sort(imports.begin(), imports.end());
-  return imports;
 }
 
 std::string CleanName(const std::string& name) {

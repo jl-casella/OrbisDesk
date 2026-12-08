@@ -2766,6 +2766,9 @@ revise('desktop.c','''        if (!using_root && enable_launchers)
 # The pinned build's own commands for the explorer objects and link, from make -n.
 registry_worker=ROOT/'platform/ps4/pw_overlay_registry_guest.inc.c'
 shutil.copyfile(registry_worker,overlay/registry_worker.name)
+# EXECUTION MODE and DLL PRESET: the worker shares winecfg's execution profiles and DLL presets
+registry_headers=[ROOT/'platform/ps4'/h for h in ('pw_execution_mode.h','pw_dll_presets.h','pw_dll_preset_table.h')]
+for header in registry_headers:shutil.copyfile(header,overlay/header.name)
 revise('startmenu.c','static int orbis_root_mode(void)',
        '#include "pw_overlay_registry_guest.inc.c"\n\nstatic int orbis_root_mode(void)',
        '04.58: independent desktop registry worker; no first-guest requirement.')
@@ -2792,6 +2795,7 @@ for command in commands:
 target=out/'explorer.exe';shutil.copyfile(work/'explorer.exe',target)
 manifest={'schema_version':1,'wine_commit':commit,'explorer':{'path':'explorer.exe','sha256':sha(target)},
           'registry_worker_source_sha256':sha(ROOT/'platform/ps4/pw_overlay_registry_guest.inc.c'),
+          'registry_worker_headers_sha256':{h.name:sha(h) for h in registry_headers},
           'revisions':revisions,'commands':commands,
           'overlay_sha256':{p.name:sha(p) for p in sorted(overlay.glob('*.c'))},
           'open_protocol_sha256':sha(ROOT/'platform/ps4/pw_shell_open.h'),

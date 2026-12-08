@@ -53,9 +53,6 @@ struct ExeInfo {
   std::string product;  // UTF-8, "" when none
 };
 ExeInfo ReadExeInfo(const std::string& unix_path);
-// Bounded import-table reader for the executable and its neighboring local DLLs. Names are lower-case
-// basenames without .dll; malformed or non-PE inputs return the imports read so far.
-std::vector<std::string> ReadProgramImports(const std::string& unix_path);
 
 // A .lnk's target ([MS-SHLLINK]: LinkInfo's local base path, else the relative path), arguments and folder.
 struct LinkTarget {

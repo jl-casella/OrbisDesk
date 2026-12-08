@@ -29,20 +29,19 @@
 #include "steam_computer_name.h"
 
 #include "../../platform/ps4/pw_shell_open.h"  /* the launch requests' environment line */
-#include "../../platform/ps4/pw_execution_mode.h" /* desktop and Big Picture share the full-path execution profile */
 
 /* Wine's MemoryWineLoadUnixLibByName (include/winternl.h), and the pad profile call's parameters
  * (tools/build-xinput-hw.py, struct xinput_profile_params) */
 #define MEMORY_WINE_LOAD_UNIX_LIB_BY_NAME 1002
 struct pad_profile_params {
-    char exe[1024];
+    char exe[1024];  /* the 1024-byte xinput profile buffer */
     UINT32 load;
 };
 typedef NTSTATUS(WINAPI *unix_call_dispatcher)(UINT64 handle, unsigned int code, void *args);
 NTSTATUS WINAPI NtQueryVirtualMemory(HANDLE process, LPCVOID address, ULONG klass, PVOID buffer, SIZE_T length,
                                      SIZE_T *result);
 
-/* A request to the title's native side (native/hw_pad.c): `request` in, its answer (at most 259 bytes) out. 0 when it
+/* A request to the title's native side (native/hw_pad.c): `request` in, its answer (at most 1023 bytes) out. 0 when it
  * answered; 1 when the native side can't be reached here; 2 when the call failed. */
 static int native_request(const char *request, char *answer, size_t size)
 {
@@ -349,118 +348,6 @@ static int apply_registry_seed(const WCHAR *seed_path, const WCHAR *state_path, 
         WriteFile(log, line, (DWORD)strlen(line), &wrote, NULL);
         CloseHandle(log);
     }
-    return 1;
-}
-
-/* The per-executable sidecar is edited by Wine Configuration and Big Picture. It is separate from registry.seed:
- * seeds are one-time first-install data, whereas these choices can change at any time and survive package updates. */
-static int setting_name_ok(const char *name)
-{
-    if (!name || !*name || strlen(name) > 32) return 0;
-    for (; *name; ++name) if (!((*name >= 'a' && *name <= 'z') || (*name >= '0' && *name <= '9') ||
-                                *name == '_' || *name == '.' || *name == '-')) return 0;
-    return 1;
-}
-
-static int setting_order_ok(const char *order)
-{
-    return !strcmp(order, "native") || !strcmp(order, "builtin") || !strcmp(order, "native,builtin") ||
-           !strcmp(order, "builtin,native") || !strcmp(order, "disabled");
-}
-
-static int apply_game_settings(const WCHAR *program)
-{
-    WCHAR path[MAX_PATH * 2], normalized[MAX_PATH], execution_key[MAX_PATH + 64];
-    size_t length = wcslen(program);
-    if (!length) return 1;
-    if (length + 24 >= sizeof(path) / sizeof(path[0])) return 0;
-    wcscpy(path, program);
-    wcscat(path, L".orbisdesk-settings");
-    HANDLE file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING,
-                              FILE_ATTRIBUTE_NORMAL, NULL);
-    if (file == INVALID_HANDLE_VALUE) return GetLastError() == ERROR_FILE_NOT_FOUND || GetLastError() == ERROR_PATH_NOT_FOUND;
-    char data[4096] = {0}; DWORD got = 0;
-    const BOOL read_ok = ReadFile(file, data, sizeof(data) - 1, &got, NULL);
-    CloseHandle(file);
-    if (!read_ok || got >= sizeof(data) - 1) return 0;
-    data[got] = 0;
-    char mode[32] = {0}, overrides[2048] = {0}, dll_names[16][33], dll_orders[16][32];
-    size_t dll_count = 0;
-    for (char *line = data; line && *line;) {
-        char *next = strchr(line, '\n'); if (next) *next++ = 0;
-        size_t n = strlen(line); if (n && line[n - 1] == '\r') line[n - 1] = 0;
-        if (!strncmp(line, "execution_mode=", 15)) {
-            if (strlen(line + 15) >= sizeof(mode)) return 0;
-            lstrcpynA(mode, line + 15, sizeof(mode));
-        } else if (!strncmp(line, "dll_overrides=", 14)) {
-            if (strlen(line + 14) >= sizeof(overrides)) return 0;
-            lstrcpynA(overrides, line + 14, sizeof(overrides));
-        }
-        line = next;
-    }
-    const int has_overrides = overrides[0] || strstr(data, "dll_overrides=");
-    if (has_overrides) {
-        char *cursor = overrides;
-        while (*cursor) {
-            if (dll_count >= 16) return 0;
-            char *end = strchr(cursor, ';'); if (end) *end = 0;
-            char *equals = strchr(cursor, '=');
-            if (!equals || equals == cursor || !equals[1]) return 0;
-            *equals++ = 0;
-            for (char *p = cursor; *p; ++p) *p = (char)tolower((unsigned char)*p);
-            if (!setting_name_ok(cursor) || !setting_order_ok(equals) || strlen(equals) >= sizeof(dll_orders[0])) return 0;
-            for (size_t i = 0; i < dll_count; ++i) if (!strcmp(dll_names[i], cursor)) return 0;
-            lstrcpynA(dll_names[dll_count], cursor, sizeof(dll_names[0]));
-            lstrcpynA(dll_orders[dll_count], equals, sizeof(dll_orders[0]));
-            ++dll_count;
-            if (!end) break;
-            cursor = end + 1;
-        }
-    }
-    if (mode[0]) {
-        int valid = 0;
-        static const char *const modes[] = {"auto", "guest", "separate", "exclusive", "translator"};
-        for (unsigned i = 0; i < sizeof(modes) / sizeof(modes[0]); ++i) if (!_stricmp(mode, modes[i])) { valid = 1; break; }
-        if (!valid || !pw_execution_key(program, normalized, execution_key)) return 0;
-        HKEY key;
-        LONG rc = RegCreateKeyExW(HKEY_CURRENT_USER, execution_key, 0, NULL, 0, KEY_SET_VALUE, NULL, &key, NULL);
-        if (rc) return 0;
-        rc = RegSetValueExW(key, L"ExecutablePath", 0, REG_SZ, (const BYTE *)normalized,
-                            (DWORD)((wcslen(normalized) + 1) * sizeof(WCHAR)));
-        WCHAR wide_mode[32];
-        if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, mode, -1, wide_mode, 32)) rc = ERROR_INVALID_DATA;
-        if (!rc) rc = RegSetValueExW(key, L"Mode", 0, REG_SZ, (const BYTE *)wide_mode,
-                                     (DWORD)((wcslen(wide_mode) + 1) * sizeof(WCHAR)));
-        RegCloseKey(key);
-        if (rc) return 0;
-    }
-    if (has_overrides) {
-        WCHAR base[MAX_PATH], dll_key[MAX_PATH + 64];
-        lstrcpynW(base, program, MAX_PATH);
-        WCHAR *slash = wcsrchr(base, L'\\'); if (!slash || !slash[1]) return 0;
-        WCHAR *exe = slash + 1;
-        swprintf(dll_key, sizeof(dll_key) / sizeof(*dll_key), L"Software\\Wine\\AppDefaults\\%ls\\DllOverrides", exe);
-        HKEY key;
-        LONG rc = RegCreateKeyExW(HKEY_CURRENT_USER, dll_key, 0, NULL, 0, KEY_SET_VALUE | KEY_QUERY_VALUE, NULL, &key, NULL);
-        if (rc) return 0;
-        for (DWORD index = 0;;) {
-            char name[64]; DWORD name_size = sizeof(name);
-            rc = RegEnumValueA(key, index, name, &name_size, NULL, NULL, NULL, NULL);
-            if (rc == ERROR_NO_MORE_ITEMS) break;
-            if (rc) { RegCloseKey(key); return 0; }
-            if (RegDeleteValueA(key, name)) { RegCloseKey(key); return 0; }
-        }
-        for (size_t i = 0; i < dll_count; ++i) {
-            WCHAR wide_name[40], wide_order[40];
-            if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, dll_names[i], -1, wide_name, 40) ||
-                !MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, dll_orders[i], -1, wide_order, 40)) { RegCloseKey(key); return 0; }
-            rc = RegSetValueExW(key, wide_name, 0, REG_SZ, (const BYTE *)wide_order,
-                                (DWORD)((wcslen(wide_order) + 1) * sizeof(WCHAR)));
-            if (rc) { RegCloseKey(key); return 0; }
-        }
-        RegCloseKey(key);
-    }
-    RegFlushKey(HKEY_CURRENT_USER);
     return 1;
 }
 
@@ -969,12 +856,11 @@ static int start_plan(const char *how, unsigned long app, const char *extra)
         report_run(how, app, args, "none", 0, 0);
         return 3;
     }
-    char state[16], message[512], image[MAX_PATH * 3], program[MAX_PATH * 3], command[3072], directory[MAX_PATH * 3], ini[8];
+    char state[16], message[512], image[MAX_PATH * 3], command[3072], directory[MAX_PATH * 3], ini[8];
     char seed[MAX_PATH * 3] = {0}, seed_state[MAX_PATH * 3] = {0};
     plan_value(plan, "state", state, sizeof(state));
     plan_value(plan, "message", message, sizeof(message));
     plan_value(plan, "image", image, sizeof(image));
-    plan_value(plan, "program", program, sizeof(program));
     plan_value(plan, "command", command, sizeof(command));
     plan_value(plan, "directory", directory, sizeof(directory));
     plan_value(plan, "ini", ini, sizeof(ini));
@@ -999,15 +885,6 @@ static int start_plan(const char *how, unsigned long app, const char *extra)
             report_run(how, app, args, "registry-seed", 0, ERROR_INVALID_DATA);
             report_seed_failure(app, failure);
             show_utf8(failure[0] ? failure : "THE REGISTRY SEED COULD NOT BE APPLIED.", MB_ICONERROR);
-            return 1;
-        }
-    }
-    if (program[0]) {
-        WCHAR wide_program[MAX_PATH * 3];
-        if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, program, -1, wide_program, MAX_PATH * 3) ||
-            !apply_game_settings(wide_program)) {
-            report_run(how, app, args, "game-settings", 0, ERROR_INVALID_DATA);
-            show_utf8("THE GAME'S EXECUTION OR DLL SETTINGS COULD NOT BE APPLIED.", MB_ICONERROR);
             return 1;
         }
     }

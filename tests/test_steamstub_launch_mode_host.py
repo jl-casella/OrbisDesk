@@ -80,7 +80,6 @@ static Shortcuts WriteGameShortcuts(uint32_t,const std::string&,const InstallRes
 }
 constexpr const char* kColdClientFile=".orbisdesk-coldclient.txt";
 constexpr const char* kLaunchModeFile=".orbisdesk-launch-mode.txt";
-constexpr const char* kGameSettingsSuffix=".orbisdesk-settings";
 static std::string kLaunchPlanDir;
 static std::string cold_dir;
 #define kColdClientDir cold_dir
@@ -101,8 +100,13 @@ code += part('struct LaunchPlan {','bool RefreshLaunchPlan(')
 code += part('enum class NonSteamSeedRoute {','bool PlayGame(')
 code += part('enum LaunchMode {','bool LaunchModeMenu(const Game& game, const bp::GameView& page, const orbisdesk::InstalledRecord& record);')
 code += part('std::string LaunchModeText(', '// Triangle on an installed')
+code += 'bool ApplyLaunchMode(const Game& game, const orbisdesk::InstalledRecord& record, int selected);\n'  # 05.84
+code += 'void WriteLaunchModes(const Game&) {}\n'  # 05.84: the overlay's file, not part of this check
+code += ('std::string LaunchModesPath(std::uint32_t app, const char* suffix) '
+         '{return kLaunchPlanDir+"/"+std::to_string(app)+suffix;}\n')  # 05.87: ApplyLaunchMode drops <app>.next
 code += part('bool LaunchModeMenu(const Game& game, const bp::GameView& page, const orbisdesk::InstalledRecord& record) {',
              'std::string ArchName(')
+code += part('int DefaultLaunchMode(', '// 1 when a pending mode')  # 05.85
 code += r'''
 int main(int argc,char** argv){
  assert(argc==2);game_root=std::string(argv[1])+"/one";cold_dir=std::string(argv[1])+"/cold";
@@ -139,10 +143,9 @@ int main(int argc,char** argv){
  assert(LaunchModeUnavailable(kModeOnline,game_root,record).empty());
  assert(ShortcutThroughLauncher(game.app,game_root));  // its shortcuts and tile: steam-open --play, which asks Big Picture
  auto online_plan=PlanLaunch(game.app,record,game_root);
- assert(online_plan.ok&&online_plan.online&&online_plan.start.image==game_root+"/game.exe"&&
-        online_plan.game_program==game_root+"/game.exe"&&online_plan.ini.empty());
+ assert(online_plan.ok&&online_plan.online&&online_plan.start.image==game_root+"/game.exe"&&online_plan.ini.empty());
  pad={STEAM_UI_DOWN,STEAM_UI_CROSS};assert(LaunchModeMenu(game,page,record));
- assert(CurrentLaunchMode(game_root)==kModeDirect&&ShortcutThroughLauncher(game.app,game_root));
+ assert(CurrentLaunchMode(game_root)==kModeDirect&&!ShortcutThroughLauncher(game.app,game_root));
  std::ofstream(game_root+"/registry.seed")<<"[HKCU\\Software\\Example]\\n\"Key\"=string:\"value\"\\n";
  record.steamstub=false;for(auto& check:record.checks)check.steamstub=false;
  registry_seed_state="pending";
@@ -150,11 +153,11 @@ int main(int argc,char** argv){
  assert(seeded_plan.ok&&seeded_plan.registry_seed==game_root+"/registry.seed");
  assert(seeded_plan.registry_state==game_root+"/registry.seed.state");
  assert(ShortcutThroughLauncher(game.app,game_root));
- registry_seed_prefix="0123456789abcdef";registry_seed_state="applied 0123456789abcdef";assert(ShortcutThroughLauncher(game.app,game_root));
+ registry_seed_prefix="0123456789abcdef";registry_seed_state="applied 0123456789abcdef";assert(!ShortcutThroughLauncher(game.app,game_root));
  registry_seed_prefix="fedcba9876543210";assert(ShortcutThroughLauncher(game.app,game_root));
  registry_seed_prefix.clear();assert(ShortcutThroughLauncher(game.app,game_root));registry_seed_prefix="0123456789abcdef";
  registry_seed_state="failed";assert(ShortcutThroughLauncher(game.app,game_root));
- fs::remove(game_root+"/registry.seed");assert(ShortcutThroughLauncher(game.app,game_root));
+ fs::remove(game_root+"/registry.seed");assert(!ShortcutThroughLauncher(game.app,game_root));
  registry_seed_state.clear();
  Game imported;imported.app=0x80000001u;imported.name="imported";imported.non_steam=true;
  imported.ns.id=imported.app;imported.ns.program=game_root+"/game.exe";imported.ns.folder=game_root;imported.ns.options="-windowed";
@@ -174,13 +177,6 @@ int main(int argc,char** argv){
  assert(PrepareNonSteamRegistrySeed(imported,&retry_launch)==NonSteamSeedRoute::kReady&&registry_seed_state=="failed");
  assert(retry_launch.image=="C:\\orbis\\steam-open.exe");
  fs::remove(game_root+"/registry.seed");registry_seed_state.clear();
- std::ofstream(game_root+"/game.exe.orbisdesk-settings")<<"execution_mode=guest\n";
- assert(PrepareNonSteamRegistrySeed(imported,&imported_launch)==NonSteamSeedRoute::kReady);
- assert(imported_launch.image=="C:\\orbis\\steam-open.exe");
- assert(ReadAll(kLaunchPlanDir+"/"+std::to_string(imported.app)+".plan",&imported_plan,&error));
- assert(imported_plan.find("program="+game_root+"/game.exe\n")!=std::string::npos&&
-        imported_plan.find("registry_seed=")==std::string::npos);
- fs::remove(game_root+"/game.exe.orbisdesk-settings");
  record.steamstub=true;for(auto& check:record.checks)check.steamstub=true;
  orbisdesk::emulated=true;orbisdesk::restore_fail=true;
  pad={STEAM_UI_DOWN,STEAM_UI_DOWN,STEAM_UI_DOWN,STEAM_UI_CROSS};
@@ -193,6 +189,19 @@ int main(int argc,char** argv){
  assert(!LaunchModeUnavailable(kModeCompat,game_root,record).empty());
  assert(ColdClientFilesReady()&&!ColdClientFilesReady(true));
  assert(ReadAll(game_root+"/game.exe",&contents,&error)&&contents=="EXE unchanged");
+ {/* 05.85: unchosen, a Steam API game (Balatro) starts with the emulator; a SteamStub one (Online) or a chosen mode stays */
+  std::string fresh=std::string(argv[1])+"/fresh";fs::create_directories(fresh);std::string kept=game_root;game_root=fresh;
+  orbisdesk::InstalledRecord api;api.steamstub=false;for(auto& check:api.checks)check.steamstub=false;
+  assert(RecommendedLaunchMode(api)==kModeApi&&DefaultLaunchMode(fresh,api)==kModeApi);
+  assert(DefaultLaunchMode(fresh,record)==-1);  /* SteamStub: Online is the recommended one, not put in by itself */
+  orbisdesk::InstalledRecord old=api;old.format=1;assert(DefaultLaunchMode(fresh,old)==-1);  /* Verify first */
+  assert(ApplyLaunchMode(game,api,kModeApi)&&orbisdesk::emulated&&CurrentLaunchMode(fresh)==kModeApi);
+  assert(DefaultLaunchMode(fresh,api)==-1);
+  fs::create_directories(kLaunchPlanDir);std::ofstream(kLaunchPlanDir+"/19680.next")<<"coldclient\n";
+  pad={STEAM_UI_UP,STEAM_UI_CROSS};assert(LaunchModeMenu(game,page,api)&&CurrentLaunchMode(fresh)==kModeDirect);
+  assert(!fs::exists(kLaunchPlanDir+"/19680.next"));  /* 05.87: Triangle's choice drops the overlay's older one */
+  assert(UserChoseLaunchMode(fresh)&&DefaultLaunchMode(fresh,api)==-1);  /* Direct chosen by hand stays */
+  game_root=kept;}
  assert(!fs::exists(std::string(argv[1])+"/two/game.exe"+PW_STEAMSTUB_SUFFIX));
  puts("PASS actual launch modes: old ColdClient unchanged, Online Steam mode and its online launch plan, protected DLL restore failure, opt-in, Play and plan, disable, failures/rollback, missing payload, EXE unchanged");
 }

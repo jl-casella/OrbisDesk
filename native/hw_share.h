@@ -43,7 +43,7 @@ static int pw_share_exe_ok(const char *exe)
 }
 /* DLL overrides as the registry worker sends them ("name:order|..."; an order may hold spaces or capitals):
  * lower case, no spaces, ".dll" dropped, an empty order is "disabled"; only valid names and Wine's orders kept.
- * Include d3d8/d3d9 too: Big Picture and Wine Configuration now set these per executable. Returns the number kept. */
+ * d3d8/d3d9 are included: RENDERER and winecfg set them per executable. Returns the number kept. */
 static int pw_share_dlls(const char *raw,char *out,size_t size)
 {
     static const char *const orders[]={"native","builtin","native,builtin","builtin,native","disabled"};
