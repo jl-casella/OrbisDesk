@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #include <sys/socket.h>
@@ -1464,7 +1465,7 @@ int main(void)
      * with controller input (native/hw_pad.c); explorer runs until the app closes. */
     enum {MAX_LAUNCH_ARGS=16};  /* W265 (W263: PoP, Worms 3D): was 6, as the switch's */
     static char exe_arg[300],wine_args[MAX_LAUNCH_ARGS][300];
-    char *args[29+MAX_LAUNCH_ARGS+MAX_SWITCH_ENV+HW_GPU_ENV_MAX]={"wine-" HW_BUILD,"--prepared-prefix",exe_arg,"--env=WINE_PS5_DESKTOP=1280x720"};
+    char *args[30+MAX_LAUNCH_ARGS+MAX_SWITCH_ENV+HW_GPU_ENV_MAX]={"wine-" HW_BUILD,"--prepared-prefix",exe_arg,"--env=WINE_PS5_DESKTOP=1280x720"};
     int argc=4;
     snprintf(exe_arg,sizeof(exe_arg),"--wine-exe=" HW_EXE);
     /* W043: a program started from the desktop (HW_NEXT) comes first, once */
@@ -1586,28 +1587,27 @@ int main(void)
     static char dxvk_warn[]="--env=DXVK_LOG_LEVEL=warn",dxvk_error[]="--env=DXVK_LOG_LEVEL=error";
     static char dxvk_info[]="--env=DXVK_LOG_LEVEL=info",dxvk_workers[]="--env=PW_DXVK_WORKERS_TRACE=1";
     int dxvk_worker_trace=0;
-    struct stat dxvk_info_marker;
-    int dxvk_info_requested=stat("/data/orbisdesk/dxvk-info.txt",&dxvk_info_marker)==0;
 #if PW_PERF_DIAGNOSTICS
     dxvk_worker_trace=pw_perf_on();
 #endif
     args[argc++]=dxvk_path;
-    args[argc++]=(dxvk_worker_trace||dxvk_info_requested)?dxvk_info:pw_trace_on()?dxvk_warn:dxvk_error;
+    args[argc++]=dxvk_worker_trace?dxvk_info:pw_trace_on()?dxvk_warn:dxvk_error;
     if(dxvk_worker_trace)args[argc++]=dxvk_workers;
-    if(dxvk_info_requested) note(HW_BUILD " DXVK info logging enabled by /data/orbisdesk/dxvk-info.txt\n");
     /* W086: the MangoHud Vulkan layer (implicit, registered in the prefix) is on for every
      * Vulkan and OpenGL (Zink) program */
     static char mangohud[]="--env=MANGOHUD=1";
     args[argc++]=mangohud;
-    /* TQ DX11 A/B: the i386 MangoHud layer enters vkCreateInstance but has not returned before the launch stalls.
-     * Keep the global HUD enabled; use the layer manifest's disable switch for Titan Quest only to isolate its hook. */
+    /* Titan Quest (issue 210): with the i386 MangoHud layer, DXVK's vkCreateInstance entered MangoHud's hook and did not
+     * return, and the DX11 renderer stayed black (05.22 run 0023). Without the layer DXVK enumerated its adapter and
+     * the game ran (run 0024). The defect inside the layer is not known; the layer's own DISABLE_MANGOHUD switch turns
+     * it off for TQ.exe only, and every other program keeps the HUD. */
     {
-        const char *exe_name=strrchr(exe_arg+11,'\\');
         static char tq_no_hud[]="--env=DISABLE_MANGOHUD=1";
+        const char *exe_name=strrchr(exe_arg+11,'\\');
         if(!exe_name) exe_name=strrchr(exe_arg+11,'/');
-        if(exe_name && !strcmp(exe_name+1,"TQ.exe")) {
+        if(exe_name && !strcasecmp(exe_name+1,"TQ.exe")) {
             args[argc++]=tq_no_hud;
-            note(HW_BUILD " TQ DX11 A/B: MangoHud layer disabled for TQ.exe\n");
+            note(HW_BUILD " MangoHud layer off for TQ.exe (DISABLE_MANGOHUD=1)\n");
         }
     }
     /* Hardware 2026-11-16: MangoJuice saved the HUD options and MangoHud ignored every one of them, drawing
@@ -1783,21 +1783,14 @@ int main(void)
      * Wine's builtin, and opengl32native.txt is no longer read. */
     {
         /* W267 (W266: Call of Duty alone stopped in zink's screen: the Khronos loader loaded DXVK's dxgi, which started
-         * DXVK inside it): Wine's builtin dxgi, as explorer's world (AppDefaults\\explorer.exe, W190). A D3D title
-         * that runs DXVK's D3D stack end to end can opt into its matching dxgi with C:\\orbis\\dxginative.txt. */
+         * DXVK inside it): Wine's builtin dxgi, as explorer's world (AppDefaults\\explorer.exe, W190) */
         static char gl32_native[]="--env=WINEDLLOVERRIDES=opengl32=n,b;dxgi=b";
-        static char gl32_native_dxgi[]="--env=WINEDLLOVERRIDES=opengl32=n,b;dxgi=n";
+        OrbisKernelStat gl32_marker;
+        /* PR 147: a relaunch with its own winecfg Libraries override of dxgi keeps it (relaunch_profile_read; MDK's
+         * Direct3D 11 device is DXVK's and needs DXVK's dxgi, run-0155): each mode by its first letter (n, b) */
         static char gl32_profile[80];
-        OrbisKernelStat gl32_marker,dxgi_marker;
-        int dxgi_native=sceKernelStat("/data/wine-prefix/drive_c/orbis/dxginative.txt",&dxgi_marker)==0;
         if(sceKernelStat("/data/wine-prefix/drive_c/orbis/opengl32builtin.txt",&gl32_marker)!=0) {
-            /* PR 147: a relaunch with its own winecfg Libraries override of dxgi keeps it (relaunch_profile_read; MDK's
-             * Direct3D 11 device is DXVK's and needs DXVK's dxgi, run-0155): each mode by its first letter (n, b).
-             * The explicit dxginative.txt marker is the controlled-run override and takes precedence. */
-            if(dxgi_native) {
-                args[argc++]=gl32_native_dxgi;
-                note(HW_BUILD " PWGL opengl32 native (default; opengl32builtin.txt turns it off) dxgi=n (dxginative.txt)\n");
-            } else if(profile_dxgi[0]) {
+            if(profile_dxgi[0]) {
                 char order[16];size_t n=0;
                 for(const char *at=profile_dxgi;*at && n<sizeof(order)-2;) {
                     if(n) order[n++]=',';
@@ -1808,12 +1801,9 @@ int main(void)
                 order[n]=0;
                 snprintf(gl32_profile,sizeof(gl32_profile),"--env=WINEDLLOVERRIDES=opengl32=n,b;dxgi=%s",order);
                 args[argc++]=gl32_profile;
-                note(HW_BUILD " PWGL opengl32 native (default; opengl32builtin.txt turns it off) dxgi=%s (profile)\n",
-                     profile_dxgi);
-            } else {
-                args[argc++]=gl32_native;
-                note(HW_BUILD " PWGL opengl32 native (default; opengl32builtin.txt turns it off) dxgi=b\n");
-            }
+            } else args[argc++]=gl32_native;
+            note(HW_BUILD " PWGL opengl32 native (default; opengl32builtin.txt turns it off) dxgi=%s\n",
+                 profile_dxgi[0]?profile_dxgi:"b");
         }
     }
     if(pw_perf_level>0) {

@@ -36,4 +36,8 @@ The later OrbisDesk 05.22 test supersedes the pending validation above. In faili
 
 Build 05.22 added `DISABLE_MANGOHUD=1` only for `TQ.exe`, leaving the global MangoHud setting enabled for other programs. In run 0024, MangoHud's hook no longer appeared; DXVK completed Vulkan instance initialization and enumerated one adapter. Titan Quest reached the Immortal Throne main menu and then ran for about 15 minutes, producing roughly 25,900 frames at about 30 FPS. The user confirmed that the game works.
 
-This localizes the startup stall to the 32-bit MangoHud Vulkan layer's interaction with DXVK during TQ's DX11 startup. The exact defect inside MangoHud is still unknown. The TQ-only disable is the tested workaround; the DXVK fullscreen fallback and call-boundary traces remain in the branch. The temporary `/data/orbisdesk/launch.txt` used to start TQ automatically for this test was removed from the console afterward.
+This localizes the startup stall to the 32-bit MangoHud Vulkan layer's interaction with DXVK during TQ's DX11 startup. The exact defect inside MangoHud is still unknown. The TQ-only disable is the tested workaround. The DXVK fullscreen fallback (`67dba691`) stays in the rebuilt 32-bit `dxgi.dll`. The call-boundary traces, the `dxvk-info.txt` marker and the `dxginative.txt` marker were diagnostics for these runs and are not part of the merged change. The temporary `/data/orbisdesk/launch.txt` used to start TQ automatically for this test was removed from the console afterward.
+
+## Running Titan Quest in DX11
+
+Titan Quest needs DXVK's `dxgi.dll`, while every program starts with Wine's builtin one (`dxgi=b`). In winecfg, add `TQ.exe` under Applications and, on Libraries, an override of `dxgi` as native. A program run alone keeps its own `dxgi` override (PR 147, as MDK's Direct3D 11). OrbisDesk turns MangoHud off for `TQ.exe` by itself, with any capitalization of the name.
