@@ -12,6 +12,7 @@ constexpr char kStartupFile[] = ORBIS_DIR "/startup.ini";
 constexpr char kFavoritesFile[] = DATA_DIR "/favorites.txt";
 constexpr char kPlayedFile[] = DATA_DIR "/played.txt";
 constexpr char kInstallLocationFile[] = DATA_DIR "/install-location.txt";
+constexpr char kQueuedInstallsFile[] = DATA_DIR "/queued-installs.txt";
 constexpr char kArtDir[] = DATA_DIR "/art";
 // platform/ps4/pw_shell_open.h: Explorer's launch bridge (Z:\orbisdesk\process-p014\title-launch)
 constexpr char kTitleLaunchDir[] = ORBIS_DIR "/process-p014";
@@ -170,6 +171,53 @@ struct FinishedDownload {
   bool ok = false;
 };
 std::vector<FinishedDownload> finished_downloads;
+
+// Game installs queued from Big Picture. The Steam CM is shared by planning and the active download, so these are
+// app IDs only and are planned one at a time after the current download completes.
+std::vector<std::uint32_t> queued_installs;
+bool queued_install_auto_start = false;
+bool DownloadingApp(std::uint32_t app);
+
+bool IsInstallQueued(std::uint32_t app) {
+  return std::find(queued_installs.begin(), queued_installs.end(), app) != queued_installs.end();
+}
+void SaveQueuedInstalls() {
+  std::string text;
+  for (const auto app : queued_installs) text += std::to_string(app) + "\n";
+  if (!WriteText(kQueuedInstallsFile, text, 0600)) note("PWSTEAM install_queue saved=0 errno=%d", errno);
+}
+void LoadQueuedInstalls() {
+  queued_installs.clear();
+  std::string text;
+  int error = 0;
+  if (!ReadAll(kQueuedInstallsFile, &text, &error)) return;
+  for (std::size_t at = 0; at < text.size();) {
+    const auto end = text.find('\n', at);
+    const auto line = text.substr(at, end == std::string::npos ? std::string::npos : end - at);
+    char* tail = nullptr;
+    const unsigned long app = strtoul(line.c_str(), &tail, 10);
+    if (!line.empty() && tail && *tail == '\0' && app > 0 && app <= UINT32_MAX &&
+        std::find(queued_installs.begin(), queued_installs.end(), static_cast<std::uint32_t>(app)) == queued_installs.end())
+      queued_installs.push_back(static_cast<std::uint32_t>(app));
+    if (end == std::string::npos) break;
+    at = end + 1;
+  }
+}
+bool QueueInstall(std::uint32_t app) {
+  if (!app || IsInstallQueued(app) || DownloadingApp(app) || queued_installs.size() >= 100) return false;
+  queued_installs.push_back(app);
+  SaveQueuedInstalls();
+  note("PWSTEAM install_queue added app=%u count=%zu", app, queued_installs.size());
+  return true;
+}
+bool RemoveQueuedInstall(std::uint32_t app) {
+  const auto old_size = queued_installs.size();
+  queued_installs.erase(std::remove(queued_installs.begin(), queued_installs.end(), app), queued_installs.end());
+  if (old_size == queued_installs.size()) return false;
+  SaveQueuedInstalls();
+  note("PWSTEAM install_queue removed app=%u count=%zu", app, queued_installs.size());
+  return true;
+}
 
 // The Steam client's download, asked for while a game was downloading: it starts when that one ends
 // (CollectDownload), with this client context
