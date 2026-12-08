@@ -732,6 +732,7 @@ text=substitute(text,'''void *anon_mmap_alloc( size_t size, int prot )
 
     return mmap( NULL, size, prot, MAP_PRIVATE | MAP_ANON, -1, 0 );
 }''','''#ifdef __ORBIS__
+static int pw_direct_map( char *addr, size_t size, int unix_prot );
 static uintptr_t pw_anon_high_reserve_cursor = 0x1000000000ULL;
 
 static void *pw_anon_reserve_high( size_t size )
@@ -786,6 +787,29 @@ void *anon_mmap_alloc( size_t size, int prot )
         ERR( "PWVM reserve of %#zx bytes failed rc=%#x; trying high reservation/mmap\\n", size, rc );
         if (!is_wow64() && (ptr = pw_anon_reserve_high( size )) != MAP_FAILED)
             return ptr;
+    }
+    else
+    {
+        /* Cyberpunk 2077 (05.47 run-0137): with the kernel's range full, the 1 MiB chunk of Wine's page
+         * protection table (alloc_pages_vprot, read/write) failed here and the 4 GiB reservation that needed
+         * it returned STATUS_NO_MEMORY. Accessible memory then comes from a high reservation backed by
+         * zeroed direct memory (pw_direct_map), with the protection asked for. */
+        extern int pw_ps4_kernel_unmap( void *address, size_t bytes );
+        void *ptr = mmap( NULL, size, prot, MAP_PRIVATE | MAP_ANON, -1, 0 ), *high;
+
+        if (ptr != MAP_FAILED || is_wow64()) return ptr;
+        if ((high = pw_anon_reserve_high( size )) != MAP_FAILED)
+        {
+            if (!pw_direct_map( high, size, prot ))
+            {
+                if (prot != (PROT_READ | PROT_WRITE)) mprotect( high, size, prot );
+                ERR( "PWVM anon %#zx bytes prot %#x: direct memory at high %p\\n", size, prot, high );
+                return high;
+            }
+            pw_ps4_kernel_unmap( high, size );
+        }
+        errno = ENOMEM;
+        return MAP_FAILED;
     }
 #endif
     return mmap( NULL, size, prot, MAP_PRIVATE | MAP_ANON, -1, 0 );
