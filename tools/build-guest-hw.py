@@ -5249,6 +5249,8 @@ revise('kernelbase','process','''        for (k = 0; k < live_dir_count; k++)
 # 05.71 (PR 147, MDK run-0147, 04.97): MDKD3D.EXE presented frames, then faulted at libMangoHud.dll+0x9352 in the 32-bit
 # layer; it is on the list too. A program that runs alone (a relaunch) is the title's main program, not a guest: the
 # list is then checked against the main image, so the same answer reaches its Vulkan loader.
+# Titan Quest (issue 210, 05.22): with the i386 layer, TQ.exe's DXVK entered MangoHud's vkCreateInstance hook and did
+# not return (run 0023); without it the game ran (run 0024, DISABLE_MANGOHUD=1). It is on the list too.
 # 04.26 (run-0234, every MangoHud program that stops presenting): the closer counted MangoHud in front only while a
 # Vulkan swapchain had presented to the window in front in the last 2 s. A page that does not change presents nothing,
 # so with SeaMonkey in front the report went 0 and 1 (window=0x900ba presented=0) and ESTADISTICAS toggled the
@@ -5258,7 +5260,7 @@ revise('kernelbase','process','''#ifdef _WIN64
 /* W242: MangoHud counts for the program in front only (W240: one 64-bit program loaded it, and the''','''/* 04.26: the programs for which MangoHud is never shown (tools/build-guest-hw.py), by the guest EXE's file name */
 static BOOL ps4_guest_no_hud( struct ps4_guest *guest )
 {
-    static const WCHAR *const excluded[] = { L"seamonkey.exe", L"mdkd3d.exe" };
+    static const WCHAR *const excluded[] = { L"seamonkey.exe", L"mdkd3d.exe", L"tq.exe" };
     void *module = guest ? guest->module : NtCurrentTeb()->Peb->ImageBaseAddress;  /* alone: the main program */
     LDR_DATA_TABLE_ENTRY *mod;
     UINT i;
@@ -5271,7 +5273,7 @@ static BOOL ps4_guest_no_hud( struct ps4_guest *guest )
 }
 
 #ifdef _WIN64
-/* W242: MangoHud counts for the program in front only (W240: one 64-bit program loaded it, and the''','MangoHud is never shown for seamonkey.exe or mdkd3d.exe (04.26, 05.71).')
+/* W242: MangoHud counts for the program in front only (W240: one 64-bit program loaded it, and the''','MangoHud is never shown for seamonkey.exe, mdkd3d.exe or tq.exe (04.26, 05.71, issue 210).')
 revise('kernelbase','process','''    HWND hwnd = front ? front() : NULL, presented = NULL;
     const char *at = reply;
     int loaded = ps4_overlay_mangohud_loaded(), guest64 = 0, loaded32, hud;

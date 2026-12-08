@@ -15,6 +15,10 @@ def build(version, cache_mode='reuse'):
     require_clean_workspace()
     cache = ProductCache(cache_mode)
     prepare_sources()
+    # DXVK 2.7.1 is rebuilt for one targeted 32-bit DXGI fix. Its four submodules are pinned
+    # by the source commit's gitlinks; initialize them after the clean checkout is verified.
+    step('dxvk-submodules', ['git', '-C', ROOT / '.deps/dxvk/source', 'submodule',
+                            'update', '--init', '--recursive', '--depth', '1'])
     # The dependency blocks come from actions/cache, else from the prebuilt release assets of
     # prebuilt-blocks.lock.json when their key equals the computed one, else they are built here.
     graphics_reused = cache.use('graphics')
@@ -47,6 +51,8 @@ def build(version, cache_mode='reuse'):
                  'build-wfm', 'build-dos-runtime', 'build-games', 'make-icons', 'make-start-menu', 'make-app-icon'):
         python(name)
     python('build-guest-hw', '--process32-only')
+    # Issue #226: wmadmod.dll with FFmpeg's WMA decoders; --fetch downloads the pinned FFmpeg (tools/ffmpeg.lock.json)
+    python('build-wmadmod-hw', '--fetch')
     # MangoJuice: its pinned MSYS2 GTK4 runtime and Ubuntu host tools are downloaded here (mangojuice.lock.json)
     python('build-mangojuice-hw', '--fetch')
     step('product-assets', [sys.executable, ROOT / 'tools/ci/product-fixtures.py'])
