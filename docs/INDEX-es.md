@@ -226,6 +226,7 @@ Regenerar ambos idiomas: `python3 tools/build-doc-index.py`.
 - [CI-es.md](CI-es.md) — Ejecutar CI y medir la matriz de plataforma
 - [COMPATIBILITY_REPORTS-es.md](COMPATIBILITY_REPORTS-es.md) — Reportes y sitio de compatibilidad
 - [DESKTOP_BACKGROUND-es.md](DESKTOP_BACKGROUND-es.md) — Diálogo de fondo de escritorio: tus propias imágenes como fondo (borrador)
+- [FILE_DATES-es.md](FILE_DATES-es.md) — Fechas de archivo anteriores a 1980
 - [FPS_LIMIT-es.md](FPS_LIMIT-es.md) — Límite de FPS (por programa)
 - [FRAME_GENERATION-es.md](FRAME_GENERATION-es.md) — Generación de fotogramas (experimental)
 - [GUEST_COMPATIBILITY-es.md](GUEST_COMPATIBILITY-es.md) — Compatibilidad al iniciar guests: candidata 04.59
@@ -248,8 +249,10 @@ Regenerar ambos idiomas: `python3 tools/build-doc-index.py`.
 - [SEAMONKEY_RESPONSIVENESS-es.md](SEAMONKEY_RESPONSIVENESS-es.md) — La respuesta de SeaMonkey en la consola
 - [SERVER_KQUEUE-es.md](SERVER_KQUEUE-es.md) — El wineserver en proceso espera con kqueue
 - [SHADER_CACHE-es.md](SHADER_CACHE-es.md) — Compilación de shaders, tiempo de cuadro y la caché de shaders en disco
+- [TITAN_QUEST_DX11-es.md](TITAN_QUEST_DX11-es.md) — Investigación del inicio de Titan Quest con DX11
 - [UBISOFT_STANDIN-es.md](UBISOFT_STANDIN-es.md) — Launcher de Ubisoft: reemplazos sin conexión
 - [VCRUNTIME_FALLBACK-es.md](VCRUNTIME_FALLBACK-es.md) — Las DLL del runtime de Visual C++ después de desinstalar un redistribuible (04.92)
 - [WARCRAFT3-es.md](WARCRAFT3-es.md) — Warcraft III 1.07: las importaciones estáticas de Storm y los videos AVI de introducción
 - [WINE_MONO-es.md](WINE_MONO-es.md) — Wine Mono: programas .NET
+- [WMA_DECODER-es.md](WMA_DECODER-es.md) — Decodificación WMA: wmadmod.dll con FFmpeg
 - [WOW64_TRANSLATOR_MODE-es.md](WOW64_TRANSLATOR_MODE-es.md) — Modo con traductor de 32 bits y ajustes del reinicio
