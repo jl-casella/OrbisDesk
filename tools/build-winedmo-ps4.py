@@ -57,14 +57,18 @@ with tarfile.open(SOURCE) as archive:
     archive.extractall(SRC, filter='data')
 ffmpeg_source = SRC / 'ffmpeg-9.1'
 BUILD.mkdir()
+sdk_relative = os.path.relpath(SDK, BUILD)
 sdk_flags = ('--target=x86_64-pc-freebsd12-elf -fPIC -march=btver2 '
-             '-isysroot %s -isystem %s/include' % (SDK, SDK))
+             '-isysroot %s -isystem %s/include' % (sdk_relative, sdk_relative))
 link_flags = ('--target=x86_64-pc-freebsd12-elf -fuse-ld=lld -isysroot %s '
-              '-L%s/lib' % (SDK, SDK))
+              '-L%s/lib' % (sdk_relative, sdk_relative))
 configure = [str(ffmpeg_source / 'configure'), '--target-os=freebsd', '--arch=x86_64',
              '--enable-cross-compile', '--cc=clang ' + sdk_flags, '--ld=clang ' + link_flags,
-             '--extra-cflags=-D__ORBIS__ -fPIC -ffile-prefix-map=%s=.' % ROOT,
-             '--extra-ldflags=-nostdlib -fuse-ld=lld -Wl,--script,%s/link.x -L%s/lib' % (SDK, SDK),
+             # FFmpeg embeds its configure command in the linked object. Keep all paths in that command
+             # relative to BUILD so the runtime binary does not disclose the builder's checkout location.
+             '--extra-cflags=-D__ORBIS__ -fPIC -fdebug-compilation-dir=.',
+             '--extra-ldflags=-nostdlib -fuse-ld=lld -Wl,--script,%s/link.x -L%s/lib' %
+             (sdk_relative, sdk_relative),
              '--disable-programs', '--disable-doc', '--disable-everything', '--disable-avdevice',
              '--disable-avfilter', '--disable-swscale', '--disable-swresample', '--disable-network',
              '--disable-autodetect', '--disable-debug', '--disable-x86asm', '--disable-asm',
