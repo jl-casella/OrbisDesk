@@ -513,6 +513,17 @@ for arch,windows in (('i386-windows','syswow64'),('x86_64-windows','system32')):
     e=wmvcore_hw['modules'][arch]
     for target in (data/'wine/lib/wine'/arch/'wmvcore.dll',prefix/'drive_c/windows'/windows/'wmvcore.dll'):
         copy_verified(ROOT/'out/wmvcore-hw'/e['path'],target,e['sha256'])
+# Issue #226 (05.38 run-0097: Skyrim Special Edition's music and voices silent, wmadmod.dll not found 177 times):
+# wmadmod.dll decoding WMA, xWMA and XMA2 with FFmpeg's libavcodec (tools/build-wmadmod-hw.py). Wine's own
+# wmadmod.dll stays left out (it only forwards to winegstreamer). wmadmod.dll goes where wmvcore.dll goes; its
+# FFmpeg DLLs (avcodec-pw-63.dll, avutil-pw-61.dll, named apart from any game's own) to system32/syswow64.
+wmadmod_hw=json.loads((ROOT/'out/wmadmod-hw/manifest.json').read_text())
+if wmadmod_hw['builder_sha256']!=sha(ROOT/'tools/build-wmadmod-hw.py'):raise SystemExit('wmadmod differs from its builder')
+for arch,windows in (('i386-windows','syswow64'),('x86_64-windows','system32')):
+    for name,e in wmadmod_hw['modules'][arch].items():
+        targets=[prefix/'drive_c/windows'/windows/name]
+        if name=='wmadmod.dll':targets.append(data/'wine/lib/wine'/arch/name)
+        for target in targets:copy_verified(ROOT/'out/wmadmod-hw'/e['path'],target,e['sha256'])
 # W015: the PE64 GUI closure, fixtures and fonts, staged as run-linux-wine.py --wine-gui does.
 gui=json.loads((ROOT/'out/wine-gui/manifest.json').read_text())
 for e in gui['modules'].values():
@@ -1350,7 +1361,10 @@ from wine_product_seeds import declaration
 # newdev.dll)
 # dwrite.dll: its Unix side is now in the ELF (tools/build-unixlibs-ps4.py, platform/ps4/pw_dwrite_unix.c), and
 # MangoJuice's harfbuzz and pangowin32 import it; a copy only in the builtin folder still failed (run-0061).
-KEPT_LEFT_OUT={'appwiz.cpl','desk.cpl','inetcpl.cpl','joy.cpl','apisetschema.dll','newdev.dll','dwrite.dll'}
+# wmadmod.dll: Wine's is left out (it forwards to winegstreamer), but tools/build-wmadmod-hw.py's, staged above,
+# decodes with FFmpeg (issue #226). 05.40 removed it here and kept only the builtin folder's copy: Skyrim Special
+# Edition's XAudio2 still failed to load it (run-0100, c0000135 49 times) and its voices stayed silent.
+KEPT_LEFT_OUT={'appwiz.cpl','desk.cpl','inetcpl.cpl','joy.cpl','apisetschema.dll','newdev.dll','dwrite.dll','wmadmod.dll'}
 left_out_removed=[]
 for reason,names in declaration(ROOT/'tools/stage-wine-i386.py','W261_LEFT_OUT').items():
     for folder in (('system32',) if reason.startswith('x86_64 only') else ('system32','syswow64')):

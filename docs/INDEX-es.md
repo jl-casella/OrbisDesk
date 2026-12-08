@@ -254,4 +254,5 @@ Regenerar ambos idiomas: `python3 tools/build-doc-index.py`.
 - [VCRUNTIME_FALLBACK-es.md](VCRUNTIME_FALLBACK-es.md) — Las DLL del runtime de Visual C++ después de desinstalar un redistribuible (04.92)
 - [WARCRAFT3-es.md](WARCRAFT3-es.md) — Warcraft III 1.07: las importaciones estáticas de Storm y los videos AVI de introducción
 - [WINE_MONO-es.md](WINE_MONO-es.md) — Wine Mono: programas .NET
+- [WMA_DECODER-es.md](WMA_DECODER-es.md) — Decodificación WMA: wmadmod.dll con FFmpeg
 - [WOW64_TRANSLATOR_MODE-es.md](WOW64_TRANSLATOR_MODE-es.md) — Modo con traductor de 32 bits y ajustes del reinicio
