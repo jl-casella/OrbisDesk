@@ -40,4 +40,4 @@ This localizes the startup stall to the 32-bit MangoHud Vulkan layer's interacti
 
 ## Running Titan Quest in DX11
 
-Titan Quest needs DXVK's `dxgi.dll`, while every program starts with Wine's builtin one (`dxgi=b`). In winecfg, add `TQ.exe` under Applications and, on Libraries, an override of `dxgi` as native. A program run alone keeps its own `dxgi` override (PR 147, as MDK's Direct3D 11). OrbisDesk turns MangoHud off for `TQ.exe` by itself, with any capitalization of the name.
+Titan Quest needs DXVK's `dxgi.dll`, while a program run alone otherwise gets Wine's builtin one (`dxgi=b`). The prefix comes with the settings winecfg would write for `TQ.exe`: execution mode **Exclusive** and a `dxgi` Libraries override of native, then builtin, the same approach as MDK (PR 147). A user can change them in winecfg. An existing installation keeps its own `TQ.exe` settings if it already has them. MangoHud is never shown for `TQ.exe`: it is on the same list as SeaMonkey and MDK, which matches the name without regard to case, for a guest and for a program run alone.

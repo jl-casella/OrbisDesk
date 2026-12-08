@@ -28,4 +28,4 @@ Esto ubica el bloqueo de inicio en la interacción de la capa Vulkan MangoHud de
 
 ## Ejecutar Titan Quest en DX11
 
-Titan Quest necesita el `dxgi.dll` de DXVK, y todo programa arranca con el integrado de Wine (`dxgi=b`). En winecfg, agregue `TQ.exe` en Aplicaciones y, en Bibliotecas, un reemplazo de `dxgi` como nativo. Un programa que se ejecuta solo conserva su propio reemplazo de `dxgi` (PR 147, como el Direct3D 11 de MDK). OrbisDesk apaga MangoHud para `TQ.exe` por su cuenta, sin importar mayúsculas y minúsculas.
+Titan Quest necesita el `dxgi.dll` de DXVK; si no, un programa que se ejecuta solo recibe el integrado de Wine (`dxgi=b`). El prefijo trae la configuración que winecfg escribiría para `TQ.exe`: modo de ejecución **Exclusivo** y un reemplazo de `dxgi` en Bibliotecas como nativo y luego integrado, igual que MDK (PR 147). Se puede cambiar en winecfg. Una instalación existente conserva su propia configuración de `TQ.exe` si ya la tiene. MangoHud nunca se muestra para `TQ.exe`: está en la misma lista que SeaMonkey y MDK, que compara el nombre sin distinguir mayúsculas, tanto para un invitado como para un programa que se ejecuta solo.

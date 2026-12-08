@@ -7,7 +7,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <strings.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #include <sys/socket.h>
@@ -1465,7 +1464,7 @@ int main(void)
      * with controller input (native/hw_pad.c); explorer runs until the app closes. */
     enum {MAX_LAUNCH_ARGS=16};  /* W265 (W263: PoP, Worms 3D): was 6, as the switch's */
     static char exe_arg[300],wine_args[MAX_LAUNCH_ARGS][300];
-    char *args[30+MAX_LAUNCH_ARGS+MAX_SWITCH_ENV+HW_GPU_ENV_MAX]={"wine-" HW_BUILD,"--prepared-prefix",exe_arg,"--env=WINE_PS5_DESKTOP=1280x720"};
+    char *args[29+MAX_LAUNCH_ARGS+MAX_SWITCH_ENV+HW_GPU_ENV_MAX]={"wine-" HW_BUILD,"--prepared-prefix",exe_arg,"--env=WINE_PS5_DESKTOP=1280x720"};
     int argc=4;
     snprintf(exe_arg,sizeof(exe_arg),"--wine-exe=" HW_EXE);
     /* W043: a program started from the desktop (HW_NEXT) comes first, once */
@@ -1597,19 +1596,6 @@ int main(void)
      * Vulkan and OpenGL (Zink) program */
     static char mangohud[]="--env=MANGOHUD=1";
     args[argc++]=mangohud;
-    /* Titan Quest (issue 210): with the i386 MangoHud layer, DXVK's vkCreateInstance entered MangoHud's hook and did not
-     * return, and the DX11 renderer stayed black (05.22 run 0023). Without the layer DXVK enumerated its adapter and
-     * the game ran (run 0024). The defect inside the layer is not known; the layer's own DISABLE_MANGOHUD switch turns
-     * it off for TQ.exe only, and every other program keeps the HUD. */
-    {
-        static char tq_no_hud[]="--env=DISABLE_MANGOHUD=1";
-        const char *exe_name=strrchr(exe_arg+11,'\\');
-        if(!exe_name) exe_name=strrchr(exe_arg+11,'/');
-        if(exe_name && !strcasecmp(exe_name+1,"TQ.exe")) {
-            args[argc++]=tq_no_hud;
-            note(HW_BUILD " MangoHud layer off for TQ.exe (DISABLE_MANGOHUD=1)\n");
-        }
-    }
     /* Hardware 2026-11-16: MangoJuice saved the HUD options and MangoHud ignored every one of them, drawing
      * its own defaults (fps, frametime, frame_timing, cpu_stats, gpu_stats). MangoHud looks for
      * $XDG_CONFIG_HOME, or $HOME/.config, plus /MangoHud/MangoHud.conf (src/config.cpp
