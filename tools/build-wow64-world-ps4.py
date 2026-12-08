@@ -797,6 +797,39 @@ for call in ('map_reserved_area( (void *)0x8000000, end, host_size, top_down, ',
              'map_reserved_area( start, end, host_size, top_down, ',
              'map_free_area( start, end, host_size, top_down, '):
     replace('virtual', call + 'unix_prot, align_mask )', call + 'pw_area_prot, align_mask )')
+# Cyberpunk 2077 (05.46 run-0136): its memory pools each reserve 4 GiB with no address. A constrained search
+# (limit_low or top-down) looked only in Wine's free area below host_addr_space_limit (32 GiB); two pools filled it
+# and the next reserve returned STATUS_NO_MEMORY without trying the kernel or the high range (anon_mmap_alloc,
+# tools/build-audio-ps4.py), and the game stopped on its out-of-memory breakpoint. A 64-bit thread's request without
+# an upper limit now goes on to anon_mmap_alloc when that search finds nothing.
+replace('virtual','''            if (!(ptr = map_free_area( start, end, host_size, top_down, pw_area_prot, align_mask )))
+                return STATUS_NO_MEMORY;
+            TRACE( "got mem with map_free_area %p-%p\\n", ptr, (char *)ptr + size );
+            goto done;
+        }
+
+        for (;;)
+        {''','''            if (!(ptr = map_free_area( start, end, host_size, top_down, pw_area_prot, align_mask )))
+            {
+#ifdef __ORBIS__
+                if (!is_wow64() && !limit_high)
+                {
+                    ERR( "PWVM free area full for %#zx bytes (start %p end %p top_down %d); trying anon mmap\\n",
+                         view_size, start, end, top_down );
+                    goto pw_anon_alloc;
+                }
+#endif
+                return STATUS_NO_MEMORY;
+            }
+            TRACE( "got mem with map_free_area %p-%p\\n", ptr, (char *)ptr + size );
+            goto done;
+        }
+
+#ifdef __ORBIS__
+    pw_anon_alloc:
+#endif
+        for (;;)
+        {''')
 replace('virtual','''#ifdef __ORBIS__
         if (pw_backing_prot && pw_direct_map( ptr, host_size, pw_backing_prot ) &&
 ''','''#ifdef __ORBIS__
