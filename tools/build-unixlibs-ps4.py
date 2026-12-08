@@ -56,7 +56,8 @@ DEFINES={'ws2_32':['-DHAVE_GETADDRINFO=1','-Dgetaddrinfo=pw_ws2_getaddrinfo','-D
          # the ps4-unix configure found no FreeType; Wine's dlopen path, unchanged, reaches the static one
          'dwrite':['-DHAVE_FT2BUILD_H=1','-DSONAME_LIBFREETYPE="static-orbis-freetype"','-Ddlopen=pw_dwrite_dlopen',
                    '-Ddlsym=pw_dwrite_dlsym','-Ddlclose=pw_dwrite_dlclose',*FREETYPE_INCLUDE]}
-DEFINES['winedmo']=['-DHAVE_FFMPEG=1','-I'+str(ROOT/'build/winedmo-ps4/build'),
+DEFINES['winedmo']=['-DHAVE_FFMPEG=1','-DHAVE_LIBAVCODEC_BSF_H=1',
+                    '-I'+str(ROOT/'build/winedmo-ps4/build'),
                     '-I'+str(ROOT/'build/winedmo-ps4/src/ffmpeg-9.1')]
 work.mkdir(parents=True,exist_ok=True)
 # 05.58: crypt32's root certificates. Wine reads CA bundles at fixed Unix paths (CRYPT_knownLocations), none of
