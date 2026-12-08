@@ -721,7 +721,9 @@ static void pw_decommit_host( char *start, size_t size )
 # reserve an exact high address. Cyberpunk's Windows 10 path also requests a 2.6 MiB no-access view
 # after its 64 GiB and 32 GiB reservations; the console rejects the null-address reserve and mmap,
 # then the game dereferences the failed allocation. Extend this fallback to moderate reservations in
-# a 64-bit guest, but never give a WOW64 guest an address above its 32-bit user-space limit. The
+# a 64-bit guest, but never give a WOW64 guest an address above its 32-bit user-space limit.
+# With 16 GB reported (report-ram-mb.txt, run-0123) the game then reserved 1 MiB and 1.5 MiB views the kernel
+# also refused at a kernel-chosen address (rc 0x8002000c) and mmap failed: the high range takes any size now. The
 # atomic cursor keeps concurrent allocations disjoint; a failed reservation advances without
 # overwriting an existing mapping.
 text=substitute(text,'''void *anon_mmap_alloc( size_t size, int prot )
@@ -782,7 +784,7 @@ void *anon_mmap_alloc( size_t size, int prot )
 
         if (!rc && ptr) return ptr;
         ERR( "PWVM reserve of %#zx bytes failed rc=%#x; trying high reservation/mmap\\n", size, rc );
-        if (!is_wow64() && size >= 0x200000 && (ptr = pw_anon_reserve_high( size )) != MAP_FAILED)
+        if (!is_wow64() && (ptr = pw_anon_reserve_high( size )) != MAP_FAILED)
             return ptr;
     }
 #endif
