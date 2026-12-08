@@ -722,7 +722,7 @@ static void pw_decommit_host( char *start, size_t size )
 # after its 64 GiB and 32 GiB reservations; the console rejects the null-address reserve and mmap,
 # then the game dereferences the failed allocation. Extend this fallback to moderate reservations in
 # a 64-bit guest, but never give a WOW64 guest an address above its 32-bit user-space limit.
-# With 16 GB reported (report-ram-mb.txt, run-0123) the game then reserved 1 MiB and 1.5 MiB views the kernel
+# Later (run-0123) the game reserved 1 MiB and 1.5 MiB views the kernel
 # also refused at a kernel-chosen address (rc 0x8002000c) and mmap failed: the high range takes any size now. The
 # atomic cursor keeps concurrent allocations disjoint; a failed reservation advances without
 # overwriting an existing mapping.
