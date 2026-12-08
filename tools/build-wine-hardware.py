@@ -504,6 +504,14 @@ for arch,windows in (('i386-windows','syswow64'),('x86_64-windows','system32')):
         # alpha-4 (05.13 shipped Wine's d3d12/d3d12core over vkd3d-proton's): system32 keeps the vkd3d-proton copies
         if windows=='system32' and name in vkd3d_system32:continue
         copy_verified(ROOT/'out/wine-i386'/e['path'],prefix/'drive_c/windows'/windows/name,e['sha256'])
+# ICU's data for Wine's icu.dll (time zones, locales). Wine sets WINEDATADIR in every process, and then ICU reads only
+# <WINEDATADIR>\nls\icudtl.dat (libs/icucommon/putil.cpp), which is /data/wine/share/wine/nls here (WINE_PS4_DATA_DIR).
+# Without it, MSVC's std::chrono time-zone database (msvcp140_atomic_wait.dll's __std_tzdb_get_time_zones) failed and
+# F-ZERO GLINUX's moderngekko-run.exe ended with abort() ("Internal error loading IANA database information"; 05.41
+# run-0112, exit status 3). A copy in C:\windows\globalization\icu is not read (run-0113, 0114). That folder is in
+# the read-only package, so the file cannot be added on the console.
+ICU_DATA_SHA256='9546414797ef032962d166fa2863b3e6e1053461cc19c7815a7d6d8672cb830d'
+copy_verified(ROOT/'.deps/wine/source/nls/icudtl.dat',data/'wine/share/wine/nls/icudtl.dat',ICU_DATA_SHA256)
 # W280 (W278: GTA San Andreas ends on wmvcore's delay-load of winegstreamer.dll, absent here): wmvcore.dll whose
 # readers fail with ERR "PWWMV" and HRESULT_FROM_WIN32 when winegstreamer.dll does not load (tools/build-wmvcore-hw.py);
 # it replaces the W261 copies above and goes to the builtin folders too.
@@ -1347,8 +1355,10 @@ startup_ntdll=startup32['modules']['ntdll.dll']
 for target in (data/'wine/lib/wine/i386-windows/ntdll.dll',windows/'syswow64/ntdll.dll'):
     copy_verified(ROOT/'out/steamstub-process32'/startup_ntdll['path'],target,startup_ntdll['sha256'])
 # W303: Control Panel applets a complete host tree adds that do not load here (CPlApplet not found: no Bluetooth or
-# infrared stack); the user's choice keeps appwiz, desk and inetcpl, which open
-REMOVED_APPLETS=('bthprops.cpl','irprops.cpl')
+# infrared stack); the user's choice keeps appwiz, desk and inetcpl, which open. bthprops.cpl stays: it is also the
+# Bluetooth API that F-ZERO GLINUX imports (KEPT_LEFT_OUT below), and Control Panel only skips a .cpl without
+# CPlApplet (shell32's Control_LoadApplet logs a WARN). 05.42 removed it here and still lacked it.
+REMOVED_APPLETS=('irprops.cpl',)
 for folder in ('system32','syswow64'):
     for name in REMOVED_APPLETS:(windows/folder/name).unlink(missing_ok=True)
 # W303: what tools/stage-wine-i386.py's W261_LEFT_OUT leaves out on purpose, which a prefix from a complete host tree
@@ -1364,7 +1374,11 @@ from wine_product_seeds import declaration
 # wmadmod.dll: Wine's is left out (it forwards to winegstreamer), but tools/build-wmadmod-hw.py's, staged above,
 # decodes with FFmpeg (issue #226). 05.40 removed it here and kept only the builtin folder's copy: Skyrim Special
 # Edition's XAudio2 still failed to load it (run-0100, c0000135 49 times) and its voices stayed silent.
-KEPT_LEFT_OUT={'appwiz.cpl','desk.cpl','inetcpl.cpl','joy.cpl','apisetschema.dll','newdev.dll','dwrite.dll','wmadmod.dll'}
+# bthprops.cpl: listed as a Control Panel applet, but it is also the Bluetooth API (BluetoothFindFirstRadio, ...).
+# F-ZERO GLINUX's Dolphin-based moderngekko-run.exe imports it (Wii Remotes) and did not load without it (05.41
+# run-0107, 0109, 0111: "Library bthprops.cpl ... not found"). Its import, bluetoothapis.dll, is staged.
+KEPT_LEFT_OUT={'appwiz.cpl','desk.cpl','inetcpl.cpl','joy.cpl','apisetschema.dll','newdev.dll','dwrite.dll','wmadmod.dll',
+              'bthprops.cpl'}
 left_out_removed=[]
 for reason,names in declaration(ROOT/'tools/stage-wine-i386.py','W261_LEFT_OUT').items():
     for folder in (('system32',) if reason.startswith('x86_64 only') else ('system32','syswow64')):
