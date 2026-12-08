@@ -99,7 +99,7 @@ enum {IT_FPS,IT_FRAMEGEN,IT_STATS,IT_RENDER,IT_STRETCH,IT_CONTROL,IT_SWAPSTICKS,
 enum {SEC_PERF,SEC_GRAPHICS,SEC_CONTROLS,SEC_SYSTEM,SEC_STEAM,SEC_EXIT,SECTIONS};
 enum {FOCUS_RAIL,FOCUS_ITEMS,FOCUS_PROFILE};
 enum {NAV_UP=1,NAV_DOWN=2,NAV_LEFT=4,NAV_RIGHT=8};
-enum {VIEW_CLOSED,VIEW_PANEL,VIEW_KEYBOARD,VIEW_MAPPER,VIEW_PROFILES,VIEW_PROFILE_NAME,VIEW_SHARE,VIEW_DLLS,VIEW_DLL_ADD,VIEW_DLL_NAME};  /* 04.36: VIEW_MAPPER, KEY MAPPING's screen */
+enum {VIEW_CLOSED,VIEW_PANEL,VIEW_KEYBOARD,VIEW_MAPPER,VIEW_PROFILES,VIEW_PROFILE_NAME,VIEW_SHARE,VIEW_DLLS,VIEW_DLL_ADD,VIEW_DLL_NAME,VIEW_DLL_PRESET};  /* 04.36: VIEW_MAPPER, KEY MAPPING's screen */
 enum {TYPE_GENERIC,TYPE_X360,TYPE_XONE,TYPE_DUALSENSE,TYPES};  /* 04.26: generic first */
 enum {VK_BACK=0x08,VK_TAB=0x09,VK_RETURN=0x0d,VK_SHIFT=0x10,VK_ESCAPE=0x1b,VK_SPACE=0x20,VK_END=0x23,VK_HOME=0x24,
       VK_LEFT=0x25,VK_RIGHT=0x27,VK_DELETE=0x2e,VK_F12=0x7b,VK_F24=0x87};
@@ -154,6 +154,8 @@ enum {S_ENTRY_EXIT,S_ENTRY_STATS,S_ENTRY_KEYBOARD,S_ENTRY_MOUSE,S_ENTRY_CONTROL,
       S_DLLS_TO_SEPARATE,S_DLLS_SAVING,S_DLLS_READING,S_DLLS_RETRY,
       S_DLLS_ADD,S_DLLS_ADD_TITLE,S_DLLS_ADD_TYPE,S_DLLS_ADD_HELP,S_DLLS_ADD_NONE,S_DLLS_ADD_FOOT,S_DLLS_FOOT_ADD,
       S_DLLS_FOOT_ADD_DIRTY,S_DLL_NAME,S_DLL_NAME_HELP,S_T_DLL_INVALID,S_T_DLL_RENDERER,S_T_DLL_FULL,
+      S_PRESET_KNOWN,S_DLLS_KNOWN_NOTE,S_DLLS_PRESET_MODE,S_DLLS_FOOT_PRESET,S_DLLS_PICK_TITLE,S_DLLS_PICK_KNOWN,
+      S_DLLS_PICK_IMPORTS,S_DLLS_PICK_OWN,S_DLLS_PICK_CURRENT,S_DLLS_PICK_FOOT,S_DLLS_PICK_HELP,
       S_SEC_STEAM,S_ITEM_STEAMMODE,S_HELP_STEAMMODE,S_STEAM_SCOPE,S_STEAM_REC,S_STEAM_APPLY,S_STEAM_SAVED_NOW,
       S_STEAM_DIRECT,S_STEAM_API,S_STEAM_COLD,S_STEAM_COMPAT,S_STEAM_ONLINE,
       S_STEAM_DESC_DIRECT,S_STEAM_DESC_API,S_STEAM_DESC_COLD,S_STEAM_DESC_COMPAT,S_STEAM_DESC_ONLINE,
@@ -186,6 +188,13 @@ static const char *const strings[LANGS][STRINGS]={
         [S_DLLS_ADD_NONE]="Sin sugerencias: escribí el nombre.",
         [S_DLLS_ADD_FOOT]="X: ELEGIR     IZQ/DER: PÁGINA     O: VOLVER",
         [S_DLLS_FOOT_ADD]="X: AGREGAR     O: VOLVER",[S_DLLS_FOOT_ADD_DIRTY]="X: AGREGAR     O: DESCARTAR",
+        [S_PRESET_KNOWN]="CONOCIDO",[S_DLLS_KNOWN_NOTE]="PRESET CONOCIDO PARA %s: TAMBIÉN ELIGE EL MODO %s.",
+        [S_DLLS_PRESET_MODE]="EL PRESET TAMBIÉN ELIGE ESTE MODO; %s RESPETA ESTOS OVERRIDES.",
+        [S_DLLS_FOOT_PRESET]="< >: ELEGIR     X: LISTA     O: VOLVER",[S_DLLS_PICK_TITLE]="ELEGIR PRESET",
+        [S_DLLS_PICK_KNOWN]="JUEGOS CONOCIDOS",[S_DLLS_PICK_IMPORTS]="SEGÚN LOS IMPORTS DE %s",
+        [S_DLLS_PICK_OWN]="(RECOMENDADO)",[S_DLLS_PICK_CURRENT]="LISTA ACTUAL",
+        [S_DLLS_PICK_FOOT]="X: APLICAR     O: VOLVER",
+        [S_DLLS_PICK_HELP]="EL PRESET LLENA LA LISTA (Y EL MODO, SI ES DE UN JUEGO); NADA SE GUARDA HASTA X EN DLL OVERRIDES.",
         [S_DLL_NAME]="NOMBRE DE LA DLL",
         [S_DLL_NAME_HELP]="Solo el nombre, por ejemplo dinput8. R1 al final completa la sugerencia. D3D8/D3D9: RENDERIZADO.",
         [S_T_DLL_INVALID]="NOMBRE DE DLL NO VÁLIDO",[S_T_DLL_RENDERER]="D3D8/D3D9: EN RENDERIZADO",
@@ -359,6 +368,13 @@ static const char *const strings[LANGS][STRINGS]={
         [S_DLLS_ADD_NONE]="No suggestions: type the name.",
         [S_DLLS_ADD_FOOT]="X: CHOOSE     LEFT/RIGHT: PAGE     O: BACK",
         [S_DLLS_FOOT_ADD]="X: ADD     O: BACK",[S_DLLS_FOOT_ADD_DIRTY]="X: ADD     O: DISCARD",
+        [S_PRESET_KNOWN]="KNOWN",[S_DLLS_KNOWN_NOTE]="KNOWN PRESET FOR %s: IT ALSO PICKS %s MODE.",
+        [S_DLLS_PRESET_MODE]="THE PRESET ALSO PICKS THIS MODE; %s HONORS THESE OVERRIDES.",
+        [S_DLLS_FOOT_PRESET]="< >: CHOOSE     X: LIST     O: BACK",[S_DLLS_PICK_TITLE]="CHOOSE A PRESET",
+        [S_DLLS_PICK_KNOWN]="KNOWN GAMES",[S_DLLS_PICK_IMPORTS]="FROM %s IMPORTS",
+        [S_DLLS_PICK_OWN]="(RECOMMENDED)",[S_DLLS_PICK_CURRENT]="CURRENT LIST",
+        [S_DLLS_PICK_FOOT]="X: APPLY     O: BACK",
+        [S_DLLS_PICK_HELP]="THE PRESET FILLS THE LIST (AND THE MODE, FOR A GAME'S); NOTHING IS SAVED UNTIL X ON DLL OVERRIDES.",
         [S_DLL_NAME]="DLL NAME",
         [S_DLL_NAME_HELP]="Name only, for example dinput8. R1 at the end completes the suggestion. D3D8/D3D9: RENDERER.",
         [S_T_DLL_INVALID]="NOT A DLL NAME",[S_T_DLL_RENDERER]="D3D8/D3D9: IN RENDERER",
@@ -1264,7 +1280,7 @@ static int render_expire(uint64_t now)
  * (platform/ps4/pw_overlay_registry_guest.inc.c) reads and writes what winecfg keeps, through native/hw_pad.c. One
  * request at a time: get when the program changes, mode or preset on X. The worker also gets the program's full path,
  * when this session saw it start, to read its imports and keep its execution profile by path. */
-enum {EXEC_MODES=5,WINE_PRESETS=8};  /* a slider shows at most 8 */
+enum {EXEC_MODES=5,WINE_PRESETS=12};  /* issue 216: the known games too */
 enum {WINE_NONE,WINE_GET,WINE_MODE,WINE_SAVE};
 static const int exec_names[EXEC_MODES]={S_EXEC_AUTO,S_EXEC_GUEST,S_EXEC_SEPARATE,S_EXEC_EXCLUSIVE,S_EXEC_TRANSLATOR};
 static const int exec_short[EXEC_MODES]={S_EXEC_SHORT_AUTO,S_EXEC_SHORT_GUEST,S_EXEC_SHORT_SEPARATE,S_EXEC_SHORT_EXCLUSIVE,
@@ -1283,6 +1299,8 @@ enum {DLL_ROWS=12};
 static struct {char name[32],saved[32],chosen[32];} dll_rows[DLL_ROWS];
 static int dll_count,dll_cursor,dll_kept;
 static char dll_save_list[512];
+/* issue 216: the preset picked on the screen (-1 none), the mode a save sends (-1 none) and the picker's row */
+static int dll_preset_pick=-1,dll_save_mode=-1,dll_pick_row;
 /* 05.83: "+ ADD DLL": the registry worker's suggestions (orbis_wine_suggest), the picker's row and the typed name */
 enum {DLL_SUGGEST=24};
 static char dll_suggest[DLL_SUGGEST][32],dll_name[32];
@@ -1318,6 +1336,17 @@ static int preset_index(const char *id)
     for(unsigned i=0;i<sizeof(preset_info)/sizeof(preset_info[0]);i++) if(!strcmp(preset_info[i].id,id)) return (int)i;
     return -1;
 }
+/* lock held: a preset's name on the screen; a known game's (issue 216) is the game's, "(KNOWN)" with known */
+static void preset_name(const char *id,char *out,size_t size,int known)
+{
+    const struct pw_dll_preset *preset=pw_dll_preset_find(id);
+    int at=preset_index(id);
+    if(at>=0) {snprintf(out,size,"%s",str(preset_info[at].name));return;}
+    if(!pw_dll_preset_known(preset)) {snprintf(out,size,"--");return;}
+    if(known) snprintf(out,size,"%s (%s)",preset->label,str(S_PRESET_KNOWN));
+    else snprintf(out,size,"%s",preset->label);
+    for(char *c=out;*c;c++) if(*c>='a' && *c<='z') *c=(char)(*c-'a'+'A');
+}
 /* lock held: forget the program's settings and ask for them (profile_select) */
 static void wine_get(void)
 {
@@ -1336,6 +1365,7 @@ void pw_hw_overlay_wine_poll(char *reply,size_t size)
         const char *path=program_path(render_program);
         if(wine_request==WINE_GET) snprintf(reply,size,"get %s\t%s",render_program,path);
         else if(wine_request==WINE_MODE) snprintf(reply,size,"mode %d %s\t%s",wine_request_value,render_program,path);
+        else if(dll_save_mode>=0) snprintf(reply,size,"save %s\t%s\t%s\t%d",render_program,path,dll_save_list,dll_save_mode);
         else snprintf(reply,size,"save %s\t%s\t%s",render_program,path,dll_save_list);
         wine_taken=1;wine_deadline_us=sceKernelGetProcessTime()+RENDER_ANSWER_US;
     }
@@ -1391,7 +1421,7 @@ void pw_hw_overlay_wine_result(const char *result)
         wine_mode=mode_text[0]>='0' && mode_text[0]<'0'+EXEC_MODES && !mode_text[1]?mode_text[0]-'0':-1;
         wine_preset_count=0;wine_preset=-1;
         for(char *id=strtok(ids,",");id && wine_preset_count<WINE_PRESETS-1;id=strtok(NULL,",")) {
-            if(preset_index(id)<0) continue;
+            if(preset_index(id)<0 && !pw_dll_preset_known(pw_dll_preset_find(id))) continue;
             snprintf(wine_presets[wine_preset_count++],sizeof(wine_presets[0]),"%s",id);
         }
         for(int i=0;i<wine_preset_count;i++) if(!strcmp(wine_presets[i],preset)) wine_preset=i;
@@ -1399,6 +1429,7 @@ void pw_hw_overlay_wine_result(const char *result)
             snprintf(wine_presets[wine_preset_count],sizeof(wine_presets[0]),"custom");wine_preset=wine_preset_count++;
         }
         dll_kept=kept[0]>='0' && kept[0]<='3'?kept[0]-'0':0;
+        dll_preset_pick=-1;
         dll_rows_read(rows);
         dll_suggest_count=0;
         for(char *name=strtok(suggest,",");name && dll_suggest_count<DLL_SUGGEST;name=strtok(NULL,","))
@@ -1461,21 +1492,39 @@ static void dll_list(char *list,size_t size,int chosen)
         at+=(size_t)written;
     }
 }
-static int dll_dirty(void)
-{
-    for(int i=0;i<dll_count;i++) if(strcmp(dll_rows[i].chosen,dll_rows[i].saved)) return 1;
-    return 0;
-}
-/* lock held: the offered preset the chosen rows are, -1 for none (custom) */
+/* lock held: the offered preset the chosen rows are, -1 for none (custom). Issue 216: two presets can have the same
+ * DLLs (TQ's and MDK's): the one picked on this screen, then the program's own known game, then any but another known
+ * game's. */
 static int dll_preset_now(void)
 {
     char list[512];
     dll_list(list,sizeof(list),1);
-    for(int i=0;i<wine_preset_count;i++) {
-        const struct pw_dll_preset *preset=pw_dll_preset_find(wine_presets[i]);
-        if(preset && pw_dll_same_pairs(list,preset->value)) return i;
+    if(dll_preset_pick>=0 && dll_preset_pick<wine_preset_count) {
+        const struct pw_dll_preset *preset=pw_dll_preset_find(wine_presets[dll_preset_pick]);
+        if(preset && pw_dll_same_pairs(list,preset->value)) return dll_preset_pick;
     }
+    for(int pass=0;pass<2;pass++)
+        for(int i=0;i<wine_preset_count;i++) {
+            const struct pw_dll_preset *preset=pw_dll_preset_find(wine_presets[i]);
+            if(!preset || (pass?pw_dll_preset_known(preset):!pw_dll_preset_for(preset,render_program))) continue;
+            if(pw_dll_same_pairs(list,preset->value)) return i;
+        }
     return -1;
+}
+/* lock held: the mode a known game's preset picked on this screen brings (exec_words' index), -1 for none */
+static int dll_mode_wanted(void)
+{
+    int now=dll_preset_now();
+    const struct pw_dll_preset *preset=now>=0 && now==dll_preset_pick?pw_dll_preset_find(wine_presets[now]):NULL;
+    if(!pw_dll_preset_known(preset)) return -1;
+    for(int i=0;i<EXEC_MODES;i++) if(!strcmp(exec_words[i],preset->mode)) return i;
+    return -1;
+}
+static int dll_dirty(void)
+{
+    int mode=dll_mode_wanted();
+    for(int i=0;i<dll_count;i++) if(strcmp(dll_rows[i].chosen,dll_rows[i].saved)) return 1;
+    return mode>=0 && mode!=wine_mode;
 }
 /* lock held: the rows become the offered preset's (its DLLs that have a row) */
 static void dll_preset_apply(int index)
@@ -1483,6 +1532,7 @@ static void dll_preset_apply(int index)
     const struct pw_dll_preset *preset=pw_dll_preset_find(wine_presets[index]);
     char value[256];
     if(!preset) return;
+    dll_preset_pick=index;
     for(int i=0;i<dll_count;i++) dll_rows[i].chosen[0]=0;
     snprintf(value,sizeof(value),"%s",preset->value);
     for(char *pair=strtok(value,";");pair;pair=strtok(NULL,";")) {
@@ -1681,13 +1731,54 @@ static void dll_name_key(uint32_t vk,const char *label)
         dll_name[dll_name_caret++]=c;
     }
 }
+/* issue 216: PRESET's list, X on PRESET with nothing changed: the program's known games, the ones its imports allow,
+ * the other known games and CUSTOM (the current list), as wine_presets has them; X applies one, O goes back */
+static int dll_pick_order(int *order)  /* wine_presets' indexes as the picker lists them, -1 for CUSTOM (last) */
+{
+    int n=0;
+    for(int pass=0;pass<3;pass++)
+        for(int i=0;i<wine_preset_count;i++) {
+            const struct pw_dll_preset *preset=pw_dll_preset_find(wine_presets[i]);
+            int known=pw_dll_preset_known(preset),own=pw_dll_preset_for(preset,render_program);
+            if(!preset || (pass==0 && !own) || (pass==1 && (!known || own)) || (pass==2 && known)) continue;
+            order[n++]=i;
+        }
+    order[n++]=-1;
+    return n;
+}
+static int dll_pick_rows(void) {int order[WINE_PRESETS+1];return dll_pick_order(order);}
+static int dll_pick_preset(int row)
+{
+    int order[WINE_PRESETS+1],n=dll_pick_order(order);
+    return row>=0 && row<n?order[row]:-1;
+}
+static void dll_pick_open(void)
+{
+    int now=dll_preset_now();
+    dll_pick_row=dll_pick_rows()-1;
+    for(int r=0;r<dll_pick_rows()-1;r++) if(dll_pick_preset(r)==now) dll_pick_row=r;
+    view=VIEW_DLL_PRESET;
+}
+static void dll_pick_input(uint32_t pressed,uint32_t nav)
+{
+    int rows=dll_pick_rows(),preset;
+    if(pressed&ORBIS_PAD_BUTTON_CIRCLE) {view=VIEW_DLLS;return;}
+    if(nav&NAV_UP) dll_pick_row=(dll_pick_row+rows-1)%rows;
+    if(nav&NAV_DOWN) dll_pick_row=(dll_pick_row+1)%rows;
+    if(!(pressed&ORBIS_PAD_BUTTON_CROSS)) return;
+    if((preset=dll_pick_preset(dll_pick_row))>=0) dll_preset_apply(preset);
+    if(pw_trace_on()) fprintf(stderr,"PWOVERLAY dlls preset exe=%s preset=%s\n",render_program,
+                              preset>=0?wine_presets[preset]:"custom");
+    view=VIEW_DLLS;
+}
 /* lock held: whether saving the chosen rows moves the program to Separate processes, as the registry worker does */
 static int dll_to_separate(void)
 {
     int any=0,dxgi_only=1;
     for(int i=0;i<dll_count;i++) if(dll_rows[i].chosen[0]) {any=1;if(strcasecmp(dll_rows[i].name,"dxgi")) dxgi_only=0;}
-    int need=(dll_kept&1) || any,exclusive_ok=!(dll_kept&2) && dxgi_only;
-    return wine_mode!=2 && !((wine_mode==3 || wine_mode==4) && exclusive_ok) && need;
+    int need=(dll_kept&1) || any,exclusive_ok=!(dll_kept&2) && dxgi_only,mode=dll_mode_wanted();
+    if(mode<0) mode=wine_mode;
+    return mode!=2 && !((mode==3 || mode==4) && exclusive_ok) && need;
 }
 /* lock held: X on DLL OVERRIDES opens its screen, which reads the program again */
 static void dlls_open(void)
@@ -1726,10 +1817,12 @@ static void dlls_input(uint32_t pressed,uint32_t nav)
             snprintf(dll_rows[row].chosen,sizeof(dll_rows[0].chosen),"%s",orders[at]);
         }
     }
+    if((pressed&ORBIS_PAD_BUTTON_CROSS) && !dll_cursor && !dll_dirty()) {dll_pick_open();return;}  /* issue 216 */
     if((pressed&ORBIS_PAD_BUTTON_CROSS) && dll_dirty()) {
         dll_list(dll_save_list,sizeof(dll_save_list),1);
+        dll_save_mode=dll_mode_wanted();
         wine_request=WINE_SAVE;wine_taken=0;wine_deadline_us=sceKernelGetProcessTime()+RENDER_ANSWER_US;
-        if(pw_trace_on()) fprintf(stderr,"PWOVERLAY dlls save exe=%s list=%s\n",render_program,dll_save_list);
+        if(pw_trace_on()) fprintf(stderr,"PWOVERLAY dlls save exe=%s list=%s mode=%d\n",render_program,dll_save_list,dll_save_mode);
     }
 }
 static int wine_expire(uint64_t now)
@@ -2841,6 +2934,7 @@ int pw_hw_overlay_pad(const OrbisPadData *data)
     else if(view==VIEW_SHARE && pressed) {share_input(pressed);changed=1;}
     else if(view==VIEW_DLLS && (pressed || nav)) {dlls_input(pressed,nav);changed=1;}
     else if(view==VIEW_DLL_ADD && (pressed || nav)) {dll_add_input(pressed,nav);changed=1;}
+    else if(view==VIEW_DLL_PRESET && (pressed || nav)) {dll_pick_input(pressed,nav);changed=1;}
     mine=view!=VIEW_CLOSED || swallow;
     if(swallow && view==VIEW_CLOSED && !buttons) swallow=0;
     if(toast_until_us && now>=toast_until_us) {toast_until_us=0;changed=1;}
@@ -3152,11 +3246,10 @@ static const char *item_buttons(int it,int hud)
  * the DLLs it makes native when they fit */
 static void dll_summary(char *value,size_t size,int width)
 {
-    int at=wine_preset>=0 && wine_preset<wine_preset_count?preset_index(wine_presets[wine_preset]):-1;
     size_t used;
-    if(at<0) {snprintf(value,size,"--");return;}
-    snprintf(value,size,"%s",str(preset_info[at].name));
-    if(strcmp(preset_info[at].id,"custom")) return;
+    if(wine_preset<0 || wine_preset>=wine_preset_count) {snprintf(value,size,"--");return;}
+    preset_name(wine_presets[wine_preset],value,size,1);
+    if(strcmp(wine_presets[wine_preset],"custom")) return;
     used=strlen(value);
     for(int i=0,first=1;i<dll_count && used+40<size;i++) {
         if(!dll_native(dll_rows[i].saved)) continue;
@@ -3723,14 +3816,23 @@ static void draw_dlls(const struct surface *s)
     fill(s,40,56,s->width-80,1,C_ITEM);
     if(!wine_known) text(s,x,y,str(wine_error?S_DLLS_RETRY:S_DLLS_READING),wine_error?C_OFF:C_DIM,2);
     else {
-        int now=dll_preset_now(),offered=dll_offered(),at=now>=0?preset_index(wine_presets[now]):preset_index("custom");
-        const char *preset=at>=0?str(preset_info[at].name):"--";
+        int now=dll_preset_now(),offered=dll_offered(),wanted=dll_mode_wanted();
+        const struct pw_dll_preset *known=now>=0?pw_dll_preset_find(wine_presets[now]):NULL;
+        char preset[64];
+        preset_name(now>=0?wine_presets[now]:"custom",preset,sizeof(preset),1);
         /* 05.82: an arrow only toward a preset there is (custom: both ends) */
         int before=offered && (now<0 || now>0),after=offered && (now<0 || now<offered-1);
         if(!dll_cursor) fill(s,x-8,y-10,right-x+16,ROW-4,C_SELECTED);
         text(s,x,y,"PRESET",C_TEXT,2);
         snprintf(line,sizeof(line),"%s  %s  %s",before?"<":" ",preset,after?">":" ");
         text(s,cx+(3*CHOICE_W-text_width(line,2))/2,y,line,dll_cursor?C_TEXT:C_EDGE,2);
+        if(pw_dll_preset_known(known)) {  /* issue 216 */
+            int mode=-1;
+            for(int i=0;i<EXEC_MODES;i++) if(!strcmp(exec_words[i],known->mode)) mode=i;
+            snprintf(line,sizeof(line),str(S_DLLS_KNOWN_NOTE),known->exe,mode>=0?str(exec_names[mode]):known->mode);
+            for(char *c=line;*c;c++) if(*c>='a' && *c<='z') *c=(char)(*c-'a'+'A');
+            text(s,x,y+30,line,C_ON,1);
+        }
         y+=ROW+8;
         text(s,x,y,str(S_DLLS_SUBTITLE),C_DIM,1);
         y+=32;  /* room between the subtitle and the first row's highlight */
@@ -3760,9 +3862,11 @@ static void draw_dlls(const struct surface *s)
         y+=10;
         if(wine_mode>=0) {
             int separate=dll_to_separate(),verdict=dll_count>0 || (dll_kept&1);  /* 05.82: nothing to honor: no verdict */
-            snprintf(line,sizeof(line),"%s: %s",str(S_SHARE_MODE),str(exec_names[wine_mode]));
+            int mode=wanted>=0?wanted:wine_mode;
+            snprintf(line,sizeof(line),"%s: %s",str(S_SHARE_MODE),str(exec_names[mode]));
             text(s,x,y,line,C_TEXT,2);
-            snprintf(line,sizeof(line),separate?str(S_DLLS_TO_SEPARATE):str(S_DLLS_OK),str(exec_names[wine_mode]));
+            if(wanted>=0 && wanted!=wine_mode && !separate) snprintf(line,sizeof(line),str(S_DLLS_PRESET_MODE),str(exec_names[mode]));
+            else snprintf(line,sizeof(line),separate?str(S_DLLS_TO_SEPARATE):str(S_DLLS_OK),str(exec_names[mode]));
             if(verdict) wrapped(s,x,y+28,(right-x)/9,line,separate?C_OFF:C_ON,0,FOOT-8);
         }
         if(wine_request==WINE_SAVE) text(s,right-text_width(str(S_DLLS_SAVING),2),y,str(S_DLLS_SAVING),C_EDGE,2);
@@ -3773,6 +3877,7 @@ static void draw_dlls(const struct surface *s)
     int on_add=wine_known && dll_cursor==dll_add_at();
     text(s,40,s->height-28,str(on_add?(dll_dirty()?S_DLLS_FOOT_ADD_DIRTY:S_DLLS_FOOT_ADD):
                                wine_known && dll_dirty()?S_DLLS_FOOT_DIRTY:
+                               wine_known && !dll_cursor && dll_offered()>1?S_DLLS_FOOT_PRESET:
                                wine_known && !dll_cursor && dll_offered()<=1 && dll_preset_now()==0?S_FOOT_BACK:S_DLLS_FOOT),
          C_TEXT,2);
 }
@@ -3795,6 +3900,42 @@ static void draw_dll_add(const struct surface *s)
     }
     text(s,x+20,y+H-52,str(S_DLLS_ADD_FOOT),C_TEXT,1);
     text(s,x+20,y+H-30,str(n?S_DLLS_ADD_HELP:S_DLLS_ADD_NONE),C_DIM,1);
+}
+/* issue 216: PRESET's list over the DLL screen, grouped: the known games, then the imports' ones */
+static void draw_dll_pick(const struct surface *s)
+{
+    enum {W=820,H=600,IROW=34};
+    int x=(s->width-W)/2,y=(s->height-H)/2,at=y+64,rows=dll_pick_rows(),group=-1;
+    char line[128],name[64];
+    box(s,x,y,W,H,C_PANEL,C_EDGE);
+    text(s,x+20,y+18,str(S_DLLS_PICK_TITLE),C_TEXT,3);
+    text(s,x+W-20-text_width(render_program,2),y+24,render_program,C_DIM,2);
+    for(int r=0;r<rows && at+IROW<=y+H-64;r++) {
+        int index=dll_pick_preset(r);
+        const struct pw_dll_preset *preset=index>=0?pw_dll_preset_find(wine_presets[index]):NULL;
+        int known=pw_dll_preset_known(preset),own=pw_dll_preset_for(preset,render_program);
+        /* groups (dll_pick_order): the known games, this EXE's first; WINE and the imports' ones; CUSTOM last */
+        int g=known?0:preset?1:2;
+        if(g!=group && g<2) {
+            if(g==1) {
+                snprintf(line,sizeof(line),str(S_DLLS_PICK_IMPORTS),render_program);
+                for(char *c=line;*c;c++) if(*c>='a' && *c<='z') *c=(char)(*c-'a'+'A');
+            } else snprintf(line,sizeof(line),"%s",str(S_DLLS_PICK_KNOWN));
+            text(s,x+24,at+14,line,C_EDGE,1);
+            at+=IROW;
+        }
+        group=g;
+        if(r==dll_pick_row) fill(s,x+12,at,W-24,IROW-4,C_SELECTED);
+        if(index>=0) preset_name(wine_presets[index],name,sizeof(name),0);
+        else snprintf(name,sizeof(name),"%s",str(S_PRESET_CUSTOM));
+        text(s,x+24,at+10,name,C_TEXT,2);
+        if(own) text(s,x+24+text_width(name,2)+16,at+16,str(S_DLLS_PICK_OWN),C_ON,1);
+        if(known) text(s,x+W-24-text_width(preset->exe,2),at+10,preset->exe,C_DIM,2);
+        else if(!preset) text(s,x+W-24-text_width(str(S_DLLS_PICK_CURRENT),2),at+10,str(S_DLLS_PICK_CURRENT),C_DIM,2);
+        at+=IROW;
+    }
+    text(s,x+20,y+H-52,str(S_DLLS_PICK_FOOT),C_TEXT,1);
+    text(s,x+20,y+H-30,str(S_DLLS_PICK_HELP),C_DIM,1);
 }
 /* the sink, on each output frame before the flip (its lock held) */
 void pw_hw_overlay_draw(uint32_t *pixels,unsigned pitch,unsigned width,unsigned height);
@@ -3819,7 +3960,8 @@ void pw_hw_overlay_draw(uint32_t *pixels,unsigned pitch,unsigned width,unsigned 
     if(shown_view==VIEW_KEYBOARD || shown_view==VIEW_PROFILE_NAME) draw_keyboard(&s);
     if(shown_view==VIEW_MAPPER) draw_mapper(&s);  /* 04.36 */
     if(shown_view==VIEW_SHARE) draw_share(&s);
-    if(shown_view==VIEW_DLLS || shown_view==VIEW_DLL_ADD || shown_view==VIEW_DLL_NAME) draw_dlls(&s);
+    if(shown_view==VIEW_DLLS || shown_view==VIEW_DLL_ADD || shown_view==VIEW_DLL_NAME || shown_view==VIEW_DLL_PRESET) draw_dlls(&s);
+    if(shown_view==VIEW_DLL_PRESET) draw_dll_pick(&s);  /* issue 216 */
     if(shown_view==VIEW_DLL_ADD) draw_dll_add(&s);  /* 05.83 */
     if(shown_view==VIEW_DLL_NAME) draw_keyboard(&s);
     pthread_mutex_unlock(&lock);

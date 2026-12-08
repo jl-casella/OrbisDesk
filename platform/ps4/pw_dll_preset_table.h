@@ -7,7 +7,9 @@
 #include <stdlib.h>
 #include <string.h>
 
-struct pw_dll_preset {const char *id,*label,*value;};
+/* exe and mode: a known game's preset (issue 216), for the program with that file name. It brings the execution mode
+ * the game needs as well; tools/build-wine-hardware.py seeds the same values into a new prefix. */
+struct pw_dll_preset {const char *id,*label,*value,*exe,*mode;};
 /* Overrides in "name=order;..." form; "wine" (no overrides) is always first */
 static const struct pw_dll_preset pw_dll_preset_table[]={
     {"wine","Wine defaults",""},
@@ -21,6 +23,10 @@ static const struct pw_dll_preset pw_dll_preset_table[]={
     {"dinput","OrbisDesk DirectInput","dinput=native,builtin"},
     {"opengl","Native OpenGL provider","opengl32=native"},
     {"dinput8","Native DInput8 first","dinput8=native,builtin"},
+    /* Titan Quest: DXVK's dxgi, whose x86 build has the windowed-swapchain fallback (issue 210), alone */
+    {"tq","Titan Quest","dxgi=native,builtin","TQ.exe","exclusive"},
+    /* MDK: the x86 translator (Wine's WoW64 stopped in its initialization, run-0093) and DXVK's dxgi (run-0155) */
+    {"mdk","MDK","dxgi=native,builtin","MDKD3D.EXE","translator"},
 };
 enum {PW_DLL_PRESETS=sizeof(pw_dll_preset_table)/sizeof(pw_dll_preset_table[0])};
 
@@ -28,6 +34,19 @@ static inline const struct pw_dll_preset *pw_dll_preset_find(const char *id)
 {
     for(unsigned i=0;i<PW_DLL_PRESETS;i++)if(!strcmp(pw_dll_preset_table[i].id,id))return &pw_dll_preset_table[i];
     return NULL;
+}
+/* A known game's preset, and whether it is the one for a program (a full path or a file name), case aside */
+static inline int pw_dll_preset_known(const struct pw_dll_preset *preset) {return preset && preset->exe;}
+static inline int pw_dll_preset_for(const struct pw_dll_preset *preset,const char *program)
+{
+    const char *base=program,*a,*b;
+    if(!pw_dll_preset_known(preset) || !program) return 0;
+    for(const char *c=program;*c;c++) if(*c=='\\' || *c=='/') base=c+1;
+    for(a=base,b=preset->exe;*a && *b;a++,b++) {
+        char x=*a>='A' && *a<='Z'?(char)(*a-'A'+'a'):*a,y=*b>='A' && *b<='Z'?(char)(*b-'A'+'a'):*b;
+        if(x!=y) return 0;
+    }
+    return !*a && !*b;
 }
 /* d3d8 and d3d9 belong to RENDERER (and winecfg's d3d8/d3d9 presets), not to the overlay's DLL OVERRIDES */
 static inline int pw_dll_renderer_name(const char *name)

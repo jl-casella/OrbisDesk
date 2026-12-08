@@ -11,7 +11,8 @@ static WCHAR *orbis_added[64];
 static unsigned int orbis_added_count;
 static int orbis_execution_selection;
 static char orbis_dll_preset_values[16][512];
-static char orbis_dll_preset_labels[16][48];
+static char orbis_dll_preset_labels[16][64];
+static const struct pw_dll_preset *orbis_dll_presets_offered[16];  /* NULL: Custom */
 static unsigned int orbis_dll_preset_count;
 HWND orbis_appsheet;  /* the Applications page: Libraries selects programs through its list */
 static BOOL orbis_path_target(void);
@@ -19,35 +20,65 @@ void orbis_lib_refresh(HWND dialog);
 static void orbis_update_execution(HWND dialog);
 static BOOL orbis_dlls_need_separate(const char *dlls);
 
-static void orbis_preset_add(HWND dialog,const char *label,const char *value)
+static void orbis_preset_add(HWND dialog,const char *label,const struct pw_dll_preset *preset)
 {
-    WCHAR wide_label[64];if(orbis_dll_preset_count>=ARRAY_SIZE(orbis_dll_preset_values))return;
+    WCHAR wide_label[80];if(orbis_dll_preset_count>=ARRAY_SIZE(orbis_dll_preset_values))return;
     snprintf(orbis_dll_preset_labels[orbis_dll_preset_count],sizeof(orbis_dll_preset_labels[0]),"%s",label);
-    snprintf(orbis_dll_preset_values[orbis_dll_preset_count],sizeof(orbis_dll_preset_values[0]),"%s",value);
+    snprintf(orbis_dll_preset_values[orbis_dll_preset_count],sizeof(orbis_dll_preset_values[0]),"%s",preset?preset->value:"");
+    orbis_dll_presets_offered[orbis_dll_preset_count]=preset;
     if(!MultiByteToWideChar(CP_UTF8,0,label,-1,wide_label,ARRAY_SIZE(wide_label)))return;
     SendDlgItemMessageW(dialog,IDC_ORBIS_DLL_PRESET,CB_ADDSTRING,0,(LPARAM)wide_label);
     orbis_dll_preset_count++;
 }
-
-/* The preset whose overrides are the program's, else Custom (the last one) */
-static void orbis_select_dll_preset(HWND dialog,const WCHAR *value)
+/* The selected program's file name, as AppDefaults keys it */
+static const WCHAR *orbis_program_name(void)
 {
-    char current[2048];int selected=-1;
-    if(WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,value,-1,current,sizeof(current),NULL,NULL))
-        for(unsigned i=0;i+1<orbis_dll_preset_count;i++)if(pw_dll_same_pairs(current,orbis_dll_preset_values[i])){selected=(int)i;break;}
+    const WCHAR *name=current_app;
+    if(orbis_path_target())
+    {
+        const WCHAR *slash=wcsrchr(orbis_execution_target,L'\\'),*other=wcsrchr(orbis_execution_target,L'/');
+        if(other&&(!slash||other>slash))slash=other;
+        if(slash&&slash[1])name=slash+1;
+    }
+    return name;
+}
+static BOOL orbis_program_name8(char *name,size_t size)
+{
+    const WCHAR *wide=orbis_program_name();
+    return wide&&WideCharToMultiByte(CP_UTF8,0,wide,-1,name,(int)size,NULL,NULL);
+}
+
+/* The preset whose overrides are the program's (a known game's own first, issue 216), else Custom (the last one) */
+static const struct pw_dll_preset *orbis_select_dll_preset(HWND dialog,const WCHAR *value)
+{
+    char current[2048],program[MAX_PATH];int selected=-1;
+    const struct pw_dll_preset *found=NULL;
+    if(!orbis_program_name8(program,sizeof(program)))program[0]=0;
+    if(orbis_dll_preset_count&&WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,value,-1,current,sizeof(current),NULL,NULL)&&
+       (found=pw_dll_preset_current(orbis_dll_presets_offered,orbis_dll_preset_count-1,program,current)))
+        for(unsigned i=0;i+1<orbis_dll_preset_count;i++)if(orbis_dll_presets_offered[i]==found){selected=(int)i;break;}
     if(selected<0&&orbis_dll_preset_count)selected=(int)orbis_dll_preset_count-1;
     SendDlgItemMessageW(dialog,IDC_ORBIS_DLL_PRESET,CB_SETCURSEL,selected,0);
+    return found;
 }
 
 static void orbis_populate_dll_presets(HWND dialog)
 {
-    const struct pw_dll_preset *presets[16];unsigned count,i;
+    const struct pw_dll_preset *presets[16];unsigned count,i;char program[MAX_PATH],label[64];
     SendDlgItemMessageW(dialog,IDC_ORBIS_DLL_PRESET,CB_RESETCONTENT,0,0);orbis_dll_preset_count=0;
     if(!current_app){EnableWindow(GetDlgItem(dialog,IDC_ORBIS_DLL_PRESET),FALSE);return;}
     EnableWindow(GetDlgItem(dialog,IDC_ORBIS_DLL_PRESET),TRUE);
-    count=pw_dll_presets(orbis_path_target()?orbis_execution_target:NULL,TRUE,presets,ARRAY_SIZE(presets));
-    for(i=0;i<count;i++)orbis_preset_add(dialog,presets[i]->label,presets[i]->value);
-    orbis_preset_add(dialog,"Custom","");
+    if(!orbis_program_name8(program,sizeof(program)))program[0]=0;
+    count=pw_dll_presets(orbis_path_target()?orbis_execution_target:NULL,orbis_program_name(),TRUE,presets,ARRAY_SIZE(presets));
+    for(i=0;i<count;i++)
+    {
+        /* issue 216: a known game's preset says whose it is; its own one is recommended */
+        if(pw_dll_preset_for(presets[i],program))snprintf(label,sizeof(label),"%s (%s), recommended",presets[i]->label,presets[i]->exe);
+        else if(pw_dll_preset_known(presets[i]))snprintf(label,sizeof(label),"Known game: %s (%s)",presets[i]->label,presets[i]->exe);
+        else snprintf(label,sizeof(label),"%s",presets[i]->label);
+        orbis_preset_add(dialog,label,presets[i]);
+    }
+    orbis_preset_add(dialog,"Custom",NULL);
     SendDlgItemMessageW(dialog,IDC_ORBIS_DLL_PRESET,CB_SETCURSEL,0,0);
 }
 static void orbis_dll_registry_key(WCHAR *key,size_t count)
@@ -127,31 +158,46 @@ void orbis_lib_refresh(HWND dialog)
     }
     orbis_collect_dll_text(text,ARRAY_SIZE(text));
     orbis_populate_dll_presets(dialog);
-    orbis_select_dll_preset(dialog,text);
-    if(!text[0])SetDlgItemTextW(dialog,IDC_ORBIS_DLL_HELP,L"None of its own: Default settings apply.");
+    const struct pw_dll_preset *preset=orbis_select_dll_preset(dialog,text);
+    WCHAR known_mode[16];
+    if(pw_dll_preset_known(preset)&&MultiByteToWideChar(CP_UTF8,0,preset->mode,-1,known_mode,ARRAY_SIZE(known_mode))&&
+       orbis_execution_mode()==(int)pw_execution_parse(known_mode))
+    {
+        WCHAR note[160],game[48],exe[48],mode[16];
+        MultiByteToWideChar(CP_UTF8,0,preset->label,-1,game,ARRAY_SIZE(game));
+        MultiByteToWideChar(CP_UTF8,0,preset->exe,-1,exe,ARRAY_SIZE(exe));
+        MultiByteToWideChar(CP_UTF8,0,preset->mode,-1,mode,ARRAY_SIZE(mode));
+        swprintf(note,ARRAY_SIZE(note),L"Known preset for %ls (%ls). It also sets Applications > Execution mode to %ls.",
+                 game,exe,mode);
+        SetDlgItemTextW(dialog,IDC_ORBIS_DLL_HELP,note);
+    }
+    else if(!text[0])SetDlgItemTextW(dialog,IDC_ORBIS_DLL_HELP,L"None of its own: Default settings apply.");
     else if(WideCharToMultiByte(CP_UTF8,0,text,-1,current,sizeof(current),NULL,NULL)&&!orbis_dlls_need_separate(current))
         SetDlgItemTextW(dialog,IDC_ORBIS_DLL_HELP,L"Only this program uses these.");
     else SetDlgItemTextW(dialog,IDC_ORBIS_DLL_HELP,L"Only this program; needs Separate processes or Exclusive.");
 }
 
-static void orbis_force_separate(HWND dialog)
+/* The execution mode, in winecfg's settings and on disk at once (issue 216: a known game's preset sets its own) */
+static void orbis_write_mode(HWND dialog,int mode)
 {
     WCHAR path[MAX_PATH],key[MAX_PATH+64];
+    const WCHAR *word=pw_execution_names[mode];
+    DWORD bytes=(DWORD)((wcslen(word)+1)*sizeof(WCHAR));
     if(orbis_path_target())
     {
         if(pw_execution_key(orbis_execution_target,path,key))
         {
             set_reg_key(HKEY_CURRENT_USER,key,L"ExecutablePath",path);
-            set_reg_key(HKEY_CURRENT_USER,key,L"Mode",L"separate");
+            set_reg_key(HKEY_CURRENT_USER,key,L"Mode",word);
             /* 05.83: on disk at once, as the DLL list it goes with (orbis_write_dll_registry); Cancel used to
              * leave the overrides saved and the mode unchanged */
             RegSetKeyValueW(HKEY_CURRENT_USER,key,L"ExecutablePath",REG_SZ,path,(DWORD)((wcslen(path)+1)*sizeof(WCHAR)));
-            RegSetKeyValueW(HKEY_CURRENT_USER,key,L"Mode",REG_SZ,L"separate",sizeof(L"separate"));
+            RegSetKeyValueW(HKEY_CURRENT_USER,key,L"Mode",REG_SZ,word,bytes);
         }
     }
     else
     {
-        set_reg_key(config_key,keypath(L""),L"OrbisExecutionMode",L"separate");
+        set_reg_key(config_key,keypath(L""),L"OrbisExecutionMode",word);
         set_reg_key(config_key,keypath(L""),L"OrbisRunsAlone",NULL);
         if(current_app && wcslen(current_app)<MAX_PATH)  /* 05.83: on disk at once, as above */
         {
@@ -159,16 +205,17 @@ static void orbis_force_separate(HWND dialog)
             swprintf(key,ARRAY_SIZE(key),L"Software\\Wine\\AppDefaults\\%ls",current_app);
             if(!RegCreateKeyExW(HKEY_CURRENT_USER,key,0,NULL,0,KEY_SET_VALUE,NULL,&app,NULL))
             {
-                RegSetValueExW(app,L"OrbisExecutionMode",0,REG_SZ,(const BYTE *)L"separate",sizeof(L"separate"));
+                RegSetValueExW(app,L"OrbisExecutionMode",0,REG_SZ,(const BYTE *)word,bytes);
                 RegDeleteValueW(app,L"OrbisRunsAlone");
                 RegCloseKey(app);
             }
         }
     }
     RegFlushKey(HKEY_CURRENT_USER);
-    orbis_execution_selection=PW_EXEC_SEPARATE;
-    SendDlgItemMessageW(dialog,IDC_ORBIS_EXECUTION,CB_SETCURSEL,PW_EXEC_SEPARATE,0);
+    orbis_execution_selection=mode;
+    SendDlgItemMessageW(dialog,IDC_ORBIS_EXECUTION,CB_SETCURSEL,mode,0);
 }
+static void orbis_force_separate(HWND dialog) {orbis_write_mode(dialog,PW_EXEC_SEPARATE);}
 /* A program added by name alone (not by path) needs Separate for any override */
 static BOOL orbis_dlls_need_separate(const char *dlls)
 {
@@ -285,8 +332,15 @@ BOOL orbis_lib_preset(HWND dialog)
     WCHAR value[512];
     int selected=(int)SendDlgItemMessageW(dialog,IDC_ORBIS_DLL_PRESET,CB_GETCURSEL,0,0);
     if(selected<0||(unsigned)selected>=orbis_dll_preset_count)return FALSE;
-    if(!strcmp(orbis_dll_preset_labels[selected],"Custom"))return FALSE;
+    if(!orbis_dll_presets_offered[selected])return FALSE;  /* Custom */
     MultiByteToWideChar(CP_UTF8,0,orbis_dll_preset_values[selected],-1,value,ARRAY_SIZE(value));
+    /* issue 216: a known game's preset sets its mode first, so the list's own check sees the mode it goes with */
+    if(pw_dll_preset_known(orbis_dll_presets_offered[selected]))
+    {
+        WCHAR mode[16];
+        MultiByteToWideChar(CP_UTF8,0,orbis_dll_presets_offered[selected]->mode,-1,mode,ARRAY_SIZE(mode));
+        if(orbis_execution_mode()!=(int)pw_execution_parse(mode))orbis_write_mode(orbis_appsheet,pw_execution_parse(mode));
+    }
     if(!orbis_save_dll_text(dialog,value))return FALSE;
     SendMessageW(GetParent(dialog),PSM_CHANGED,(WPARAM)dialog,0);
     if(orbis_appsheet)orbis_update_execution(orbis_appsheet);

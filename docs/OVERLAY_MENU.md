@@ -130,6 +130,17 @@ Quest alone (32-bit) showed `NO RESPONSE`.
     or a DLL beside it) imports and whose replacement DLLs are installed: DXVK D3D11, VKD3D-Proton D3D12, hardware
     DirectDraw, OrbisDesk DirectInput, the native OpenGL provider and the game's own DInput8 first
     ([the list winecfg uses](../platform/ps4/pw_dll_presets.h));
+  - **known games** (05.88, issue 216): presets for games whose working settings are known, each with its EXE name,
+    its DLLs and its execution mode ([the table](../platform/ps4/pw_dll_preset_table.h)): Titan Quest (`TQ.exe`,
+    `dxgi` native, Exclusive) and MDK (`MDKD3D.EXE`, `dxgi` native, Exclusive x86). The program's own known game comes
+    right after `WINE DEFAULTS`, named `TITAN QUEST (KNOWN)`, with a line under PRESET that says which mode it picks;
+    the other known games come last, for an EXE with another name. Picking one also picks its mode: the execution mode
+    line shows it, and X saves the list and the mode together (the registry worker writes the mode first). TQ's and
+    MDK's presets have the same DLLs; the one picked on the screen is the one shown, else the program's own. These are
+    the same values a new install seeds into `user.reg` (`tools/build-wine-hardware.py` checks them against the table);
+  - X on the PRESET row, with nothing changed, opens the **preset list**: the known games first (the program's own
+    marked `(RECOMMENDED)`), then `WINE DEFAULTS` and the presets its imports allow, then `CUSTOM` (the current list).
+    X applies one, O goes back; nothing is saved until X on the DLL screen;
   - one row per DLL of those presets, then the program's other overrides (at most 12), each `WINE` (no override) or
     `NATIVE` (`native,builtin`, or the native-first order already saved). An order winecfg left that is neither,
     such as `builtin`, is kept as a third choice. A `*` marks a DLL that differs from what is saved;
@@ -153,6 +164,11 @@ Quest alone (32-bit) showed `NO RESPONSE`.
   SEPARATE PROCESSES.`), and the toast after it (`OVERRIDES SAVED. MODE: SEPARATE PROCESSES`).
   Since 05.83 winecfg writes that mode to the registry when its Libraries list changes, as it does the list itself;
   before, it waited for OK or Apply, and Cancel left the overrides saved with the old mode.
+- **Known games in winecfg (05.88).** winecfg's Libraries → Preset lists the same known games: the program's own as
+  `Titan Quest (TQ.exe), recommended` right after Wine defaults, the others last as `Known game: MDK (MDKD3D.EXE)`.
+  Choosing one writes its execution mode first and then its overrides, both to the registry at once, and the note
+  under the list says so (`Known preset for Titan Quest (TQ.exe). It also sets Applications > Execution mode to
+  exclusive.`).
 
 ## STEAM (05.83)
 
