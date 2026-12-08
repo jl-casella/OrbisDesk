@@ -25,7 +25,7 @@
     "swap_buttons": false,
     "right_stick_mouse": false
   },
-  "comment": "",
+  "comment": "The game menu music isn't working. It works well in-game. Fps drops but sometimes 60 fps. Settings cannot be saved. Close the orbisdesk application or your ps4 can be shut off. (kernel panic)",
   "date": "2026-12-08",
   "source_issue": 232,
   "exported": false
