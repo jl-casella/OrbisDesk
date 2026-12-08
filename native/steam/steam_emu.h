@@ -47,5 +47,14 @@ std::string SteamInterfaces(const std::string& dll_bytes);
 // configs.user.ini's text with [user::general] language= set (gbe_fork answers GetCurrentGameLanguage and
 // GetSteamUILanguage with it).
 std::string SetUserLanguage(const std::string& ini, const std::string& language);
+// The same for any [user::general] key.
+std::string SetUserKey(const std::string& ini, const std::string& key, const std::string& value);
+
+// gbe_fork's own account (GSE Saves/settings/configs.user.ini under `user_root`, the prefix's Windows user) set to the
+// signed-in account, so games name their save folders as on a PC and Steam Cloud finds them. gbe_fork made up an ID
+// at its first start: folders named after it (Steam64 or account ID, up to five levels under Documents, AppData and
+// Saved Games) are first copied under the account's ID, never over an existing folder. False, gbe_fork's ID kept,
+// when a copy failed or the ID is no individual account.
+bool SetEmulatorAccount(const std::string& user_root, std::uint64_t steam_id, EmuNoteFn note);
 
 }  // namespace orbisdesk

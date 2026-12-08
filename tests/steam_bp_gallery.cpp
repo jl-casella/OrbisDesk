@@ -131,9 +131,10 @@ int main(int argc, char** argv) {
     LibraryView l;
     l.frame = frame(kLibrary);
     l.subtitle = "DUALSHOCK 4 CONNECTED \xc2\xb7 42 GAMES WITH WINDOWS CONTENT";
-    l.views = {{"Installed", 6}, {"All games", 42}, {"Not installed", 36}, {"Favorites", 3}, {"Z: Internal", 4}, {"E: USB 1", 2}};
+    l.views = {{"Steam Games", 42}, {"Steam Installed", 6}, {"Non-Steam", 0}, {"Favorites", 3}, {"Z: Internal", 4},
+               {"E: USB 1", 2}};
     l.separator = 4;
-    l.view = 1;
+    l.view = 0;
     l.sort = "NAME A\xe2\x80\x93Z";
     const char* names[] = {"Alan Wake", "Borderlands 2", "Counter-Strike: Source", "DOOM 3", "Dishonored", "Fallout: New Vegas",
                            "Grand Theft Auto IV", "Half-Life 2", "Left 4 Dead 2", "Mirror's Edge", "Portal 2",
@@ -145,7 +146,8 @@ int main(int argc, char** argv) {
     }
     l.games[3].favorite = true;
     l.index = 7;
-    shot("02-library", [&](Painter& p) { DrawLibrary(p, l); }, {"LIBRARY", "GAMES 1", "OF 14", "All games", "DRIVE OFFLINE", "SORT"});
+    shot("02-library", [&](Painter& p) { DrawLibrary(p, l); },
+         {"LIBRARY", "GAMES 1", "OF 14", "Steam Games", "Steam Installed", "Favorites", "DRIVE OFFLINE", "SORT"});
     l.views_focus = true;
     l.view = 4;
     shot("02b-library-views", [&](Painter& p) { DrawLibrary(p, l); }, {"Z: Internal"});
@@ -353,9 +355,10 @@ int main(int argc, char** argv) {
     LibraryView l;
     l.frame = frame(kLibrary);
     l.subtitle = "48 GAMES WITH WINDOWS CONTENT \xc2\xb7 48 OWNED \xc2\xb7 3 NON-STEAM";
-    l.views = {{"Installed", 11}, {"All games", 51}, {"Not installed", 40}, {"Favorites", 0}, {"Non-Steam", 3}, {"E: USB 1", 8}};
-    l.separator = 5;
-    l.view = 4;
+    l.views = {{"Steam Games", 48}, {"Steam Installed", 11}, {"Non-Steam", 3}, {"Favorites", 0}, {"Z: Internal", 4},
+               {"E: USB 1", 8}};
+    l.separator = 4;
+    l.view = 2;
     l.sort = "NAME A\xe2\x80\x93Z";
     const char* names[] = {"Grand Theft Auto IV", "Need for Speed\xe2\x84\xa2 Most Wanted", "Worms Armageddon"};
     for (int i = 0; i < 3; ++i) {
@@ -369,6 +372,20 @@ int main(int argc, char** argv) {
          {"Non-Steam", "ADD A", "NON-STEAM", "GAME", "ADD A GAME", "GAMES 1"});
     l.index = 1;
     shot("15b-nonsteam-library-game", [&](Painter& p) { DrawLibrary(p, l); }, {"DETAILS", "Worms Armageddon"});
+    // Steam Games on top: the library without the non-Steam entries, and no add tile; Steam Installed below it
+    LibraryView s = l;
+    s.view = 0;
+    s.views_focus = true;
+    s.add_tile = false;
+    s.index = 0;
+    s.games = {cover(220, "Half-Life 2", true, "E:", -1, false, true), cover(33230, "Assassin's Creed II", true, "E:"),
+               cover(12210, "Grand Theft Auto IV", true), cover(620, "Portal 2", false, "", 620)};
+    shot("15c-steam-library", [&](Painter& p) { DrawLibrary(p, s); },
+         {"Steam Games", "Steam Installed", "Non-Steam", "Favorites", "Z: Internal", "Half-Life 2", "Portal 2", "SHOW"});
+    s.view = 1;
+    s.games.pop_back();
+    shot("15d-steam-installed-library", [&](Painter& p) { DrawLibrary(p, s); },
+         {"Steam Installed", "GAMES 1\xe2\x80\x93" "3 OF 3"});
 
     FoundView f;
     f.subtitle = "FROM DESKTOP AND START SHORTCUTS, AND GAME FOLDERS ON C: AND THE USB DRIVES \xc2\xb7 STEAM GAMES LEFT OUT";
@@ -432,6 +449,7 @@ int main(int argc, char** argv) {
     shot("19b-nonsteam-keyboard-shift", [&](Painter& p) { DrawKeyboard(p, k); }, {"Q", "DONE"});
     std::string ch;
     const bool keys = KeyAt(1, 0, false, &ch) == kKeyChar && ch == "q" && KeyAt(1, 0, true, &ch) == kKeyChar && ch == "Q" &&
+                      KeyAt(3, 8, true, &ch) == kKeyChar && ch == "@" &&
                       KeyAt(4, 1, false, &ch) == kKeyShift && KeyAt(4, 3, false, &ch) == kKeySpace &&
                       KeyAt(4, 6, false, &ch) == kKeyDelete && KeyAt(4, 9, false, &ch) == kKeyDone;
     std::cout << (keys ? "PASS" : "FAIL") << " keyboard keys\n";
@@ -451,7 +469,7 @@ int main(int argc, char** argv) {
          {"COVER", "FROM STEAM'S STORE", "IMAGE ON THE CONSOLE", "PLAIN TILE", "USE THIS COVER"});
   }
   {
-    // full emulation for a SteamStub game: the page with it on, and Triangle's menu
+    // SteamStub recommends Valve Steam Online; full emulation remains a separate experimental option.
     GameView g = game_installed();
     g.cover = cover(33230, "Assassin's Creed II", true, "E:");
     g.status = "INSTALLED ON USB 1  \xc2\xb7  CROSS TO PLAY";
@@ -459,11 +477,38 @@ int main(int argc, char** argv) {
     g.facts = {{"SIZE", "7.9 GB"}, {"LOCATION", "E:\\Steam Games\\33230"},
                {"STARTS", "AssassinsCreedIIGame.exe \xc2\xb7 32-bit \xc2\xb7 through the ColdClient loader"},
                {"STEAM EMULATION", "Full (ColdClient)  \xc2\xb7  TRIANGLE CHANGES IT"}, {"LAST RUN", "Closed after 6 s"}};
-    g.note = "Play starts the game through gbe_fork's ColdClient loader, so SteamStub finds a Steam client. "
-             "Experimental: it may not start, and other launchers this game needs are not provided.";
+    g.note = "Full emulation is active and experimental. For Steam's real online and SteamStub entitlement checks, "
+             "choose Valve Steam (Online) in Launch Mode.";
     g.hints = {{kCross, "", "PLAY"}, {kNoButton, kLeftRight, "ACTIONS"}, {kTriangle, "", "STEAM EMULATION"}, {kCircle, "", "BACK"}};
     shot("21-coldclient-page", [&](Painter& p) { DrawGame(p, g); },
          {"Assassin's Creed II", "COLDCLIENT", "EXPERIMENTAL", "STEAM EMULATION", "LAST RUN"});
+    {
+      // every action an installed Steam game can show (Steam Cloud declared, a PS4 tile made): the row wraps inside
+      // the panel instead of running past it; CLOUD SAVES focused on the second line
+      GameView a = g;
+      a.buttons = {"PLAY", "VERIFY & UPDATE", "MOVE", "LANGUAGE", "EXECUTABLE", "REMOVE PS4 TILE", "CLOUD SAVES"};
+      a.facts = {{"SIZE", "7.9 GB"}, {"LOCATION", "E:\\Steam Games\\33230"},
+                 {"STARTS", "AssassinsCreedIIGame.exe \xc2\xb7 32-bit \xc2\xb7 through the ColdClient loader"},
+                 {"LANGUAGE", "English"},
+                 {"LAUNCH MODE", "Full emulation (ColdClient)  \xc2\xb7  YOUR CHOICE \xc2\xb7 RECOMMENDED: VALVE STEAM (ONLINE)  "
+                                 "\xc2\xb7  TRIANGLE CHANGES IT"},
+                 {"LAST RUN", "Closed after 6 s"}};
+      a.note = "Play starts the game through gbe_fork's ColdClient loader with its own Steam client. "
+               "Experimental: it may not start, and other launchers this game needs are not provided.";
+      a.focus = 6;
+      shot("21b-game-all-actions", [&](Painter& p) { DrawGame(p, a); },
+           {"PLAY", "EXECUTABLE", "REMOVE PS4 TILE", "CLOUD SAVES", "LAST RUN", "ColdClient loader with"});
+      a.buttons[5] = "ADD TO PS4 HOME";
+      a.status_chip.clear();
+      a.focus = 0;
+      a.facts[2].second = "AssassinsCreedIIGame.exe \xc2\xb7 32-bit";
+      a.facts[4].second = "Valve Steam (Online)  \xc2\xb7  RECOMMENDED  \xc2\xb7  TRIANGLE CHANGES IT";
+      a.facts.pop_back();
+      a.note = "Play signs in to Valve's Steam client, then opens AssassinsCreedIIGame.exe. Its shortcuts and PS4 tile "
+               "sign in first the same way.";
+      shot("21c-game-all-actions-online", [&](Painter& p) { DrawGame(p, a); },
+           {"ADD TO PS4 HOME", "CLOUD SAVES", "Valve Steam (Online)", "sign in first"});
+    }
     ChoiceView m;
     m.backdrop = g;
     m.label = "STEAM EMULATION";
@@ -486,7 +531,8 @@ int main(int argc, char** argv) {
     lm.rows = {{"Direct", "THE GAME'S OWN STEAM FILES", false, false, {}},
                {"Steam API emulator", "", false, false, {{"RECOMMENDED", 0}, {"CURRENT", 1}}},
                {"Full emulation (ColdClient)", "", false, false, {{"EXPERIMENTAL", 2}}},
-               {"ColdClient + SteamStub compatibility", "ONLY FOR STEAMSTUB GAMES", true, false, {}}};
+               {"ColdClient + SteamStub compatibility", "ONLY FOR STEAMSTUB GAMES", true, false, {}},
+               {"Valve Steam (Online)", "", false, false, {}}};
     lm.selected = 1;
     lm.text = "Steam API emulator: gbe_fork's steam_api.dll in place of the game's, so it starts without a Steam client. "
               "Recommended for this game. Play, its Desktop and Start shortcuts and Steam links use the mode chosen here.";
@@ -498,10 +544,14 @@ int main(int argc, char** argv) {
     ls.rows = {{"Direct", "STEAMSTUB: PLAY STAYS OFF", false, true, {}},
                {"Steam API emulator", "THE GAME HAS NO STEAM_API.DLL", true, false, {}},
                {"Full emulation (ColdClient)", "", false, false, {{"EXPERIMENTAL", 2}}},
-               {"ColdClient + SteamStub compatibility", "", false, false, {{"RECOMMENDED", 0}, {"CURRENT", 1}, {"EXPERIMENTAL", 2}}}};
-    ls.selected = 3;
+               {"ColdClient + SteamStub compatibility", "", false, false, {{"EXPERIMENTAL", 2}}},
+               {"Valve Steam (Online)", "", false, false, {{"RECOMMENDED", 0}}}};
+    ls.selected = 4;
+    ls.text = "Valve's own Steam client signs in with this account in the background. The game keeps its Steam files, "
+              "so its online features and ownership checks reach Valve. Recommended for this game. Play, its Desktop and "
+              "Start shortcuts, its PS4 tile and Steam links use the mode chosen here.";
     shot("24-launch-mode-steamstub", [&](Painter& p) { DrawChoice(p, ls); },
-         {"STEAMSTUB: PLAY STAYS OFF", "THE GAME HAS NO STEAM_API.DLL", "RECOMMENDED"});
+         {"STEAMSTUB: PLAY STAYS OFF", "THE GAME HAS NO STEAM_API.DLL", "Valve Steam (Online)", "RECOMMENDED", "ownership checks"});
   }
   {
     // covers: a PNG written here, decoded and box-filtered to 144x216, saved and read back as Big Picture does

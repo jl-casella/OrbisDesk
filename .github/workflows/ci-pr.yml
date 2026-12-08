@@ -25,6 +25,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       matrix: ${{ steps.scope.outputs.matrix }}
+      steam: ${{ steps.scope.outputs.steam }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -53,6 +54,27 @@ jobs:
           python3 tests/test_project_brand.py
           python3 -m unittest discover -s tools/ci -p 'test_*.py'
           python3 -m compileall -q tools tests
+  steam:
+    name: Steam client host tests
+    # Skipped (a stable, non-blocking result) when no Steam client input changed: tools/ci/pr_scope.py
+    if: needs.scope.outputs.steam == 'true'
+    needs: [scope]
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - name: LLVM 19
+        run: bash tools/ci/install-steam-tests.sh
+      - name: Launch modes and the Valve-client host handshake
+        run: |
+          python3 tests/test_steam_valve_host_host.py
+          python3 tests/test_orbis_stat_fix_host.py
+          python3 tests/test_steamstub_launch_mode_host.py
   host:
     runs-on: ubuntu-22.04
     timeout-minutes: 10
@@ -73,6 +95,7 @@ jobs:
           python3 tools/ci/bootstrap.py --fixtures
           bash tools/test-vm.sh
           bash tools/test-pe32.sh
+          python3 tests/test_file_dates_host.py
       - name: Host failure evidence
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

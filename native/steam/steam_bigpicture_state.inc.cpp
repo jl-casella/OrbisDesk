@@ -123,6 +123,9 @@ bool DefaultInstallStorage(orbisdesk::GameStorage* storage) {
 // of its own while the screens stay usable (Big Picture only; the text client kept its progress page). Its
 // result is shown once it ends.
 struct Download {
+  // Valve's Steam client for games in Online mode (docs/STEAM_ONLINE.md), not a game: app stays 0, and plan,
+  // precheck and storage are unused
+  bool steam_client = false;
   std::uint32_t app = 0;
   std::string name, root, drive;
   orbisdesk::GameStorage storage;
@@ -133,7 +136,11 @@ struct Download {
   orbisdesk::InstallProgress progress;
   orbisdesk::InstallResult result;
   std::string page;  // the result page's text, once done
-  std::thread runner;
+  // a pthread with a 2 MB stack, as the client's own thread and the library refresh have (StartDownload): a
+  // std::thread gets the default stack, likely too small for the install's end (FinishInstall)
+  pthread_t runner{};
+  bool threaded = false;  // runner exists and is joined when the download is collected
+  std::function<void()> work;
   // the speed over the last few seconds
   std::uint64_t window_fetched = 0;
   std::chrono::steady_clock::time_point window_start = std::chrono::steady_clock::now();
@@ -164,9 +171,129 @@ struct FinishedDownload {
 };
 std::vector<FinishedDownload> finished_downloads;
 
+// The Steam client's download, asked for while a game was downloading: it starts when that one ends
+// (CollectDownload), with this client context
+Context* steam_client_queued = nullptr;
+
 bool DownloadRunning() { return download && !download->done.load(); }
 bool DownloadingApp(std::uint32_t app) { return download && download->app == app && !download->done.load(); }
 
 void StartDownload(Context& context, const playden::StoredSession& session, const Game& game,
                    orbisdesk::InstallPlan plan, const std::string& root, const orbisdesk::GameStorage& storage,
                    bool unmeasured_ok, bool again, orbisdesk::Precheck precheck, bool emulator);
+
+// ---- the Valve Steam host, which stays between Online games (docs/STEAM_ONLINE.md) ----
+// Signed in once, it takes the next game (steam-host.next) instead of signing in again. One game at a time: in_use
+// from its start until that game has ended. It stops after kHostIdleStopS without an Online game (HostWatchdog), at
+// sign-out, from Settings, and with the title. The state outlives a client run: a client opened for a shortcut and
+// closed after its game leaves the host for the next one.
+constexpr int kHostIdleStopS = 15 * 60;
+constexpr int kHostAliveWaitMs = 2'500;  // its alive file gets a new tick every second (HostAlive)
+constexpr int kHostNextGameMs = 20'000;  // the next game's answer: its 10 s ownership wait and some
+struct SteamHostState {
+  bool active = false;   // started and signed in, not stopped since
+  bool in_use = false;   // a game started through it has not ended yet
+  std::uint64_t steam_id = 0;  // the account it signed in (never reused for another)
+  std::chrono::steady_clock::time_point idle_since{};
+};
+std::mutex steam_host_lock;  // held while the host starts, takes a game or stops; HostWatchdog only tries it
+SteamHostState steam_host;
+
+// ---- an Online game started from its shortcut, tile or steam://run (docs/STEAM_ONLINE.md) ----
+// C:\orbis\steam-open.exe starts those (the launch plan, RefreshLaunchPlan). For a game in Valve Steam (Online) mode
+// it hands the start to this client, which holds the signed-in session: "<steam-online> <app> <token>" through
+// native/hw_pad.c (pw_hw_steam_online, steam_client.cpp), with a steam://run's arguments in kOnlineRequest. The
+// client starts the game as Play does (ServeOnlineRequest: the Valve client, the host, the splash, then the game
+// through the title's launch requests) and says why on its own screen when it can't. A desktop shortcut's steam-open
+// ends at once: it is a guest, and the next steam-open the client starts (--register, --prepare-steam-host) would end
+// it anyway (one guest per program, 05.61 run-0194). A tile's steam-open is the title's main program: it answers the
+// launch requests and waits for kOnlineReply, "<token> ended" or "<token> failed". No account data in any of them.
+constexpr char kOnlineReply[] = DATA_DIR "/online-reply.txt";
+constexpr char kOnlineRequest[] = DATA_DIR "/online-request.txt";
+std::atomic<unsigned> online_inflight{0};  // taken, not answered yet: the client's end answers it
+struct OnlineRequest {
+  std::uint32_t app = 0;
+  unsigned token = 0;
+};
+std::mutex online_lock;
+OnlineRequest online_pending;               // asked, not taken yet (TakeOnlineRequest)
+std::atomic<unsigned> online_ended{0};      // "<steam-online-end>" from an older steam-open: no longer needed
+std::atomic<bool> online_opened_client{false};  // the client was opened for a request: it closes after the game
+
+// ---- Steam Cloud games started from a shortcut, tile or steam://run ----
+// A game whose Steam metadata declares Cloud saves goes through this client from anywhere, as an Online game does
+// (launch plan "state=client", ServeOnlineRequest): the Cloud check before it starts and the sync after it ends.
+// The apps are kept in kCloudApps, so a plan written before the library is read (RefreshLaunchPlan) still knows.
+constexpr char kCloudApps[] = DATA_DIR "/cloud-apps.txt";
+std::set<std::uint32_t> cloud_apps;
+bool cloud_apps_loaded = false;
+
+bool CloudRouted(std::uint32_t app) {
+  if (!cloud_apps_loaded) {
+    cloud_apps_loaded = true;
+    std::string text;
+    int error = 0;
+    if (ReadAll(kCloudApps, &text, &error))
+      for (std::size_t at = 0; at < text.size();) {
+        auto end = text.find('\n', at);
+        if (end == std::string::npos) end = text.size();
+        const unsigned long value = strtoul(text.substr(at, end - at).c_str(), nullptr, 10);
+        if (value && value < 0x80000000ul) cloud_apps.insert(static_cast<std::uint32_t>(value));
+        at = end + 1;
+      }
+  }
+  return cloud_apps.count(app) != 0;
+}
+
+// the library's Cloud games, saved when they changed
+void RememberCloudApps(const std::set<std::uint32_t>& apps) {
+  CloudRouted(0);  // loads the saved set first
+  if (apps == cloud_apps) return;
+  cloud_apps = apps;
+  std::string text;
+  for (const auto app : apps) text += std::to_string(app) + "\n";
+  const bool saved = WriteText(kCloudApps, text, 0644);
+  note("PWSTEAM cloud apps=%zu saved=%d", apps.size(), saved);
+}
+
+void OnlineReply(unsigned token, const std::string& what) {
+  const std::string text = std::to_string(token) + " " + what + "\n", temp = std::string(kOnlineReply) + ".tmp";
+  const bool written = WriteText(temp, text, 0644) && rename(temp.c_str(), kOnlineReply) == 0;
+  unsigned expected = token;
+  online_inflight.compare_exchange_strong(expected, 0);
+  note("PWSTEAM online reply=%s written=%d", what.substr(0, what.find(' ')).c_str(), written);
+}
+
+bool TakeOnlineRequest(OnlineRequest* request) {
+  std::lock_guard<std::mutex> hold(online_lock);
+  if (!online_pending.token) return false;
+  *request = online_pending;
+  online_pending = {};
+  online_inflight = request->token;
+  return true;
+}
+
+// the steam://run arguments steam-open wrote for this token ("" for a shortcut or tile); the file goes either way
+std::string TakeOnlineArguments(unsigned token) {
+  std::string text;
+  int error = 0;
+  const bool read = ReadAll(kOnlineRequest, &text, &error);
+  unlink(kOnlineRequest);
+  if (!read) return "";
+  unsigned long written_token = 0;
+  if (sscanf(text.c_str(), "token=%lu", &written_token) != 1 || written_token != token) return "";
+  const auto at = text.find("\nargs=");
+  if (at == std::string::npos) return "";
+  std::string args = text.substr(at + 6);
+  while (!args.empty() && (args.back() == '\n' || args.back() == '\r')) args.pop_back();
+  return args.find('\n') == std::string::npos ? args : "";
+}
+
+// a request nobody will take any more (the client closes, or can't sign in): its answer with why
+void FailOnlineRequest(const std::string& why) {
+  OnlineRequest request;
+  if (TakeOnlineRequest(&request)) {
+    note("PWSTEAM online request app=%u dropped=1", request.app);
+    OnlineReply(request.token, "failed " + why);
+  }
+}

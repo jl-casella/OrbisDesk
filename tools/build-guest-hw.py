@@ -71,6 +71,7 @@ struct ps4_guest
     HANDLE ended;                  /* W210: set when it has ended and unloaded */
     struct ps4_guest_patch *patches[64];  /* W224: pages of system modules it made writable */
     UINT patch_count;
+    UINT patch_refused;  /* pages past the 64 copies: logged at 1, 2, 4, 8... (ps4_guest_code_writable) */
     DWORD mode_width, mode_height;  /* W248: the display mode when it started */
     LONG serial;                    /* W248: launch order */
     DWORD_PTR affinity;             /* W275: the one core its threads run on, or 0 */
@@ -333,6 +334,52 @@ revise('kernelbase','loader','''    if (!module && ps4_guest_current()) module =
 revise('kernelbase','loader','''              ps4_guest_current() ? ps4_guest_current()->module : NtCurrentTeb()->Peb->ImageBaseAddress;''',
        '''              ps4_guest_program() ? ps4_guest_program() : NtCurrentTeb()->Peb->ImageBaseAddress;''',
        'GetModuleHandle(NULL) during a guest image load (W273).')
+
+# W304 (Splinter Cell Conviction, 2026-12-04): a window class registered with no instance is filed by win32u under
+# Peb->ImageBaseAddress (dlls/win32u/class.c, NtUserRegisterClassExWOW), which in this process is explorer's image,
+# not the guest's. Conviction registers its viewport class "convictionUnrealWWindowsViewportWindow" with hInstance
+# NULL and creates the window with its own module; find_class matches a local class only on the instance, so
+# CreateWindowExA failed with ERROR_CLASS_DOES_NOT_EXIST (1411), the game created its D3D9 device with no focus or
+# device window, and DXVK's Present returned D3D_OK without ever making a surface: no window, nothing presented.
+# Windows files a NULL-instance class under the calling program, GetModuleHandle(NULL), which kernelbase answers with
+# the guest's module (above). Outside a guest that is Peb->ImageBaseAddress, as win32u used before. Each guest's
+# NULL-instance classes are thereby its own, not shared under explorer's image.
+revise('user32','class','''ATOM WINAPI RegisterClassExA( const WNDCLASSEXA* wc )
+{
+    struct client_menu_name *menu_name = NULL;
+    WCHAR nameW[MAX_ATOM_LEN + 1];
+    UNICODE_STRING name = RTL_CONSTANT_STRING(nameW), version;
+    ATOM atom;
+''','''ATOM WINAPI RegisterClassExA( const WNDCLASSEXA* wc )
+{
+    struct client_menu_name *menu_name = NULL;
+    WCHAR nameW[MAX_ATOM_LEN + 1];
+    UNICODE_STRING name = RTL_CONSTANT_STRING(nameW), version;
+    WNDCLASSEXA own;  /* W304 */
+    ATOM atom;
+''','A NULL-instance class belongs to the calling program (W304).')
+revise('user32','class','''    atom = NtUserRegisterClassExWOW( (WNDCLASSEXW *)wc, &name, &version, menu_name, 0, 1, NULL );''',
+       '''    if (!wc->hInstance) { own = *wc; own.hInstance = GetModuleHandleW( NULL ); wc = &own; }  /* W304 */
+    atom = NtUserRegisterClassExWOW( (WNDCLASSEXW *)wc, &name, &version, menu_name, 0, 1, NULL );''',
+       'A NULL-instance class belongs to the calling program (W304).')
+revise('user32','class','''ATOM WINAPI RegisterClassExW( const WNDCLASSEXW* wc )
+{
+    struct client_menu_name *menu_name = NULL;
+    WCHAR nameW[MAX_ATOM_LEN + 1];
+    UNICODE_STRING name = RTL_CONSTANT_STRING(nameW), version;
+    ATOM atom;
+''','''ATOM WINAPI RegisterClassExW( const WNDCLASSEXW* wc )
+{
+    struct client_menu_name *menu_name = NULL;
+    WCHAR nameW[MAX_ATOM_LEN + 1];
+    UNICODE_STRING name = RTL_CONSTANT_STRING(nameW), version;
+    WNDCLASSEXW own;  /* W304 */
+    ATOM atom;
+''','A NULL-instance class belongs to the calling program (W304).')
+revise('user32','class','''    atom = NtUserRegisterClassExWOW( wc, &name, &version, menu_name, 0, 0, NULL );''',
+       '''    if (!wc->hInstance) { own = *wc; own.hInstance = GetModuleHandleW( NULL ); wc = &own; }  /* W304 */
+    atom = NtUserRegisterClassExWOW( wc, &name, &version, menu_name, 0, 0, NULL );''',
+       'A NULL-instance class belongs to the calling program (W304).')
 revise('kernelbase','thread','#include "kernelbase.h"','#include "kernelbase.h"\n#include "ps4_guest.h"','Guest state.')
 revise('kernelbase','thread','''    if (actctx)
     {
@@ -1563,20 +1610,86 @@ revise('kernelbase','process','''    info->hThread = info->hProcess = 0;
         }
         if (pe32 || alone)
         {
-            int (WINAPI *message_box)( HWND, const WCHAR *, const WCHAR *, UINT ) =
-                (void *)GetProcAddress( GetModuleHandleW( L"user32.dll" ), "MessageBoxW" );
-            int answer = message_box ? message_box( NULL, world_text[0] ? world_text : pe32 ?
-                L"Este es un programa de 32 bits. Para abrirlo, OrbisDesk se reinicia y lo ejecuta solo; "
-                L"al cerrarlo vuelve al escritorio.\\n\\nSe cerrarán los programas abiertos. ¿Continuar?" :
-                L"Este programa se ejecuta solo: OrbisDesk se reinicia para abrirlo y al cerrarlo vuelve al "
-                L"escritorio.\\n\\nSe cerrarán los programas abiertos. ¿Continuar?",
-                name, 0x41 /* MB_OKCANCEL | MB_ICONINFORMATION */ ) : 0;
-            ERR( "PWOPEN %s image=%s answer=%d\\n", pe32 ? "pe32_relaunch" : "runs_alone_relaunch",
-                 debugstr_w(app_name), answer );
-            if (answer != 1 /* IDOK */)
+            WCHAR play_thread[12] = {0};
+            BOOL accepted = FALSE;
+
+            /* Play in Big Picture (or a shortcut or tile through it) is already the user's confirmation; this dialog
+             * would sit behind Big Picture's window, where nobody answers it (MDK, run-0126). The starter names the
+             * thread of its CreateProcessW (platform/ps4/pw_shell_open.h, title-launch's "play" line): only that
+             * thread skips it, once, so another guest's CreateProcess at the same moment still asks. */
+            if (GetEnvironmentVariableW( L"PW_PS4_PLAY_CONFIRMED_THREAD", play_thread, ARRAY_SIZE(play_thread) ) &&
+                wcstoul( play_thread, NULL, 10 ) == GetCurrentThreadId())
             {
-                status = message_box ? STATUS_CANCELLED : STATUS_NOT_SUPPORTED;
-                goto done;
+                accepted = TRUE;
+                SetEnvironmentVariableW( L"PW_PS4_PLAY_CONFIRMED_THREAD", NULL );
+            }
+            if (accepted)
+                ERR( "PWOPEN %s image=%s accepted=play\\n", pe32 ? "pe32_relaunch" : "runs_alone_relaunch",
+                     debugstr_w(app_name) );
+            else
+            {
+                int (WINAPI *message_box)( HWND, const WCHAR *, const WCHAR *, UINT ) =
+                    (void *)GetProcAddress( GetModuleHandleW( L"user32.dll" ), "MessageBoxW" );
+                int answer = message_box ? message_box( NULL, world_text[0] ? world_text : pe32 ?
+                    L"Este es un programa de 32 bits. Para abrirlo, OrbisDesk se reinicia y lo ejecuta solo; "
+                    L"al cerrarlo vuelve al escritorio.\\n\\nSe cerrarán los programas abiertos. ¿Continuar?" :
+                    L"Este programa se ejecuta solo: OrbisDesk se reinicia para abrirlo y al cerrarlo vuelve al "
+                    L"escritorio.\\n\\nSe cerrarán los programas abiertos. ¿Continuar?",
+                    name, 0x41 /* MB_OKCANCEL | MB_ICONINFORMATION */ ) : 0;
+                ERR( "PWOPEN %s image=%s answer=%d\\n", pe32 ? "pe32_relaunch" : "runs_alone_relaunch",
+                     debugstr_w(app_name), answer );
+                if (answer != 1 /* IDOK */)
+                {
+                    status = message_box ? STATUS_CANCELLED : STATUS_NOT_SUPPORTED;
+                    goto done;
+                }
+            }
+            /* What the relaunch needs from this program's settings, for the launcher (native/wine_hardware.c), which
+             * reads no registry: Z:\\\\orbisdesk\\\\next-profile.txt, read once at the relaunch.
+             * - cpu=wowprospero.dll: a 32-bit program set to "Exclusive, x86 translator" in winecfg
+             *   (platform/ps4/pw_execution_mode.h; MDK: wow64native faulted in its initialization, run-0093).
+             * - dxgi=<order>: its own winecfg Libraries override (AppDefaults\\\\<exe>\\\\DllOverrides "dxgi"). The launcher
+             *   otherwise gives a program that runs alone Wine's builtin dxgi (W267); MDK's Direct3D 11 device is
+             *   DXVK's and needs DXVK's dxgi (run-0155). */
+            {
+                static const WCHAR profile_file[] = L"Z:\\\\orbisdesk\\\\next-profile.txt";
+                const WCHAR *leaf = wcsrchr( app_name, '\\\\' );
+                WCHAR key[MAX_PATH + 64], dxgi[32];
+                DWORD bytes = sizeof(dxgi), n;
+                char text[96];
+                int used = 0;
+
+                DeleteFileW( profile_file );
+                if (pe32 && ps4_execution_mode( app_name ) == PW_EXEC_TRANSLATOR)
+                    used += snprintf( text + used, sizeof(text) - used, "cpu=wowprospero.dll\\n" );
+                leaf = leaf ? leaf + 1 : app_name;
+                swprintf( key, ARRAY_SIZE(key), L"Software\\\\Wine\\\\AppDefaults\\\\%s\\\\DllOverrides", leaf );
+                if (lstrlenW( leaf ) < MAX_PATH &&
+                    !RegGetValueW( HKEY_CURRENT_USER, key, L"dxgi", RRF_RT_REG_SZ, NULL, dxgi, &bytes ))
+                {
+                    /* a load order is letters and commas; anything else stays out of the launcher's command line */
+                    for (n = 0; dxgi[n] && ((dxgi[n] >= 'a' && dxgi[n] <= 'z') || dxgi[n] == ','); n++);
+                    if (n && !dxgi[n] && used < (int)sizeof(text) - 40)
+                    {
+                        used += snprintf( text + used, sizeof(text) - used, "dxgi=" );
+                        for (n = 0; dxgi[n]; n++) text[used++] = (char)dxgi[n];
+                        text[used++] = '\\n';
+                        text[used] = 0;
+                    }
+                }
+                if (used)
+                {
+                    HANDLE file = CreateFileW( profile_file, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL );
+                    DWORD wrote = 0;
+
+                    if (file != INVALID_HANDLE_VALUE)
+                    {
+                        WriteFile( file, text, used, &wrote, NULL );
+                        CloseHandle( file );
+                    }
+                    ERR( "PWOPEN relaunch_profile image=%s %s written=%d\\n", debugstr_w(app_name),
+                         debugstr_an( text, used ), wrote == (DWORD)used );
+                }
             }
         }
         else if (GetEnvironmentVariableW( L"WINE_PS4_GUESTS", mode, ARRAY_SIZE(mode) ) &&
@@ -3290,6 +3403,18 @@ void ps4_guest_code_writable( HANDLE process, void *addr, SIZE_T size, DWORD pro
     if (!guest || !addr || !size) return;
     if (!(prot & (PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY))) return;
     if (process != GetCurrentProcess() && GetProcessId( process ) != GetCurrentProcessId()) return;
+    /* 05.60: with every copy slot taken nothing more can be saved, so no page is looked up. Crysis Warhead (Bin32)
+     * changes the protection of the same ~6,000 system pages over and over (05.37 run-0131); each call walked them
+     * one by one through LdrFindEntryForAddress, and the game sat in that loop (05.58 run-0185: 16 million refusals,
+     * the window unresponsive for over a minute). Calls are counted as refusals, logged as before. */
+    if (guest->patch_count == ARRAY_SIZE(guest->patches))
+    {
+        UINT refused = InterlockedIncrement( (LONG *)&guest->patch_refused );
+        if (!(refused & (refused - 1)))
+            ERR( "PWGUEST patch_saved module=%p copies full, call %p+%#lx not looked up (%u refused)\\n", guest->module,
+                 addr, (ULONG)size, refused );
+        return;
+    }
     end = (char *)addr + size;
     for (page = (char *)((ULONG_PTR)addr & ~(ULONG_PTR)0xfff); page < end; page += 0x1000)
     {
@@ -3304,7 +3429,15 @@ void ps4_guest_code_writable( HANDLE process, void *addr, SIZE_T size, DWORD pro
         {
             if (guest->patch_count == ARRAY_SIZE(guest->patches) ||
                 !(patch = RtlAllocateHeap( GetProcessHeap(), 0, sizeof(*patch) )))
-                ERR( "PWGUEST patch_saved module=%p page=%p not copied (%u copies)\\n", guest->module, page, guest->patch_count );
+            {
+                /* 05.37 run-0131: Crysis Warhead (Bin32) changed the protection of the same 6,161 system pages
+                 * over and over; a line for each one wrote 10.7 million lines (1.2 GB) to /data in 20 minutes.
+                 * The 1st, 2nd, 4th, 8th... refusal is logged, with the running count. */
+                UINT refused = ++guest->patch_refused;
+                if (!(refused & (refused - 1)))
+                    ERR( "PWGUEST patch_saved module=%p page=%p not copied (%u copies, %u refused)\\n", guest->module,
+                         page, guest->patch_count, refused );
+            }
             else
             {
                 patch->page = page;
@@ -5101,6 +5234,11 @@ revise('kernelbase','process','''        for (k = 0; k < live_dir_count; k++)
 # leaves it out of this program's chain, so it hooks and draws nothing for it. The closer reports no MangoHud in front
 # for it either ("PWOVERLAY mangohud in_front=0 ... excluded=1"), so ESTADISTICAS turns on the overlay's own readout and
 # Shift+F12 is not sent. Every other program keeps MangoHud, MangoJuice's settings and the show/hide.
+# 05.71 (PR 147, MDK run-0147, 04.97): MDKD3D.EXE presented frames, then faulted at libMangoHud.dll+0x9352 in the 32-bit
+# layer; it is on the list too. A program that runs alone (a relaunch) is the title's main program, not a guest: the
+# list is then checked against the main image, so the same answer reaches its Vulkan loader.
+# Titan Quest (issue 210, 05.22): with the i386 layer, TQ.exe's DXVK entered MangoHud's vkCreateInstance hook and did
+# not return (run 0023); without it the game ran (run 0024, DISABLE_MANGOHUD=1). It is on the list too.
 # 04.26 (run-0234, every MangoHud program that stops presenting): the closer counted MangoHud in front only while a
 # Vulkan swapchain had presented to the window in front in the last 2 s. A page that does not change presents nothing,
 # so with SeaMonkey in front the report went 0 and 1 (window=0x900ba presented=0) and ESTADISTICAS toggled the
@@ -5110,11 +5248,12 @@ revise('kernelbase','process','''#ifdef _WIN64
 /* W242: MangoHud counts for the program in front only (W240: one 64-bit program loaded it, and the''','''/* 04.26: the programs for which MangoHud is never shown (tools/build-guest-hw.py), by the guest EXE's file name */
 static BOOL ps4_guest_no_hud( struct ps4_guest *guest )
 {
-    static const WCHAR *const excluded[] = { L"seamonkey.exe" };
+    static const WCHAR *const excluded[] = { L"seamonkey.exe", L"mdkd3d.exe", L"tq.exe" };
+    void *module = guest ? guest->module : NtCurrentTeb()->Peb->ImageBaseAddress;  /* alone: the main program */
     LDR_DATA_TABLE_ENTRY *mod;
     UINT i;
 
-    if (!guest || !guest->module || LdrFindEntryForAddress( guest->module, &mod ) || !mod->BaseDllName.Buffer)
+    if (!module || LdrFindEntryForAddress( module, &mod ) || !mod->BaseDllName.Buffer)
         return FALSE;
     for (i = 0; i < ARRAY_SIZE(excluded); i++)
         if (!wcsicmp( mod->BaseDllName.Buffer, excluded[i] )) return TRUE;
@@ -5122,7 +5261,7 @@ static BOOL ps4_guest_no_hud( struct ps4_guest *guest )
 }
 
 #ifdef _WIN64
-/* W242: MangoHud counts for the program in front only (W240: one 64-bit program loaded it, and the''','MangoHud is never shown for seamonkey.exe (04.26).')
+/* W242: MangoHud counts for the program in front only (W240: one 64-bit program loaded it, and the''','MangoHud is never shown for seamonkey.exe, mdkd3d.exe or tq.exe (04.26, 05.71, issue 210).')
 revise('kernelbase','process','''    HWND hwnd = front ? front() : NULL, presented = NULL;
     const char *at = reply;
     int loaded = ps4_overlay_mangohud_loaded(), guest64 = 0, loaded32, hud;
@@ -5666,13 +5805,13 @@ for spanish, english in (
      '''L"To open it, OrbisDesk restarts and runs it on its own, with the same arguments; when you close "
                       L"it, you return to the desktop. Open programs will be closed. Continue?" );'''),
     ('''L"Este es un programa de 32 bits. Para abrirlo, OrbisDesk se reinicia y lo ejecuta solo; "
-                L"al cerrarlo vuelve al escritorio.\\n\\nSe cerrarán los programas abiertos. ¿Continuar?" :''',
+                    L"al cerrarlo vuelve al escritorio.\\n\\nSe cerrarán los programas abiertos. ¿Continuar?" :''',
      '''L"This is a 32-bit program. To open it, OrbisDesk restarts and runs it on its own; "
-                L"when you close it, you return to the desktop.\\n\\nOpen programs will be closed. Continue?" :'''),
+                    L"when you close it, you return to the desktop.\\n\\nOpen programs will be closed. Continue?" :'''),
     ('''L"Este programa se ejecuta solo: OrbisDesk se reinicia para abrirlo y al cerrarlo vuelve al "
-                L"escritorio.\\n\\nSe cerrarán los programas abiertos. ¿Continuar?",''',
+                    L"escritorio.\\n\\nSe cerrarán los programas abiertos. ¿Continuar?",''',
      '''L"This program runs on its own: OrbisDesk restarts to open it, and when you close it, you return "
-                L"to the desktop.\\n\\nOpen programs will be closed. Continue?",'''),
+                    L"to the desktop.\\n\\nOpen programs will be closed. Continue?",'''),
     ('''swprintf( text, ARRAY_SIZE(text), L"Este programa no puede abrirse ahora: usa su propia %s y ya hay otra cargada "
                       L"(%s).\\n\\nReiniciá OrbisDesk y abrilo antes que el otro programa.", clash, loaded );''',
      '''swprintf( text, ARRAY_SIZE(text), L"This program cannot be opened now: it uses its own %s, and another one is "
@@ -7583,6 +7722,31 @@ revise('kernelbase','process','''            if (leftovers || !guest->modules_at
                 }
             }
 ''',"A module another live guest loaded is not taken by a guest's exit (05.24, The Lost Forest).")
+# 05.69 (W303 run-0277/run-0279, Steam Online): Hollow Knight Silksong's SteamAPI_Init loads Valve's steamclient64.dll,
+# tier0_s64.dll and vstdlib_s64.dll from the Steam client's folder (Z:\orbisdesk\steam-client\client), not from the
+# game's. A guest launched meanwhile (services.exe, started from Secur32's DllMain in the middle of that load) swept them
+# as leftovers of ended guests (W209: outside every live guest's folder), together with the system modules only they
+# used: the loading thread returned into unmapped code (c0000005, access=8), "Initialization of Secur32.dll failed",
+# steamclient64.dll did not load and the game said "Steam failed to initialize". A module that another live guest
+# loaded is now left at any launch or exit, wherever its file is (05.24 left it only inside that guest's folder).
+revise('kernelbase','process','''                ERR( "PWGUEST own %s: by its 8.3 path in a live guest's folder, %s\\n", debugstr_w( mod->FullDllName.Buffer ),
+                     debugstr_w( long_name ) );
+        }
+''','''                ERR( "PWGUEST own %s: by its 8.3 path in a live guest's folder, %s\\n", debugstr_w( mod->FullDllName.Buffer ),
+                     debugstr_w( long_name ) );
+        }
+        if (k == live_dir_count)
+        {
+            struct ps4_guest *loader = ps4_guest_loaded_by_other( mod->DllBase, guest );  /* 05.69 */
+
+            if (loader)
+            {
+                ERR( "PWGUEST kept %s: loaded by the live guest of module %p, outside its folder\\n",
+                     debugstr_w( mod->FullDllName.Buffer ), loader->module );
+                continue;
+            }
+        }
+''',"A module another live guest loaded is not taken by a launch or exit, wherever it is (05.69, Steam Online).")
 
 # alpha-1 (run-0215, 2026-11-17, 04.17: GTA San Andreas, exit status 0, lost 0.47 and 0.39 GB of direct memory that
 # was not Wine's own commits after its device memory was freed): a guest that ended by itself (not terminated by the
@@ -7984,6 +8148,17 @@ static BOOL ps4_scm_caller_is( void *address, const WCHAR *name )
 
     return module && RtlPcToFileHeader( address, (void **)&caller ) && caller == module;
 }
+
+/* 05.69 (W303 run-0277/run-0279, Steam Online: Hollow Knight Silksong's SteamAPI_Init loads Valve's
+ * steamclient64.dll, which imports Secur32.dll; Secur32's DllMain asks LSA for its packages and, with no lsass,
+ * calls OpenSCManager through start_samss): services.exe, a guest of this process, cannot start while this thread
+ * holds the loader lock (its thread waits for it: "PWSCM started wait=258" after 30 s), and its launch reclaimed
+ * the loading guest's modules. Under the loader lock no manager is started: the caller gets
+ * RPC_S_SERVER_UNAVAILABLE, as before 04.78 */
+static BOOL ps4_scm_loader_locked( void )
+{
+    return RtlIsCriticalSectionLockedByThread( (RTL_CRITICAL_SECTION *)NtCurrentTeb()->Peb->LoaderLock );
+}
 #endif
 
 SC_HANDLE WINAPI DECLSPEC_HOTPATCH OpenSCManagerW( const WCHAR *machine, const WCHAR *database, DWORD access )
@@ -8008,8 +8183,10 @@ revise('sechost','service','''        err = svcctl_OpenSCManagerW( machine, data
     /* 04.78: no manager yet: start it once, then ask again.
      * 04.79 (run-0122 of 20261125T182114Z: explorer's COM start_rpcss started it at every boot): not for combase,
      * whose RpcSs the title has always run without */
-    if (err == RPC_S_SERVER_UNAVAILABLE && !machine && !ps4_scm_caller_is( __builtin_return_address(0), L"combase.dll" ) &&
-        !ps4_scm_start())
+    if (err == RPC_S_SERVER_UNAVAILABLE && !machine && ps4_scm_loader_locked())
+        ERR( "PWSCM not started: the loader lock is held (a DllMain)\\n" );  /* 05.69 */
+    else if (err == RPC_S_SERVER_UNAVAILABLE && !machine &&
+             !ps4_scm_caller_is( __builtin_return_address(0), L"combase.dll" ) && !ps4_scm_start())
     {
         handle = NULL;
         __TRY
@@ -8136,6 +8313,34 @@ revise('ntdll','loader','''    RtlLeaveCriticalSection( &loader_section );
 
 # 04.78: programs built like the DLLs (their folder and file); 64-bit only, the i386 guests start none of them
 PROGRAMS={'services':('programs/services','services.exe')}
+# 05.48 (Valve Steam host in a separate process, 05.47 run-0152: EXCEPTION_ACCESS_VIOLATION reading NULL+8 at
+# cryptnet+0x6B2A, then the process ended): checking a certificate, Steam asked for a revocation list with no timeout.
+# cryptnet then opens a synchronous wininet session and keeps no InetContext, yet wininet answered ERROR_IO_PENDING
+# (its blocking socket read said WSAEWOULDBLOCK and it went asynchronous), and cryptnet waited on context->event with
+# context NULL. A request with no context cannot be waited on: it fails as a timeout, logged, and the caller sees an
+# offline revocation server instead of a crash.
+revise('cryptnet','cryptnet_main','''static struct InetContext *CRYPT_MakeInetContext(DWORD dwTimeout)
+{''','''/* 05.48: wait for a pending request; one opened without a context (no timeout: synchronous) fails as a timeout */
+static DWORD ps4_cryptnet_wait(struct InetContext *context)
+{
+    if (!context)
+    {
+        ERR("PWNET cryptnet request pending without a context (synchronous session): failed as a timeout\\n");
+        return WAIT_TIMEOUT;
+    }
+    return WaitForSingleObject(context->event, context->timeout);
+}
+
+static struct InetContext *CRYPT_MakeInetContext(DWORD dwTimeout)
+{''','A pending request with no InetContext fails as a timeout instead of dereferencing NULL (05.48).')
+_cryptnet=overlay/'cryptnet/cryptnet_main.c'
+_cryptnet_wait=re.compile(r'WaitForSingleObject\(context->event,\s*context->timeout\)')
+_cryptnet_text,_cryptnet_count=_cryptnet_wait.subn('ps4_cryptnet_wait(context)',_cryptnet.read_text())
+if _cryptnet_count<4:raise SystemExit('cryptnet: expected at least 4 context waits, found %d'%_cryptnet_count)
+_cryptnet.write_text(_cryptnet_text.replace('    return ps4_cryptnet_wait(context);','    return WaitForSingleObject(context->event, context->timeout);'))
+revisions.append({'path':'dlls/cryptnet/cryptnet_main.c','module':'cryptnet',
+                  'why':'Every wait on a pending request goes through ps4_cryptnet_wait (%d sites, 05.48).'%_cryptnet_count})
+
 def build(arch,work,out):
     for folder in (work,out):folder.mkdir(parents=True,exist_ok=True)
     modules={}

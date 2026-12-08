@@ -1,0 +1,13 @@
+--- a/src/platform/directory_walk.h
++++ b/src/platform/directory_walk.h
+@@ -7,6 +7,10 @@
+ #include <string>
+ #include <unordered_map>
+ #include <dirent.h>
++#if defined(__ORBIS__)
++// OpenOrbis aliases d_fileno to d_ino, but its dirent struct already has d_fileno.
++#undef d_fileno
++#endif
+ #include <fcntl.h>
+ #include <unistd.h>
+ #include <sys/stat.h>

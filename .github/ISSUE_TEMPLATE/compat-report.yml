@@ -1,0 +1,205 @@
+# Labels and option words are parsed by tools/compat_report.py (LABELS, DROPDOWN_WORDS); keep both in step.
+name: Compatibility report
+description: Tell others whether a game works on OrbisDesk and with which settings. / Contá si un juego anda en OrbisDesk y con qué configuración.
+title: "[Compat] "
+labels: [compatibility]
+# Added to the compatibility board only when the reporter has write access to it (GitHub's rule); everyone else's
+# reports reach it through the board's Auto-add workflow (docs/COMPATIBILITY_REPORTS.md).
+projects: ["jl-casella/2"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Reports are public and appear on the compatibility site after a maintainer accepts them.
+        **Never include** CD keys or product keys, account names, Steam ids, IP addresses, console ids or folder paths with your name.
+
+        Los reportes son públicos. **No pongas** claves de CD, cuentas, IDs de Steam, IPs, IDs de consola ni rutas con tu nombre.
+  - type: input
+    id: game
+    attributes:
+      label: Game
+      placeholder: Half-Life
+    validations:
+      required: true
+  - type: input
+    id: exe
+    attributes:
+      label: Executable
+      description: File name only, no folder. / Solo el nombre del archivo.
+      placeholder: hl.exe
+    validations:
+      required: true
+  - type: input
+    id: steam_app_id
+    attributes:
+      label: Steam app id
+      description: Only for Steam games (the number in the store URL). / Solo juegos de Steam.
+      placeholder: "70"
+  - type: dropdown
+    id: source
+    attributes:
+      label: Where the game comes from
+      options: [Steam, Retail disc, Other]
+    validations:
+      required: true
+  - type: dropdown
+    id: status
+    attributes:
+      label: Status
+      options:
+        - Works
+        - Playable with issues
+        - Menus only
+        - Doesn't start
+    validations:
+      required: true
+  - type: input
+    id: orbisdesk_version
+    attributes:
+      label: OrbisDesk version
+      description: Shown on the loading screen. / Se ve en la pantalla de carga.
+      placeholder: "05.73"
+    validations:
+      required: true
+  - type: input
+    id: orbisdesk_release
+    attributes:
+      label: OrbisDesk release
+      placeholder: ALPHA-2
+  - type: dropdown
+    id: console_model
+    attributes:
+      label: Console model
+      options: [PS4, PS4 Slim, PS4 Pro]
+    validations:
+      required: true
+  - type: input
+    id: firmware
+    attributes:
+      label: Console firmware
+      placeholder: "12.50"
+    validations:
+      required: true
+  - type: dropdown
+    id: bits
+    attributes:
+      label: Architecture
+      options: [32-bit, 64-bit, DOS, Unknown]
+    validations:
+      required: true
+  - type: dropdown
+    id: execution_mode
+    attributes:
+      label: Execution mode
+      description: winecfg → Applications → Execution mode.
+      options:
+        - auto (Automatic, recommended)
+        - guest (Inside the desktop)
+        - separate (Separate processes, GoldHEN loader)
+        - exclusive (Exclusive, restart desktop)
+        - translator (Exclusive, x86 translator, 32-bit)
+      default: 0
+    validations:
+      required: true
+  - type: dropdown
+    id: steam_launch_mode
+    attributes:
+      label: Steam launch mode
+      description: Big Picture → game → Triangle → Launch mode.
+      options:
+        - Not a Steam game
+        - direct (Direct)
+        - api (Steam API emulator)
+        - coldclient (Full emulation, ColdClient)
+        - compat (ColdClient + SteamStub compatibility)
+        - online (Valve Steam Online)
+      default: 0
+  - type: input
+    id: steam_launch_exe
+    attributes:
+      label: Steam launch executable
+      description: Only if you changed it with EXECUTABLE on the game page; path inside the game folder.
+      placeholder: GTAIV\GTAIV.exe
+  - type: textarea
+    id: dll_overrides
+    attributes:
+      label: DLL overrides
+      description: winecfg → Libraries for this program. One per line as `dll=order`. / Una por línea.
+      placeholder: dxgi=native,builtin
+      render: text
+  - type: dropdown
+    id: renderer
+    attributes:
+      label: Renderer
+      description: L3+R3 → GRAPHICS → RENDERER (32-bit programs).
+      options: [default, dxvk-vulkan, dxvk-gl, wined3d-vulkan, wined3d-gl]
+      default: 0
+  - type: dropdown
+    id: fps_limit
+    attributes:
+      label: FPS limit
+      description: L3+R3 → PERFORMANCE → FPS LIMIT.
+      options: [30 (default), "off", "60", auto]
+      default: 0
+  - type: checkboxes
+    id: toggles
+    attributes:
+      label: Overlay toggles
+      description: Tick the ones that are on. / Marcá las que están activadas.
+      options:
+        - label: Frame generation
+        - label: Stretch
+        - label: Swap sticks
+        - label: Swap A/B and X/Y
+        - label: Right stick mouse
+  - type: dropdown
+    id: controller
+    attributes:
+      label: Controller
+      options: [generic (default), x360 (Xbox 360), xone (Xbox One), dualsense (DualSense)]
+      default: 0
+  - type: dropdown
+    id: cursor
+    attributes:
+      label: Cursor
+      options: [game (default), always, hidden]
+      default: 0
+  - type: dropdown
+    id: key_mapping
+    attributes:
+      label: Key mapping
+      options: [none (no key mapping), default (OrbisDesk's profile), custom (my own)]
+      default: 0
+  - type: textarea
+    id: registry_seed
+    attributes:
+      label: Registry seed entries
+      description: |
+        Only if the game needed a `registry.seed`. Section and value name only, one per line. **Never the value**: some are CD keys.
+        Solo sección y nombre del valor, nunca el valor.
+      placeholder: HKCU\Software\Valve\Half-Life\Settings "Key"
+      render: text
+  - type: textarea
+    id: snippet
+    attributes:
+      label: OrbisDesk settings snippet
+      description: Filled in automatically when OrbisDesk exports the settings; it takes precedence over the fields above. / Se completa solo cuando OrbisDesk exporta la configuración.
+      render: text
+  - type: textarea
+    id: comment
+    attributes:
+      label: Comment
+      description: Optional, at most 500 characters, plain text. / Opcional, hasta 500 caracteres.
+  - type: input
+    id: video
+    attributes:
+      label: Gameplay video
+      description: Optional. A YouTube link to a gameplay video of this game on OrbisDesk. / Opcional, un link de YouTube.
+      placeholder: https://www.youtube.com/watch?v=...
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Privacy
+      options:
+        - label: This report has no keys, account names, IPs or console ids. / No incluye claves, cuentas, IPs ni IDs de consola.
+          required: true

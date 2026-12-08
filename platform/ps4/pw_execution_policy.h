@@ -29,5 +29,7 @@ static enum pw_execution_mode ps4_execution_mode(const WCHAR *exe)
 }
 static BOOL ps4_runs_alone(const WCHAR *exe)
 {
-    return ps4_execution_mode(exe)==PW_EXEC_EXCLUSIVE;
+    enum pw_execution_mode mode=ps4_execution_mode(exe);
+    /* "translator" is exclusive too: only a relaunch can give a 32-bit program wowprospero.dll (pw_execution_mode.h) */
+    return mode==PW_EXEC_EXCLUSIVE || mode==PW_EXEC_TRANSLATOR;
 }

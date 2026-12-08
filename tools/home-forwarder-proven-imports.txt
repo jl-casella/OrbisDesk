@@ -1,0 +1,27 @@
+# PS4 Home tiles (docs/HOME_TILES.md): the imports of native/home_link_forwarder.c's eboot that ran on the console
+# as a tile, from 05.21 to 05.76 (PS4 Pro, 12.50, GoldHEN). tools/build-home-forwarder.py --proven-imports reads this
+# list beside the running eboot's own imports: a clean workspace (the CI product build) has only its own wine.elf,
+# which does not import _fcntl (the SDK libc's open() does, for the forwarder).
+__error
+_exit
+_fcntl
+_open
+clock_gettime
+close
+fchmod
+fsync
+getpid
+getuid
+mkdir
+poll
+read
+rename
+sceKernelDebugOutText
+sceKernelDlsym
+sceKernelGetFsSandboxRandomWord
+sceKernelGetProcessTime
+sceKernelLoadStartModule
+sceKernelUsleep
+sigaction
+unlink
+write

@@ -57,6 +57,7 @@ class Painter {
            std::uint32_t value_color = kAccent, float size = 20);
   // returns the width; focus draws the double ring
   float ButtonAt(float x, float y, const std::string& label, bool primary, bool focus, bool disabled, int icon = -1);
+  float ButtonWidth(const std::string& label, bool primary, int icon = -1) const;  // ButtonAt's width
   void Bar(float x, float y, float w, float h, int permille, std::uint32_t color = kAccent, std::uint32_t back = kBg);
   void Chip(float x, float y, const std::string& text, bool warn = false);
   // a mark on a row: kind 0 filled accent (RECOMMENDED), 1 green (CURRENT), 2 warning (EXPERIMENTAL)
@@ -266,7 +267,8 @@ struct ChoiceView {
 void DrawChoice(Painter& p, const ChoiceView& view);
 
 // A loading screen (starting, restarting into the desktop)
-void DrawSplash(Painter& p, const std::string& what);
+// percent < 0: the still accent mark under the text; 0..100: a bar that fills, with its percentage at its right
+void DrawSplash(Painter& p, const std::string& what, int percent = -1);
 
 // ---- adding a non-Steam game (the approved review, 2026-11-25) ----
 struct FoundRow {

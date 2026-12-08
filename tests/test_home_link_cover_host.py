@@ -73,6 +73,22 @@ with tempfile.TemporaryDirectory() as t:
     assert top_right == 0xff00ff00 and bottom_left == 0xff0000ff and bottom_right == 0xffffffff, got
     print('PASS: a 512x512 picture scaled to 235x235, over black')
 
+    # Big Picture's picture: the art in the middle third over a blurred fill, its place in a tEXt chunk
+    # (native/steam/steam_covers.cpp): the fill comes back black, the art as it is
+    fill = lambda x, y: (40, 90, 160, 255) if x < 170 or x >= 342 else (250, 200, 10, 255)
+    plain = png(512, 512, fill)
+    text = b'OrbisDesk-art\0' + b'170,0,172,512'
+    tagged = plain[:33] + struct.pack('>I', len(text)) + b'tEXt' + text + \
+        struct.pack('>I', zlib.crc32(b'tEXt' + text)) + plain[33:]
+    (tiles / 'ORBL00008.png').write_bytes(tagged)
+    got = run('ORBL00008')
+    assert got[0] == 'ok', got
+    left, right, _, _, middle = (int(v, 16) for v in got[1:6])
+    assert left == 0xff000000 and right == 0xff000000 and middle == 0xfffac80a, got
+    (tiles / 'ORBL00009.png').write_bytes(plain)   # without the chunk: every pixel as it is
+    assert int(run('ORBL00009')[1], 16) == 0xff285aa0, run('ORBL00009')
+    print('PASS: the art rectangle of a Big Picture picture keeps the art and makes its sides black')
+
     assert run('ORBL00006') == ['fail', 'no', 'picture', 'kept'], run('ORBL00006')
     assert run('CUSA12345')[:3] == ['fail', 'bad', 'arguments']
     (tiles / 'ORBL00007.png').write_bytes(b'not a png at all')

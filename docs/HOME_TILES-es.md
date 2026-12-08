@@ -88,7 +88,7 @@ ADD TO PS4 HOME arma en la consola el paquete propio del ícono. Lleva el nombre
 ### La pantalla de inicio desde un ícono
 
 Cuando OrbisDesk arranca desde un ícono (un claim válido, o un reinicio dentro de la sesión de ese ícono), su pantalla de inicio es la del juego:
-- la imagen del juego va donde está el logo de OrbisDesk, en 235x235 píxeles (la altura del logo), centrada sobre él y sobre negro;
+- la imagen del juego va donde está el logo de OrbisDesk, en 235x235 píxeles (la altura del logo), centrada sobre él y sobre negro. Solo se dibuja el arte: el fondo difuminado que lo rodea en la imagen del tile de Home aquí es negro, como el fondo. El PNG del tile indica dónde está el arte en un chunk `tEXt` (`OrbisDesk-art`, `x,y,w,h`), que no cambia sus píxeles ni el tile de Home;
 - quedan "ORBISDESK" y la barra verde con su porcentaje;
 - no se muestran la versión, el texto de la etapa debajo de la barra ni la indicación de MANAGE INSTALLATION.
 
@@ -112,6 +112,8 @@ python3 tools/build-home-forwarder.py
 ```
 
 Los archivos le suman unos 6,6 MB a OrbisDesk.pkg. Sin `out/home-forwarder/manifest.json`, la compilación no lleva íconos y Big Picture no muestra la acción. Un manifiesto de una compilación anterior del reenviador, con paquetes ya armados, detiene `build-wine-hardware.py`: hay que volver a correr el constructor del reenviador.
+
+La compilación de producto de CI (`tools/ci/build-product.py`) corre `build-wine-hardware.py --home-forwarder build`. Un espacio de trabajo limpio no tiene un `wine.elf` anterior, así que el constructor de hardware arma el reenviador justo después de enlazar el `wine.elf` de esta compilación. Revisa las importaciones del reenviador contra ese ELF y contra [home-forwarder-proven-imports.txt](../tools/home-forwarder-proven-imports.txt), las importaciones que un ícono ya ejecutó en la consola (`_fcntl` viene del `open()` de la libc del SDK, que `wine.elf` no importa). En ese modo, si falta el reenviador la compilación se detiene. La dev 04.51 (corrida 47556799810) se compiló sin él y no ofrecía ADD TO PS4 HOME.
 
 Tests de host: `tests/test_home_link_host.py` (formatos, ID, la comprobación de la imagen), `tests/test_home_link_pkg_host.py` (el paquete), `tests/test_home_link_cover_host.py` (la imagen de la pantalla de inicio) y `tests/test_steam_bigpicture_host.py` (la imagen del ícono).
 

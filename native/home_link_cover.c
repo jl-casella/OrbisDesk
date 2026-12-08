@@ -40,15 +40,45 @@ static unsigned char *read_all( const char *path, size_t max, size_t *size )
     return data;
 }
 
+/* Where the game's art is in the picture: Big Picture's tile pictures carry it as a tEXt chunk "OrbisDesk-art" with
+ * "x,y,w,h" (native/steam/steam_covers.cpp SquarePng); around it is a blurred fill for the PS4 Home tile. 1 with the
+ * rectangle when the chunk is there and sane, 0 otherwise (the whole picture is the art). */
+static int art_rect( const unsigned char *png, size_t size, int width, int height, int rect[4] )
+{
+    static const char keyword[] = "OrbisDesk-art";
+    size_t at = 8;
+    while (at + 12 <= size)
+    {
+        const unsigned long length = (unsigned long)png[at] << 24 | (unsigned long)png[at + 1] << 16 |
+                                     (unsigned long)png[at + 2] << 8 | png[at + 3];
+        const unsigned char *type = png + at + 4, *data = png + at + 8;
+        char text[48];
+        if (length > size - at - 12) return 0;
+        if (!memcmp( type, "IDAT", 4 ) || !memcmp( type, "IEND", 4 )) return 0;   /* ancillary text comes before */
+        if (!memcmp( type, "tEXt", 4 ) && length > sizeof(keyword) && length - sizeof(keyword) < sizeof(text) &&
+            !memcmp( data, keyword, sizeof(keyword) ))
+        {
+            memcpy( text, data + sizeof(keyword), length - sizeof(keyword) );
+            text[length - sizeof(keyword)] = 0;
+            if (sscanf( text, "%d,%d,%d,%d", &rect[0], &rect[1], &rect[2], &rect[3] ) != 4) return 0;
+            return rect[0] >= 0 && rect[1] >= 0 && rect[2] > 0 && rect[3] > 0 &&
+                   rect[0] + rect[2] <= width && rect[1] + rect[3] <= height;
+        }
+        at += 12 + length;
+    }
+    return 0;
+}
+
 /* tile's kept picture as side x side opaque 0xffRRGGBB pixels in out (the box average of the source), for a
- * tile ID; 0 with why when there is none or it does not decode */
+ * tile ID; 0 with why when there is none or it does not decode. Outside the art (art_rect) it is black, as the
+ * start screen's background: the blurred sides belong to the PS4 Home tile only. */
 int pw_home_link_cover( const char *tile, uint32_t *out, int side, char *why, size_t why_size );
 int pw_home_link_cover( const char *tile, uint32_t *out, int side, char *why, size_t why_size )
 {
     char path[128];
     unsigned char *file, *rgba;
     size_t size = 0;
-    int width = 0, height = 0, channels = 0;
+    int width = 0, height = 0, channels = 0, art[4];
 
     if (!tile || !hl_tile_id_valid( tile ) || !out || side <= 0)
     {
@@ -62,13 +92,15 @@ int pw_home_link_cover( const char *tile, uint32_t *out, int side, char *why, si
         return 0;
     }
     rgba = stbi_load_from_memory( file, (int)size, &width, &height, &channels, 4 );
-    free( file );
     if (!rgba || width <= 0 || height <= 0)
     {
+        free( file );
         snprintf( why, why_size, "not a PNG (%s)", stbi_failure_reason() ? stbi_failure_reason() : "-" );
         stbi_image_free( rgba );
         return 0;
     }
+    if (!art_rect( file, size, width, height, art )) art[0] = art[1] = 0, art[2] = width, art[3] = height;
+    free( file );
     for (int y = 0; y < side; y++)
     {
         int y0 = y * height / side, y1 = (y + 1) * height / side;
@@ -78,6 +110,12 @@ int pw_home_link_cover( const char *tile, uint32_t *out, int side, char *why, si
             int x0 = x * width / side, x1 = (x + 1) * width / side;
             unsigned long r = 0, g = 0, b = 0, n = 0;
             if (x1 <= x0) x1 = x0 + 1;
+            /* the blurred fill around the art: black, as the start screen's background */
+            if (x0 < art[0] || x1 > art[0] + art[2] || y0 < art[1] || y1 > art[1] + art[3])
+            {
+                out[y * side + x] = 0xff000000u;
+                continue;
+            }
             for (int sy = y0; sy < y1; sy++)
                 for (int sx = x0; sx < x1; sx++)
                 {
