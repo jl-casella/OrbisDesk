@@ -226,7 +226,7 @@ Regenerar ambos idiomas: `python3 tools/build-doc-index.py`.
 - [CI-es.md](CI-es.md) — Ejecutar CI y medir la matriz de plataforma
 - [COMPATIBILITY_REPORTS-es.md](COMPATIBILITY_REPORTS-es.md) — Reportes y sitio de compatibilidad
 - [DESKTOP_BACKGROUND-es.md](DESKTOP_BACKGROUND-es.md) — Diálogo de fondo de escritorio: tus propias imágenes como fondo (borrador)
-- [FILE_DATES-es.md](FILE_DATES-es.md) — Fechas de archivo anteriores a 1980: juegos que se cerraban al instante
+- [FILE_DATES-es.md](FILE_DATES-es.md) — Fechas de archivo anteriores a 1980
 - [FPS_LIMIT-es.md](FPS_LIMIT-es.md) — Límite de FPS (por programa)
 - [FRAME_GENERATION-es.md](FRAME_GENERATION-es.md) — Generación de fotogramas (experimental)
 - [GUEST_COMPATIBILITY-es.md](GUEST_COMPATIBILITY-es.md) — Compatibilidad al iniciar guests: candidata 04.59
