@@ -24,7 +24,7 @@ La barra de pestañas tiene Home, Library, Downloads, Storage y Settings, la des
 | Página del juego | Portada, estado, una fila de botones y los datos de la instalación | Izquierda/derecha eligen un botón; siguen los atajos de antes: cuadrado idioma, triángulo emulador de Steam API, R1 mover, OPTIONS desinstalar |
 | Lugar de instalación | Las unidades con su espacio libre y el que queda tras instalar | X instala ahí, cuadrado la hace predeterminada |
 | Mover | Destino, confirmación, las cinco etapas con su progreso, el resultado | Círculo detiene el traslado; el original se queda |
-| Downloads | La descarga en curso, las instalaciones en pausa, lo que terminó en esta sesión | Cuadrado pausa o reanuda |
+| Downloads | La descarga en curso, juegos en cola, instalaciones en pausa y lo que terminó en esta sesión | Cuadrado pausa o elimina |
 | Storage | El uso de cada unidad (juegos de Steam, otros archivos, libre) y sus juegos | Cuadrado hace predeterminada la unidad, triángulo vuelve a medir |
 | Settings | Modo de arranque, lugar de instalación, idioma de Steam, salir o reiniciar, cuenta | Izquierda/derecha cambian un valor |
 | Apagado | Exit to desktop (o Back to the desktop), Close OrbisDesk, Cancel | Un juego todavía abierto pregunta antes de cerrarse, con Return to the game preseleccionado |
@@ -33,7 +33,7 @@ Las páginas que el cliente ya tenía (inicio de sesión con su código QR, el p
 
 ## Descargas en segundo plano
 
-En el cliente, el plan de la instalación y su confirmación siguen como antes; una vez confirmada, la descarga corre en un hilo propio mientras todas las pantallas siguen usables, y su página de resultado aparece al terminar. Sigue habiendo una descarga a la vez: instalar, verificar o cambiar el idioma se rechaza mientras otro juego descarga, porque compartirían la conexión CM. Salir del cliente, cerrar sesión o cambiar de modo pausa la descarga tras preguntar; lo descargado se queda y la siguiente instalación lo reanuda.
+En el cliente, el plan de la instalación y su confirmación siguen como antes; una vez confirmada, la descarga corre en un hilo propio mientras todas las pantallas siguen usables, y su página de resultado aparece al terminar. La conexión CM compartida de Steam procesa una sola descarga activa. Big Picture permite **Add to queue** para otros juegos mientras descarga una instalación; los ids de app se guardan en orden en `queued-installs.txt`, aparecen en Downloads y se procesan al terminar cada descarga. Cuadrado elimina un juego de la cola. Cada instalación en cola aún muestra sus confirmaciones normales de almacenamiento, SteamStub y espacio antes de descargar. Salir del cliente, cerrar sesión o cambiar de modo pausa la descarga activa tras preguntar; lo descargado se queda y la siguiente instalación lo reanuda.
 
 ## Jugar
 
@@ -143,7 +143,7 @@ El registro solo tiene cuentas y resultados: `PWSTEAM nonsteam found shortcuts=�
 
 ## Elecciones guardadas
 
-En `/data/orbisdesk/steam/`: `favorites.txt` (app ids), `played.txt` (app id y hora del último Jugar), `install-location.txt` (el id de la unidad predeterminada; vacío significa preguntar siempre) y `art/`. El idioma de Steam sigue en `steam-language.txt`. Los registros nunca tienen nombres de juegos ni el nombre de la cuenta; el nombre de la cuenta solo se dibuja en la pestaña Settings.
+En `/data/orbisdesk/steam/`: `favorites.txt` (app ids), `played.txt` (app id y hora del último Jugar), `install-location.txt` (el id de la unidad predeterminada; vacío significa preguntar siempre), `queued-installs.txt` (cola de instalaciones de Big Picture, en orden) y `art/`. El idioma de Steam sigue en `steam-language.txt`. Los registros nunca tienen nombres de juegos ni el nombre de la cuenta; el nombre de la cuenta solo se dibuja en la pestaña Settings.
 
 ## Dibujo
 

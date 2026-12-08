@@ -24,7 +24,7 @@ The tab bar holds Home, Library, Downloads, Storage and Settings, the download i
 | Game page | Cover, state, a button row and the install's facts | Left/right choose a button; the old shortcuts stay: square language, triangle Steam API emulator, R1 move, OPTIONS uninstall |
 | Install location | The drives with free space and space after the install | X installs there, square makes it the default |
 | Move | Destination, confirmation, the five stages with progress, the result | Circle stops a move; the original stays |
-| Downloads | The download in progress, paused installs, what ended this session | Square pauses or resumes |
+| Downloads | The download in progress, queued games, paused installs, what ended this session | Square pauses or removes |
 | Storage | Each drive's use (Steam games, other files, free) and its games | Square makes the drive the default, triangle measures again |
 | Settings | Startup mode, install location, Steam language, exit or restart, account | Left/right change a value |
 | Power | Exit to desktop (or Back to the desktop), Close OrbisDesk, Cancel | A game still running asks before it is closed, with Return to the game preselected |
@@ -33,7 +33,7 @@ The pages the client already had (sign-in with its QR code, the install plan, St
 
 ## Downloads in the background
 
-In the client, the install's plan and confirmation stay as before; once confirmed, the download runs on a thread of its own while every screen stays usable, and its result page shows when it ends. There is still one download at a time: an install, verification or language change is refused while another game downloads, because they would share the CM connection. Leaving the client, signing out or switching modes pauses the download after asking; what was downloaded stays and the next install resumes it.
+In the client, the install's plan and confirmation stay as before; once confirmed, the download runs on a thread of its own while every screen stays usable, and its result page shows when it ends. Steam's shared CM connection still handles only one active download at a time. Big Picture adds **Add to queue** for other games while an install is active; queued app IDs are saved in `queued-installs.txt`, shown in Downloads, and processed in order as each download ends. Square removes a queued game. Each queued install still shows its normal storage, SteamStub and space confirmations before downloading. Leaving the client, signing out or switching modes pauses the active download after asking; what was downloaded stays and the next install resumes it.
 
 ## Play
 
@@ -143,7 +143,7 @@ The log has counts and outcomes only: `PWSTEAM nonsteam found shortcuts=… fold
 
 ## Saved choices
 
-In `/data/orbisdesk/steam/`: `favorites.txt` (app ids), `played.txt` (app id and last Play time), `install-location.txt` (the default drive's id; empty means ask every time) and `art/`. The Steam language stays in `steam-language.txt`. Logs never hold game names or the account name; the account name is only drawn on the Settings tab.
+In `/data/orbisdesk/steam/`: `favorites.txt` (app ids), `played.txt` (app id and last Play time), `install-location.txt` (the default drive's id; empty means ask every time), `queued-installs.txt` (Big Picture install queue, in order) and `art/`. The Steam language stays in `steam-language.txt`. Logs never hold game names or the account name; the account name is only drawn on the Settings tab.
 
 ## Rendering
 
