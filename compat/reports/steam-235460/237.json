@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "game": "Metal Gear Rising: Revengeance",
+  "exe": "metal gear rising revengeance.exe",
+  "steam_app_id": 235460,
+  "source": "steam",
+  "bits": "32",
+  "status": "works",
+  "orbisdesk": {
+    "version": "04.56",
+    "release": "BETA-1"
+  },
+  "console": {
+    "model": "ps4",
+    "firmware": "12.50"
+  },
+  "execution_mode": "auto",
+  "steam": {
+    "launch_mode": "api"
+  },
+  "overlay": {
+    "fps_limit": "60",
+    "renderer": "dxvk-vulkan",
+    "controller": "generic",
+    "cursor": "game",
+    "key_mapping": "none",
+    "frame_gen": false,
+    "stretch": false,
+    "swap_sticks": false,
+    "swap_buttons": false,
+    "right_stick_mouse": false
+  },
+  "comment": "The game runs at 30–50 FPS in the first area at 1080p, with shadows set to Low, anti-aliasing and motion blur disabled, and texture filtering set to 16x. Tested on a PS4 Fat.",
+  "date": "2026-12-08",
+  "source_issue": 237,
+  "exported": false
+}
