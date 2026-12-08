@@ -247,6 +247,12 @@ int pw_wma_decode(struct pw_wma *wma, const unsigned char *data, unsigned int si
     wma->packet->data = wma->input;
     wma->packet->size = size;
     ret = avcodec_send_packet(wma->context, wma->packet);
+    /* EAGAIN: the decoder still holds output; take it, then send this packet again instead of dropping it */
+    if (ret == AVERROR(EAGAIN))
+    {
+        if ((got = receive_frames(wma)) < 0) return got;
+        ret = avcodec_send_packet(wma->context, wma->packet);
+    }
     wma->packet->data = NULL;
     wma->packet->size = 0;
     if (ret < 0 && ret != AVERROR(EAGAIN)) return ret;
