@@ -4732,7 +4732,30 @@ revise('ntdll','loader','''    if (thread) NtClose( thread );
              debugstr_w(mod->BaseDllName.Buffer), i, ps4_skipped );
     if (!ps4_guest_image_check( mod, dir )) return FALSE;  /* W244 */''',"Only 32-bit TEBs get a module's TLS block (04.26).")
 
-# W248 (W246: SuperMarioKart left the desktop at its 800x600): a guest's display mode is undone when it ends.
+# 05.49 (05.48 run-0138, Cyberpunk2077.exe +196a347 writing 0x14): Windows always gives the EXE TLS slot 0,
+# and MSVC builds an EXE's thread_local accesses and the guards of its function statics as
+# ThreadLocalStoragePointer[0] without reading _tls_index. In explorer's process a guest EXE loads after
+# DLLs with static TLS, so it got another slot and slot 0 held some DLL's block: Cyberpunk's memory pool
+# owner read a "thread epoch" there that said it was already constructed, and the empty pool returned
+# NULL (05.43-05.48: intermittent, which DLL had slot 0 varied). A DLL never takes slot 0; an EXE (each
+# process's main EXE, a guest EXE) looks from 0. One PWTLS line names each EXE's slot.
+revise('ntdll','loader','''    for (i = 0; i < tls_module_count; i++)
+    {
+        if (!tls_dirs[i].StartAddressOfRawData && !tls_dirs[i].EndAddressOfRawData &&''','''    /* PS4 hardware build (05.49): slot 0 is the EXE's, as on Windows */
+    i = (mod->Flags & LDR_IMAGE_IS_DLL) ? 1 : 0;
+    if (!i && RtlImageNtHeader( mod->DllBase ) &&
+        (RtlImageNtHeader( mod->DllBase )->FileHeader.Characteristics & IMAGE_FILE_DLL)) i = 1;
+    for (; i < tls_module_count; i++)
+    {
+        if (!tls_dirs[i].StartAddressOfRawData && !tls_dirs[i].EndAddressOfRawData &&''',"An EXE gets TLS slot 0 (05.49).")
+revise('ntdll','loader','''    *(DWORD *)dir->AddressOfIndex = i;
+    tls_dirs[i] = *dir;''','''    *(DWORD *)dir->AddressOfIndex = i;
+    tls_dirs[i] = *dir;
+    if (!(RtlImageNtHeader( mod->DllBase )->FileHeader.Characteristics & IMAGE_FILE_DLL))
+        ERR( "PWTLS exe %s tls slot %lu%s\\n", debugstr_w(mod->BaseDllName.Buffer), i,
+             i ? " (slot 0 taken: thread_local of this EXE reads another block)" : "" );''',"An EXE gets TLS slot 0 (05.49).")
+
+# W248(W246: SuperMarioKart left the desktop at its 800x600): a guest's display mode is undone when it ends.
 revise('kernelbase','process','''#include "winnls.h"
 #include "wincontypes.h"''','''#include "winnls.h"
 #include "wingdi.h"  /* W248: DEVMODEW */
