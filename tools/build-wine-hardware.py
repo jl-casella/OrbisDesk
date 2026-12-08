@@ -1337,8 +1337,10 @@ startup_ntdll=startup32['modules']['ntdll.dll']
 for target in (data/'wine/lib/wine/i386-windows/ntdll.dll',windows/'syswow64/ntdll.dll'):
     copy_verified(ROOT/'out/steamstub-process32'/startup_ntdll['path'],target,startup_ntdll['sha256'])
 # W303: Control Panel applets a complete host tree adds that do not load here (CPlApplet not found: no Bluetooth or
-# infrared stack); the user's choice keeps appwiz, desk and inetcpl, which open
-REMOVED_APPLETS=('bthprops.cpl','irprops.cpl')
+# infrared stack); the user's choice keeps appwiz, desk and inetcpl, which open. bthprops.cpl stays: it is also the
+# Bluetooth API that F-ZERO GLINUX imports (KEPT_LEFT_OUT below), and Control Panel only skips a .cpl without
+# CPlApplet (shell32's Control_LoadApplet logs a WARN). 05.42 removed it here and still lacked it.
+REMOVED_APPLETS=('irprops.cpl',)
 for folder in ('system32','syswow64'):
     for name in REMOVED_APPLETS:(windows/folder/name).unlink(missing_ok=True)
 # W303: what tools/stage-wine-i386.py's W261_LEFT_OUT leaves out on purpose, which a prefix from a complete host tree
