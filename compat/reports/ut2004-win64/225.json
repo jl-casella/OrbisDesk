@@ -1,0 +1,51 @@
+{
+  "schema": 1,
+  "game": "Unreal Tournament 2004",
+  "exe": "ut2004-win64.exe",
+  "source": "retail-disc",
+  "bits": "64",
+  "status": "works",
+  "orbisdesk": {
+    "version": "04.56",
+    "release": "BETA-1"
+  },
+  "console": {
+    "model": "ps4-pro",
+    "firmware": "9.00"
+  },
+  "execution_mode": "guest",
+  "overlay": {
+    "fps_limit": "30",
+    "renderer": "default",
+    "controller": "generic",
+    "cursor": "game",
+    "key_mapping": "none",
+    "frame_gen": false,
+    "stretch": false,
+    "swap_sticks": false,
+    "swap_buttons": false,
+    "right_stick_mouse": false
+  },
+  "registry_seed": [
+    {
+      "section": "HKLM32\\Software\\Unreal Technology\\Installed Apps\\UT2004",
+      "name": "CDKey"
+    },
+    {
+      "section": "HKLM32\\Software\\Unreal Technology\\Installed Apps\\UT2004",
+      "name": "Folder"
+    },
+    {
+      "section": "HKLM\\Software\\Unreal Technology\\Installed Apps\\UT2004",
+      "name": "CDKey"
+    },
+    {
+      "section": "HKLM\\Software\\Unreal Technology\\Installed Apps\\UT2004",
+      "name": "Folder"
+    }
+  ],
+  "comment": "",
+  "date": "2026-12-07",
+  "source_issue": 225,
+  "exported": false
+}
