@@ -258,6 +258,20 @@ void *__wrap___mmap(void *addr, size_t len, int prot, int flags, int fd, long of
                                                   0 /* WB_ONION */, &offset)))
     {
         rc = sceKernelMapDirectMemory(&at, size, prot, 0, offset, HEAP_DIRECT_PAGE);
+        /* Cyberpunk 2077 with 16 GB reported (run-0123): the game's reservations filled the range the
+         * kernel picks addresses from, and this map failed with ENOMEM although direct memory was free.
+         * Then a fixed address above it is tried (no overwrite), from a cursor of its own at 1 TiB, away
+         * from Wine's high reservations (0x1000000000 up). */
+        for (unsigned attempt = 0; rc && attempt < 16; attempt++)
+        {
+            static uintptr_t heap_high_cursor = 0x10000000000ULL;
+            uintptr_t base = heap_high_cursor;
+            heap_high_cursor += size + HEAP_DIRECT_PAGE;
+            at = (void *)base;
+            rc = sceKernelMapDirectMemory(&at, size, prot, 0x10 | 0x80 /* fixed, no overwrite */, offset,
+                                          HEAP_DIRECT_PAGE);
+            if (!rc && at != (void *)base) { __real___munmap(at, size); rc = -1; }
+        }
         if (rc) sceKernelReleaseDirectMemory(offset, size);
     }
     if (!rc)
