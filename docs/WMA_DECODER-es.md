@@ -26,7 +26,7 @@ Issue #226. Los juegos que reproducen audio WMA, xWMA o XMA2 quedaban en silenci
 - **Wine del host, ruta DMO:** el mismo stream decodificado con `IMediaObject` a PCM de 16 bits queda a 1 paso como máximo de la referencia.
 - **Wine del host, i386:** la misma salida que en x86_64, dentro de 2,4e-7.
 - **Importaciones:** todas las importaciones de las seis DLL nuevas se resuelven en el runtime de la 05.38 (`tools/check-web-closure.py` con las carpetas de salida como programas extra).
-- **Falta comprobar en la consola:** la música del menú principal de Skyrim Special Edition, los diálogos con voz en el juego, y que no haya fallos de carga de `wmadmod.dll` en el log de la ejecución.
+- **Consola, 05.40 run-0103:** las voces de Skyrim Special Edition suenan, sin fallos de carga de `wmadmod.dll` ni errores `PWWMA` en el log. En esa ejecución `wmadmod.dll` se copió a mano a `system32`/`syswow64`. La 05.40 solo tenía la copia de la carpeta builtin, porque la limpieza de módulos excluidos de la W303 en `tools/build-wine-hardware.py` quitó las copias del prefijo. Igual que con `dwrite.dll` (run-0061), una copia solo en la carpeta builtin no se carga: la run-0100 registró `c0000135` 56 veces y quedó en silencio. Ahora `wmadmod.dll` está en la lista de lo que esa limpieza conserva.
 
 ## Licencias
 
