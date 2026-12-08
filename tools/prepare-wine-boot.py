@@ -859,38 +859,6 @@ static int pw_thread_request_socket( int fd[2] )
 /***********************************************************************
  *           pthread_exit_wrapper
  */''')
-# 05.36: an unhandled exception logs the stack's return addresses. Soul Reaver 1&2 Remastered's SRX.exe ended in its
-# CRT's fail-fast (c0000409, int 29) with no frame to say which call failed (05.34 run-0081); with the words above
-# rsp, the loaded modules' bases in the log name the caller. Only within this thread's stack limits.
-revise('dlls/ntdll/unix/thread.c','''    else
-        ERR_(seh)("Unhandled exception code %x flags %x addr %p\\n",
-                  rec->ExceptionCode, rec->ExceptionFlags, rec->ExceptionAddress );
-''','''    else
-    {
-        ERR_(seh)("Unhandled exception code %x flags %x addr %p\\n",
-                  rec->ExceptionCode, rec->ExceptionFlags, rec->ExceptionAddress );
-#ifdef __x86_64__
-        {
-            /* PS4 hardware build (05.36): the words above rsp, for the caller of a fail-fast */
-            const NT_TIB *tib = &NtCurrentTeb()->Tib;
-            ULONG_PTR sp = context->Rsp, top = (ULONG_PTR)tib->StackBase, low = (ULONG_PTR)tib->StackLimit;
-            ERR_(seh)("PWSTACK rip=%p rsp=%p stack=%p-%p\\n", (void *)context->Rip, (void *)sp, (void *)low, (void *)top);
-            if (sp >= low && sp < top && !(sp & 7))
-            {
-                const ULONG_PTR *word = (const ULONG_PTR *)sp;
-                unsigned int i, shown = 0;
-                for (i = 0; i < 512 && (ULONG_PTR)(word + i) < top && shown < 48; i++)
-                {
-                    ULONG_PTR value = word[i];
-                    if (value < 0x10000 || value >= 0x800000000000) continue;   /* not a code address */
-                    ERR_(seh)("PWSTACK [rsp+%#x] %p\\n", i * 8, (void *)value);
-                    shown++;
-                }
-            }
-        }
-#endif
-    }
-''')
 revise('dlls/ntdll/unix/thread.c','''    close( data->reply_fd );
     close( data->request_fd );''','''    if (data->reply_fd != data->request_fd) close( data->reply_fd );  /* OrbisDesk 04.25: one socket */
     close( data->request_fd );''')

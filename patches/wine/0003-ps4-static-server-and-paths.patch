@@ -1162,37 +1162,6 @@
      {
          free( objattr );
          return STATUS_TOO_MANY_OPENED_FILES;
-@@ -1707,8 +1740,30 @@
-     else if (rec->ExceptionCode == STATUS_NONCONTINUABLE_EXCEPTION)
-         ERR_(seh)("Process attempted to continue execution after noncontinuable exception.\n");
-     else
-+    {
-         ERR_(seh)("Unhandled exception code %x flags %x addr %p\n",
-                   rec->ExceptionCode, rec->ExceptionFlags, rec->ExceptionAddress );
-+#ifdef __x86_64__
-+        {
-+            /* PS4 hardware build (05.36): the words above rsp, for the caller of a fail-fast */
-+            const NT_TIB *tib = &NtCurrentTeb()->Tib;
-+            ULONG_PTR sp = context->Rsp, top = (ULONG_PTR)tib->StackBase, low = (ULONG_PTR)tib->StackLimit;
-+            ERR_(seh)("PWSTACK rip=%p rsp=%p stack=%p-%p\n", (void *)context->Rip, (void *)sp, (void *)low, (void *)top);
-+            if (sp >= low && sp < top && !(sp & 7))
-+            {
-+                const ULONG_PTR *word = (const ULONG_PTR *)sp;
-+                unsigned int i, shown = 0;
-+                for (i = 0; i < 512 && (ULONG_PTR)(word + i) < top && shown < 48; i++)
-+                {
-+                    ULONG_PTR value = word[i];
-+                    if (value < 0x10000 || value >= 0x800000000000) continue;   /* not a code address */
-+                    ERR_(seh)("PWSTACK [rsp+%#x] %p\n", i * 8, (void *)value);
-+                    shown++;
-+                }
-+            }
-+        }
-+#endif
-+    }
- 
-     NtTerminateProcess( NtCurrentProcess(), rec->ExceptionCode );
-     return STATUS_SUCCESS;
 --- a/server/fd.c
 +++ b/server/fd.c
 @@ -1793,6 +1793,78 @@
