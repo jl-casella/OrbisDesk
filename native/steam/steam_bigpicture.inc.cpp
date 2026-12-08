@@ -85,6 +85,7 @@ bool CollectDownload(Installs* installs, bool show, bool start_queued = true) {
   if (download->threaded) pthread_join(download->runner, nullptr);
   const auto& result = download->result;
   const bool steam_client = download->steam_client;
+  const bool next_queued = start_queued && (steam_client_queued || (!steam_client && !queued_installs.empty()));
   if (steam_client) {
     // not a game: Installs counts games
   } else if (result.ok) ++installs->ok;
@@ -113,7 +114,7 @@ bool CollectDownload(Installs* installs, bool show, bool start_queued = true) {
     if (start_queued) StartValveClientDownload(*context);
     else note("PWSTEAM valve_client queued_dropped=1");
   }
-  if (show && !page.empty()) {
+  if (show && !page.empty() && !next_queued) {
     steam_ui_show((page + PAGE_FOOTER "O: BACK").c_str(), nullptr);
     steam_ui_wait(STEAM_UI_CIRCLE);
   }
@@ -2087,10 +2088,29 @@ void StartNextQueuedInstall(Shell& shell) {
     queued_install_auto_start = !queued_installs.empty();
     return;
   }
-  // Keep the entry when the user backs out or Steam cannot plan it. The Downloads tab lets them retry or remove it.
+  const auto saved = queued_install_options.find(app);
+  if (saved == queued_install_options.end()) {
+    // Older queue files contain only app IDs and have no destination or DRM consent. Require those choices when
+    // adding a game, rather than interrupting an automatic queue run with an install wizard.
+    RemoveQueuedInstall(app);
+    finished_downloads.insert(finished_downloads.begin(),
+                              {app, found->name, "NOT QUEUED WITH INSTALL CHOICES - ADD IT AGAIN", false});
+    queued_install_auto_start = !queued_installs.empty();
+    note("PWSTEAM install_queue dropped app=%u reason=legacy-no-options", app);
+    return;
+  }
+  const QueuedInstallOptions options = saved->second;
   queued_install_auto_start = false;
-  InstallGame(shell.context, shell.session, shell.library, *found, shell.installs, "", false);
+  bool skipped = false;
+  InstallGame(shell.context, shell.session, shell.library, *found, shell.installs, options.language, false, false,
+              &options, &skipped);
   if (DownloadingApp(app)) RemoveQueuedInstall(app);
+  else if (skipped) {
+    RemoveQueuedInstall(app);
+    finished_downloads.insert(finished_downloads.begin(),
+                              {app, found->name, "SKIPPED - THE INSTALL PLAN OR SAVED DESTINATION IS NO LONGER VALID", false});
+    queued_install_auto_start = !queued_installs.empty();
+  }
 }
 
 // the page's view and the action behind each button
@@ -2313,13 +2333,7 @@ void GameScreen(Shell& shell, const Game& game) {
         InstallGame(shell.context, shell.session, shell.library, game, shell.installs, "", false);
         break;
       case kLanguage: InstallGame(shell.context, shell.session, shell.library, game, shell.installs, "", true); break;
-      case kQueueInstall:
-        if (QueueInstall(game.app)) {
-          if (!DownloadRunning()) queued_install_auto_start = true;
-          StorageMessage("DOWNLOAD QUEUE\n" + game.name + " ADDED TO THE QUEUE.");
-        }
-        else StorageMessage("DOWNLOAD QUEUE\nTHIS GAME IS ALREADY DOWNLOADING OR QUEUED, OR THE QUEUE IS FULL.");
-        break;
+      case kQueueInstall: InstallGame(shell.context, shell.session, shell.library, game, shell.installs, "", false, true); break;
       case kRemoveQueuedInstall: RemoveQueuedInstall(game.app); break;
       case kCloudSaves: SyncCloudGame(shell, game, false, true); break;
       case kMove:
@@ -2804,8 +2818,23 @@ ShellExit TabButton(Shell& shell, unsigned button) {
       else if (button == STEAM_UI_CROSS && s >= game_queue_begin && s < game_queue_end && !DownloadRunning() &&
                rows[static_cast<std::size_t>(s)]) {
         const Game& game = *rows[static_cast<std::size_t>(s)];
-        InstallGame(shell.context, shell.session, shell.library, game, shell.installs, "", false);
-        if (DownloadingApp(game.app)) RemoveQueuedInstall(game.app);
+        const auto saved = queued_install_options.find(game.app);
+        if (saved == queued_install_options.end()) {
+          RemoveQueuedInstall(game.app);
+          finished_downloads.insert(finished_downloads.begin(),
+                                    {game.app, game.name, "NOT QUEUED WITH INSTALL CHOICES - ADD IT AGAIN", false});
+        } else {
+          const QueuedInstallOptions options = saved->second;
+          bool skipped = false;
+          InstallGame(shell.context, shell.session, shell.library, game, shell.installs, options.language, false, false,
+                      &options, &skipped);
+          if (DownloadingApp(game.app)) RemoveQueuedInstall(game.app);
+          else if (skipped) {
+            RemoveQueuedInstall(game.app);
+            finished_downloads.insert(finished_downloads.begin(),
+                                      {game.app, game.name, "SKIPPED - THE INSTALL PLAN OR SAVED DESTINATION IS NO LONGER VALID", false});
+          }
+        }
         RefreshGame(shell, game);
       } else if (button == STEAM_UI_CROSS && s < n && rows[static_cast<std::size_t>(s)])
         GameScreen(shell, *rows[static_cast<std::size_t>(s)]);
