@@ -1277,10 +1277,49 @@ revise('kernelbase','process','''    info->hThread = info->hProcess = 0;
         status = info->hProcess ? STATUS_SUCCESS : STATUS_UNSUCCESSFUL;
         goto done;
     }
-    if (ps4_guest_launch( app_name, tidy_cmdline, flags, info ))
+    /* 05.38: a guest shares this process's current directory, and CreateProcess's was not applied: it ran in
+     * explorer's. Soul Reaver 1&2 Remastered's sr1.dll opens a .big file ("...es.big" on the stack) by a relative path; the open failed and
+     * SRX.exe's fseek ended the title with c0000409 (05.37 run-0089). As on Windows, the guest starts in the
+     * directory it was given; the last guest started sets it. When it ends, the directory it replaced comes
+     * back (ps4_guest_live_remove), so a game's folder is not left open. */
     {
-        status = STATUS_SUCCESS;
-        goto done;
+        WCHAR before[MAX_PATH];
+        DWORD had = cur_dir && *cur_dir ? GetCurrentDirectoryW( MAX_PATH, before ) : 0;
+        BOOL fits = had && had < MAX_PATH, set, launched, noted = FALSE, mine = FALSE;
+
+        InterlockedIncrement( &ps4_cwd_launching );
+        set = fits && SetCurrentDirectoryW( cur_dir );
+        if (fits) ERR( "PWGUEST cwd %s -> %s set=%d\\n", debugstr_w(before), debugstr_w(cur_dir), set );
+        if (set)
+        {
+            RtlAcquireSRWLockExclusive( &ps4_live_lock );
+            if (!ps4_cwd_thread)   /* one launch at a time is noted; another keeps the directory it set */
+            {
+                ps4_cwd_thread = GetCurrentThreadId();
+                ps4_cwd_before = before;
+                ps4_cwd_taken = FALSE;
+                mine = TRUE;
+            }
+            RtlReleaseSRWLockExclusive( &ps4_live_lock );
+        }
+        launched = ps4_guest_launch( app_name, tidy_cmdline, flags, info );
+        if (mine)
+        {
+            RtlAcquireSRWLockExclusive( &ps4_live_lock );
+            noted = ps4_cwd_taken;
+            ps4_cwd_thread = 0;
+            ps4_cwd_before = NULL;
+            ps4_cwd_taken = FALSE;
+            RtlReleaseSRWLockExclusive( &ps4_live_lock );
+        }
+        InterlockedDecrement( &ps4_cwd_launching );
+        /* not a guest, or not a 64-bit one that keeps it: explorer's own directory back */
+        if (set && (!launched || (mine && !noted))) SetCurrentDirectoryW( before );
+        if (launched)
+        {
+            status = STATUS_SUCCESS;
+            goto done;
+        }
     }
 #ifndef _WIN64
     if (ps4_execution_mode( app_name ) == PW_EXEC_GUEST)
@@ -2858,6 +2897,86 @@ revise('kernelbase','process','''            ERR( "PWGUEST unload_end module=%p 
         }
         ps4_guest_unload_own( guest, FALSE );  /* W208 */
         ps4_guest_live_remove( guest );  /* W209 */''','Then its own modules (W208).')
+
+# 05.38 (#223 review): a guest starts in its own folder (CreateProcessInternalW), and Wine keeps the current
+# directory open without FILE_SHARE_DELETE (RtlSetCurrentDirectory_U). Left there, a game's folder could not be
+# deleted or moved from WFM after the game closed, and a program started later with no directory of its own ran
+# in it. services.exe runs as a guest for the whole session, so "the last guest" never ends (05.89 run-0085:
+# Balatro's folder stayed the current directory). Each guest launched in its own folder notes the directory it
+# replaced; when it ends, that directory comes back if no later guest changed it, and a later one still running
+# inherits it instead. A program that a 64-bit guest did not take (a 32-bit one, through orbis32host, which sets
+# its own world's directory) gives explorer's directory back right away.
+revise('kernelbase','process','''static RTL_SRWLOCK ps4_live_lock = RTL_SRWLOCK_INIT;''','''struct ps4_cwd_entry  /* 05.38: a guest launched in its own folder, and the directory it replaced */
+{
+    struct ps4_guest *guest;
+    WCHAR before[MAX_PATH];
+};
+static struct ps4_cwd_entry ps4_cwd_stack[8];  /* the last one set the current directory */
+static UINT ps4_cwd_depth;
+static DWORD ps4_cwd_thread;           /* the thread launching a guest in its folder, 0 when none */
+static WCHAR *ps4_cwd_before;          /* that launch's previous directory, on its stack */
+static BOOL ps4_cwd_taken;             /* a 64-bit guest of that launch noted it */
+static LONG ps4_cwd_launching;         /* launches changing the current directory now */
+static RTL_SRWLOCK ps4_live_lock = RTL_SRWLOCK_INIT;''',"05.38: the directory each guest replaced.")
+revise('kernelbase','process','''    if (ps4_live_count < ARRAY_SIZE(ps4_live_guests)) ps4_live_guests[ps4_live_count++] = guest;
+    RtlReleaseSRWLockExclusive( &ps4_live_lock );''','''    if (ps4_live_count < ARRAY_SIZE(ps4_live_guests)) ps4_live_guests[ps4_live_count++] = guest;
+    /* 05.38: launched in its own folder by this thread: it notes the directory it replaced */
+    if (ps4_cwd_thread == GetCurrentThreadId() && !ps4_cwd_taken && ps4_cwd_depth < ARRAY_SIZE(ps4_cwd_stack))
+    {
+        ps4_cwd_stack[ps4_cwd_depth].guest = guest;
+        wcscpy( ps4_cwd_stack[ps4_cwd_depth].before, ps4_cwd_before );
+        ps4_cwd_depth++;
+        ps4_cwd_taken = TRUE;
+    }
+    RtlReleaseSRWLockExclusive( &ps4_live_lock );''',"05.38: a guest launched in its folder notes the directory it replaced.")
+revise('kernelbase','process','''    UINT i;
+
+    RtlAcquireSRWLockExclusive( &ps4_live_lock );
+    for (i = 0; i < ps4_live_count; i++)
+        if (ps4_live_guests[i] == guest)
+        {
+            ps4_live_guests[i] = ps4_live_guests[--ps4_live_count];
+            break;
+        }
+    RtlReleaseSRWLockExclusive( &ps4_live_lock );
+}''','''    UINT i;
+    WCHAR back[MAX_PATH];
+    BOOL restore = FALSE;
+
+    RtlAcquireSRWLockExclusive( &ps4_live_lock );
+    for (i = 0; i < ps4_live_count; i++)
+        if (ps4_live_guests[i] == guest)
+        {
+            ps4_live_guests[i] = ps4_live_guests[--ps4_live_count];
+            break;
+        }
+    /* 05.38: the directory it replaced comes back if it set the current one; else the next guest inherits it */
+    for (i = 0; i < ps4_cwd_depth; i++)
+        if (ps4_cwd_stack[i].guest == guest)
+        {
+            if (i == ps4_cwd_depth - 1)
+            {
+                wcscpy( back, ps4_cwd_stack[i].before );
+                restore = TRUE;
+            }
+            else wcscpy( ps4_cwd_stack[i + 1].before, ps4_cwd_stack[i].before );
+            memmove( &ps4_cwd_stack[i], &ps4_cwd_stack[i + 1], (ps4_cwd_depth - i - 1) * sizeof(ps4_cwd_stack[0]) );
+            ps4_cwd_depth--;
+            break;
+        }
+    /* a guest being launched in its folder now replaced this one's: it inherits the directory to give back */
+    if (restore && ps4_cwd_thread && !ps4_cwd_taken)
+    {
+        wcscpy( ps4_cwd_before, back );
+        restore = FALSE;
+    }
+    RtlReleaseSRWLockExclusive( &ps4_live_lock );
+    if (restore && !ps4_cwd_launching)
+    {
+        BOOL set = SetCurrentDirectoryW( back );
+        ERR( "PWGUEST cwd back %s set=%d\\n", debugstr_w(back), set );
+    }
+}''',"05.38: the directory a guest replaced comes back when it ends.")
 
 # W208 (W207: Pale Moon's unhandled fault took the whole title down through ntdll's
 # NtTerminateProcess): an unhandled exception on a guest thread ends the guest only.
