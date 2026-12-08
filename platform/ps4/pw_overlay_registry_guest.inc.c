@@ -144,17 +144,18 @@ static void orbis_wine_dlls(const WCHAR *exe,BOOL d3d9,char *out,size_t size)
  * current one even when its DLLs are gone */
 static const char *orbis_wine_presets(const WCHAR *exe,const WCHAR *path,char *ids,size_t size)
 {
-    const struct pw_dll_preset *offered[16];
+    const struct pw_dll_preset *offered[16],*all[PW_DLL_PRESETS],*found;
     const char *current="custom";
-    char dlls[2048];
-    unsigned count=pw_dll_presets(path[0]?path:NULL,FALSE,offered,ARRAY_SIZE(offered)),listed=0;
+    char dlls[2048],program[64];
+    unsigned count=pw_dll_presets(path[0]?path:NULL,exe,FALSE,offered,ARRAY_SIZE(offered)),listed=0,kinds=0;
     size_t at=0;
     orbis_wine_dlls(exe,FALSE,dlls,sizeof(dlls));
-    for(unsigned i=0;i<PW_DLL_PRESETS;i++) {
-        const char *id=pw_dll_preset_table[i].id;
-        if(!strncmp(id,"d3d8",4) || !strncmp(id,"d3d9",4)) continue;
-        if(pw_dll_same_pairs(dlls,pw_dll_preset_table[i].value)) {current=id;break;}
-    }
+    if(!WideCharToMultiByte(CP_UTF8,0,exe,-1,program,sizeof(program),NULL,NULL)) program[0]=0;
+    /* the whole table, so a preset whose DLLs are gone is still named; a known game's own first (issue 216) */
+    for(unsigned i=0;i<PW_DLL_PRESETS;i++)
+        if(strncmp(pw_dll_preset_table[i].id,"d3d8",4) && strncmp(pw_dll_preset_table[i].id,"d3d9",4))
+            all[kinds++]=&pw_dll_preset_table[i];
+    if((found=pw_dll_preset_current(all,kinds,program,dlls))) current=found->id;
     ids[0]=0;
     for(unsigned i=0;i<count;i++) {
         int written;
@@ -398,7 +399,7 @@ static void orbis_wine_suggest(const WCHAR *path,const char *rows,char *out,size
         at+=(size_t)written;
     }
 }
-/* "<overlay-wine-poll>": "-", or "get <exe>\t<path|->", "mode <n> <exe>\t<path|->", "save <exe>\t<path|->\t<list>";
+/* "<overlay-wine-poll>": "-", or "get <exe>\t<path|->", "mode <n> <exe>\t<path|->", "save <exe>\t<path|->\t<list>[\t<n>]";
  * answered "<what> <status> <mode|-> <preset|custom|-> <kept|-> <exe>\t<ids>\t<rows>\t<suggestions>" (orbis_wine_kept,
  * orbis_wine_rows, orbis_wine_suggest: cut at a comma to fit) in the 1024-byte xinput profile buffer */
 static void orbis_overlay_wine_poll(void)
@@ -414,7 +415,14 @@ static void orbis_overlay_wine_poll(void)
     else if(!strncmp(request,"mode ",5) && request[5]>='0' && request[5]<'0'+PW_EXEC_COUNT && request[6]==' ') {
         what="mode";value=request[5]-'0';name=request+7;
     } else if(!strncmp(request,"save ",5) && (list=strchr(tab,'\t'))) {
+        char *wanted;
         what="save";name=request+5;*list++=0;
+        /* issue 216: a known game's preset brings its execution mode, "\t<n>" after the list */
+        if((wanted=strchr(list,'\t'))) {
+            *wanted++=0;
+            if(wanted[0]<'0' || wanted[0]>='0'+PW_EXEC_COUNT || wanted[1]) what=NULL;
+            else value=wanted[0]-'0';
+        }
     }
     if(!what) return;
     ids[0]=rows[0]=suggest[0]=0;path[0]=0;
@@ -425,7 +433,11 @@ static void orbis_overlay_wine_poll(void)
         if(!strcmp(tab,"-")) given[0]=0;
         orbis_wine_path(exe,given,path);
         if(!strcmp(what,"mode")) status=orbis_wine_mode_write(exe,path,value);
-        else if(!strcmp(what,"save")) status=orbis_wine_dlls_write(exe,path,list);
+        else if(!strcmp(what,"save")) {
+            /* the mode first: the list's own check then sees the mode it goes with (exclusive keeps dxgi) */
+            if(value>=0 && orbis_wine_mode(exe,path)!=value) status=orbis_wine_mode_write(exe,path,value);
+            if(!status) status=orbis_wine_dlls_write(exe,path,list);
+        }
         mode=orbis_wine_mode(exe,path);
         preset=orbis_wine_presets(exe,path,ids,sizeof(ids));
         orbis_wine_rows(exe,ids,rows,sizeof(rows));

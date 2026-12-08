@@ -132,6 +132,18 @@ arquitecturas (`native/pwregworker.c`, `tools/build-pwregworker.py`, `platform/p
     que tienen una API que importa el programa (su EXE o una DLL a su lado) y cuyas DLL de reemplazo están instaladas:
     DXVK D3D11, VKD3D-Proton D3D12, DirectDraw por hardware, DirectInput de OrbisDesk, el proveedor OpenGL nativo y el
     DInput8 propio del juego primero ([la lista que usa winecfg](../platform/ps4/pw_dll_presets.h));
+  - **juegos conocidos** (05.88, issue 216): presets de juegos cuya configuración que funciona ya se conoce, cada uno
+    con el nombre de su EXE, sus DLL y su modo de ejecución ([la tabla](../platform/ps4/pw_dll_preset_table.h)): Titan
+    Quest (`TQ.exe`, `dxgi` nativa, Exclusivo) y MDK (`MDKD3D.EXE`, `dxgi` nativa, Exclusivo x86). El juego conocido
+    del propio programa viene justo después de `WINE, SIN OVERRIDES`, con el nombre `TITAN QUEST (CONOCIDO)` y una
+    línea bajo PRESET que dice qué modo elige; los otros juegos conocidos van al final, para un EXE con otro nombre.
+    Elegir uno también elige su modo: la línea del modo de ejecución lo muestra, y X guarda la lista y el modo juntos
+    (el worker del registro escribe primero el modo). Los presets de TQ y de MDK tienen las mismas DLL; se muestra el
+    que se eligió en la pantalla y, si no, el del propio programa. Son los mismos valores que una instalación nueva
+    siembra en `user.reg` (`tools/build-wine-hardware.py` los compara con la tabla);
+  - X en la fila PRESET, sin nada cambiado, abre la **lista de presets**: primero los juegos conocidos (el del propio
+    programa marcado `(RECOMENDADO)`), después `WINE, SIN OVERRIDES` y los presets que permiten sus imports, y al final
+    `PERSONALIZADO` (la lista actual). X aplica uno y O vuelve; nada se guarda hasta X en la pantalla de DLL;
   - una fila por DLL de esos presets, y después los otros overrides del programa (12 como máximo), cada una `WINE`
     (sin override) o `NATIVA` (`native,builtin`, o el orden nativo primero ya guardado). Un orden que dejó winecfg y
     no es ninguno de los dos, como `builtin`, queda como tercera opción. Un `*` marca una DLL distinta de lo guardado;
@@ -155,6 +167,11 @@ arquitecturas (`native/pwregworker.c`, `tools/build-pwregworker.py`, `platform/p
   GUARDAR, EL EXE PASA A PROCESOS SEPARADOS.`), y el aviso después (`OVERRIDES OK. MODO: PROCESOS SEPARADOS`).
   Desde 05.83 winecfg escribe ese modo en el registro cuando cambia su lista de Bibliotecas, como hace con la lista;
   antes esperaba a OK o Aplicar, y Cancelar dejaba los overrides guardados con el modo anterior.
+- **Juegos conocidos en winecfg (05.88).** El Preset de Bibliotecas en winecfg lista los mismos juegos conocidos: el
+  del propio programa como `Titan Quest (TQ.exe), recommended` justo después de Wine defaults, y los otros al final como
+  `Known game: MDK (MDKD3D.EXE)`. Elegir uno escribe primero su modo de ejecución y después sus overrides, los dos en el
+  registro en el momento, y la nota bajo la lista lo dice (`Known preset for Titan Quest (TQ.exe). It also sets
+  Applications > Execution mode to exclusive.`).
 
 ## STEAM (05.83)
 

@@ -1137,6 +1137,13 @@ text+=('\n[Software\\\\Wine\\\\AppDefaults\\\\MDKD3D.EXE] 1793390636\n#time=1dd6
 if '[Software\\\\Wine\\\\AppDefaults\\\\TQ.exe' in text:raise SystemExit('user.reg: unexpected TQ.exe AppDefaults')
 text+=('\n[Software\\\\Wine\\\\AppDefaults\\\\TQ.exe] 1793390636\n#time=1dd68a9cb52bf36\n"OrbisExecutionMode"="exclusive"\n'
        '\n[Software\\\\Wine\\\\AppDefaults\\\\TQ.exe\\\\DllOverrides] 1793390636\n#time=1dd68a9cb52bf36\n"dxgi"="native,builtin"\n')
+# Issue 216 (05.88): these seeds are the known games' presets that the overlay and winecfg offer
+# (platform/ps4/pw_dll_preset_table.h); the two must not drift apart.
+import re
+known_presets={exe:(value,mode) for value,exe,mode in re.findall(r'\{"\w+","[^"]*","([^"]*)","([^"]+)","(\w+)"\}',
+                                                                 (ROOT/'platform/ps4/pw_dll_preset_table.h').read_text())}
+if known_presets!={'TQ.exe':('dxgi=native,builtin','exclusive'),'MDKD3D.EXE':('dxgi=native,builtin','translator')}:
+    raise SystemExit('user.reg: the TQ.exe/MDKD3D.EXE seeds differ from the known-game presets: %r'%known_presets)
 # d3d11test64.exe now works as a desktop guest. Do not seed an exclusive execution rule.
 # Phase B / P014: seed separate_probe64.exe to the "separate" execution mode so launching it from the
 # desktop exercises the PW_EXEC_SEPARATE path (tools/build-guest-hw.py), which spawns the separate-process

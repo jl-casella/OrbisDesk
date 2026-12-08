@@ -170,21 +170,44 @@ static inline BOOL pw_dll_preset_offered(const WCHAR *target,DWORD mask,const ch
     }
     return FALSE;
 }
-/* The presets offered for target (a full path; NULL or a bare name gets only "wine"), in table order. d3d9: also the
- * D3D8/D3D9 ones; the in-game menu leaves d3d8/d3d9 to RENDERER. */
-static inline unsigned pw_dll_presets(const WCHAR *target,BOOL d3d9,const struct pw_dll_preset **out,unsigned max)
+/* The presets offered for target (a full path; NULL or a bare name gets only the file-name ones): "wine", the known
+ * games' presets for its file name (name, else target's), the ones its imports allow in table order, then the other
+ * known games' (issue 216: a renamed EXE of a known game). d3d9: also the D3D8/D3D9 ones; the in-game menu leaves
+ * d3d8/d3d9 to RENDERER. */
+static inline unsigned pw_dll_presets(const WCHAR *target,const WCHAR *name,BOOL d3d9,const struct pw_dll_preset **out,
+                                      unsigned max)
 {
-    unsigned count=0;DWORD kind=0,mask;
+    unsigned count=0;DWORD kind=0,mask;char program[MAX_PATH];
     if(max)out[count++]=&pw_dll_preset_table[0];
-    if(!target||!(wcschr(target,'\\')||wcschr(target,'/'))||!GetBinaryTypeW(target,&kind))return count;
-    mask=pw_program_import_mask(target);
-    for(unsigned i=1;i<PW_DLL_PRESETS&&count<max;i++){
-        const char *id=pw_dll_preset_table[i].id;
-        if(!d3d9&&!strncmp(id,"d3d8",4))continue;
-        if(!d3d9&&!strncmp(id,"d3d9",4))continue;
-        if(pw_dll_preset_offered(target,mask,id))out[count++]=&pw_dll_preset_table[i];
+    if(!name)name=target;
+    if(!name||!WideCharToMultiByte(CP_UTF8,0,name,-1,program,sizeof(program),NULL,NULL))program[0]=0;
+    for(unsigned i=1;i<PW_DLL_PRESETS&&count<max;i++)
+        if(pw_dll_preset_for(&pw_dll_preset_table[i],program))out[count++]=&pw_dll_preset_table[i];
+    if(target&&(wcschr(target,'\\')||wcschr(target,'/'))&&GetBinaryTypeW(target,&kind)){
+        mask=pw_program_import_mask(target);
+        for(unsigned i=1;i<PW_DLL_PRESETS&&count<max;i++){
+            const char *id=pw_dll_preset_table[i].id;
+            if(pw_dll_preset_known(&pw_dll_preset_table[i]))continue;
+            if(!d3d9&&!strncmp(id,"d3d8",4))continue;
+            if(!d3d9&&!strncmp(id,"d3d9",4))continue;
+            if(pw_dll_preset_offered(target,mask,id))out[count++]=&pw_dll_preset_table[i];
+        }
     }
+    for(unsigned i=1;i<PW_DLL_PRESETS&&count<max;i++)
+        if(pw_dll_preset_known(&pw_dll_preset_table[i])&&!pw_dll_preset_for(&pw_dll_preset_table[i],program))
+            out[count++]=&pw_dll_preset_table[i];
     return count;
+}
+/* The preset a program's overrides ("name=order;...") are among the offered ones: a known game's own first (two
+ * known games can share their DLLs), then any other but a known game's not its own; NULL for none (custom) */
+static inline const struct pw_dll_preset *pw_dll_preset_current(const struct pw_dll_preset *const *offered,unsigned count,
+                                                                const char *program,const char *dlls)
+{
+    for(unsigned i=0;i<count;i++)
+        if(pw_dll_preset_for(offered[i],program)&&pw_dll_same_pairs(dlls,offered[i]->value))return offered[i];
+    for(unsigned i=0;i<count;i++)
+        if(!pw_dll_preset_known(offered[i])&&pw_dll_same_pairs(dlls,offered[i]->value))return offered[i];
+    return NULL;
 }
 /* Overrides Wine cannot honor in the shared desktop guest: all but d3d8/d3d9 "builtin" of a 32-bit program (the
  * guest's own seed). target: a full path, or NULL when only the name is known (then d3d8/d3d9 builtin, which RENDERER

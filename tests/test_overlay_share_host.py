@@ -321,6 +321,55 @@ int main(int argc,char **argv){
  dlls_input(ORBIS_PAD_BUTTON_CIRCLE,0);assert(view==VIEW_PANEL && wine_mode==2);
  wine_mode_choice=3;wine_choose(IT_EXECMODE);pw_hw_overlay_wine_poll(req,sizeof(req));
  now_us+=RENDER_ANSWER_US;assert(wine_expire(now_us) && !wine_request && wine_known && wine_mode==2);
+ /* issue 216: a known game's preset, the program's own first; picked, it brings the game's mode with the list; TQ's and
+  * MDK's have the same DLLs, told apart by the one picked, else the program's own */
+ {char tq[512],summary[96];
+  pw_profiles_note(&profile_history,"TQ.exe",32,0);
+  assert(profile_select("TQ.exe"));reply_get();
+  pw_hw_overlay_program_path("D:\\Games\\TQ\\TQ.exe");
+  pw_hw_overlay_wine_poll(tq,sizeof(tq));assert(!strcmp(tq,"get TQ.exe\tD:\\Games\\TQ\\TQ.exe"));
+  pw_hw_overlay_wine_result("get 0 1 wine 0 TQ.exe\twine,tq,d3d11,mdk\tdxgi=;d3d11=;d3d10core=");
+  dlls_open();pw_hw_overlay_wine_poll(tq,sizeof(tq));
+  pw_hw_overlay_wine_result("get 0 1 wine 0 TQ.exe\twine,tq,d3d11,mdk\tdxgi=;d3d11=;d3d10core=");
+  assert(view==VIEW_DLLS && wine_preset_count==4 && dll_preset_now()==0 && dll_mode_wanted()<0 && !dll_dirty());
+  dlls_input(0,NAV_RIGHT);
+  assert(dll_preset_now()==1 && !strcmp(dll_rows[0].chosen,"native,builtin") && !dll_rows[1].chosen[0]);
+  assert(dll_mode_wanted()==3 && dll_dirty() && !dll_to_separate());  /* exclusive, which honors dxgi */
+  if(argc>1){enum {PW=1280,PH=720};uint32_t *px=calloc(PW*PH,sizeof(*px));struct surface ps={px,PW,PW,PH};
+   for(int l=0;l<LANGS;l++){lang=l;draw_dlls(&ps);ppm(l==LANG_EN?"dlls-known-en.ppm":"dlls-known-es.ppm",&ps);}
+   lang=LANG_EN;free(px);}
+  dlls_input(0,NAV_RIGHT);assert(dll_preset_now()==2 && dll_mode_wanted()<0);
+  dlls_input(0,NAV_RIGHT);assert(dll_preset_now()==3 && dll_mode_wanted()==4);  /* MDK's: the same DLLs, translator */
+  dlls_input(0,NAV_LEFT);dlls_input(0,NAV_LEFT);dlls_input(0,NAV_LEFT);
+  assert(dll_preset_now()==0 && !dll_dirty());
+  /* X on PRESET with nothing changed: the list, the known games first, CUSTOM last; the cursor on the current one */
+  dlls_input(ORBIS_PAD_BUTTON_CROSS,0);
+  assert(view==VIEW_DLL_PRESET && dll_pick_rows()==5 && dll_pick_row==2 && dll_pick_preset(0)==1 && dll_pick_preset(1)==3);
+  assert(dll_pick_preset(2)==0 && dll_pick_preset(3)==2 && dll_pick_preset(4)<0 && !wine_request);
+  if(argc>1){enum {PW=1280,PH=720};uint32_t *px=calloc(PW*PH,sizeof(*px));struct surface ps={px,PW,PW,PH};
+   for(int l=0;l<LANGS;l++){lang=l;draw_dlls(&ps);draw_dll_pick(&ps);ppm(l==LANG_EN?"dll-pick-en.ppm":"dll-pick-es.ppm",&ps);}
+   lang=LANG_EN;free(px);}
+  dll_pick_input(0,NAV_DOWN);dll_pick_input(ORBIS_PAD_BUTTON_CIRCLE,0);assert(view==VIEW_DLLS && dll_preset_now()==0);
+  dlls_input(ORBIS_PAD_BUTTON_CROSS,0);dll_pick_input(0,NAV_UP);dll_pick_input(0,NAV_UP);
+  dll_pick_input(ORBIS_PAD_BUTTON_CROSS,0);assert(view==VIEW_DLLS && dll_preset_now()==1 && dll_mode_wanted()==3);
+  /* X saves the list and the mode, which the registry worker writes first */
+  dlls_input(ORBIS_PAD_BUTTON_CROSS,0);assert(wine_request==WINE_SAVE);
+  pw_hw_overlay_wine_poll(tq,sizeof(tq));
+  assert(!strcmp(tq,"save TQ.exe\tD:\\Games\\TQ\\TQ.exe\tdxgi=native,builtin\t3"));
+  pw_hw_overlay_wine_result("save 0 3 tq 0 TQ.exe\twine,tq,d3d11,mdk\tdxgi=native,builtin;d3d11=;d3d10core=");
+  assert(view==VIEW_PANEL && wine_mode==3 && !strcmp(wine_presets[wine_preset],"tq"));
+  dll_summary(summary,sizeof(summary),600);assert(!strcmp(summary,"TITAN QUEST (KNOWN)"));
+  /* read again: the program's own known game, not MDK's with the same DLLs; nothing to save */
+  assert(dll_preset_now()==1 && dll_mode_wanted()<0 && !dll_dirty());
+  /* a list changed by hand is no preset: no mode sent */
+  view=VIEW_DLLS;dll_cursor=2;dlls_input(0,NAV_RIGHT);assert(dll_preset_now()<0 && dll_mode_wanted()<0 && dll_dirty());
+  dlls_input(ORBIS_PAD_BUTTON_CROSS,0);pw_hw_overlay_wine_poll(tq,sizeof(tq));
+  assert(!strcmp(tq,"save TQ.exe\tD:\\Games\\TQ\\TQ.exe\tdxgi=native,builtin;d3d11=native,builtin"));
+  pw_hw_overlay_wine_result("save 0 2 custom 0 TQ.exe\twine,tq,d3d11,mdk\tdxgi=native,builtin;d3d11=native,builtin;d3d10core=");
+  dll_cursor=0;view=VIEW_PANEL;
+  assert(profile_select("MDK.exe"));reply_get();  /* the rest is MDK's again */
+  pw_hw_overlay_wine_poll(tq,sizeof(tq));assert(!strncmp(tq,"get MDK.exe\t",12));
+  pw_hw_overlay_wine_result("get 0 2 ddraw 0 MDK.exe\twine,ddraw\tddraw=native;dinput=");}
  /* 05.84: STEAM's LAUNCH MODE: nothing without a game Big Picture started; then the modes Big Picture gave, the ones
   * the game cannot use skipped, and the choice kept for Big Picture to take once when the game closes */
  assert(section_items[SEC_STEAM][0]==IT_STEAMMODE && section_items[SEC_STEAM][1]==IT_STEAM && section_items[SEC_STEAM][2]<0);
