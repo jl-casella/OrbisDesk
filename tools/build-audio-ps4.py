@@ -734,6 +734,9 @@ text=substitute(text,'''void *anon_mmap_alloc( size_t size, int prot )
 }''','''#ifdef __ORBIS__
 static int pw_direct_map( char *addr, size_t size, int unix_prot );
 static uintptr_t pw_anon_high_reserve_cursor = 0x1000000000ULL;
+/* the high range's PWVM lines: the first 64 only (a big game reserves thousands of views) */
+static LONG pw_high_log_count;
+#define PW_HIGH_LOG(...) do { if (__sync_add_and_fetch( &pw_high_log_count, 1 ) <= 64) ERR( __VA_ARGS__ ); } while (0)
 
 static void *pw_anon_reserve_high( size_t size )
 {
@@ -754,17 +757,17 @@ static void *pw_anon_reserve_high( size_t size )
         rc = pw_ps4_kernel_reserve( &ptr, size, 0x10 | 0x80, host_page_size );
         if (!rc && ptr == (void *)base)
         {
-            ERR( "PWVM high reserve size %#zx at %p succeeded (attempt %u)\\n", size, ptr, attempt + 1 );
+            PW_HIGH_LOG( "PWVM high reserve size %#zx at %p succeeded (attempt %u)\\n", size, ptr, attempt + 1 );
             return ptr;
         }
         if (!rc && ptr)
         {
             int unmap_rc = pw_ps4_kernel_unmap( ptr, size );
-            ERR( "PWVM high reserve size %#zx requested %p got %p; released rc=%#x\\n",
+            PW_HIGH_LOG( "PWVM high reserve size %#zx requested %p got %p; released rc=%#x\\n",
                  size, (void *)base, ptr, unmap_rc );
         }
         else if (attempt < 8 || !(attempt & 15))
-            ERR( "PWVM high reserve size %#zx at %p failed rc=%#x (attempt %u)\\n",
+            PW_HIGH_LOG( "PWVM high reserve size %#zx at %p failed rc=%#x (attempt %u)\\n",
                  size, (void *)base, rc, attempt + 1 );
     }
     ERR( "PWVM high reserve exhausted for %#zx bytes\\n", size );
@@ -784,7 +787,7 @@ void *anon_mmap_alloc( size_t size, int prot )
         int rc = pw_ps4_kernel_reserve( &ptr, size, 0, host_page_size );
 
         if (!rc && ptr) return ptr;
-        ERR( "PWVM reserve of %#zx bytes failed rc=%#x; trying high reservation/mmap\\n", size, rc );
+        PW_HIGH_LOG( "PWVM reserve of %#zx bytes failed rc=%#x; trying high reservation/mmap\\n", size, rc );
         if (!is_wow64() && (ptr = pw_anon_reserve_high( size )) != MAP_FAILED)
             return ptr;
     }
@@ -803,7 +806,7 @@ void *anon_mmap_alloc( size_t size, int prot )
             if (!pw_direct_map( high, size, prot ))
             {
                 if (prot != (PROT_READ | PROT_WRITE)) mprotect( high, size, prot );
-                ERR( "PWVM anon %#zx bytes prot %#x: direct memory at high %p\\n", size, prot, high );
+                PW_HIGH_LOG( "PWVM anon %#zx bytes prot %#x: direct memory at high %p\\n", size, prot, high );
                 return high;
             }
             pw_ps4_kernel_unmap( high, size );

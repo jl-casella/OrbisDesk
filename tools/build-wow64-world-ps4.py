@@ -814,7 +814,7 @@ replace('virtual','''            if (!(ptr = map_free_area( start, end, host_siz
 #ifdef __ORBIS__
                 if (!is_wow64() && !limit_high)
                 {
-                    ERR( "PWVM free area full for %#zx bytes (start %p end %p top_down %d); trying anon mmap\\n",
+                    PW_HIGH_LOG( "PWVM free area full for %#zx bytes (start %p end %p top_down %d); trying anon mmap\\n",
                          view_size, start, end, top_down );
                     goto pw_anon_alloc;
                 }
@@ -856,6 +856,19 @@ replace('virtual','''done:
 #endif
     status = create_view( view_ret, ptr, size, vprot );
 ''')
+# A caller's lowest address (limit_low) still holds when the free area was full and the request went on to
+# anon_mmap_alloc: the kernel may place a view anywhere, so one below that address is released and the request
+# fails as it did before the fallback.
+replace('virtual','''            TRACE( "got mem with anon mmap %p-%p\\n", ptr, (char *)ptr + size );''','''            TRACE( "got mem with anon mmap %p-%p\\n", ptr, (char *)ptr + size );
+#ifdef __ORBIS__
+            if (limit_low && (char *)ptr < (char *)start)
+            {
+                PW_HIGH_LOG( "PWVM anon %p for %#zx bytes is below the lowest address %p; released\\n",
+                             ptr, view_size, start );
+                munmap( ptr, view_size );
+                return STATUS_NO_MEMORY;
+            }
+#endif''')
 # Cyberpunk 2077 (05.49 run-0149, exit 1 "out of memory"): it makes 2 MiB-aligned 2 MiB blocks by asking for
 # the next aligned address (VirtualAlloc(base, MEM_RESERVE | MEM_COMMIT)) and, when that fails, reserving 4 MiB
 # anywhere, releasing it and asking for the aligned address inside. Addresses at 64 GiB and up come from the
