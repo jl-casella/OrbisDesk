@@ -211,7 +211,8 @@ int main(int argc,char **argv){
  /* SYSTEM: EXECUTION MODE, DLL OVERRIDES, SHARE SETTINGS, then LANGUAGE at the foot; EXIT alone. 05.86: STEAM BIG
   * PICTURE only in STEAM */
  assert(section_items[SEC_SYSTEM][0]==IT_EXECMODE && section_items[SEC_SYSTEM][1]==IT_DLLPRESET);
- assert(section_items[SEC_SYSTEM][2]==IT_SHARE && section_items[SEC_SYSTEM][3]==IT_LANG && section_items[SEC_SYSTEM][4]<0);
+ assert(section_items[SEC_SYSTEM][2]==IT_SHARE && section_items[SEC_SYSTEM][3]==IT_SNAP && section_items[SEC_SYSTEM][4]==IT_LANG &&
+        section_items[SEC_SYSTEM][5]<0);  /* #215: SNAP TO DIALOG BUTTON */
  assert(section_items[SEC_EXIT][0]==IT_EXIT && section_items[SEC_EXIT][1]<0);
  for(int sec=0;sec<SECTIONS;sec++) for(int i=0;i<SECTION_ITEMS;i++) assert(sec==SEC_STEAM || section_items[sec][i]!=IT_STEAM);
  /* X on DLL OVERRIDES opens its screen and reads the program again */
