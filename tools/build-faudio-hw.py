@@ -12,7 +12,8 @@ game's OnBufferStart. A game thread that creates a source voice meanwhile grows 
 (resize_decoded_audio_buffer, a realloc under the source lock); one that submits a buffer can move the
 queue (array_reserve). The decode then wrote the samples through the old pointer, into freed heap memory
 the game had already reused.
-The destination and the queued buffer are now taken after start_buffer().
+The destination and the queued buffer are now taken after start_buffer(). 05.98: end_buffer() had the
+same fault after OnLoopEnd (a 4-byte zero through the old queue), fixed the same way.
 
 Method of build-dxgi-hw.py: the pinned source is copied to an overlay and revised there, and the
 objects are built with the exact commands of the pinned Wine build (make -n), with the overlay
@@ -72,6 +73,42 @@ revise(UNIT+'.c','''	while (decoded < *toDecode && voice->src.queued_buffer_coun
 		buffer = &voice->src.queued_buffers[0];
 		dst = voice->audio->decoded_audio + (decoded * voice->src.format->nChannels);
 ''','The decode destination and the queued buffer are taken after OnBufferStart, which runs unlocked.')
+# 05.98 (05.97 run-0172: Far Cry 3 DX11 still ended, ~50 s in, on a NULL written into DXVK's 32-bit d3d11 state): the
+# loop branch of end_buffer() wrote first_block_offset = 0 through the queued buffer it took before OnLoopEnd, which
+# also runs unlocked; a buffer submitted from the callback can move the queue (array_reserve). The game loops its
+# ambient sounds, so OnLoopEnd runs all the time (XA2VCB_OnLoopEnd is in its xaudio2 frames, W303 run-0169).
+revise(UNIT+'.c','''			callback->OnLoopEnd(callback, context);
+
+			FAudio_PlatformLockMutex(voice->audio->sourceLock);
+			LOG_MUTEX_LOCK(voice->audio, voice->audio->sourceLock)
+
+			FAudio_PlatformLockMutex(voice->sendLock);
+			LOG_MUTEX_LOCK(voice->audio, voice->sendLock)
+
+			FAudio_PlatformLockMutex(voice->src.bufferLock);
+			LOG_MUTEX_LOCK(voice->audio, voice->src.bufferLock)
+		}
+
+		buffer->first_block_offset = 0;
+		return;''','''			callback->OnLoopEnd(callback, context);
+
+			FAudio_PlatformLockMutex(voice->audio->sourceLock);
+			LOG_MUTEX_LOCK(voice->audio, voice->audio->sourceLock)
+
+			FAudio_PlatformLockMutex(voice->sendLock);
+			LOG_MUTEX_LOCK(voice->audio, voice->sendLock)
+
+			FAudio_PlatformLockMutex(voice->src.bufferLock);
+			LOG_MUTEX_LOCK(voice->audio, voice->src.bufferLock)
+
+			/* OrbisDesk 05.98: OnLoopEnd ran unlocked and may have moved the queue */
+			if (!voice->src.queued_buffer_count)
+				return;
+			buffer = &voice->src.queued_buffers[0];
+		}
+
+		buffer->first_block_offset = 0;
+		return;''','The loop end resets first_block_offset through the queue head taken after OnLoopEnd, which runs unlocked.')
 
 manifest={'schema_version':1,'builder_sha256':sha(__file__),'wine_commit':commit,'revisions':revisions,'modules':{}}
 for ARCH in ARCHES:
