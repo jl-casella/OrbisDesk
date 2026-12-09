@@ -98,6 +98,8 @@ static HRESULT pw_open(struct wma_decoder *decoder, const DMO_MEDIA_TYPE *input,
         struct pw_wma **out)
 {
     const WAVEFORMATEX *in = (const WAVEFORMATEX *)input->pbFormat, *wfx = (const WAVEFORMATEX *)output->pbFormat;
+    const unsigned char *extra;
+    unsigned int format_tag, extra_size;
     char error[160] = "";
     BOOL is_float;
     int ret;
@@ -107,20 +109,52 @@ static HRESULT pw_open(struct wma_decoder *decoder, const DMO_MEDIA_TYPE *input,
         return DMO_E_TYPE_NOT_ACCEPTED;
     if (in->cbSize > input->cbFormat - sizeof(WAVEFORMATEX))
         return DMO_E_TYPE_NOT_ACCEPTED;
+
+    format_tag = in->wFormatTag;
+    extra = (const unsigned char *)(in + 1);
+    extra_size = in->cbSize;
+    if (in->wFormatTag == WAVE_FORMAT_EXTENSIBLE)
+    {
+        const WAVEFORMATEXTENSIBLE *ext = (const WAVEFORMATEXTENSIBLE *)in;
+        const unsigned int extensible_size = sizeof(*ext) - sizeof(*in);
+
+        /* MFCreateWaveFormatExFromMFMediaType wraps WMA's codec tag and private data in
+         * WAVEFORMATEXTENSIBLE when the stream has more than two channels. Keep its 22-byte
+         * channel/subformat header out of FFmpeg's WMA extradata. */
+        if (in->cbSize < extensible_size || input->cbFormat < sizeof(*ext))
+            return DMO_E_TYPE_NOT_ACCEPTED;
+        if (IsEqualGUID(&ext->SubFormat, &MFAudioFormat_WMAudioV8))
+            format_tag = WAVE_FORMAT_WMAUDIO2;
+        else if (IsEqualGUID(&ext->SubFormat, &MFAudioFormat_WMAudioV9))
+            format_tag = WAVE_FORMAT_WMAUDIO3;
+        else if (IsEqualGUID(&ext->SubFormat, &MFAudioFormat_WMAudio_Lossless))
+            format_tag = WAVE_FORMAT_WMAUDIO_LOSSLESS;
+        else if (IsEqualGUID(&ext->SubFormat, &pw_mf_audio_xma2))
+            format_tag = 0x0166;
+        else
+            return DMO_E_TYPE_NOT_ACCEPTED;
+
+        if (!IsEqualGUID(&input->subtype, &ext->SubFormat))
+            return DMO_E_TYPE_NOT_ACCEPTED;
+        extra = (const unsigned char *)(ext + 1);
+        extra_size = in->cbSize - extensible_size;
+    }
     is_float = IsEqualGUID(&output->subtype, &MFAudioFormat_Float);
     if (!is_float && wfx->wBitsPerSample != 16)
         return DMO_E_TYPE_NOT_ACCEPTED;
-    ret = pw_wma_open(out, in->wFormatTag, in->nSamplesPerSec, in->nChannels, in->nBlockAlign,
-            in->nAvgBytesPerSec, (const unsigned char *)(in + 1), in->cbSize, is_float, wfx->nChannels,
+    ret = pw_wma_open(out, format_tag, in->nSamplesPerSec, in->nChannels, in->nBlockAlign,
+            in->nAvgBytesPerSec, extra, extra_size, is_float, wfx->nChannels,
             error, sizeof(error));
     if (ret < 0)
     {
-        ERR("PWWMA open tag %#x rate %lu channels %u align %u bytes/s %lu extra %u: %s (%d)\n", in->wFormatTag,
-                in->nSamplesPerSec, in->nChannels, in->nBlockAlign, in->nAvgBytesPerSec, in->cbSize, error, ret);
+        ERR("PWWMA open tag %#x input %#x rate %lu channels %u align %u bytes/s %lu extra %u: %s (%d)\n",
+                format_tag, in->wFormatTag, in->nSamplesPerSec, in->nChannels, in->nBlockAlign,
+                in->nAvgBytesPerSec, extra_size, error, ret);
         return E_FAIL;
     }
-    TRACE("PWWMA open tag %#x rate %lu channels %u align %u extra %u -> %s x%u\n", in->wFormatTag,
-            in->nSamplesPerSec, in->nChannels, in->nBlockAlign, in->cbSize, is_float ? "float" : "s16",
+    TRACE("PWWMA open tag %#x input %#x rate %lu channels %u align %u extra %u -> %s x%u\n",
+            format_tag, in->wFormatTag, in->nSamplesPerSec, in->nChannels, in->nBlockAlign,
+            extra_size, is_float ? "float" : "s16",
             wfx->nChannels);
     decoder->time_base = 0;
     decoder->frames_base = 0;
