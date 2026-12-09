@@ -681,6 +681,24 @@ replace('virtual','''        if (limit_low && (void *)limit_low > start) start =
                 (ptr = map_free_area( (void *)0x8000000, end, host_size, top_down, unix_prot, align_mask )))
                 goto done;
         }
+        /* OrbisDesk 05.91 (Crysis 64, W303 05.90 run-0142): a thread of a 64-bit guest whose EXE lacks
+         * HIGH_ENTROPY_VA (TEB.UserReserved[4], tools/build-guest-hw.py PS4_GUEST_LOW_MEMORY) gets placement-free
+         * memory below 4 GiB first, as Windows gives such a process; top-down in [2 GiB, 4 GiB), so the 32-bit
+         * world keeps the range below and its bottom-up growth; above 4 GiB as before when that band is full. */
+        if (!limit_low && !limit_high && !top_down && !is_wow64() && is_machine_64bit( main_image_info.Machine ) &&
+            NtCurrentTeb()->UserReserved[4] == 0x4c345350 && (char *)end > (char *)0x100000000)
+        {
+            static LONG logged;
+
+            if ((ptr = map_free_area( (void *)0x80000000, (void *)0x100000000, host_size, TRUE, pw_area_prot, align_mask )))
+            {
+                if (logged < 4 && InterlockedIncrement( &logged ) <= 4)
+                    fprintf( stderr, "PWVM low4g guest view %p+%#zx\\n", ptr, host_size );
+                goto done;
+            }
+            if (logged < 8 && InterlockedIncrement( &logged ) <= 8)
+                fprintf( stderr, "PWVM low4g band full for %#zx; above 4 GiB\\n", host_size );
+        }
 #endif
 ''')
 # W246 (2): who holds the preferred base of a 32-bit image in a 64-bit process.

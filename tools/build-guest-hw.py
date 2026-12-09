@@ -78,10 +78,35 @@ struct ps4_guest
     INIT_ONCE version_once;          /* 04.59: version queries are cached per guest, not per desktop */
     RTL_OSVERSIONINFOEXW version_info;
 };
-/* TEB.UserReserved[0..1] holds the guest of the thread; [2] marks a guest image load */
+/* TEB.UserReserved[0..1] holds the guest of the thread; [2] marks a guest image load; [4] asks ntdll for memory
+ * below 4 GiB (05.91, PS4_GUEST_LOW_MEMORY below) */
 #define PS4_GUEST_LOADING 0x47345350
+/* 05.91 (Crysis 64, W303 05.90 run-0142: CrySoundSystem.dll stored a heap pointer of 0x2_0ad1_6ef8 in 32 bits and
+ * faulted on 0x0ad1_6ef8): Windows gives a 64-bit process whose EXE lacks IMAGE_DLLCHARACTERISTICS_HIGH_ENTROPY_VA
+ * bottom-up memory below 4 GiB, which hides such truncations; in explorer's process the kernel places it above.
+ * The threads of such a guest carry this mark, and ntdll's map_view (tools/build-wow64-world-ps4.py) places their
+ * placement-free memory below 4 GiB first. */
+#define PS4_GUEST_LOW_MEMORY 0x4c345350
 static inline struct ps4_guest *ps4_guest_current(void) { return *(struct ps4_guest **)NtCurrentTeb()->UserReserved; }
-static inline void ps4_guest_set( TEB *teb, struct ps4_guest *guest ) { *(struct ps4_guest **)teb->UserReserved = guest; }
+static inline ULONG ps4_guest_memory_mark( struct ps4_guest *guest )
+{
+#ifdef _WIN64
+    IMAGE_NT_HEADERS *nt;
+
+    if (!guest || !guest->module || !(nt = RtlImageNtHeader( guest->module ))) return 0;
+    if (nt->FileHeader.Machine != IMAGE_FILE_MACHINE_AMD64 ||
+        nt->OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC) return 0;
+    if (nt->OptionalHeader.DllCharacteristics & IMAGE_DLLCHARACTERISTICS_HIGH_ENTROPY_VA) return 0;
+    return PS4_GUEST_LOW_MEMORY;
+#else
+    return 0;  /* 32-bit guests: the 32-bit world places their memory */
+#endif
+}
+static inline void ps4_guest_set( TEB *teb, struct ps4_guest *guest )
+{
+    *(struct ps4_guest **)teb->UserReserved = guest;
+    teb->UserReserved[4] = ps4_guest_memory_mark( guest );  /* 05.91 */
+}
 /* W274 (W273: Max Payne's rlmfc.dll takes its folder from GetCommandLineA in its DllMain, while the guest EXE
  * loads): kernelbase process.c; the guest whose image a thread is loading */
 extern struct ps4_guest *ps4_guest_loading;
