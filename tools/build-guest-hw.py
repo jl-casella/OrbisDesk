@@ -415,7 +415,7 @@ static void pw_snap_to_default( HWND hwnd )
     }
     if (!button || !GetWindowRect( button, &rect ) || !GetCursorPos( &was )) return;
     SetPropW( hwnd, pw_snap_prop, (HANDLE)(ULONG_PTR)(MAKELONG( was.x, was.y ) ^ 0x80008000) );
-    SetCursorPos( (rect.left + rect.right) / 2, (rect.top + rect.bottom) / 2 );
+    NtUserSetCursorPos( (rect.left + rect.right) / 2, (rect.top + rect.bottom) / 2 );
 }
 /* OrbisDesk #215: a modal dialog closing: the cursor goes back if it is still over the dialog */
 static void pw_snap_back( HWND hwnd )
@@ -426,7 +426,7 @@ static void pw_snap_back( HWND hwnd )
 
     if (!from || !GetCursorPos( &now ) || !GetWindowRect( hwnd, &rect ) || !PtInRect( &rect, now )) return;
     from ^= 0x80008000;
-    SetCursorPos( (short)LOWORD(from), (short)HIWORD(from) );
+    NtUserSetCursorPos( (short)LOWORD(from), (short)HIWORD(from) );
 }
 
 static HWND DIALOG_CreateIndirect( HINSTANCE hInst, LPCVOID dlgTemplate,''','Snap To: the helpers (#215).')
