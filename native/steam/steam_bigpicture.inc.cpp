@@ -2330,7 +2330,8 @@ bp::GameView GameViewFor(Shell& shell, const Game& game, std::vector<Action>* ac
                   "this page back over a running game.";
     } else {
       view.state = bp::kInstalled;
-      view.status = "INSTALLED ON " + where + (InOrbisDesk() && entry.ok ? "  \xc2\xb7  CROSS TO PLAY" : "");
+      view.status = "INSTALLED ON " + where;
+      view.cross_hint = InOrbisDesk();  // #217: CROSS TO <the selected button>
       if (InOrbisDesk()) add("PLAY", kPlay, !entry.ok);
       add("VERIFY & UPDATE", kVerify, other_download);
       add("MOVE", kMove);
@@ -2391,12 +2392,12 @@ bp::GameView GameViewFor(Shell& shell, const Game& game, std::vector<Action>* ac
     }
   } else {
     view.state = info.paused ? bp::kPaused : bp::kNotInstalled;
+    view.cross_hint = true;  // #217: CROSS TO <the selected button>
     if (IsInstallQueued(game.app)) {
       view.status = "QUEUED \xc2\xb7 STARTS AFTER THE ACTIVE DOWNLOAD";
       add("REMOVE FROM QUEUE", kRemoveQueuedInstall);
     } else {
-      view.status = info.paused ? "PAUSED \xc2\xb7 CROSS RESUMES THE DOWNLOAD"
-                                : "NOT INSTALLED  \xc2\xb7  NEEDS " + Size(game.windows_bytes) + "  \xc2\xb7  CROSS TO INSTALL";
+      view.status = info.paused ? "PAUSED" : "NOT INSTALLED  \xc2\xb7  NEEDS " + Size(game.windows_bytes);
       add(info.paused ? "RESUME DOWNLOAD" : "INSTALL", info.paused ? kResumeDownload : kInstall, other_download);
       add("ADD TO QUEUE", kQueueInstall);
     }

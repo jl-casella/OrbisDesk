@@ -111,12 +111,15 @@ float Painter::ButtonAt(float x, float y, const std::string& label, bool primary
   const float icon_w = icon >= 0 ? 32 : 0;
   const float w = ButtonWidth(label, primary, icon);
   const unsigned alpha = disabled ? 0x66 : 0xff;
+  // #217: the accent fill and ring follow the selection, so only the button the pad is on looks selected; the
+  // screen's primary action keeps only its bold label (it was always accent-filled and read as selected)
   if (focus) {
-    sd_round(c_, x - 7, y - 7, w + 14, h + 14, 14, Alpha(primary ? kAccent : kHi, alpha));
+    sd_round(c_, x - 7, y - 7, w + 14, h + 14, 14, Alpha(kAccent, alpha));
     sd_round(c_, x - 4, y - 4, w + 8, h + 8, 12, kBottom);
   }
-  sd_round(c_, x, y, w, h, 9, Alpha(primary ? kAccent : kRaise, alpha));
-  const std::uint32_t ink = primary ? 0xff04121f : kInk;
+  const bool lit = focus && !disabled;  // a disabled button keeps its dimmed raised look; the ring shows the focus
+  sd_round(c_, x, y, w, h, 9, Alpha(lit ? kAccent : kRaise, alpha));
+  const std::uint32_t ink = lit ? 0xff04121f : kInk;
   if (icon >= 0) sd_icon(c_, icon, x + 26, y + 18, 24, Alpha(ink, alpha));
   Text(x + 28 + icon_w, y + (h - size * 1.25f) / 2, size, Alpha(ink, alpha), label, primary);
   return w;
@@ -391,7 +394,14 @@ void DrawGame(Painter& p, const GameView& view) {
                                      : view.state == kRunning                                                    ? kOk
                                      : view.state == kNotInstalled                                               ? kDim
                                                                                                                  : kAccent;
-  const float status_w = p.TextFit(532, 330, 21, status_color, view.status, view.status_chip.empty() ? 1170 : 900);
+  // #217: Cross runs the selected button, so "CROSS TO" in the status line and the hint bar's Cross name its action
+  // (none when it is disabled), not always the first button's
+  const bool focus_ok = view.focus >= 0 && static_cast<std::size_t>(view.focus) < view.buttons.size();
+  const bool focus_enabled =
+      focus_ok && !(static_cast<std::size_t>(view.focus) < view.disabled.size() && view.disabled[view.focus]);
+  std::string status = view.status;
+  if (view.cross_hint && focus_enabled) status += "  \xc2\xb7  CROSS TO " + view.buttons[view.focus];
+  const float status_w = p.TextFit(532, 330, 21, status_color, status, view.status_chip.empty() ? 1170 : 900);
   if (!view.status_chip.empty()) p.Chip(532 + status_w + 14, 330, view.status_chip, true);
   // the actions: a button that would pass the panel's text edge (1700, its focus ring included) starts a second line
   float x = 530, row_y = 384;
@@ -418,7 +428,12 @@ void DrawGame(Painter& p, const GameView& view) {
   }
   // the note stays under the facts when a second line of actions pushed them down
   p.Wrap(532, std::max(810.0f, y + 14), 1150, 17, 25, view.note_warn ? kWarn : kDim, view.note, 3);
-  p.HintBar(view.hints);
+  std::vector<Hint> hints = view.hints;
+  if (focus_ok && !hints.empty() && hints[0].button == kCross) {
+    if (focus_enabled) hints[0].label = view.buttons[view.focus];
+    else hints.erase(hints.begin());
+  }
+  p.HintBar(hints);
 }
 
 namespace {
