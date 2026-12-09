@@ -1012,6 +1012,46 @@ for view in ('Software\\\\Classes\\\\CLSID','Software\\\\Classes\\\\Wow6432Node\
         system_text+=('\n['+key+'] 1793390636\n#time=1dd68a9cb52bf36\n@='+json.dumps(description)+'\n'
                       '\n['+key+'\\\\InprocServer32] 1793390636\n#time=1dd68a9cb52bf36\n'
                       '@="C:\\\\windows\\\\system32\\\\'+dll+'"\n"ThreadingModel"="Both"\n')
+# W304 (DMC2's 05.57 WMV3 intro reached the menu, then failed loading): its Source Reader asks
+# MFTEnumEx for WMV3 -> IYUV. The sealed prefix has no WMV video decoder, so Wine falls through
+# to a video processor and passes a compressed packet to the decoded-frame path (14 KB supplied
+# for a 1280x720 IYUV frame; run-0167). tools/build-wmadmod-hw.py adds an FFmpeg-backed WMV MFT
+# to the staged wmadmod.dll. Seed both MFT enumeration metadata and COM activation here because
+# existing prefixes do not run the new DLL's DllRegisterServer. Binary type-info values are
+# pairs of GUIDs (major type, subtype), in the native MFT_REGISTER_TYPE_INFO layout.
+WMV_MFT_CLSID='{7C39CE62-12A5-4EC0-938C-B59D3A407F21}'
+VIDEO_DECODER_CATEGORY='{D6C02D4B-6833-45B4-971A-05A4B04BAB91}'
+video_guid=bytes.fromhex('7669647300001000800000aa00389b71') # MFMediaType_Video
+def video_subtype(fourcc):
+    return struct.pack('<IHH8B',int.from_bytes(fourcc.encode('ascii'),'little'),0,0x10,
+                       0x80,0x00,0x00,0xaa,0x00,0x38,0x9b,0x71)
+def type_blob(subtypes):
+    return ','.join('%02x'%byte for subtype in subtypes for byte in video_guid+video_subtype(subtype))
+input_types=type_blob(('WMV1','WMV2','WMV3','WVC1'))
+output_types=type_blob(('IYUV','I420'))
+def add_reg_block(key,values=()):
+    global system_text
+    marker='['+key+']'
+    if marker in system_text:
+        block=system_text.split(marker,1)[1].split('\n[',1)[0]
+        if any(value not in block for value in values):
+            raise SystemExit('system.reg has an incomplete/conflicting WMV MFT key: '+key)
+        return
+    system_text+='\n'+marker+' 1793390636\n#time=1dd68a9cb52bf36\n'+'\n'.join(values)+'\n'
+for view in ('Software\\\\Classes','Software\\\\Classes\\\\Wow6432Node'):
+    clsid_key=view+'\\\\CLSID\\\\'+WMV_MFT_CLSID
+    add_reg_block(clsid_key,('@="OrbisDesk WMV Video Decoder MFT"',))
+    add_reg_block(clsid_key+'\\\\InprocServer32',('@="C:\\\\windows\\\\system32\\\\wmadmod.dll"',
+                                                     '"ThreadingModel"="Both"'))
+    transform_key=view+'\\\\MediaFoundation\\\\Transforms\\\\'+WMV_MFT_CLSID
+    add_reg_block(transform_key,('@="OrbisDesk WMV Video Decoder MFT"',
+                                 '"InputTypes"=hex:'+input_types,
+                                 '"OutputTypes"=hex:'+output_types,
+                                 '"MFTFlags"=dword:00000001'))
+    category_key=(view+'\\\\MediaFoundation\\\\Transforms\\\\Categories\\\\'+
+                  VIDEO_DECODER_CATEGORY+'\\\\'+WMV_MFT_CLSID)
+    # The registry merge only copies sections containing values; MFTEnumEx only enumerates this key's subkeys.
+    add_reg_block(category_key,('@="OrbisDesk WMV Video Decoder MFT"',))
 # W138: DirectMusic's classes for 32-bit programs (the i386 DLLs staged above), taken from the
 # pinned Wine source's .idl files: SuperMarioKart.exe plays its MIDI music through
 # CLSID_DirectMusicPerformance, which was not registered (W137).
