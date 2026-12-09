@@ -458,9 +458,27 @@ bool WriteSteamAppIdFiles(const orbisdesk::LaunchEntry& entry, std::uint32_t app
 // A Steam2-era game (Dreamfall, app 6300; 05.60 run-0202) loads "steam.dll" by name for SteamStartup and
 // SteamIsAppSubscribed, and says it failed to find Steam when no folder it searches has one (status c0000135). The
 // Online client's own Steam.dll, in kValveClientFolder, still exports that API and talks to the running client, but
-// the game only searches its own folder and the system's. Online mode copies it beside the executable when the
-// executable names steam.dll and its folder has none (hardware: Dreamfall loaded with that copy). A steam.dll the
-// game ships is kept. Nothing here stops Play: a game that doesn't need it never reads the copy.
+// the game only searches its own folder and the system's. Online mode copies it beside a 32-bit executable (the
+// client's Steam.dll is 32-bit) whose folder has no steam.dll, when the folder has no steam_api.dll/steam_api64.dll
+// either (a Steam game without steam_api is of that era) or the executable names steam.dll. Dreamfall's executable is
+// packed and builds the name at run time (05.62 run-0206: no "steam" in its bytes), so the folder decides for it.
+// Hardware: Dreamfall loaded with that copy. A steam.dll the game ships is kept. Nothing here stops Play: a game that
+// doesn't need it never reads the copy.
+bool Is32BitPe(const std::string& path) {
+  const int fd = open(path.c_str(), O_RDONLY);
+  if (fd < 0) return false;
+  char header[4096];
+  const ssize_t got = read(fd, header, sizeof(header));
+  close(fd);
+  if (got < 0x40 || header[0] != 'M' || header[1] != 'Z') return false;
+  std::uint32_t pe = 0;
+  memcpy(&pe, header + 0x3c, 4);
+  if (pe + 6 > static_cast<std::uint32_t>(got) || memcmp(header + pe, "PE\0\0", 4)) return false;
+  std::uint16_t machine = 0;
+  memcpy(&machine, header + pe + 4, 2);
+  return machine == 0x14c;
+}
+
 bool ExecutableNamesSteamDll(const std::string& path) {
   struct stat info;
   if (stat(path.c_str(), &info) || info.st_size <= 0 || info.st_size > 64 * 1024 * 1024) return false;
@@ -484,7 +502,7 @@ bool ExecutableNamesSteamDll(const std::string& path) {
 void ProvideLegacySteamDll(const orbisdesk::LaunchEntry& entry) {
   const auto image = orbisdesk::WindowsToUnix(entry.image);
   const auto slash = image.find_last_of('/');
-  if (image.empty() || slash == std::string::npos || !ExecutableNamesSteamDll(image)) return;
+  if (image.empty() || slash == std::string::npos || !Is32BitPe(image)) return;
   const std::string folder = image.substr(0, slash);
   struct stat info;
   for (const char* name : {"/steam.dll", "/Steam.dll", "/STEAM.DLL"})
@@ -492,6 +510,12 @@ void ProvideLegacySteamDll(const orbisdesk::LaunchEntry& entry) {
       note("PWSTEAM online steam_dll kept=1");
       return;
     }
+  bool steam_api = false;
+  for (const char* name : {"/steam_api.dll", "/Steam_api.dll", "/STEAM_API.DLL", "/steam_api64.dll"})
+    if (!stat((folder + name).c_str(), &info)) steam_api = true;
+  const bool names = ExecutableNamesSteamDll(image);
+  note("PWSTEAM online steam_dll needed=%d steam_api=%d names=%d", !steam_api || names, steam_api, names);
+  if (steam_api && !names) return;
   std::string dll;
   int error = 0;
   const bool read = ReadAll(std::string(kValveClientFolder) + "/Steam.dll", &dll, &error);
