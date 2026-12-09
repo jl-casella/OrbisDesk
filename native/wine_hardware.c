@@ -574,6 +574,8 @@ static int home_link_steam_via_launcher(unsigned long appid)
     return !strncmp(text,"state=online\n",13) || !strncmp(text,"state=client\n",13) || strstr(text,"\nini=1\n")!=NULL ||
            strstr(text,"\nregistry_seed=")!=NULL;
 }
+/* the Steam client (native/steam/steam_client.cpp), weak: a build without it */
+extern int pw_hw_steam_apply_pending(unsigned long app) __attribute__((weak));
 static void home_link_claim(void)
 {
     static const char claimed[]=HL_REQUEST ".claimed";
@@ -600,6 +602,12 @@ static void home_link_claim(void)
     if(status==HL_OK) status=hl_next_files(&tile,next,sizeof(next),context,sizeof(context));
     if(status!=HL_OK) {note(HW_BUILD " PWHOMELINK request=%s tile=%s record=%s\n",request.id,request.tile,hl_status_name(status));return;}
     unlink(HW_NEXT_CONTEXT);
+    if(tile.kind==HL_KIND_STEAM && pw_hw_steam_apply_pending) {
+        /* 05.84: a launch mode the overlay's STEAM tab kept for this game while it ran from its tile or shortcut
+         * (native/hw_overlay.c), not applied yet: put in effect before its launch plan is read below */
+        int applied=pw_hw_steam_apply_pending(tile.appid);
+        if(applied) note(HW_BUILD " PWHOMELINK tile=%s launch_mode_pending=%d\n",request.tile,applied);
+    }
     if(tile.kind==HL_KIND_STEAM && home_link_steam_via_launcher(tile.appid)) {
         /* 05.71: a Steam game the client starts (Valve Steam (Online), a Steam Cloud game, a ColdClient loader) goes
          * through steam-open as its Desktop shortcut does (ShortcutThroughLauncher); run directly it had no Steam

@@ -158,6 +158,9 @@ struct Shell {
   std::map<std::uint32_t, std::uint64_t> played;
   orbisdesk::Covers covers;
   std::map<std::uint32_t, GameInfo> info;
+  // 05.84: Library's REFRESH asked for the background load; its outcome, under Library's title until the next ask
+  bool library_refresh_asked = false;
+  std::string library_refresh_note;
   std::vector<orbisdesk::GameStorage> drives;
   bool drives_loaded = false;
   // a game Play started that is still in front (the client came back over it)
@@ -1132,6 +1135,7 @@ bool RefreshLaunchPlan(std::uint32_t app) {
 
 bool ShortcutThroughLauncher(std::uint32_t app, const std::string& root);
 bool PlayGame(Shell& shell, const Game& game, const std::string& extra_arguments = "");
+void WriteLaunchModes(const Game& game);
 
 void RefreshAllLaunchPlans(const Library& library) {
   if (!InOrbisDesk()) return;
@@ -1143,6 +1147,7 @@ void RefreshAllLaunchPlans(const Library& library) {
   for (const auto& game : library.games) {
     if (game.non_steam || !orbisdesk::KnownInstalledGame(game.app)) continue;
     ++installed;
+    WriteLaunchModes(game);  // 05.84: the overlay's STEAM tab for its tile and shortcut
     if (!RefreshLaunchPlan(game.app)) continue;
     // the plan changed (a Cloud game now goes through steam-open, or no longer): its shortcuts follow
     const std::string root = GameRoot(game.app);
@@ -1282,6 +1287,10 @@ bool ShortcutThroughLauncher(std::uint32_t app, const std::string& root) {
 }
 
 bool LaunchModeMenu(const Game& game, const bp::GameView& page, const orbisdesk::InstalledRecord& record);
+bool ApplyLaunchMode(const Game& game, const orbisdesk::InstalledRecord& record, int selected);
+int ApplyPendingLaunchMode(const Game& game, bool with_default = true);
+std::string LaunchModesPath(std::uint32_t app, const char* suffix);
+void AskLibraryRefresh(Shell& shell);
 
 int CloudChoice(const std::string& title, const std::string& text, const std::vector<std::string>& buttons) {
   int focus = 0;
@@ -1655,6 +1664,9 @@ bool PlayGame(Shell& shell, const Game& game, const std::string& extra_arguments
     StorageMessage("PLAY\n" + game.name + "\nTHE GAME'S INSTALL RECORD COULD NOT BE READ. VERIFY IT WITH VERIFY AND UPDATE.");
     return false;
   }
+  // 05.84: a mode the overlay's STEAM tab kept while the game ran from its tile or shortcut, not applied yet
+  ApplyPendingLaunchMode(game);
+  WriteLaunchModes(game);
   RefreshLaunchPlan(game.app);  // its shortcut and steam://run start what this Play does
   if (RegistrySeedArmed(root)) {
     // The helper is a Wine guest, so it can update the shared prefix with RegSetValueEx before
@@ -1722,6 +1734,10 @@ bool PlayGame(Shell& shell, const Game& game, const std::string& extra_arguments
 
 // native/hw_overlay.c in OrbisDesk's ELF (weak: absent from the Steam client's own builds)
 extern "C" void pw_hw_share_steam(unsigned long app, const char* mode) __attribute__((weak));
+// 05.84: the overlay's STEAM tab (native/hw_overlay.c)
+extern "C" void pw_hw_steam_modes(unsigned long app, int current, int recommended, unsigned unavailable)
+    __attribute__((weak));
+extern "C" int pw_hw_steam_mode_take(unsigned long app) __attribute__((weak));
 
 // Starts `entry` through Explorer and stays out of the way until the game ends.
 LaunchOutcome LaunchAndWait(Shell& shell, const Game& game, const orbisdesk::LaunchEntry& entry,
@@ -1771,8 +1787,28 @@ LaunchOutcome LaunchAndWait(Shell& shell, const Game& game, const orbisdesk::Lau
     const std::string root = GameRoot(game.app);
     pw_hw_share_steam(game.app, root.empty() ? "" : kModeNames[CurrentLaunchMode(root)]);
   }
+  // 05.84: the overlay's STEAM tab offers the game's launch modes while it runs, those LaunchModeMenu would offer
+  orbisdesk::InstalledRecord record;
+  const std::string mode_root = game.non_steam ? "" : GameRoot(game.app);
+  const bool modes = pw_hw_steam_modes && !mode_root.empty() && orbisdesk::ReadInstallRecord(mode_root, &record);
+  if (modes) {
+    const int current = CurrentLaunchMode(mode_root);
+    unsigned unavailable = 0;
+    for (int mode = 0; mode < kModeCount; ++mode)
+      if (mode != current && !LaunchModeUnavailable(mode, mode_root, record).empty()) unavailable |= 1u << mode;
+    pw_hw_steam_modes(game.app, current, RecommendedLaunchMode(record), unavailable);
+  }
   outcome.ended = WaitForGame(shell);
   if (pw_hw_share_steam) pw_hw_share_steam(0, "");
+  if (modes) {
+    const int kept = pw_hw_steam_mode_take ? pw_hw_steam_mode_take(game.app) : -1;
+    pw_hw_steam_modes(0, -1, -1, 0);
+    // the game has closed: its files are free for the emulator to come or go
+    if (kept >= 0 && kept != CurrentLaunchMode(mode_root)) {
+      const bool applied = ApplyLaunchMode(game, record, kept);
+      note("PWSTEAM launch_mode overlay app=%u mode=%s applied=%d", game.app, kModeNames[kept], applied);
+    }
+  }
   outcome.seconds = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - launched).count();
   unsigned ended_value = 0;
   const int ended_state = LaunchReply(token, &ended_value);
@@ -1946,7 +1982,6 @@ std::string LaunchModeText(int mode, bool stub) {
 // Triangle on an installed Steam game's page. True when the mode changed.
 bool LaunchModeMenu(const Game& game, const bp::GameView& page, const orbisdesk::InstalledRecord& record) {
   const std::string root = GameRoot(game.app);
-  auto cold = ReadColdClient(root);
   const bool stub = HasSteamStub(record);
   const int current = CurrentLaunchMode(root), recommended = RecommendedLaunchMode(record);
   std::string why[kModeCount];
@@ -2009,6 +2044,17 @@ bool LaunchModeMenu(const Game& game, const bp::GameView& page, const orbisdesk:
       if (!Confirm("FULL EMULATION \xc2\xb7 EXPERIMENTAL", game.name, text, "USE FULL EMULATION", "CANCEL", true, 1))
         continue;
     }
+    return ApplyLaunchMode(game, record, selected);
+  }
+}
+
+// Puts `selected` in effect for the game: Triangle's choice (LaunchModeMenu, after its confirmations) or the one the
+// overlay's STEAM tab kept while the game ran (05.84, LaunchAndWait). True when the mode changed.
+bool ApplyLaunchMode(const Game& game, const orbisdesk::InstalledRecord& record, int selected) {
+  const std::string root = GameRoot(game.app);
+  if (root.empty() || selected < 0 || selected >= kModeCount) return false;
+  auto cold = ReadColdClient(root);
+  {
     // one emulation at a time: the API emulator only in its own mode. A restore that fails doesn't block the change:
     // the record goes, and Verify puts Steam's files back (as for Verify itself since 04.89)
     const bool api_on = orbisdesk::EmulatorEnabled(root);
@@ -2049,8 +2095,10 @@ bool LaunchModeMenu(const Game& game, const bp::GameView& page, const orbisdesk:
         return false;
       }
     }
-    // the choice, kept in the game's folder; then the plan and the shortcuts follow it
+    // the choice, kept in the game's folder; then the plan and the shortcuts follow it. 05.87: an older choice the
+    // overlay kept in <app>.next goes, so the next Play does not put it back over this one
     const bool written = WriteText(root + "/" + kLaunchModeFile, std::string(kModeNames[selected]) + "\n", 0644);
+    unlink(LaunchModesPath(game.app, ".next").c_str());
     RefreshLaunchPlan(game.app);
     orbisdesk::InstallResult installed;
     installed.ok = true;
@@ -2061,6 +2109,7 @@ bool LaunchModeMenu(const Game& game, const bp::GameView& page, const orbisdesk:
     note("PWSTEAM launch_mode set app=%u mode=%s saved=%d shortcut_launcher=%d", game.app, kModeNames[selected], written,
          links.launcher);
     NoteLaunchMode(game.app, root, record);
+    WriteLaunchModes(game);
     return true;
   }
 }
@@ -2072,6 +2121,109 @@ std::string ArchName(const std::string& arch) {
 std::string Basename(const std::string& path) {
   const auto slash = path.find_last_of("/\\");
   return slash == std::string::npos ? path : path.substr(slash + 1);
+}
+
+// ---- 05.84: the overlay's STEAM tab for a game started from its tile or shortcut ----
+// Big Picture tells the overlay a game's modes when it starts it (LaunchAndWait). A tile or a Desktop shortcut starts
+// the game without it: <app>.modes beside its launch plan names the game, its modes as LaunchModeMenu offers them and
+// the executables that are the game, and the overlay knows the game by the program that opens (native/hw_overlay.c
+// steam_find). What X keeps there goes to <app>.next, applied when the game closes, at its tile, or at Play here.
+std::string LaunchModesPath(std::uint32_t app, const char* suffix) {
+  return std::string(kLaunchPlanDir) + "/" + std::to_string(app) + suffix;
+}
+
+void WriteLaunchModes(const Game& game) {
+  if (game.non_steam || !game.app) return;
+  const std::string path = LaunchModesPath(game.app, ".modes");
+  const std::string root = GameRoot(game.app);
+  orbisdesk::InstalledRecord record;
+  if (root.empty() || !orbisdesk::ReadInstallRecord(root, &record)) {
+    unlink(path.c_str());
+    return;
+  }
+  const int current = CurrentLaunchMode(root);
+  unsigned unavailable = 0;
+  for (int mode = 0; mode < kModeCount; ++mode)
+    if (mode != current && !LaunchModeUnavailable(mode, root, record).empty()) unavailable |= 1u << mode;
+  std::string name = game.name;
+  for (auto& c : name)
+    if (c == '\n' || c == '\r') c = ' ';
+  std::string text = "name=" + name + "\ncurrent=" + std::to_string(current) +
+                     "\nrecommended=" + std::to_string(RecommendedLaunchMode(record)) +
+                     "\nunavailable=" + std::to_string(unavailable) + "\n";
+  std::set<std::string> seen;
+  const auto exe = [&](const std::string& program) {
+    std::string base = Basename(program);
+    for (auto& c : base) c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
+    if (base.size() < 5 || base.size() > 63 || base.compare(base.size() - 4, 4, ".exe") || !seen.insert(base).second)
+      return;
+    text += "exe=" + base + "\n";
+  };
+  for (const auto& launch : record.launches) exe(launch.executable);
+  const auto chosen = orbisdesk::ReadLaunchOverride(root);
+  if (chosen.set) exe(chosen.program);
+  std::string have;
+  int error = 0;
+  if (ReadAll(path, &have, &error) && have == text) return;
+  mkdir(kLaunchPlanDir, 0777);
+  if (!WriteText(path, text, 0644)) note("PWSTEAM launch_modes app=%u saved=0 errno=%d", game.app, errno);
+}
+
+// the game's name in <app>.modes, "" without one
+std::string LaunchModesName(std::uint32_t app) {
+  std::string text;
+  int error = 0;
+  if (!ReadAll(LaunchModesPath(app, ".modes"), &text, &error) || text.compare(0, 5, "name=")) return "";
+  const auto end = text.find('\n');
+  return text.substr(5, end == std::string::npos ? std::string::npos : end - 5);
+}
+
+// the mode <app>.next holds, once (the file goes): -1 without one
+int TakePendingLaunchMode(std::uint32_t app) {
+  const std::string path = LaunchModesPath(app, ".next");
+  std::string text;
+  int error = 0;
+  if (!ReadAll(path, &text, &error)) return -1;
+  unlink(path.c_str());
+  while (!text.empty() && (text.back() == '\n' || text.back() == '\r')) text.pop_back();
+  for (int mode = 0; mode < kModeCount; ++mode)
+    if (text == kModeNames[mode]) return mode;
+  return -1;
+}
+
+// 05.85: the mode a game starts in when nobody chose one. Direct, unless the game calls the Steam API: its own
+// steam_api then finds no Steam client and the game closes by itself (Balatro after ~9 s), so the API emulator, the
+// recommended mode, goes in. Online (SteamStub games) needs Valve's sign-in and stays a choice; -1 keeps the current mode.
+int DefaultLaunchMode(const std::string& root, const orbisdesk::InstalledRecord& record) {
+  if (UserChoseLaunchMode(root)) return -1;
+  if (CurrentLaunchMode(root) != kModeDirect || RecommendedLaunchMode(record) != kModeApi) return -1;
+  return LaunchModeUnavailable(kModeApi, root, record).empty() ? kModeApi : -1;
+}
+
+// 1 when a pending mode (or, without one and with_default, the default above) was put in effect, 0 when there was
+// none (or it is the one in effect), -1 when it failed
+int ApplyPendingLaunchMode(const Game& game, bool with_default) {
+  if (game.non_steam || !game.app) return 0;
+  int pending = TakePendingLaunchMode(game.app);
+  const std::string root = GameRoot(game.app);
+  orbisdesk::InstalledRecord record;
+  const bool readable = !root.empty() && orbisdesk::ReadInstallRecord(root, &record);
+  if (pending < 0) {
+    if (!with_default || !readable || (pending = DefaultLaunchMode(root, record)) < 0) return 0;
+    const bool applied = ApplyLaunchMode(game, record, pending);
+    note("PWSTEAM launch_mode default app=%u mode=%s applied=%d quiet=%d", game.app, kModeNames[pending], applied,
+         steam_ui_quiet);
+    return applied ? 1 : -1;
+  }
+  if (!readable) {
+    note("PWSTEAM launch_mode pending app=%u mode=%s applied=0 record=0", game.app, kModeNames[pending]);
+    return -1;
+  }
+  if (pending == CurrentLaunchMode(root)) return 0;
+  const bool applied = ApplyLaunchMode(game, record, pending);
+  note("PWSTEAM launch_mode pending app=%u mode=%s applied=%d quiet=%d", game.app, kModeNames[pending], applied,
+       steam_ui_quiet);
+  return applied ? 1 : -1;
 }
 
 #include "steam_nonsteam_ui.inc.cpp"
@@ -2243,6 +2395,15 @@ void GameScreen(Shell& shell, const Game& game) {
   trace_note("PWSTEAM bigpicture game_page open");
   for (;;) {
     if (CollectDownload(shell.installs, true)) RefreshGame(shell, game);
+    // 05.87: a mode the overlay's STEAM tab chose for this closed game goes in now, so the page and the overlay agree
+    // (not while one of its programs runs: its Steam files may be in use; the overlay applies it when it closes)
+    if (!shell.running_app && orbisdesk::PathExists(LaunchModesPath(game.app, ".next"))) {
+      const std::string pending_root = GameRoot(game.app);
+      orbisdesk::InstalledRecord pending_record;
+      if (!pending_root.empty() && orbisdesk::ReadInstallRecord(pending_root, &pending_record) &&
+          !ExeRunning(pending_record, pending_root))
+        note("PWSTEAM launch_mode overlay page app=%u applied=%d", game.app, ApplyPendingLaunchMode(game, false));
+    }
     std::vector<Action> actions;
     orbisdesk::InstalledRecord record;
     bp::GameView view = GameViewFor(shell, game, &actions, &record);
@@ -2461,6 +2622,8 @@ void DrawTab(Shell& shell) {
       view.subtitle = std::to_string(shell.library.games.size() - non_steam) + " GAMES WITH WINDOWS CONTENT \xc2\xb7 " +
                       std::to_string(shell.library.owned) + " OWNED" +
                       (non_steam ? " \xc2\xb7 " + std::to_string(non_steam) + " NON-STEAM" : "");
+      if (shell.library_refresh_asked) view.subtitle += " \xc2\xb7 ASKING STEAM AGAIN...";
+      else if (!shell.library_refresh_note.empty()) view.subtitle += " \xc2\xb7 " + shell.library_refresh_note;
       view.add_tile = AddTileShown(shell, views);
       for (std::size_t i = 0; i < views.names.size(); ++i)
         view.views.push_back({views.names[i], static_cast<int>(views.games[i].size())});
@@ -2731,6 +2894,7 @@ ShellExit TabButton(Shell& shell, unsigned button) {
         if (button == STEAM_UI_UP && shell.lib_view > 0) --shell.lib_view, shell.lib_index = 0;
         else if (button == STEAM_UI_DOWN && shell.lib_view + 1 < static_cast<int>(views.names.size())) ++shell.lib_view, shell.lib_index = 0;
         else if ((button == STEAM_UI_RIGHT || button == STEAM_UI_CROSS) && n) shell.lib_views_focus = false;
+        else if (button == STEAM_UI_TRIANGLE) AskLibraryRefresh(shell);
         else if (button == STEAM_UI_CIRCLE) return Back(shell);
       } else {
         int& i = shell.lib_index;
@@ -2930,11 +3094,13 @@ void StartCovers(Shell& shell) {
 void TakeLibraryRefresh(Shell& shell) {
   if (!library_refresh || !(library_refresh->done.load() || library_refresh->joined)) return;
   const bool complete = JoinLibraryRefresh(false);
+  std::size_t added = 0;
   if (complete) {
     std::set<std::uint32_t> before, after;
     for (const auto& game : shell.library.games)
       if (!game.non_steam) before.insert(game.app);
     for (const auto& game : library_refresh->result.games) after.insert(game.app);
+    for (const auto app : after) added += before.count(app) == 0;
     shell.library = std::move(library_refresh->result);
     MergeNonSteam(&shell.library);
     shell.info.clear();
@@ -2942,8 +3108,29 @@ void TakeLibraryRefresh(Shell& shell) {
     if (before != after) StartCovers(shell);
     trace_note("PWSTEAM library refresh applied games=%zu changed=%d", shell.library.games.size(), before != after);
   }
+  if (shell.library_refresh_asked) {
+    shell.library_refresh_asked = false;
+    shell.library_refresh_note = !complete ? "STEAM DID NOT ANSWER: THE LIST STAYS"
+                                 : added   ? "UPDATED: " + std::to_string(added) + " NEW"
+                                           : "UPDATED: NOTHING NEW";
+    note("PWSTEAM library refresh asked complete=%d games=%zu new=%zu", complete, shell.library.games.size(), added);
+  }
   library_refresh.reset();
   steam_ui_poke();
+}
+
+// 05.84: Library's REFRESH (Triangle on its views): Big Picture's own start load again, for a game bought since.
+// One load at a time: asking while the start's is still out waits for that one. TakeLibraryRefresh applies it.
+void AskLibraryRefresh(Shell& shell) {
+  shell.library_refresh_asked = true;
+  shell.library_refresh_note.clear();
+  if (library_refresh) return;
+  StartLibraryRefresh(shell.context, shell.session);
+  note("PWSTEAM library refresh asked threaded=%d", library_refresh->threaded);
+  if (!library_refresh->threaded) {  // no thread: in front of the user
+    steam_ui_show("LIBRARY\nASKING STEAM FOR YOUR GAMES AGAIN...\n", nullptr);
+    JoinLibraryRefresh(false);
+  }
 }
 
 // The client's screens. True when the user signed out.

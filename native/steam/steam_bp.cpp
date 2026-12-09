@@ -364,8 +364,11 @@ void DrawLibrary(Painter& p, const LibraryView& view) {
   if (on_tile)
     p.HintBar({{kCross, "", "ADD A GAME"}, {kNoButton, kLeftRight, "VIEWS"}, {kNoButton, "L1 / R1", "SECTIONS"},
                {kNoButton, "OPTIONS", "POWER"}});
+  else if (view.views_focus)  // 05.84: Triangle asks Steam for the library again
+    p.HintBar({{kCross, "", "SHOW"}, {kTriangle, "", "REFRESH LIBRARY"}, {kNoButton, kLeftRight, "VIEWS"},
+               {kNoButton, "L1 / R1", "SECTIONS"}, {kNoButton, "OPTIONS", "POWER"}});
   else
-    p.HintBar({{kCross, "", view.views_focus ? "SHOW" : "DETAILS"}, {kSquare, "", "FAVORITE"}, {kTriangle, "", "SORT"},
+    p.HintBar({{kCross, "", "DETAILS"}, {kSquare, "", "FAVORITE"}, {kTriangle, "", "SORT"},
                {kNoButton, kLeftRight, "VIEWS"}, {kNoButton, "L1 / R1", "SECTIONS"},
                {kNoButton, "OPTIONS", "POWER"}});
 }

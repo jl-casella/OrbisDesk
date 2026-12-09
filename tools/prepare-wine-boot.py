@@ -216,6 +216,31 @@ def revise(path,old,new):
     if text.count(old)!=1:raise SystemExit('Unexpected server adaptation context: '+path)
     target.write_text(text.replace(old,new));extra[path][1]=target.read_text()
 revise('dlls/ntdll/unix/file.c','#define stat(path,buffer) pw_wine_stat(path,buffer)\n#define fstat(fd,buffer) pw_wine_fstat(fd,buffer)\n#define lstat(path,buffer) pw_wine_lstat(path,buffer)', '#ifndef PW_WINE_POSIX_H\n#define stat(path,buffer) pw_wine_stat(path,buffer)\n#define fstat(fd,buffer) pw_wine_fstat(fd,buffer)\n#define lstat(path,buffer) pw_wine_lstat(path,buffer)\n#endif')
+# 2026-12-06: files written while the console's clock was unset carry dates near 1970-01-01 UTC, which the
+# console's local time (UTC-8) makes 1969. MSVC's C runtime refuses a year before 1970 when _stat or _findfirst
+# converts a file time and raises the invalid parameter exception (c000000d): Oblivion ended half a second after
+# it started. Programs see such a date (before 1980) moved to 1980-01-02 plus its own seconds, so the order of
+# the dates is kept (Oblivion orders its plugins by date). docs/FILE_DATES.md
+revise('dlls/ntdll/unix/file.c','''static inline void get_file_times( const struct stat *st, LARGE_INTEGER *mtime, LARGE_INTEGER *ctime,
+                                   LARGE_INTEGER *atime, LARGE_INTEGER *creation )
+{
+    mtime->QuadPart = ticks_from_time_t( st->st_mtime );
+    ctime->QuadPart = ticks_from_time_t( st->st_ctime );
+    atime->QuadPart = ticks_from_time_t( st->st_atime );''','''static inline time_t pw_file_date( time_t when )
+{
+    /* before 1980-01-01 UTC: 1980-01-02 UTC plus its own seconds since 1970 */
+    if (when < (time_t)315532800) return (time_t)315619200 + (when > 0 ? when : 0);
+    return when;
+}
+
+static inline void get_file_times( const struct stat *st, LARGE_INTEGER *mtime, LARGE_INTEGER *ctime,
+                                   LARGE_INTEGER *atime, LARGE_INTEGER *creation )
+{
+    mtime->QuadPart = ticks_from_time_t( pw_file_date( st->st_mtime ) );
+    ctime->QuadPart = ticks_from_time_t( pw_file_date( st->st_ctime ) );
+    atime->QuadPart = ticks_from_time_t( pw_file_date( st->st_atime ) );''')
+revise('dlls/ntdll/unix/file.c','''    creation->QuadPart = ticks_from_time_t( st->st_birthtime );''','''    creation->QuadPart = ticks_from_time_t( pw_file_date( st->st_birthtime ) );''')
+revise('dlls/ntdll/unix/file.c','''    creation->QuadPart = ticks_from_time_t( st->__st_birthtime );''','''    creation->QuadPart = ticks_from_time_t( pw_file_date( st->__st_birthtime ) );''')
 revise('server/unicode.c','#elif defined (__FreeBSD__) || defined(__DragonFly__)', '#elif defined(__ORBIS__)\n    dir = NULL; /* In-process callers must provide the actual NLS directory. */\n#elif defined (__FreeBSD__) || defined(__DragonFly__)')
 revise('server/sock.c','#include "request.h"', '#include "request.h"\n#ifdef __ORBIS__\n#undef SO_ATTACH_FILTER /* No Linux BPF on the PS4 socket API. */\n#endif')
 revise('server/mapping.c','    host_page_mask = sysconf( _SC_PAGESIZE ) - 1;', '#ifdef __ORBIS__\n    host_page_mask = 0x3fff;\n#else\n    host_page_mask = sysconf( _SC_PAGESIZE ) - 1;\n#endif')

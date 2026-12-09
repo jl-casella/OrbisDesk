@@ -504,6 +504,14 @@ for arch,windows in (('i386-windows','syswow64'),('x86_64-windows','system32')):
         # alpha-4 (05.13 shipped Wine's d3d12/d3d12core over vkd3d-proton's): system32 keeps the vkd3d-proton copies
         if windows=='system32' and name in vkd3d_system32:continue
         copy_verified(ROOT/'out/wine-i386'/e['path'],prefix/'drive_c/windows'/windows/name,e['sha256'])
+# ICU's data for Wine's icu.dll (time zones, locales). Wine sets WINEDATADIR in every process, and then ICU reads only
+# <WINEDATADIR>\nls\icudtl.dat (libs/icucommon/putil.cpp), which is /data/wine/share/wine/nls here (WINE_PS4_DATA_DIR).
+# Without it, MSVC's std::chrono time-zone database (msvcp140_atomic_wait.dll's __std_tzdb_get_time_zones) failed and
+# F-ZERO GLINUX's moderngekko-run.exe ended with abort() ("Internal error loading IANA database information"; 05.41
+# run-0112, exit status 3). A copy in C:\windows\globalization\icu is not read (run-0113, 0114). That folder is in
+# the read-only package, so the file cannot be added on the console.
+ICU_DATA_SHA256='9546414797ef032962d166fa2863b3e6e1053461cc19c7815a7d6d8672cb830d'
+copy_verified(ROOT/'.deps/wine/source/nls/icudtl.dat',data/'wine/share/wine/nls/icudtl.dat',ICU_DATA_SHA256)
 # W280 (W278: GTA San Andreas ends on wmvcore's delay-load of winegstreamer.dll, absent here): wmvcore.dll whose
 # readers fail with ERR "PWWMV" and HRESULT_FROM_WIN32 when winegstreamer.dll does not load (tools/build-wmvcore-hw.py);
 # it replaces the W261 copies above and goes to the builtin folders too.
@@ -513,6 +521,17 @@ for arch,windows in (('i386-windows','syswow64'),('x86_64-windows','system32')):
     e=wmvcore_hw['modules'][arch]
     for target in (data/'wine/lib/wine'/arch/'wmvcore.dll',prefix/'drive_c/windows'/windows/'wmvcore.dll'):
         copy_verified(ROOT/'out/wmvcore-hw'/e['path'],target,e['sha256'])
+# Issue #226 (05.38 run-0097: Skyrim Special Edition's music and voices silent, wmadmod.dll not found 177 times):
+# wmadmod.dll decoding WMA, xWMA and XMA2 with FFmpeg's libavcodec (tools/build-wmadmod-hw.py). Wine's own
+# wmadmod.dll stays left out (it only forwards to winegstreamer). wmadmod.dll goes where wmvcore.dll goes; its
+# FFmpeg DLLs (avcodec-pw-63.dll, avutil-pw-61.dll, named apart from any game's own) to system32/syswow64.
+wmadmod_hw=json.loads((ROOT/'out/wmadmod-hw/manifest.json').read_text())
+if wmadmod_hw['builder_sha256']!=sha(ROOT/'tools/build-wmadmod-hw.py'):raise SystemExit('wmadmod differs from its builder')
+for arch,windows in (('i386-windows','syswow64'),('x86_64-windows','system32')):
+    for name,e in wmadmod_hw['modules'][arch].items():
+        targets=[prefix/'drive_c/windows'/windows/name]
+        if name=='wmadmod.dll':targets.append(data/'wine/lib/wine'/arch/name)
+        for target in targets:copy_verified(ROOT/'out/wmadmod-hw'/e['path'],target,e['sha256'])
 # W015: the PE64 GUI closure, fixtures and fonts, staged as run-linux-wine.py --wine-gui does.
 gui=json.loads((ROOT/'out/wine-gui/manifest.json').read_text())
 for e in gui['modules'].values():
@@ -673,6 +692,14 @@ for name,e in hidstack['modules'].items():
 # already-relocated guest executables a second time, and winebus's 0xc0000001 a bogus service-manager
 # handle; build-hidstack-hw.py's overlay now relocates drivers only and loads them from their service key.
 copy_verified(ROOT/'out/hidstack-hw'/hidstack['host']['path'],prefix/'drive_c/windows/system32/pwhidhost.dll',hidstack['host']['sha256'])
+# 05.84: pwregworker.dll (tools/build-pwregworker.py), the control overlay's registry worker for a program that runs
+# alone: ntdll loads it from system32 (64-bit) or syswow64 (a 32-bit process) when the program is not explorer.exe
+regworker=json.loads((ROOT/'out/pwregworker/manifest.json').read_text())
+if regworker['builder_sha256']!=sha(ROOT/'tools/build-pwregworker.py'):raise SystemExit('pwregworker.dll differs from its builder')
+for source,digest in regworker['input_sha256'].items():
+    if sha(ROOT/source)!=digest:raise SystemExit('pwregworker.dll input differs from build: '+source)
+for arch,e in regworker['modules'].items():
+    copy_verified(ROOT/'out/pwregworker'/e['path'],prefix/'drive_c/windows'/('system32' if arch=='x86_64' else 'syswow64')/'pwregworker.dll',e['sha256'])
 # W174 (phase 7): common controls v6 and audio codecs (tools/stage-wine-extras.py) for both views:
 # each in its builtin folder and, except comctl32_v6 (loaded by that name only from the builtin
 # folder), in system32/syswow64; and the common-controls 6.0 assembly in winsxs, as Wine's
@@ -775,6 +802,8 @@ shutil.copyfile(prefix/'drive_c/windows/Fonts/tahoma.ttf',prefix/'drive_c/orbis/
 explorer_build=json.loads((ROOT/'out/explorer-hw/manifest.json').read_text())
 if explorer_build.get('registry_worker_source_sha256')!=sha(ROOT/'platform/ps4/pw_overlay_registry_guest.inc.c'):
     raise SystemExit('Explorer registry worker source differs from its compiled proof')
+if explorer_build.get('registry_worker_headers_sha256')!={h:sha(ROOT/'platform/ps4'/h) for h in ('pw_execution_mode.h','pw_dll_presets.h','pw_dll_preset_table.h')}:
+    raise SystemExit('Explorer registry worker headers differ from their compiled proof')
 explorer=explorer_build['explorer']
 protocol_sha=sha(ROOT/'platform/ps4/pw_shell_open.h')
 for proof in ('out/explorer-hw/manifest.json','out/wfm/manifest.json'):
@@ -1125,6 +1154,20 @@ text+='\n[Software\\\\Wine\\\\AppDefaults\\\\explorer.exe\\\\DllOverrides] 17933
 if '[Software\\\\Wine\\\\AppDefaults\\\\MDKD3D.EXE' in text:raise SystemExit('user.reg: unexpected MDKD3D.EXE AppDefaults')
 text+=('\n[Software\\\\Wine\\\\AppDefaults\\\\MDKD3D.EXE] 1793390636\n#time=1dd68a9cb52bf36\n"OrbisExecutionMode"="translator"\n'
        '\n[Software\\\\Wine\\\\AppDefaults\\\\MDKD3D.EXE\\\\DllOverrides] 1793390636\n#time=1dd68a9cb52bf36\n"dxgi"="native,builtin"\n')
+# Titan Quest (issue 210): TQ.exe runs alone with DXVK's dxgi, whose x86 build has the windowed-swapchain fallback
+# for its invalid fullscreen mode (tools/stage-dxvk.py). The launcher gives a program run alone Wine's builtin dxgi
+# unless its own winecfg Libraries override says otherwise (PR 147). The same settings winecfg writes; a prefix
+# installed before keeps its own TQ.exe settings.
+if '[Software\\\\Wine\\\\AppDefaults\\\\TQ.exe' in text:raise SystemExit('user.reg: unexpected TQ.exe AppDefaults')
+text+=('\n[Software\\\\Wine\\\\AppDefaults\\\\TQ.exe] 1793390636\n#time=1dd68a9cb52bf36\n"OrbisExecutionMode"="exclusive"\n'
+       '\n[Software\\\\Wine\\\\AppDefaults\\\\TQ.exe\\\\DllOverrides] 1793390636\n#time=1dd68a9cb52bf36\n"dxgi"="native,builtin"\n')
+# Issue 216 (05.88): these seeds are the known games' presets that the overlay and winecfg offer
+# (platform/ps4/pw_dll_preset_table.h); the two must not drift apart.
+import re
+known_presets={exe:(value,mode) for value,exe,mode in re.findall(r'\{"\w+","[^"]*","([^"]*)","([^"]+)","(\w+)"\}',
+                                                                 (ROOT/'platform/ps4/pw_dll_preset_table.h').read_text())}
+if known_presets!={'TQ.exe':('dxgi=native,builtin','exclusive'),'MDKD3D.EXE':('dxgi=native,builtin','translator')}:
+    raise SystemExit('user.reg: the TQ.exe/MDKD3D.EXE seeds differ from the known-game presets: %r'%known_presets)
 # d3d11test64.exe now works as a desktop guest. Do not seed an exclusive execution rule.
 # Phase B / P014: seed separate_probe64.exe to the "separate" execution mode so launching it from the
 # desktop exercises the PW_EXEC_SEPARATE path (tools/build-guest-hw.py), which spawns the separate-process
@@ -1353,8 +1396,10 @@ startup_ntdll=startup32['modules']['ntdll.dll']
 for target in (data/'wine/lib/wine/i386-windows/ntdll.dll',windows/'syswow64/ntdll.dll'):
     copy_verified(ROOT/'out/steamstub-process32'/startup_ntdll['path'],target,startup_ntdll['sha256'])
 # W303: Control Panel applets a complete host tree adds that do not load here (CPlApplet not found: no Bluetooth or
-# infrared stack); the user's choice keeps appwiz, desk and inetcpl, which open
-REMOVED_APPLETS=('bthprops.cpl','irprops.cpl')
+# infrared stack); the user's choice keeps appwiz, desk and inetcpl, which open. bthprops.cpl stays: it is also the
+# Bluetooth API that F-ZERO GLINUX imports (KEPT_LEFT_OUT below), and Control Panel only skips a .cpl without
+# CPlApplet (shell32's Control_LoadApplet logs a WARN). 05.42 removed it here and still lacked it.
+REMOVED_APPLETS=('irprops.cpl',)
 for folder in ('system32','syswow64'):
     for name in REMOVED_APPLETS:(windows/folder/name).unlink(missing_ok=True)
 # W303: what tools/stage-wine-i386.py's W261_LEFT_OUT leaves out on purpose, which a prefix from a complete host tree
@@ -1367,7 +1412,14 @@ from wine_product_seeds import declaration
 # newdev.dll)
 # dwrite.dll: its Unix side is now in the ELF (tools/build-unixlibs-ps4.py, platform/ps4/pw_dwrite_unix.c), and
 # MangoJuice's harfbuzz and pangowin32 import it; a copy only in the builtin folder still failed (run-0061).
-KEPT_LEFT_OUT={'appwiz.cpl','desk.cpl','inetcpl.cpl','joy.cpl','apisetschema.dll','newdev.dll','dwrite.dll'}
+# wmadmod.dll: Wine's is left out (it forwards to winegstreamer), but tools/build-wmadmod-hw.py's, staged above,
+# decodes with FFmpeg (issue #226). 05.40 removed it here and kept only the builtin folder's copy: Skyrim Special
+# Edition's XAudio2 still failed to load it (run-0100, c0000135 49 times) and its voices stayed silent.
+# bthprops.cpl: listed as a Control Panel applet, but it is also the Bluetooth API (BluetoothFindFirstRadio, ...).
+# F-ZERO GLINUX's Dolphin-based moderngekko-run.exe imports it (Wii Remotes) and did not load without it (05.41
+# run-0107, 0109, 0111: "Library bthprops.cpl ... not found"). Its import, bluetoothapis.dll, is staged.
+KEPT_LEFT_OUT={'appwiz.cpl','desk.cpl','inetcpl.cpl','joy.cpl','apisetschema.dll','newdev.dll','dwrite.dll','wmadmod.dll',
+              'bthprops.cpl'}
 left_out_removed=[]
 for reason,names in declaration(ROOT/'tools/stage-wine-i386.py','W261_LEFT_OUT').items():
     for folder in (('system32',) if reason.startswith('x86_64 only') else ('system32','syswow64')):
@@ -1665,7 +1717,8 @@ manifest['overlay_profiles']['input_options']={'swapsticks':'left/right axes and
     'application':'once before shared gamepad state and keyboard/mouse emulation'}
 manifest['overlay_profiles']['registry_worker']='Explorer startup; independent of first guest launch'
 manifest['overlay_profiles']['renderer_timeout']='all GET/SET requests bounded to 3s; failed reads expose retry'
-for source in ('platform/ps4/pw_overlay_registry_guest.inc.c','tools/build-explorer-hw.py'):
+for source in ('platform/ps4/pw_overlay_registry_guest.inc.c','platform/ps4/pw_dll_presets.h','platform/ps4/pw_dll_preset_table.h',
+               'tools/build-explorer-hw.py'):
     manifest['source_hashes'][source]=sha(ROOT/source)
 for source in ('platform/ps4/pw_present_trace.h','platform/ps4/pw_present_trace.inc.c'):
     manifest['source_hashes'][source]=sha(ROOT/source)
@@ -1777,7 +1830,7 @@ manifest['mangohud']={'library_sha256':vulkan_files['libMangoHud.dll'],
     'fix':'shared UI protected; joins and downstream teardown outside UI lock; service synchronous sent messages while joining',
     'build_proof':overlay_proof,
     'hardware_validation':'pending','cpu_gpu_telemetry_changed':True,'metric_labels':['CPU','GPU'],
-    'excluded_programs':['seamonkey.exe','mdkd3d.exe','*.tmp'],  # 04.26; MDK's i386 MangoHud AV: run-0147; Inno Setup's second stage: run-0251
+    'excluded_programs':['seamonkey.exe','mdkd3d.exe','tq.exe','*.tmp'],  # 04.26; MDK's i386 MangoHud AV: run-0147; TQ: issue 210; Inno Setup's second stage: run-0251
     'show_hide':'Shift+F12 held until a Vulkan present (0.25-3 s); in front while the window in front last presented',
     'framegen_fps_row':{'telemetry_version':2,'value':'frames on screen, real plus generated','superscript':'FG',
                         'match':'swapchain size equals the followed image','frametime_graph_limiter_logs':'MangoHud own',
@@ -1891,7 +1944,8 @@ manifest['source_hashes'][str(request_writer_source.relative_to(ROOT))]=sha(requ
 for source in ('platform/ps4/pw_brand.h','tools/project_brand.py','tools/orbis_package.py'):
     manifest['source_hashes'][source]=sha(ROOT/source)
 manifest['steamstub_process32']=startup32
-for source in ('platform/ps4/pw_guest_steamstub.inc.c','platform/ps4/pw_steamstub_profile.h','tools/wine_steamstub_startup.py'):
+for source in ('platform/ps4/pw_guest_steamstub.inc.c','platform/ps4/pw_steamstub_profile.h','tools/wine_steamstub_startup.py',
+               'platform/ps4/pw_regworker_start.inc.c','native/pwregworker.c'):
     manifest['source_hashes'][source]=sha(ROOT/source)
 (out/'manifest.json').write_text(json.dumps(manifest,indent=2)+'\n')
 print(json.dumps({'package':manifest['package'],'runtime_files':len(manifest['runtime_files']),

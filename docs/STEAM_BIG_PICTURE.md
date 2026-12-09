@@ -84,6 +84,14 @@ Since the review approved on 2026-11-26, Triangle on any installed Steam game's 
 
 A game keeps its mode in `.orbisdesk-launch-mode.txt` in its game folder (it moves with the game); the emulator and ColdClient also keep their existing state. A mode that can't apply stays listed, dimmed, with its reason, and the cursor skips it. Switching restores or enables the API emulator and removes any ColdClient startup profile when leaving those modes. Choosing ColdClient asks first. Online starts Valve's official client host as a separate Wine process, hands it the signed-in account token through a private, short-lived file, waits for Steam sign-in, writes the game's AppID, then launches the game's own executable without reclaiming Steam's active-process registry. When the game exits, OrbisDesk asks the host to log off and stop. Failed starts and sign-in timeouts also request shutdown. The Online mode's shortcut plan is blocked because a desktop shortcut or `steam://run` cannot carry the live authenticated session; launch Online games from Big Picture. Switching to an emulator doesn't bypass publisher ownership checks, and Online does not make unavailable third-party launchers work. The launch plan and shortcuts are rewritten after a mode change. When a game started from Play closes within 30 seconds, a dialog offers "Choose another mode". Logs include `PWSTEAM valve_client`, `PWSTEAM valve_host`, `PWSTEAM launch_mode` and `PWSTEAM play ended`; the headless host's detailed log is `/data/orbisdesk/steam/steam-host.log` and contains no refresh token.
 
+From 05.85 a game nobody chose a mode for no longer starts in Direct when its recommended mode is the Steam API emulator. In Direct
+its own `steam_api` finds no Steam client, and a game that needs it closes by itself: Balatro presented a few frames
+and ended with code 0 after about 9 seconds, in 05.80 and 05.83. Play in Big Picture and its PS4 Home tile put the
+emulator in first, as Triangle would. The game then keeps it in `.orbisdesk-launch-mode.txt`, and its shortcuts are
+rewritten. A mode chosen by hand, Direct included, stays. A SteamStub game is not switched to Online by itself,
+because Online needs Valve's sign-in. A record that needs a Verify is not switched either. Log:
+`PWSTEAM launch_mode default app=... mode=api applied=... quiet=...`.
+
 ### Choosing the executable
 
 Since 2026-11-29 an installed Steam game's page has an EXECUTABLE button that edits what Play starts the way Edit does for a non-Steam game. Steam's entry is not always the program to start: GTA IV's is Rockstar's launcher, `PlayGTAIV.exe`, and a downgraded copy has to start `GTAIV\GTAIV.exe`. The screen has three rows: Program (the browser opens in the game's folder, listed first as "Game folder"; only a PE inside the game's folder is accepted), Start in (typed; the program's folder by default, the game's folder or one inside it), and Launch options (typed; they replace Steam's arguments). Choosing an exe that is also one of Steam's entries brings that entry's arguments. SAVE keeps the choice; USE STEAM'S goes back to Steam's entry.
@@ -111,6 +119,12 @@ Loading the library asks Steam three things in a row (owned games, the account's
 - The file holds a key derived from the SteamID, not the SteamID, and another account's file is not used. Signing out, or starting without a saved session (never signed in, revoked), deletes it, so a signed-out account's games never show at the next start.
 - Leaving the client or restarting into the desktop or Big Picture cancels the reload and waits for its thread before the session and the library go, so the thread never outlives what it uses.
 - A truncated or damaged file is ignored and the library loads as before, with "LOADING THE LIBRARY...".
+
+Since 05.83 Library has **REFRESH LIBRARY**: Triangle on its views (the left column) runs that same load again, for
+a game bought while the client was open. A load already out (the start's) is waited for instead of starting another.
+Library's subtitle says `ASKING STEAM AGAIN...` until it comes back, then `UPDATED: n NEW`, `UPDATED: NOTHING NEW` or
+`STEAM DID NOT ANSWER: THE LIST STAYS`. Triangle on the games still sorts them. Log: `PWSTEAM library refresh asked
+threaded=…` and `library refresh asked complete=… games=… new=…`.
 
 The log has counts only: `PWSTEAM library cache hit owned=… windows=…` or `cache none`, `library refresh start threaded=…`, `library refresh end complete=… canceled=… ms=…`, `library refresh applied games=… changed=…` and `library cache write=…`.
 

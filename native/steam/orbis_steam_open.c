@@ -2,7 +2,7 @@
 /* C:\orbis\steam-open.exe: "Open Steam Client" in OrbisDesk's Start menu and on its Desktop. A 64-bit
  * guest that asks the title's native side to open the Steam client (native/steam/steam_client.cpp,
  * pw_hw_steam_open), through the same channel kernelbase's overlay closer uses (tools/build-guest-hw.py
- * ps4_overlay_call, W239): xinput1_3's Unix library, call 3 (unix_pad_profile), whose 260-byte name
+ * ps4_overlay_call, W239): xinput1_3's Unix library, call 3 (unix_pad_profile), whose 1024-byte profile buffer
  * native/hw_pad.c reads as a request ("<steam-open>") and answers in place ("opened", "busy",
  * "error ..."). The client then takes the screen and the pad until it exits; this program ends at once.
  *
@@ -34,14 +34,14 @@
  * (tools/build-xinput-hw.py, struct xinput_profile_params) */
 #define MEMORY_WINE_LOAD_UNIX_LIB_BY_NAME 1002
 struct pad_profile_params {
-    char exe[260];
+    char exe[1024];  /* the 1024-byte xinput profile buffer */
     UINT32 load;
 };
 typedef NTSTATUS(WINAPI *unix_call_dispatcher)(UINT64 handle, unsigned int code, void *args);
 NTSTATUS WINAPI NtQueryVirtualMemory(HANDLE process, LPCVOID address, ULONG klass, PVOID buffer, SIZE_T length,
                                      SIZE_T *result);
 
-/* A request to the title's native side (native/hw_pad.c): `request` in, its answer (at most 259 bytes) out. 0 when it
+/* A request to the title's native side (native/hw_pad.c): `request` in, its answer (at most 1023 bytes) out. 0 when it
  * answered; 1 when the native side can't be reached here; 2 when the call failed. */
 static int native_request(const char *request, char *answer, size_t size)
 {
