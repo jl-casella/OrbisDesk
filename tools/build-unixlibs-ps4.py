@@ -9,6 +9,7 @@ W092 on hardware: ws2_32.dll's initialisation failed ("failed to load .../ws2_32
 loading not supported"), so every module importing it failed to load with
 ERROR_DLL_INIT_FAILED: iphlpapi, and through it MangoHud's layer."""
 import hashlib,json,pathlib,shlex,subprocess
+import shutil
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 # Keep the checkout and $HOME out of __FILE__ strings and debug info.
 PREFIX_MAP='-ffile-prefix-map=%s=. -ffile-prefix-map=%s=vk-h0'%(ROOT,pathlib.Path.home()/'vk-h0')
@@ -78,6 +79,17 @@ def sha(path):return hashlib.sha256(pathlib.Path(path).read_bytes()).hexdigest()
 commit=subprocess.check_output(['git','-C',str(SOURCE),'rev-parse','HEAD'],text=True).strip()
 if commit!=json.loads((ROOT/'sources.lock.json').read_text())['sources']['wine']['commit']:
     raise SystemExit('Wine source is not the pinned revision')
+# DMC HD Collection: keep this PS4-only WMV decoder in the Unixlib source override so the cached
+# host Wine block stays valid. The patch is applied to a fresh copy of the pinned Wine demuxer.
+_winedmo_patch=ROOT/'patches/wine-ps4/0001-wmv-decode-in-winedmo.patch'
+_winedmo_overlay=work/'winedmo-overlay'
+if _winedmo_overlay.exists():shutil.rmtree(_winedmo_overlay)
+_winedmo_source=_winedmo_overlay/'dlls/winedmo/unix_demuxer.c'
+_winedmo_source.parent.mkdir(parents=True)
+shutil.copyfile(SOURCE/'dlls/winedmo/unix_demuxer.c',_winedmo_source)
+subprocess.run(['git','apply','--check',str(_winedmo_patch)],cwd=_winedmo_overlay,check=True)
+subprocess.run(['git','apply',str(_winedmo_patch)],cwd=_winedmo_overlay,check=True)
+LIBS['winedmo'][1]=('dlls/winedmo/unix_demuxer',str(_winedmo_source.relative_to(ROOT)))
 makefile=(UNIX/'Makefile').read_text().splitlines()
 def recipe(target):
     index=next((i for i,line in enumerate(makefile) if line.startswith(target+': ') and i+1<len(makefile)
@@ -90,6 +102,7 @@ def recipe(target):
         index+=1
     return ' '.join(parts).replace('$(CC)',str(UNIX/'orbis-cc')).replace('$(CFLAGS)','-g -O2 '+PREFIX_MAP)
 report={'schema_version':1,'wine_commit':commit,'results':[],'libraries':{}}
+report['winedmo_ps4_patch_sha256']=sha(_winedmo_patch)
 for lib,units in LIBS.items():
     objects=[]
     for unit in units:
