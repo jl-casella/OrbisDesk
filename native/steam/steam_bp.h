@@ -189,8 +189,8 @@ struct DownloadsView {
   DownloadRow current;
   int permille = 0;
   std::string percent_line, speed_line, state_line;
-  std::vector<DownloadRow> paused, finished;
-  int selected = 0;  // over active (if any), paused, finished
+  std::vector<DownloadRow> queued, paused, finished;
+  int selected = 0;  // over active (if any), queued, paused, finished
 };
 void DrawDownloads(Painter& p, const DownloadsView& view);
 
