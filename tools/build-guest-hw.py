@@ -1328,6 +1328,7 @@ revise('kernelbase','process','''    info->hThread = info->hProcess = 0;
             RtlReleaseSRWLockExclusive( &ps4_live_lock );
         }
         launched = ps4_guest_launch( app_name, tidy_cmdline, flags, info );
+        if (!launched) ps4_launch_error = GetLastError();
         if (mine)
         {
             RtlAcquireSRWLockExclusive( &ps4_live_lock );
@@ -1640,6 +1641,21 @@ revise('kernelbase','process','''    info->hThread = info->hProcess = 0;
             }
             /* W183: a 64-bit program marked to run alone (ps4_runs_alone) takes the same path */
             if (!pe32 && ps4_runs_alone( app_name )) alone = TRUE;
+#ifdef _WIN64
+            /* hardware 2026-12-09 (Crysis Warhead's Bin64\\\\Crysis64.exe, base 0x37000000 and no relocations, error 50):
+             * a 64-bit program that could not load because another guest holds its fixed base (error 487, as W262's
+             * PE32 case) runs alone too; without this the start was refused (PWOPEN reject_title_replacement) */
+            else if (!pe32 && ps4_launch_error == ERROR_INVALID_ADDRESS)
+            {
+                alone = TRUE;
+                ERR( "PWOPEN base_taken64 relaunch image=%s\\n", debugstr_w(app_name) );
+                swprintf( world_text, ARRAY_SIZE(world_text),
+                          L"Este programa necesita una dirección de memoria que todavía ocupa otro programa del "
+                          L"escritorio, y no se puede mover.\\n\\n"
+                          L"Para abrirlo, OrbisDesk se reinicia y lo ejecuta solo; al cerrarlo vuelve al escritorio. "
+                          L"Se cerrarán los programas abiertos. ¿Continuar?" );
+            }
+#endif
         }
 #ifdef _WIN64
         /* W235 (pe32-en-explorer-plan.md P7): a PE32 runs as a guest of explorer's 32-bit world. The
@@ -1814,6 +1830,7 @@ revise('kernelbase','process','''    USHORT machine = 0;
     BOOL ps4_base_taken = FALSE;
 #endif
     static DWORD ps4_separate_thread;  /* PoP D.7: this thread's next start runs in a separate process */
+    DWORD ps4_launch_error = 0;  /* the guest launch's error, read before other calls change it */
 
     /* Process the AppName and/or CmdLine to get module name and path */''','The i386 relaunch of a program whose base is taken (W262).')
 
