@@ -457,6 +457,78 @@ bool WriteSteamAppIdFiles(const orbisdesk::LaunchEntry& entry, std::uint32_t app
   return image_ok && directory_ok;
 }
 
+// A Steam2-era game (Dreamfall, app 6300; 05.60 run-0202) loads "steam.dll" by name for SteamStartup and
+// SteamIsAppSubscribed, and says it failed to find Steam when no folder it searches has one (status c0000135). The
+// Online client's own Steam.dll, in kValveClientFolder, still exports that API and talks to the running client, but
+// the game only searches its own folder and the system's. Online mode copies it beside a 32-bit executable (the
+// client's Steam.dll is 32-bit) whose folder has no steam.dll, when the folder has no steam_api.dll/steam_api64.dll
+// either (a Steam game without steam_api is of that era) or the executable names steam.dll. Dreamfall's executable is
+// packed and builds the name at run time (05.62 run-0206: no "steam" in its bytes), so the folder decides for it.
+// Hardware: Dreamfall loaded with that copy. A steam.dll the game ships is kept. Nothing here stops Play: a game that
+// doesn't need it never reads the copy.
+bool Is32BitPe(const std::string& path) {
+  const int fd = open(path.c_str(), O_RDONLY);
+  if (fd < 0) return false;
+  char header[4096];
+  const ssize_t got = read(fd, header, sizeof(header));
+  close(fd);
+  if (got < 0x40 || header[0] != 'M' || header[1] != 'Z') return false;
+  std::uint32_t pe = 0;
+  memcpy(&pe, header + 0x3c, 4);
+  if (pe + 6 > static_cast<std::uint32_t>(got) || memcmp(header + pe, "PE\0\0", 4)) return false;
+  std::uint16_t machine = 0;
+  memcpy(&machine, header + pe + 4, 2);
+  return machine == 0x14c;
+}
+
+bool ExecutableNamesSteamDll(const std::string& path) {
+  struct stat info;
+  if (stat(path.c_str(), &info) || info.st_size <= 0 || info.st_size > 64 * 1024 * 1024) return false;
+  std::string data;
+  int error = 0;
+  if (!ReadAll(path, &data, &error)) return false;
+  static const char needle[] = "steam.dll";
+  const std::size_t n = sizeof(needle) - 1;
+  for (std::size_t i = 0; i + n <= data.size(); ++i) {
+    std::size_t k = 0;
+    while (k < n) {
+      const char c = data[i + k];
+      if ((c >= 'A' && c <= 'Z' ? static_cast<char>(c + 32) : c) != needle[k]) break;
+      ++k;
+    }
+    if (k == n) return true;
+  }
+  return false;
+}
+
+// True for a Steam2-era game (the steam.dll rule above, with or without a copy made now). Such a game also starts
+// without SteamAppId/SteamGameId, as a SteamStub game does: Dreamfall's executable is Steam's old DRM wrapper (packed,
+// kernel32 only, the game unpacked after SteamStartup), and with the variables set it waited in SteamStartup inside
+// steamclient.dll for good (05.63 run-0212, PWDUMP: steam.dll+0xaf76, SteamStartup).
+bool ProvideLegacySteamDll(const orbisdesk::LaunchEntry& entry) {
+  const auto image = orbisdesk::WindowsToUnix(entry.image);
+  const auto slash = image.find_last_of('/');
+  if (image.empty() || slash == std::string::npos || !Is32BitPe(image)) return false;
+  const std::string folder = image.substr(0, slash);
+  struct stat info;
+  bool steam_api = false;
+  for (const char* name : {"/steam_api.dll", "/Steam_api.dll", "/STEAM_API.DLL", "/steam_api64.dll"})
+    if (!stat((folder + name).c_str(), &info)) steam_api = true;
+  const bool names = ExecutableNamesSteamDll(image);
+  const bool legacy = !steam_api || names;
+  bool have = false;
+  for (const char* name : {"/steam.dll", "/Steam.dll", "/STEAM.DLL"})
+    if (!stat((folder + name).c_str(), &info)) have = true;
+  note("PWSTEAM online steam_dll needed=%d steam_api=%d names=%d kept=%d", legacy, steam_api, names, have);
+  if (!legacy || have) return legacy;
+  std::string dll;
+  int error = 0;
+  const bool read = ReadAll(std::string(kValveClientFolder) + "/Steam.dll", &dll, &error);
+  const bool wrote = read && !dll.empty() && WriteText(folder + "/steam.dll", dll, 0644);
+  note("PWSTEAM online steam_dll copied=%d read_errno=%d bytes=%zu", wrote, read ? 0 : error, dll.size());
+  return legacy;
+}
+
 // ---- Valve's Steam client for Online mode: an entry of its own under Downloads, never fetched by Play ----
 constexpr char kValveClientName[] = "Steam client for Online mode";
 
@@ -1512,6 +1584,10 @@ bool PrepareOnline(Shell& shell, const Game& game, const orbisdesk::InstalledRec
     return false;
   }
   entry->environment = OnlineEnvironment(game.app, record);
+  if (ProvideLegacySteamDll(*entry) && !entry->environment.empty()) {
+    entry->environment.clear();
+    note("PWSTEAM online environment app=%u steam2 set=0", game.app);
+  }
   return StartSteamHost(shell, game);
 }
 
@@ -1569,6 +1645,10 @@ bool ServeOnlineRequest(Shell& shell) {
       auto entry = orbisdesk::ChooseLaunchEntry(record.launches, record.checks, root, record.language, true);
       if (entry.ok && !args.empty()) entry.arguments += (entry.arguments.empty() ? "" : " ") + args;
       entry.environment = OnlineEnvironment(request.app, record);
+      if (ProvideLegacySteamDll(entry) && !entry.environment.empty()) {
+        entry.environment.clear();
+        note("PWSTEAM online environment app=%u steam2 set=0", request.app);
+      }
       unsigned token = 0;
       const bool sent = entry.ok && LaunchThroughExplorer(entry, &token);
       note("PWSTEAM online request beside_running=1 sent=%d", sent);
