@@ -19,13 +19,14 @@ diff --git a/dlls/msvproc/video_processor.c b/dlls/msvproc/video_processor.c
      av_image_copy(output_planes, output_strides, (const UINT8 **)frame->data, frame->linesize,
              frame->format, format->videoInfo.dwWidth, format->videoInfo.dwHeight);
      return size;
-@@ -419,6 +423,11 @@
+@@ -419,6 +423,12 @@
      if ((ret = video_frame_wrap_buffer(&impl->current_frame, impl->input_format, buffer, pitch)) < 0)
      {
          ret = video_frame_copy_from_buffer(&impl->input_frame, impl->input_format, buffer, pitch);
 +        if (ret < 0)
 +        {
 +            av_buffer_unref(&buffer);
++            av_frame_unref(&impl->current_frame);
 +            return E_FAIL;
 +        }
          av_frame_move_ref(&impl->current_frame, &impl->input_frame);
