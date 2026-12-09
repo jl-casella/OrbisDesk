@@ -73,7 +73,7 @@ configure = [str(ffmpeg_source / 'configure'), '--target-os=freebsd', '--arch=x8
              '--disable-avfilter', '--disable-swscale', '--disable-swresample', '--disable-network',
              '--disable-autodetect', '--disable-debug', '--disable-x86asm', '--disable-asm',
              '--disable-inline-asm', '--enable-avformat', '--enable-avcodec', '--enable-avutil',
-             '--enable-demuxer=asf', '--enable-protocol=file']
+             '--enable-demuxer=asf', '--enable-decoder=wmv1,wmv2,wmv3,vc1', '--enable-protocol=file']
 log = WORK / 'build.log'
 with log.open('w') as stream:
     stream.write('$ ' + ' '.join(configure) + '\n')
@@ -105,7 +105,8 @@ for name in ('libavformat', 'libavcodec', 'libavutil'):
     archives[path.name] = {'path': target.relative_to(ROOT).as_posix(), 'sha256': sha(target)}
 manifest = {'schema_version': 1, 'ffmpeg': LOCK, 'builder_sha256': sha(__file__),
             'source_sha256': sha(SOURCE), 'configure': configure,
-            'demuxers': ['asf'], 'decoders': [], 'license': 'LGPL-2.1-or-later',
+            'demuxers': ['asf'], 'decoders': ['wmv1', 'wmv2', 'wmv3', 'vc1'],
+            'license': 'LGPL-2.1-or-later',
             'source': str(ffmpeg_source.relative_to(ROOT)), 'build': str(BUILD.relative_to(ROOT)),
             'archives': archives}
 (OUT / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
