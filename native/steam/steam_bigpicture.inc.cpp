@@ -499,28 +499,32 @@ bool ExecutableNamesSteamDll(const std::string& path) {
   return false;
 }
 
-void ProvideLegacySteamDll(const orbisdesk::LaunchEntry& entry) {
+// True for a Steam2-era game (the steam.dll rule above, with or without a copy made now). Such a game also starts
+// without SteamAppId/SteamGameId, as a SteamStub game does: Dreamfall's executable is Steam's old DRM wrapper (packed,
+// kernel32 only, the game unpacked after SteamStartup), and with the variables set it waited in SteamStartup inside
+// steamclient.dll for good (05.63 run-0212, PWDUMP: steam.dll+0xaf76, SteamStartup).
+bool ProvideLegacySteamDll(const orbisdesk::LaunchEntry& entry) {
   const auto image = orbisdesk::WindowsToUnix(entry.image);
   const auto slash = image.find_last_of('/');
-  if (image.empty() || slash == std::string::npos || !Is32BitPe(image)) return;
+  if (image.empty() || slash == std::string::npos || !Is32BitPe(image)) return false;
   const std::string folder = image.substr(0, slash);
   struct stat info;
-  for (const char* name : {"/steam.dll", "/Steam.dll", "/STEAM.DLL"})
-    if (!stat((folder + name).c_str(), &info)) {
-      note("PWSTEAM online steam_dll kept=1");
-      return;
-    }
   bool steam_api = false;
   for (const char* name : {"/steam_api.dll", "/Steam_api.dll", "/STEAM_API.DLL", "/steam_api64.dll"})
     if (!stat((folder + name).c_str(), &info)) steam_api = true;
   const bool names = ExecutableNamesSteamDll(image);
-  note("PWSTEAM online steam_dll needed=%d steam_api=%d names=%d", !steam_api || names, steam_api, names);
-  if (steam_api && !names) return;
+  const bool legacy = !steam_api || names;
+  bool have = false;
+  for (const char* name : {"/steam.dll", "/Steam.dll", "/STEAM.DLL"})
+    if (!stat((folder + name).c_str(), &info)) have = true;
+  note("PWSTEAM online steam_dll needed=%d steam_api=%d names=%d kept=%d", legacy, steam_api, names, have);
+  if (!legacy || have) return legacy;
   std::string dll;
   int error = 0;
   const bool read = ReadAll(std::string(kValveClientFolder) + "/Steam.dll", &dll, &error);
   const bool wrote = read && !dll.empty() && WriteText(folder + "/steam.dll", dll, 0644);
   note("PWSTEAM online steam_dll copied=%d read_errno=%d bytes=%zu", wrote, read ? 0 : error, dll.size());
+  return legacy;
 }
 
 // ---- Valve's Steam client for Online mode: an entry of its own under Downloads, never fetched by Play ----
@@ -1578,7 +1582,10 @@ bool PrepareOnline(Shell& shell, const Game& game, const orbisdesk::InstalledRec
     return false;
   }
   entry->environment = OnlineEnvironment(game.app, record);
-  ProvideLegacySteamDll(*entry);
+  if (ProvideLegacySteamDll(*entry) && !entry->environment.empty()) {
+    entry->environment.clear();
+    note("PWSTEAM online environment app=%u steam2 set=0", game.app);
+  }
   return StartSteamHost(shell, game);
 }
 
@@ -1636,7 +1643,10 @@ bool ServeOnlineRequest(Shell& shell) {
       auto entry = orbisdesk::ChooseLaunchEntry(record.launches, record.checks, root, record.language, true);
       if (entry.ok && !args.empty()) entry.arguments += (entry.arguments.empty() ? "" : " ") + args;
       entry.environment = OnlineEnvironment(request.app, record);
-      ProvideLegacySteamDll(entry);
+      if (ProvideLegacySteamDll(entry) && !entry.environment.empty()) {
+        entry.environment.clear();
+        note("PWSTEAM online environment app=%u steam2 set=0", request.app);
+      }
       unsigned token = 0;
       const bool sent = entry.ok && LaunchThroughExplorer(entry, &token);
       note("PWSTEAM online request beside_running=1 sent=%d", sent);
