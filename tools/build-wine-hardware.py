@@ -1106,7 +1106,7 @@ def set_registry_default(text,key,value):
     return ''.join(lines)
 for scheme in ('http','https'):
     key='Software\\\\Classes\\\\'+scheme+'\\\\shell\\\\open\\\\command'
-    system_text=set_registry_default(system_text,key,r'"C:\Program Files\SeaMonkey\seamonkey.exe" "%1"')
+    system_text=set_registry_default(system_text,key,r'"C:\Program Files\SeaMonkey\seamonkey.exe" -no-remote -profile "C:\users\orbis\AppData\Roaming\Mozilla\SeaMonkey\Profiles\orbis" "%1"')
 # alpha-1: the build PC's name out of the shipped registry (the prefix was made on the host)
 system_text=rename_host(system_text,'system.reg',{'ComputerName':'ORBISDESK','Hostname':'orbisdesk'})
 system_text=orbis_profile(system_text,'system.reg')
