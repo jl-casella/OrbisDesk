@@ -129,6 +129,7 @@ struct GameView {
   Cover cover;
   GameState state = kNotInstalled;
   std::string status;  // the line under the name
+  bool cross_hint = false;  // #217: DrawGame adds "CROSS TO <the selected button>" to the status line
   std::vector<std::string> buttons;
   std::vector<bool> disabled;
   int focus = 0;
