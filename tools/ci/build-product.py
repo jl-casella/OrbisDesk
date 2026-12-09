@@ -41,7 +41,7 @@ def build(version, cache_mode='reuse'):
                  'stage-dshow-i386', 'stage-wine-gecko', 'stage-wine-mono', 'stage-vlc',
                  'stage-dxvk', 'stage-vkd3d-proton', 'build-wowprospero-ps4', 'build-wow64native-ps4', 'build-freetype-ps4',
                  'build-win32u-ps4', 'build-winevulkan-batch', 'build-winevulkan-ps4',
-                 'build-unixlibs-ps4', 'build-audio-ps4', 'build-xinput-hw', 'build-hidstack-hw',
+                 'build-winedmo-ps4', 'build-unixlibs-ps4', 'build-audio-ps4', 'build-xinput-hw', 'build-hidstack-hw',
                  'build-dinput-hw', 'build-joycpl-hw', 'build-env-ps4', 'build-signal-ps4',
                  'build-telemetry-ps4', 'link-wine-boot', 'build-wine-delete-server',
                  'build-wine-directory-ps4', 'build-wow64-world-ps4', 'build-ddraw-hw',

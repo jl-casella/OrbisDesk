@@ -1213,9 +1213,10 @@ static size_t reg_key_at(const char *p,const char **name)
 static void merge_system_reg(void)
 {
     static const char live_path[]="/data/wine-prefix/system.reg",build_path[]="/data/wine-prefix/system.reg.build",
-                      temp_path[]="/data/wine-prefix/system.reg.merge",marker_path[]=HW_DIR "/system-reg-merged.txt";
-    /* once per build: Wine does not save every key back (value-less parents, device keys it
-     * enumerates again), and merging those at each start would rewrite system.reg each time */
+                      temp_path[]="/data/wine-prefix/system.reg.merge",
+                      marker_path[]=HW_DIR "/system-reg-merged-" HW_VERSION ".txt";
+    /* once per app version: a new package can add registry seeds, while merging at each start
+     * would rewrite the prefix's system.reg on every launch */
     int marker=open(marker_path,O_RDONLY);
     if(marker>=0) {close(marker);note(HW_BUILD " system_reg_merge already_done\n");return;}
     size_t live_size=0,build_size=0;

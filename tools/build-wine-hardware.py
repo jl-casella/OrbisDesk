@@ -1049,6 +1049,50 @@ for view in ('Software\\\\Classes\\\\CLSID','Software\\\\Classes\\\\Wow6432Node\
         system_text+=('\n['+key+'] 1793390636\n#time=1dd68a9cb52bf36\n@='+json.dumps(description)+'\n'
                       '\n['+key+'\\\\InprocServer32] 1793390636\n#time=1dd68a9cb52bf36\n'
                       '@="C:\\\\windows\\\\system32\\\\'+dll+'"\n"ThreadingModel"="Both"\n')
+# W304 (DMC2's 05.57 WMV3 intro reached the menu, then failed loading): its Source Reader asks
+# MFTEnumEx for WMV3 -> IYUV. The sealed prefix has no WMV video decoder, so Wine falls through
+# to a video processor and passes a compressed packet to the decoded-frame path (14 KB supplied
+# for a 1280x720 IYUV frame; run-0167). tools/build-wmadmod-hw.py adds an FFmpeg-backed WMV MFT
+# to the staged wmadmod.dll. Seed both MFT enumeration metadata and COM activation here because
+# existing prefixes do not run the new DLL's DllRegisterServer. Binary type-info values are
+# pairs of GUIDs (major type, subtype), in the native MFT_REGISTER_TYPE_INFO layout.
+WMV_MFT_CLSID='{7C39CE62-12A5-4EC0-938C-B59D3A407F21}'
+VIDEO_DECODER_CATEGORY='{D6C02D4B-6833-45B4-971A-05A4B04BAB91}'
+# Wine's mfplat registry code uses guid_to_string(), which writes GUID subkey names without braces.
+# COM's CLSID\{guid} registration still needs braces; only the Media Foundation keys use bare GUIDs.
+WMV_MFT_GUID=WMV_MFT_CLSID[1:-1].lower()
+VIDEO_DECODER_CATEGORY_GUID=VIDEO_DECODER_CATEGORY[1:-1].lower()
+video_guid=bytes.fromhex('7669647300001000800000aa00389b71') # MFMediaType_Video
+def video_subtype(fourcc):
+    return struct.pack('<IHH8B',int.from_bytes(fourcc.encode('ascii'),'little'),0,0x10,
+                       0x80,0x00,0x00,0xaa,0x00,0x38,0x9b,0x71)
+def type_blob(subtypes):
+    return ','.join('%02x'%byte for subtype in subtypes for byte in video_guid+video_subtype(subtype))
+input_types=type_blob(('WMV1','WMV2','WMV3','WVC1'))
+output_types=type_blob(('IYUV','I420'))
+def add_reg_block(key,values=()):
+    global system_text
+    marker='['+key+']'
+    if marker in system_text:
+        block=system_text.split(marker,1)[1].split('\n[',1)[0]
+        if any(value not in block for value in values):
+            raise SystemExit('system.reg has an incomplete/conflicting WMV MFT key: '+key)
+        return
+    system_text+='\n'+marker+' 1793390636\n#time=1dd68a9cb52bf36\n'+'\n'.join(values)+'\n'
+for view in ('Software\\\\Classes','Software\\\\Classes\\\\Wow6432Node'):
+    clsid_key=view+'\\\\CLSID\\\\'+WMV_MFT_CLSID
+    add_reg_block(clsid_key,('@="OrbisDesk WMV Video Decoder MFT"',))
+    add_reg_block(clsid_key+'\\\\InprocServer32',('@="C:\\\\windows\\\\system32\\\\wmadmod.dll"',
+                                                     '"ThreadingModel"="Both"'))
+    transform_key=view+'\\\\MediaFoundation\\\\Transforms\\\\'+WMV_MFT_GUID
+    add_reg_block(transform_key,('@="OrbisDesk WMV Video Decoder MFT"',
+                                 '"InputTypes"=hex:'+input_types,
+                                 '"OutputTypes"=hex:'+output_types,
+                                 '"MFTFlags"=dword:00000001'))
+    category_key=(view+'\\\\MediaFoundation\\\\Transforms\\\\Categories\\\\'+
+                  VIDEO_DECODER_CATEGORY_GUID+'\\\\'+WMV_MFT_GUID)
+    # The registry merge only copies sections containing values; MFTEnumEx only enumerates this key's subkeys.
+    add_reg_block(category_key,('@="OrbisDesk WMV Video Decoder MFT"',))
 # W138: DirectMusic's classes for 32-bit programs (the i386 DLLs staged above), taken from the
 # pinned Wine source's .idl files: SuperMarioKart.exe plays its MIDI music through
 # CLSID_DirectMusicPerformance, which was not registered (W137).
@@ -1158,6 +1202,14 @@ text=text[:overrides]+'"dxgi"="native,builtin"\n'+text[overrides:]
 # its default list (pulse, alsa, oss, coreaudio) has none that exists here.
 if '[Software\\\\Wine\\\\Drivers]' in text:raise SystemExit('user.reg: unexpected Drivers key')
 text+='\n[Software\\\\Wine\\\\Drivers] 1793390636\n#time=1dd68a9cb52bf36\n"Audio"="ps4"\n'
+# DMC HD Collection (05.54): the PS4 runtime ships the FFmpeg-backed winedmo ASF reader, not Wine's
+# GStreamer byte-stream handler. A fresh prefix must therefore route ASF files to winedmo even when
+# no per-title setting exists; otherwise MFCreateSourceReaderFromURL selects an unavailable GStreamer
+# handler and DMC dereferences a null source reader. Existing prefixes receive this build-owned key
+# through upload-hardware.py's normal user.reg merge.
+if '[Software\\\\Wine\\\\MediaFoundation]' in text:
+    raise SystemExit('user.reg: unexpected MediaFoundation key')
+text+='\n[Software\\\\Wine\\\\MediaFoundation] 1793390636\n#time=1dd68a9cb52bf36\n"DisableGstByteStreamHandler"=dword:00000001\n'
 # W207 (phase 9): no AppDefaults\palemoon.exe. Pale Moon runs as a guest of explorer, without
 # restarting the title (the user's choice, W205; W183-W204 relaunched it with OrbisRunsAlone="Y").
 # A guest runs under explorer.exe's AppDefaults, so palemoon.exe's DllOverrides (W184) never applied.
