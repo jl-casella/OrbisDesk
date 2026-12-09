@@ -1039,6 +1039,10 @@ for view in ('Software\\\\Classes\\\\CLSID','Software\\\\Classes\\\\Wow6432Node\
 # pairs of GUIDs (major type, subtype), in the native MFT_REGISTER_TYPE_INFO layout.
 WMV_MFT_CLSID='{7C39CE62-12A5-4EC0-938C-B59D3A407F21}'
 VIDEO_DECODER_CATEGORY='{D6C02D4B-6833-45B4-971A-05A4B04BAB91}'
+# Wine's mfplat registry code uses guid_to_string(), which writes GUID subkey names without braces.
+# COM's CLSID\{guid} registration still needs braces; only the Media Foundation keys use bare GUIDs.
+WMV_MFT_GUID=WMV_MFT_CLSID[1:-1].lower()
+VIDEO_DECODER_CATEGORY_GUID=VIDEO_DECODER_CATEGORY[1:-1].lower()
 video_guid=bytes.fromhex('7669647300001000800000aa00389b71') # MFMediaType_Video
 def video_subtype(fourcc):
     return struct.pack('<IHH8B',int.from_bytes(fourcc.encode('ascii'),'little'),0,0x10,
@@ -1061,13 +1065,13 @@ for view in ('Software\\\\Classes','Software\\\\Classes\\\\Wow6432Node'):
     add_reg_block(clsid_key,('@="OrbisDesk WMV Video Decoder MFT"',))
     add_reg_block(clsid_key+'\\\\InprocServer32',('@="C:\\\\windows\\\\system32\\\\wmadmod.dll"',
                                                      '"ThreadingModel"="Both"'))
-    transform_key=view+'\\\\MediaFoundation\\\\Transforms\\\\'+WMV_MFT_CLSID
+    transform_key=view+'\\\\MediaFoundation\\\\Transforms\\\\'+WMV_MFT_GUID
     add_reg_block(transform_key,('@="OrbisDesk WMV Video Decoder MFT"',
                                  '"InputTypes"=hex:'+input_types,
                                  '"OutputTypes"=hex:'+output_types,
                                  '"MFTFlags"=dword:00000001'))
     category_key=(view+'\\\\MediaFoundation\\\\Transforms\\\\Categories\\\\'+
-                  VIDEO_DECODER_CATEGORY+'\\\\'+WMV_MFT_CLSID)
+                  VIDEO_DECODER_CATEGORY_GUID+'\\\\'+WMV_MFT_GUID)
     # The registry merge only copies sections containing values; MFTEnumEx only enumerates this key's subkeys.
     add_reg_block(category_key,('@="OrbisDesk WMV Video Decoder MFT"',))
 # W138: DirectMusic's classes for 32-bit programs (the i386 DLLs staged above), taken from the
