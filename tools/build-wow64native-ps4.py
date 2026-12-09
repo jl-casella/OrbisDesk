@@ -184,9 +184,17 @@ void * WINAPI pw_native_prepare_simulate(void)
     ('                   "syscall_32to64_return:\\n\\t"\n',
      '                   "syscall_32to64_return:\\n\\t"\n'
      '                   "fxrstor64 0x30(%rsp)\\n\\t"   /* OrbisDesk W262: the guest\'s x87/SSE state */\n'),
+    # PoP SoT / Far Cry 3 (W303 run-0085): winegstreamer ignores a failed __wine_init_unix_call() (no PS4
+    # winegstreamer unixlib) and still calls function 0 with handle 0; the dispatcher then jumps through
+    # NULL. Wine normally turns that fault into STATUS_ACCESS_VIOLATION, but on PS4 the handler can take
+    # the fatal "system thread" path. A 32-bit call without a unix library fails as DLL-not-found instead.
     ('                   "callq *__wine_unix_call_dispatcher(%rip)\\n\\t"\n                   "movl %eax,0xb0(%r13)\\n\\t"',
-     '                   "callq *__wine_unix_call_dispatcher(%rip)\\n\\t"\n'
-     '                   "fxrstor64 0x30(%rsp)\\n\\t"   /* OrbisDesk W262: the guest\'s x87/SSE state */\n'
+     '                   "testq %rcx,%rcx\\n\\t"        /* OrbisDesk: no unix library for this module */\n'
+     '                   "jnz 1f\\n\\t"\n'
+     '                   "movl $0xc0000135,%eax\\n\\t"  /* STATUS_DLL_NOT_FOUND */\n'
+     '                   "jmp 2f\\n"\n'
+     '                   "1:\\tcallq *__wine_unix_call_dispatcher(%rip)\\n"\n'
+     '                   "2:\\tfxrstor64 0x30(%rsp)\\n\\t"   /* OrbisDesk W262: the guest\'s x87/SSE state */\n'
      '                   "movl %eax,0xb0(%r13)\\n\\t"')]))
 run(['x86_64-w64-mingw32-gcc','-c','-o',work/'pe/cpu.o',cpu_c,*pe_flags])
 dll=out/'x86_64-windows/wow64native.dll'
