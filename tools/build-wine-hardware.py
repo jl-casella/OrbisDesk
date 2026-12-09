@@ -1158,6 +1158,23 @@ system_text+=mshtml_reg.read_text()
 dshow_reg=ROOT/'out/dshow-i386'/dshow['registry']['path']
 if sha(dshow_reg)!=dshow['registry']['sha256']:raise SystemExit('DirectShow registry differs from its manifest')
 system_text+=dshow_reg.read_text()
+# Wine's stock winebrowser.exe calls __wine_unix_spawnvp for host programs such as xdg-open/firefox.
+# OrbisDesk has no host desktop browser; its SeaMonkey is a Windows guest and is already installed on
+# the console. Route HTTP(S) links to that guest through OrbisDesk's normal guest-launch path.
+def set_registry_default(text,key,value):
+    header='['+key+']'
+    starts=[i for i,line in enumerate(text.splitlines()) if line.startswith(header+' ') or line==header]
+    if len(starts)!=1:raise SystemExit('system.reg: expected one '+header+' section, found '+str(len(starts)))
+    lines=text.splitlines(keepends=True)
+    start=starts[0]
+    end=next((i for i in range(start+1,len(lines)) if lines[i].startswith('[')),len(lines))
+    defaults=[i for i in range(start+1,end) if lines[i].startswith('@=')]
+    if len(defaults)!=1:raise SystemExit('system.reg: expected one default value in '+header)
+    lines[defaults[0]]='@='+json.dumps(value)+'\n'
+    return ''.join(lines)
+for scheme in ('http','https'):
+    key='Software\\\\Classes\\\\'+scheme+'\\\\shell\\\\open\\\\command'
+    system_text=set_registry_default(system_text,key,r'"C:\Program Files\SeaMonkey\seamonkey.exe" -no-remote -profile "C:\users\orbis\AppData\Roaming\Mozilla\SeaMonkey\Profiles\orbis" "%1"')
 # alpha-1: the build PC's name out of the shipped registry (the prefix was made on the host)
 system_text=rename_host(system_text,'system.reg',{'ComputerName':'ORBISDESK','Hostname':'orbisdesk'})
 system_text=orbis_profile(system_text,'system.reg')
