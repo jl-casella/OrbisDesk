@@ -14,6 +14,15 @@ queue (array_reserve). The decode then wrote the samples through the old pointer
 the game had already reused.
 The destination and the queued buffer are now taken after start_buffer(). 05.98: end_buffer() had the
 same fault after OnLoopEnd (a 4-byte zero through the old queue), fixed the same way.
+05.100: the remaining fault, five threads reading zeros ~60 s in (05.98 run-0176), was a decode count gone negative:
+the 05.99 diagnostic logged need=-4493 floats for a mono voice (run-0183). At frequency ratio 1.0 MixSource skips the
+resampler and never moves src.resampleOffset, while totalSamples keeps counting. When the game then changed that
+voice's pitch (SetFrequencyRatio, Doppler), the stale offset put the end of the window thousands of samples behind
+totalSamples; toDecode (unsigned) wrapped, and DecodeBuffers' decode and zero fill ran far past decoded_audio.
+The ratio-1.0 path now keeps the offset at the next sample, a window that ends behind is moved up to it, and the
+count never exceeds the voice's decodeSamples.
+06.00 (with the 05.99 diagnostic still on): Far Cry 3 DX11 with sound ran past 166 s with no fault and no overrun
+logged (run-0185).
 
 Method of build-dxgi-hw.py: the pinned source is copied to an overlay and revised there, and the
 objects are built with the exact commands of the pinned Wine build (make -n), with the overlay
@@ -109,6 +118,46 @@ revise(UNIT+'.c','''			callback->OnLoopEnd(callback, context);
 
 		buffer->first_block_offset = 0;
 		return;''','The loop end resets first_block_offset through the queue head taken after OnLoopEnd, which runs unlocked.')
+
+# 05.100 (05.99 run-0183, faudio-diag.log "decode ... need=4294962803 extra=4294962801"): a negative decode count.
+revise(UNIT+'.c','''		/* The number of samples we need is that offset, plus one
+		 * (for 0-indexing; we are converting an offset to a count). */
+		toDecode = (fixed_offset >> FIXED_PRECISION) + 1 - voice->src.totalSamples;
+	}''','''		/* OrbisDesk 05.100: a window that ends behind what was decoded (an offset left behind while the
+		 * voice played at ratio 1.0, see below) starts again at the next undecoded sample; the count
+		 * would wrap around otherwise (tools/build-faudio-hw.py). */
+		if ((fixed_offset >> FIXED_PRECISION) + 1 < (int64_t) voice->src.totalSamples)
+		{
+			voice->src.resampleOffset = (int64_t) voice->src.totalSamples << FIXED_PRECISION;
+			fixed_offset = voice->src.resampleOffset + voice->src.resampleSamples * voice->src.resampleStep;
+			fixed_offset = (fixed_offset + FIXED_FRACTION_MASK) & ~FIXED_FRACTION_MASK;
+		}
+
+		/* The number of samples we need is that offset, plus one
+		 * (for 0-indexing; we are converting an offset to a count). */
+		toDecode = (fixed_offset >> FIXED_PRECISION) + 1 - voice->src.totalSamples;
+	}
+
+	/* OrbisDesk 05.100: never more than the voice's share of the decode buffer */
+	if (toDecode > voice->src.decodeSamples)
+		toDecode = voice->src.decodeSamples;''','A decode window that ends behind totalSamples is moved up to it, and toDecode is capped at decodeSamples.')
+revise(UNIT+'.c','''	if (voice->src.resampleStep == FIXED_ONE)
+	{
+		/* Actually, just use the existing buffer... */
+		finalSamples = voice->audio->decoded_audio;
+	}
+	else
+	{
+		unsigned int channels = voice->src.format->nChannels;''','''	if (voice->src.resampleStep == FIXED_ONE)
+	{
+		/* Actually, just use the existing buffer... */
+		finalSamples = voice->audio->decoded_audio;
+		/* OrbisDesk 05.100: keep the resampler's position at the next sample, for a later ratio change */
+		voice->src.resampleOffset = (int64_t) voice->src.totalSamples << FIXED_PRECISION;
+	}
+	else
+	{
+		unsigned int channels = voice->src.format->nChannels;''','At ratio 1.0 the resample offset follows totalSamples.')
 
 manifest={'schema_version':1,'builder_sha256':sha(__file__),'wine_commit':commit,'revisions':revisions,'modules':{}}
 for ARCH in ARCHES:
