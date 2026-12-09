@@ -456,8 +456,9 @@ for key,e in dxvk['files'].items():
     folder=prefix/'drive_c/windows'/('system32' if arch=='x64' else 'syswow64')
     copy_verified(ROOT/'out/dxvk'/e['path'],folder/name,e['sha256'])
     # W192: and as dxvk_dxgi.dll, which Wine's dxgi (tools/build-dxgi-hw.py) loads beside itself
-    # to create swap chains for DXVK devices in explorer's process
-    if key=='x64/dxgi.dll':copy_verified(ROOT/'out/dxvk'/e['path'],folder/'dxvk_dxgi.dll',e['sha256'])
+    # to create swap chains for DXVK devices in explorer's process; 05.90: x32 too, for the 32-bit
+    # guests of explorer's 32-bit world (Far Cry 3 DX11), whose builtin i386 dxgi is the hardware one
+    if key in ('x64/dxgi.dll','x32/dxgi.dll'):copy_verified(ROOT/'out/dxvk'/e['path'],folder/'dxvk_dxgi.dll',e['sha256'])
 # alpha-4: vkd3d-proton (tools/stage-vkd3d-proton.py) as the native d3d12/d3d12core of 64-bit programs, chosen by
 # user.reg DllOverrides below: Direct3D 12 for every program, not only those that carry their own copy (VF3 recomp).
 # Its swap chains go through DXVK's dxgi (tools/build-dxgi-hw.py); x86 is not staged (the stager says why).
@@ -508,6 +509,14 @@ for arch,windows in (('i386-windows','syswow64'),('x86_64-windows','system32')):
         # alpha-4 (05.13 shipped Wine's d3d12/d3d12core over vkd3d-proton's): system32 keeps the vkd3d-proton copies
         if windows=='system32' and name in vkd3d_system32:continue
         copy_verified(ROOT/'out/wine-i386'/e['path'],prefix/'drive_c/windows'/windows/name,e['sha256'])
+# 05.97 (Far Cry 3): XAudio2 with FAudio's decode taking its destination after OnBufferStart (tools/build-faudio-hw.py);
+# they replace the W261 copies above in both views.
+faudio_hw=json.loads((ROOT/'out/faudio-hw/manifest.json').read_text())
+if faudio_hw['builder_sha256']!=sha(ROOT/'tools/build-faudio-hw.py'):raise SystemExit('XAudio2 differs from its builder')
+for arch,windows in (('i386-windows','syswow64'),('x86_64-windows','system32')):
+    for name,e in faudio_hw['modules'][arch].items():
+        if name not in wow32['w261'][arch]:raise SystemExit(f'{name} ({arch}) is not one of the W261 modules it replaces')
+        copy_verified(ROOT/'out/faudio-hw'/e['path'],prefix/'drive_c/windows'/windows/name,e['sha256'])
 # ICU's data for Wine's icu.dll (time zones, locales). Wine sets WINEDATADIR in every process, and then ICU reads only
 # <WINEDATADIR>\nls\icudtl.dat (libs/icucommon/putil.cpp), which is /data/wine/share/wine/nls here (WINE_PS4_DATA_DIR).
 # Without it, MSVC's std::chrono time-zone database (msvcp140_atomic_wait.dll's __std_tzdb_get_time_zones) failed and
@@ -925,6 +934,10 @@ for stem in ('dxgi','d3dcompiler_47','dwmapi','wined3d'):
     for target in (data/'wine/lib/wine/x86_64-windows'/source.name,system32/source.name):
         if target==system32/'dxgi.dll':continue  # W190: system32 holds DXVK's (see the DXVK block)
         copy_verified(source,target,vulkan_files[source.name])
+# 05.90: the i386 hardware dxgi replaces the builtin one staged from out/wine-i386 (W119). 32-bit guests in
+# explorer's 32-bit world load it as builtin; syswow64\dxgi.dll stays DXVK's (W172) for 32-bit programs alone.
+if 'dxgi_i386' not in dxgi_hw:raise SystemExit('dxgi-hw has no i386 build; run tools/build-dxgi-hw.py')
+copy_verified(ROOT/'out/dxgi-hw'/dxgi_hw['dxgi_i386']['path'],data/'wine/lib/wine/i386-windows/dxgi.dll',dxgi_hw['dxgi_i386']['sha256'])
 for source,target in ((vk/'build/vk-loader/loader/vulkan-1.dll',system32/'vulkan-1.dll'),
                       (vk/'build/mangohud/src/libMangoHud.dll',system32/'libMangoHud.dll'),
                       (vk/'build/vk-tools/cube/vkcube.exe',prefix/'drive_c/orbis/vkcube.exe')):
