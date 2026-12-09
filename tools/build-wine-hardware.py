@@ -1175,7 +1175,10 @@ text+='\n[Software\\\\Wine\\\\AppDefaults\\\\SocialClubHelper.exe] 1793390636\n#
 # alpha-4: GTA IV's execution modes as validated on the console (05.17-05.19): GTAIV.exe runs as a guest of explorer
 # and its launcher gta4Browser.exe in a separate process. By name, so any install folder gets them; a choice made in
 # winecfg or the overlay (the per-path OrbisDesk\Execution keys) still wins, and upload-hardware.py keeps the user's.
-for exe,mode in (('GTAIV.exe','guest'),('gta4Browser.exe','separate')):
+# Manhunt (05.60 run-0199/run-0200): manhunt.exe is not NX-compatible and runs a stub it writes on its own stack on its
+# first instruction (imul/add esp/jmp ecx at esp). As a guest of explorer that stack is not executable and the game
+# faults at once (PWFAULT eip=esp); run alone, Wine's "disabling no-exec" holds for the process and it plays.
+for exe,mode in (('GTAIV.exe','guest'),('gta4Browser.exe','separate'),('manhunt.exe','exclusive')):
     if '[Software\\\\Wine\\\\AppDefaults\\\\%s]'%exe in text:raise SystemExit('user.reg: unexpected %s AppDefaults'%exe)
     text+='\n[Software\\\\Wine\\\\AppDefaults\\\\%s] 1793390636\n#time=1dd68a9cb52bf36\n"OrbisExecutionMode"="%s"\n'%(exe,mode)
 # W045: a dark scheme through the system colours (the prefix's Colors key is empty, so Wine
