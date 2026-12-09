@@ -8577,8 +8577,18 @@ static void pw_heap_gate_wait(void)
 {
     LARGE_INTEGER timeout;
 
-    timeout.QuadPart = -10000;  /* 1 ms; the exiting thread ends this one meanwhile */
-    while (pw_heap_gated()) NtDelayExecution( FALSE, &timeout );
+    /* 05.93 (run-0157: the nine d3d9.dll worker threads of the second POP.exe waited here; the server could not signal
+     * them, "thread_signal unavailable ... sig=3", and a non-alertable NtDelayExecution never calls the server, so they
+     * never stopped and the guest stayed loaded, native_quiet active=9): the exiting thread ends this one with
+     * TerminateThread, which on PS4 takes effect at the thread's next server call (W064). Each turn makes one. */
+    timeout.QuadPart = -10000;  /* 1 ms */
+    while (pw_heap_gated())
+    {
+        THREAD_BASIC_INFORMATION basic;
+
+        NtDelayExecution( FALSE, &timeout );
+        NtQueryInformationThread( GetCurrentThread(), ThreadBasicInformation, &basic, sizeof(basic), NULL );
+    }
 }
 
 static inline void pw_heap_lfh_enter(void)
