@@ -509,6 +509,14 @@ for arch,windows in (('i386-windows','syswow64'),('x86_64-windows','system32')):
         # alpha-4 (05.13 shipped Wine's d3d12/d3d12core over vkd3d-proton's): system32 keeps the vkd3d-proton copies
         if windows=='system32' and name in vkd3d_system32:continue
         copy_verified(ROOT/'out/wine-i386'/e['path'],prefix/'drive_c/windows'/windows/name,e['sha256'])
+# 05.97 (Far Cry 3): XAudio2 with FAudio's decode taking its destination after OnBufferStart (tools/build-faudio-hw.py);
+# they replace the W261 copies above in both views.
+faudio_hw=json.loads((ROOT/'out/faudio-hw/manifest.json').read_text())
+if faudio_hw['builder_sha256']!=sha(ROOT/'tools/build-faudio-hw.py'):raise SystemExit('XAudio2 differs from its builder')
+for arch,windows in (('i386-windows','syswow64'),('x86_64-windows','system32')):
+    for name,e in faudio_hw['modules'][arch].items():
+        if name not in wow32['w261'][arch]:raise SystemExit(f'{name} ({arch}) is not one of the W261 modules it replaces')
+        copy_verified(ROOT/'out/faudio-hw'/e['path'],prefix/'drive_c/windows'/windows/name,e['sha256'])
 # ICU's data for Wine's icu.dll (time zones, locales). Wine sets WINEDATADIR in every process, and then ICU reads only
 # <WINEDATADIR>\nls\icudtl.dat (libs/icucommon/putil.cpp), which is /data/wine/share/wine/nls here (WINE_PS4_DATA_DIR).
 # Without it, MSVC's std::chrono time-zone database (msvcp140_atomic_wait.dll's __std_tzdb_get_time_zones) failed and
