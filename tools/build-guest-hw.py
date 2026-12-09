@@ -78,10 +78,35 @@ struct ps4_guest
     INIT_ONCE version_once;          /* 04.59: version queries are cached per guest, not per desktop */
     RTL_OSVERSIONINFOEXW version_info;
 };
-/* TEB.UserReserved[0..1] holds the guest of the thread; [2] marks a guest image load */
+/* TEB.UserReserved[0..1] holds the guest of the thread; [2] marks a guest image load; [4] asks ntdll for memory
+ * below 4 GiB (05.91, PS4_GUEST_LOW_MEMORY below) */
 #define PS4_GUEST_LOADING 0x47345350
+/* 05.91 (Crysis 64, W303 05.90 run-0142: CrySoundSystem.dll stored a heap pointer of 0x2_0ad1_6ef8 in 32 bits and
+ * faulted on 0x0ad1_6ef8): Windows gives a 64-bit process whose EXE lacks IMAGE_DLLCHARACTERISTICS_HIGH_ENTROPY_VA
+ * bottom-up memory below 4 GiB, which hides such truncations; in explorer's process the kernel places it above.
+ * The threads of such a guest carry this mark, and ntdll's map_view (tools/build-wow64-world-ps4.py) places their
+ * placement-free memory below 4 GiB first. */
+#define PS4_GUEST_LOW_MEMORY 0x4c345350
 static inline struct ps4_guest *ps4_guest_current(void) { return *(struct ps4_guest **)NtCurrentTeb()->UserReserved; }
-static inline void ps4_guest_set( TEB *teb, struct ps4_guest *guest ) { *(struct ps4_guest **)teb->UserReserved = guest; }
+static inline ULONG ps4_guest_memory_mark( struct ps4_guest *guest )
+{
+#ifdef _WIN64
+    IMAGE_NT_HEADERS *nt;
+
+    if (!guest || !guest->module || !(nt = RtlImageNtHeader( guest->module ))) return 0;
+    if (nt->FileHeader.Machine != IMAGE_FILE_MACHINE_AMD64 ||
+        nt->OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC) return 0;
+    if (nt->OptionalHeader.DllCharacteristics & IMAGE_DLLCHARACTERISTICS_HIGH_ENTROPY_VA) return 0;
+    return PS4_GUEST_LOW_MEMORY;
+#else
+    return 0;  /* 32-bit guests: the 32-bit world places their memory */
+#endif
+}
+static inline void ps4_guest_set( TEB *teb, struct ps4_guest *guest )
+{
+    *(struct ps4_guest **)teb->UserReserved = guest;
+    teb->UserReserved[4] = ps4_guest_memory_mark( guest );  /* 05.91 */
+}
 /* W274 (W273: Max Payne's rlmfc.dll takes its folder from GetCommandLineA in its DllMain, while the guest EXE
  * loads): kernelbase process.c; the guest whose image a thread is loading */
 extern struct ps4_guest *ps4_guest_loading;
@@ -4732,7 +4757,30 @@ revise('ntdll','loader','''    if (thread) NtClose( thread );
              debugstr_w(mod->BaseDllName.Buffer), i, ps4_skipped );
     if (!ps4_guest_image_check( mod, dir )) return FALSE;  /* W244 */''',"Only 32-bit TEBs get a module's TLS block (04.26).")
 
-# W248 (W246: SuperMarioKart left the desktop at its 800x600): a guest's display mode is undone when it ends.
+# 05.49 (05.48 run-0138, Cyberpunk2077.exe +196a347 writing 0x14): Windows always gives the EXE TLS slot 0,
+# and MSVC builds an EXE's thread_local accesses and the guards of its function statics as
+# ThreadLocalStoragePointer[0] without reading _tls_index. In explorer's process a guest EXE loads after
+# DLLs with static TLS, so it got another slot and slot 0 held some DLL's block: Cyberpunk's memory pool
+# owner read a "thread epoch" there that said it was already constructed, and the empty pool returned
+# NULL (05.43-05.48: intermittent, which DLL had slot 0 varied). A DLL never takes slot 0; an EXE (each
+# process's main EXE, a guest EXE) looks from 0. One PWTLS line names each EXE's slot.
+revise('ntdll','loader','''    for (i = 0; i < tls_module_count; i++)
+    {
+        if (!tls_dirs[i].StartAddressOfRawData && !tls_dirs[i].EndAddressOfRawData &&''','''    /* PS4 hardware build (05.49): slot 0 is the EXE's, as on Windows */
+    i = (mod->Flags & LDR_IMAGE_IS_DLL) ? 1 : 0;
+    if (!i && RtlImageNtHeader( mod->DllBase ) &&
+        (RtlImageNtHeader( mod->DllBase )->FileHeader.Characteristics & IMAGE_FILE_DLL)) i = 1;
+    for (; i < tls_module_count; i++)
+    {
+        if (!tls_dirs[i].StartAddressOfRawData && !tls_dirs[i].EndAddressOfRawData &&''',"An EXE gets TLS slot 0 (05.49).")
+revise('ntdll','loader','''    *(DWORD *)dir->AddressOfIndex = i;
+    tls_dirs[i] = *dir;''','''    *(DWORD *)dir->AddressOfIndex = i;
+    tls_dirs[i] = *dir;
+    if (!(RtlImageNtHeader( mod->DllBase )->FileHeader.Characteristics & IMAGE_FILE_DLL))
+        ERR( "PWTLS exe %s tls slot %lu%s\\n", debugstr_w(mod->BaseDllName.Buffer), i,
+             i ? " (slot 0 taken: thread_local of this EXE reads another block)" : "" );''',"An EXE gets TLS slot 0 (05.49).")
+
+# W248(W246: SuperMarioKart left the desktop at its 800x600): a guest's display mode is undone when it ends.
 revise('kernelbase','process','''#include "winnls.h"
 #include "wincontypes.h"''','''#include "winnls.h"
 #include "wingdi.h"  /* W248: DEVMODEW */
@@ -8519,6 +8567,222 @@ if _cryptnet_count<4:raise SystemExit('cryptnet: expected at least 4 context wai
 _cryptnet.write_text(_cryptnet_text.replace('    return ps4_cryptnet_wait(context);','    return WaitForSingleObject(context->event, context->timeout);'))
 revisions.append({'path':'dlls/cryptnet/cryptnet_main.c','module':'cryptnet',
                   'why':'Every wait on a pending request goes through ps4_cryptnet_wait (%d sites, 05.48).'%_cryptnet_count})
+
+# 05.91 (W303 run-0094, Prince of Persia: The Sands of Time, 32-bit): the first POP.exe's exit ended 23 threads at any
+# point, with only the loader lock held, while its Bink thread faulted and ran a second exit of the same guest. The
+# next POP.exe faulted in heap_allocate_block on a free-list block of the 32-bit process heap whose subheap was not
+# mapped: the heap was already damaged. A thread ended while waiting on a heap's lock leaves its LockCount raised (a
+# later release wakes no one, and two threads can own the lock); one ended inside the heap leaves its lists half
+# updated. A heap gate now keeps the threads of an exiting guest out of the heaps: such a thread waits before it takes
+# a heap's lock or starts an LFH operation. The exiting thread closes the gate, takes the process heap's lock once no
+# thread waits on it and no LFH operation is under way, ends the other threads holding it, and opens the gate when they
+# are gone. Reading and setting the gate go through RtlQueryHeapInformation and RtlSetHeapInformation with the class
+# PW_HEAP_GATE, which Windows does not have. A second exit of a guest that is already exiting ends only its own thread.
+revise('ntdll','heap','''static inline void heap_lock( struct heap *heap, ULONG flags )
+{
+    if (flags & HEAP_NO_SERIALIZE) return;
+    RtlEnterCriticalSection( &heap->cs );
+}''','''/* OrbisDesk 05.91 (W303 run-0094): the heap gate. While a guest exits, its other threads wait here before they take a
+ * heap's lock or start an LFH operation, so none is ended holding or waiting on a heap's lock, or inside the LFH. The
+ * guest is TEB.UserReserved[0..1] (kernelbase's ps4_guest_set); the exiting thread itself passes. */
+#define PW_HEAP_GATE 0x505c
+static void *volatile pw_heap_gate_guest;
+static volatile DWORD pw_heap_gate_thread;
+static LONG pw_heap_lfh_inside;  /* LFH operations under way, of any thread */
+
+static inline BOOL pw_heap_gated(void)
+{
+    void *guest = *(void **)NtCurrentTeb()->UserReserved;
+
+    return guest && guest == pw_heap_gate_guest &&
+           HandleToULong( NtCurrentTeb()->ClientId.UniqueThread ) != pw_heap_gate_thread;
+}
+
+static void pw_heap_gate_wait(void)
+{
+    LARGE_INTEGER timeout;
+
+    /* 05.93 (run-0157: the nine d3d9.dll worker threads of the second POP.exe waited here; the server could not signal
+     * them, "thread_signal unavailable ... sig=3", and a non-alertable NtDelayExecution never calls the server, so they
+     * never stopped and the guest stayed loaded, native_quiet active=9): the exiting thread ends this one with
+     * TerminateThread, which on PS4 takes effect at the thread's next server call (W064). Each turn makes one. */
+    timeout.QuadPart = -10000;  /* 1 ms */
+    while (pw_heap_gated())
+    {
+        THREAD_BASIC_INFORMATION basic;
+
+        NtDelayExecution( FALSE, &timeout );
+        NtQueryInformationThread( GetCurrentThread(), ThreadBasicInformation, &basic, sizeof(basic), NULL );
+    }
+}
+
+static inline void pw_heap_lfh_enter(void)
+{
+    for (;;)
+    {
+        InterlockedIncrement( &pw_heap_lfh_inside );  /* counted before the gate is read: an exit waits for it */
+        if (!pw_heap_gate_guest || !pw_heap_gated()) return;
+        InterlockedDecrement( &pw_heap_lfh_inside );
+        pw_heap_gate_wait();
+    }
+}
+
+static inline NTSTATUS pw_heap_lfh_leave( NTSTATUS status )
+{
+    InterlockedDecrement( &pw_heap_lfh_inside );
+    return status;
+}
+
+static inline void heap_lock( struct heap *heap, ULONG flags )
+{
+    if (flags & HEAP_NO_SERIALIZE) return;
+    if (pw_heap_gate_guest) pw_heap_gate_wait();  /* 05.91 */
+    RtlEnterCriticalSection( &heap->cs );
+}''','The threads of an exiting guest wait at a heap gate before they take a heap\'s lock (05.91, W303 run-0094).')
+revise('ntdll','heap','''    else if (heap->bins && !heap_allocate_block_lfh( heap, heap_flags, block_size, size, &ptr ))''',
+       '''    else if (heap->bins && !pw_heap_lfh_leave( (pw_heap_lfh_enter(), heap_allocate_block_lfh( heap, heap_flags, block_size, size, &ptr )) ))  /* 05.91 */''',
+       'An LFH allocation passes the heap gate and is counted (05.91, W303 run-0094).')
+revise('ntdll','heap','''    else if (!heap_free_block_lfh( heap, heap_flags, block ))
+        status = STATUS_SUCCESS;''','''    else if (!pw_heap_lfh_leave( (pw_heap_lfh_enter(), heap_free_block_lfh( heap, heap_flags, block )) ))  /* 05.91 */
+        status = STATUS_SUCCESS;''','An LFH free passes the heap gate and is counted (05.91, W303 run-0094).')
+revise('ntdll','heap','''        return heap_resize_block_lfh( block, flags, block_size, size, old_size, ret );''',
+       '''        return pw_heap_lfh_leave( (pw_heap_lfh_enter(), heap_resize_block_lfh( block, flags, block_size, size, old_size, ret )) );  /* 05.91 */''',
+       'An LFH resize passes the heap gate and is counted (05.91, W303 run-0094).')
+revise('ntdll','heap','''    if (info_class == (HEAP_INFORMATION_CLASS)PW_HEAP_GUEST)  /* alpha-1 (run-0203) */
+    {
+        if (!(heap = unsafe_heap_from_handle( handle, 0, &flags ))) return STATUS_INVALID_HANDLE;
+        if (size_out) *size_out = sizeof(void *);''','''    if (info_class == (HEAP_INFORMATION_CLASS)PW_HEAP_GATE)  /* 05.91 (W303 run-0094) */
+    {
+        /* for the thread that holds the gate and the process heap's lock: the threads waiting on that lock, and the
+         * LFH operations under way */
+        const RTL_CRITICAL_SECTION *cs = &process_heap->cs;
+
+        if (size_out) *size_out = sizeof(LONG);
+        if (size_in < sizeof(LONG)) return STATUS_BUFFER_TOO_SMALL;
+        if (cs->OwningThread != NtCurrentTeb()->ClientId.UniqueThread) return STATUS_RESOURCE_NOT_OWNED;
+        *(LONG *)info = cs->LockCount - (cs->RecursionCount - 1) + ReadNoFence( &pw_heap_lfh_inside );
+        return STATUS_SUCCESS;
+    }
+
+    if (info_class == (HEAP_INFORMATION_CLASS)PW_HEAP_GUEST)  /* alpha-1 (run-0203) */
+    {
+        if (!(heap = unsafe_heap_from_handle( handle, 0, &flags ))) return STATUS_INVALID_HANDLE;
+        if (size_out) *size_out = sizeof(void *);''','The heap gate\'s state can be read (05.91, W303 run-0094).')
+revise('ntdll','heap','''    if (info_class == (HEAP_INFORMATION_CLASS)PW_HEAP_GUEST)  /* alpha-1 (run-0203) */
+    {
+        if (size < sizeof(void *)) return STATUS_BUFFER_TOO_SMALL;''','''    if (info_class == (HEAP_INFORMATION_CLASS)PW_HEAP_GATE)  /* 05.91 (W303 run-0094) */
+    {
+        /* a guest closes the gate for its other threads (busy while another guest holds it); NULL opens it again, for
+         * the thread that closed it */
+        DWORD self = HandleToULong( NtCurrentTeb()->ClientId.UniqueThread );
+        void *guest;
+
+        if (size < sizeof(void *)) return STATUS_BUFFER_TOO_SMALL;
+        if (!(guest = *(void **)info))
+        {
+            if (self != pw_heap_gate_thread) return STATUS_RESOURCE_NOT_OWNED;
+            pw_heap_gate_thread = 0;
+            InterlockedExchangePointer( (void **)&pw_heap_gate_guest, NULL );
+            return STATUS_SUCCESS;
+        }
+        if (InterlockedCompareExchangePointer( (void **)&pw_heap_gate_guest, guest, NULL )) return STATUS_DEVICE_BUSY;
+        pw_heap_gate_thread = self;  /* this thread passes; it takes no heap lock in between */
+        return STATUS_SUCCESS;
+    }
+
+    if (info_class == (HEAP_INFORMATION_CLASS)PW_HEAP_GUEST)  /* alpha-1 (run-0203) */
+    {
+        if (size < sizeof(void *)) return STATUS_BUFFER_TOO_SMALL;''','The heap gate can be closed and opened (05.91, W303 run-0094).')
+revise('kernelbase','process','''static void WINAPI ps4_guest_exit_process( struct ps4_guest *guest, DWORD status )
+{''','''/* 05.91 (W303 run-0094): the guest whose exit is under way, and its exiting thread */
+static struct ps4_guest *volatile ps4_guest_exiting;
+static volatile DWORD ps4_guest_exiting_thread;
+
+/* 05.91 (W303 run-0094): the heap gate (the guest ntdll's heap.c revision). Closed for the exiting guest's other
+ * threads, and the process heap's lock taken once no thread waits on it and no LFH operation is under way (up to 2 s
+ * each); 2 when both are done, 1 with the gate only, 0 without the gate */
+#define PW_HEAP_GATE 0x505c
+static UINT ps4_guest_heap_gate_close( struct ps4_guest *guest )
+{
+    HANDLE heap = GetProcessHeap();
+    void *gate = guest;
+    LONG busy = -1;
+    int tries;
+
+    for (tries = 0; tries < 200; tries++)
+    {
+        if (!RtlSetHeapInformation( heap, (HEAP_INFORMATION_CLASS)PW_HEAP_GATE, &gate, sizeof(gate) )) break;
+        Sleep( 10 );  /* another guest's exit holds it */
+    }
+    if (tries == 200)
+    {
+        ERR( "PWGUEST heap_gate module=%p not closed: another exit holds it\\n", guest->module );
+        return 0;
+    }
+    for (tries = 0; tries < 2000; tries++)
+    {
+        RtlLockHeap( heap );
+        if (RtlQueryHeapInformation( heap, (HEAP_INFORMATION_CLASS)PW_HEAP_GATE, &busy, sizeof(busy), NULL )) busy = -1;
+        if (!busy) break;
+        RtlUnlockHeap( heap );
+        Sleep( 1 );
+    }
+    ERR( "PWGUEST heap_gate module=%p closed, process heap %s (tries=%d busy=%ld)\\n", guest->module,
+         busy ? "not locked" : "locked", tries, busy );
+    return busy ? 1 : 2;
+}
+
+static void ps4_guest_heap_gate_open( UINT state )
+{
+    HANDLE heap = GetProcessHeap();
+    void *gate = NULL;
+
+    if (state == 2) RtlUnlockHeap( heap );
+    if (state) RtlSetHeapInformation( heap, (HEAP_INFORMATION_CLASS)PW_HEAP_GATE, &gate, sizeof(gate) );
+}
+
+static void WINAPI ps4_guest_exit_process( struct ps4_guest *guest, DWORD status )
+{''','The heap gate in kernelbase (05.91, W303 run-0094).')
+revise('kernelbase','process','''    BOOL loader_locked;
+
+    ERR( "PS4 guest module %p exits status %lu\\n", guest->module, status );''','''    BOOL loader_locked, exiting_marked = FALSE;
+    UINT heap_gate;
+
+    ERR( "PS4 guest module %p exits status %lu\\n", guest->module, status );
+    /* 05.91 (W303 run-0094: POP.exe's Bink thread faulted during its exit, and its filter ran a second exit of the same
+     * guest at once): the guest's first exit ends every other thread of it, this one too; a second ends only itself */
+    {
+        struct ps4_guest *busy = InterlockedCompareExchangePointer( (void **)&ps4_guest_exiting, guest, NULL );
+
+        if (busy == guest && ps4_guest_exiting_thread != self)
+        {
+            ERR( "PWGUEST exit module=%p already under way (thread %04lx): this thread ends\\n", guest->module,
+                 ps4_guest_exiting_thread );
+            for (;;) NtTerminateThread( GetCurrentThread(), status );
+        }
+        if (!busy)
+        {
+            ps4_guest_exiting_thread = self;
+            exiting_marked = TRUE;
+        }
+    }''','A second exit of a guest that is already exiting ends only its own thread (05.91, W303 run-0094).')
+revise('kernelbase','process','''        ERR( "PS4 guest module %p: loader_lock=%u tries=%d\\n", guest->module, loader_locked, tries );
+    }
+    RtlEnterCriticalSection( &guest->lock );''','''        ERR( "PS4 guest module %p: loader_lock=%u tries=%d\\n", guest->module, loader_locked, tries );
+    }
+    heap_gate = ps4_guest_heap_gate_close( guest );  /* 05.91: after the loader lock, as a loader may allocate */
+    RtlEnterCriticalSection( &guest->lock );''','The exiting guest closes the heap gate before its other threads end (05.91, W303 run-0094).')
+revise('kernelbase','process','''        ERR( "PS4 guest module %p: other_threads_wait=%lu count=%u\\n", guest->module, wait, other_count );
+    }
+    if (loader_locked) LdrUnlockLoaderLock( 0, loader_magic );''','''        ERR( "PS4 guest module %p: other_threads_wait=%lu count=%u\\n", guest->module, wait, other_count );
+    }
+    ps4_guest_heap_gate_open( heap_gate );  /* 05.91 */
+    if (exiting_marked)
+    {
+        ps4_guest_exiting_thread = 0;
+        InterlockedExchangePointer( (void **)&ps4_guest_exiting, NULL );
+    }
+    if (loader_locked) LdrUnlockLoaderLock( 0, loader_magic );''','The heap gate opens once the exiting guest\'s other threads are gone (05.91, W303 run-0094).')
 
 def build(arch,work,out):
     for folder in (work,out):folder.mkdir(parents=True,exist_ok=True)

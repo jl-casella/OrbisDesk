@@ -213,6 +213,10 @@ command[1:1]=['--wrap=setsockopt','--wrap=getsockopt',str(sockopt)]
 # filled from pthread_create, this link only; tools/build-wine-delete-server.py revises server/ptrace.c).
 threads=work/'pw_wine_threads.o';run([*flags,'-c',ROOT/'platform/ps4/pw_wine_threads.c','-o',threads])
 command[1:1]=['--wrap=pthread_create',str(threads)]
+# 05.51 (05.50 run-0150, Cyberpunk 2077): a direct map at NULL that fails (the kernel's default range is full) is
+# asked again from Crema's GPU window hint, 256 GiB (platform/ps4/pw_map_hint.c, this link only)
+map_hint=work/'pw_map_hint.o';run([*flags,'-c',ROOT/'platform/ps4/pw_map_hint.c','-o',map_hint])
+command[1:1]=['--wrap=sceKernelMapDirectMemory',str(map_hint)]
 # 05.17: the stall sampler (platform/ps4/pw_stall_sample.c): SIGPROF to running Wine threads, only with
 # /data/orbisdesk/stallsample.on (native/wine_hardware.c sets PW_STALLSAMPLE)
 stall_sample=work/'pw_stall_sample.o';run([*flags,'-c',ROOT/'platform/ps4/pw_stall_sample.c','-o',stall_sample])
