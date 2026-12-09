@@ -390,6 +390,16 @@ revise('user32','class','''    atom = NtUserRegisterClassExWOW( wc, &name, &vers
 # was when it closes, if the cursor is still over it (a click on one of its buttons), which Windows does not do.
 revise('user32','dialog','''static HWND DIALOG_CreateIndirect( HINSTANCE hInst, LPCVOID dlgTemplate,''','''/* OrbisDesk #215: Snap To; where the cursor was, kept for the way back (0 when absent: the bits are flipped) */
 static const WCHAR pw_snap_prop[] = L"OrbisDeskSnapFrom";
+/* a push button that is shown and enabled */
+static BOOL pw_snap_push_button( HWND child )
+{
+    WCHAR name[8];
+    LONG style = GetWindowLongW( child, GWL_STYLE );
+
+    if (!(style & WS_VISIBLE) || (style & WS_DISABLED)) return FALSE;
+    if (!GetClassNameW( child, name, ARRAY_SIZE(name) ) || wcsicmp( name, L"Button" )) return FALSE;
+    return (style & BS_TYPEMASK) == BS_PUSHBUTTON || (style & BS_TYPEMASK) == BS_DEFPUSHBUTTON;
+}
 static void pw_snap_to_default( HWND hwnd )
 {
     BOOL snap = FALSE;
@@ -400,19 +410,15 @@ static void pw_snap_to_default( HWND hwnd )
 
     if (!SystemParametersInfoW( SPI_GETSNAPTODEFBUTTON, 0, &snap, 0 ) || !snap) return;
     if (GetWindowLongW( hwnd, GWL_STYLE ) & WS_CHILD || !IsWindowVisible( hwnd ) || IsIconic( hwnd )) return;
-    /* the default button (DM_GETDEFID), else the first push button that is shown and enabled */
-    if (HIWORD(id = SendMessageW( hwnd, DM_GETDEFID, 0, 0 )) == DC_HASDEFID)
+    /* the button Enter presses: the push button with the focus, which a dialog draws as its default (Add/Remove
+     * Programs' Install inside its property sheet, 05.53 hardware test: DM_GETDEFID said the sheet's OK); else the
+     * default button (DM_GETDEFID); else the first push button that is shown and enabled */
+    if ((child = GetFocus()) && IsChild( hwnd, child ) && pw_snap_push_button( child )) button = child;
+    if (!button && HIWORD(id = SendMessageW( hwnd, DM_GETDEFID, 0, 0 )) == DC_HASDEFID)
         button = GetDlgItem( hwnd, LOWORD(id) );
     if (button && (!IsWindowVisible( button ) || !IsWindowEnabled( button ))) button = 0;
     for (child = GetWindow( hwnd, GW_CHILD ); !button && child; child = GetWindow( child, GW_HWNDNEXT ))
-    {
-        WCHAR name[8];
-        LONG style = GetWindowLongW( child, GWL_STYLE );
-
-        if (!(style & WS_VISIBLE) || (style & WS_DISABLED)) continue;
-        if (!GetClassNameW( child, name, ARRAY_SIZE(name) ) || wcsicmp( name, L"Button" )) continue;
-        if ((style & BS_TYPEMASK) == BS_PUSHBUTTON || (style & BS_TYPEMASK) == BS_DEFPUSHBUTTON) button = child;
-    }
+        if (pw_snap_push_button( child )) button = child;
     if (!button || !GetWindowRect( button, &rect ) || !GetCursorPos( &was )) return;
     SetPropW( hwnd, pw_snap_prop, (HANDLE)(ULONG_PTR)(MAKELONG( was.x, was.y ) ^ 0x80008000) );
     NtUserSetCursorPos( (rect.left + rect.right) / 2, (rect.top + rect.bottom) / 2 );
