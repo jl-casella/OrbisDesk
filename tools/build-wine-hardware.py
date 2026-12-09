@@ -1156,6 +1156,14 @@ text=text[:overrides]+'"dxgi"="native,builtin"\n'+text[overrides:]
 # its default list (pulse, alsa, oss, coreaudio) has none that exists here.
 if '[Software\\\\Wine\\\\Drivers]' in text:raise SystemExit('user.reg: unexpected Drivers key')
 text+='\n[Software\\\\Wine\\\\Drivers] 1793390636\n#time=1dd68a9cb52bf36\n"Audio"="ps4"\n'
+# DMC HD Collection (05.54): the PS4 runtime ships the FFmpeg-backed winedmo ASF reader, not Wine's
+# GStreamer byte-stream handler. A fresh prefix must therefore route ASF files to winedmo even when
+# no per-title setting exists; otherwise MFCreateSourceReaderFromURL selects an unavailable GStreamer
+# handler and DMC dereferences a null source reader. Existing prefixes receive this build-owned key
+# through upload-hardware.py's normal user.reg merge.
+if '[Software\\\\Wine\\\\MediaFoundation]' in text:
+    raise SystemExit('user.reg: unexpected MediaFoundation key')
+text+='\n[Software\\\\Wine\\\\MediaFoundation] 1793390636\n#time=1dd68a9cb52bf36\n"DisableGstByteStreamHandler"=dword:00000001\n'
 # W207 (phase 9): no AppDefaults\palemoon.exe. Pale Moon runs as a guest of explorer, without
 # restarting the title (the user's choice, W205; W183-W204 relaunched it with OrbisRunsAlone="Y").
 # A guest runs under explorer.exe's AppDefaults, so palemoon.exe's DllOverrides (W184) never applied.
