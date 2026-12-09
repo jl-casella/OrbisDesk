@@ -1,0 +1,33 @@
+{
+  "schema": 1,
+  "game": "Devil May Cry 3",
+  "exe": "dmc3.exe",
+  "source": "other",
+  "bits": "32",
+  "status": "playable-issues",
+  "orbisdesk": {
+    "version": "05.58",
+    "release": "BETA-1"
+  },
+  "console": {
+    "model": "ps4-pro",
+    "firmware": "12.50"
+  },
+  "execution_mode": "guest",
+  "overlay": {
+    "fps_limit": "30",
+    "renderer": "default",
+    "controller": "generic",
+    "cursor": "game",
+    "key_mapping": "none",
+    "frame_gen": false,
+    "stretch": false,
+    "swap_sticks": false,
+    "swap_buttons": false,
+    "right_stick_mouse": false
+  },
+  "comment": "Rename the game-relative folder data/dmc3/Video to data/dmc3/Video_old to skip the broken WMV videos. With that workaround, the game is playable; video playback is not working.",
+  "date": "2026-12-09",
+  "source_issue": 256,
+  "exported": false
+}
