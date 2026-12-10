@@ -31,6 +31,7 @@
 #include "pop_loader_spawn.h"
 #include "hw_gpu_env.h"  /* 05.09: RADV/ACO/DXVK switches without a rebuild */
 #include "hw_dxvk_defaults.h"  /* 05.18: DXVK options for every program in the title */
+#include "hw_mangohud_exclude.h"  /* the programs MangoHud is never shown for (also kernelbase's, build-guest-hw.py) */
 #include "home_link.h"  /* PS4 Home-screen tiles: a forwarder's request, the session marker (docs/HOME_TILES.md) */
 #include <limits.h>
 #include <pthread.h>
@@ -1666,6 +1667,24 @@ int main(void)
      * before this variable): an escape hatch, and not a path anything here writes. */
     static char mangohud_conf[]="--env=MANGOHUD_CONFIGFILE=C:\\users\\orbis\\AppData\\Roaming\\MangoHud\\MangoHud.conf";
     args[argc++]=mangohud_conf;
+    {   /* 06.01: a program on MangoHud's exclusion list (tools/build-guest-hw.py ps4_guest_no_hud) started on its own
+         * gets DISABLE_MANGOHUD=1 here, which the layer's manifest honours. The kernelbase answer for such a program
+         * did not reach its Vulkan loader: MDK (MDKD3D.EXE, translator mode, alone) loaded the i386 layer and faulted at
+         * libMangoHud.dll+0x9352 again (06.00 run-0233, no "PWGUEST mangohud excluded" line; 05.07 run-0230 the same). */
+        static const char *const no_hud[]={HW_MANGOHUD_EXCLUDED};  /* hw_mangohud_exclude.h, kernelbase's list too */
+        static char disable_hud[]="--env=DISABLE_MANGOHUD=1";
+        const char *path=exe_arg+sizeof("--wine-exe=")-1,*base=path;
+        for(const char *at=path;*at;at++) if(*at=='\\' || *at=='/') base=at+1;
+        for(unsigned i=0;i<sizeof(no_hud)/sizeof(no_hud[0]);i++) {
+            const char *a=base,*b=no_hud[i];
+            while(*a && *b && (*a|0x20)==*b) a++,b++;
+            if(!*a && !*b) {
+                args[argc++]=disable_hud;
+                note(HW_BUILD " PWHUD excluded program=%s: DISABLE_MANGOHUD=1\n",base);
+                break;
+            }
+        }
+    }
     /* W087: wined3d without 3D, so dxgi only enumerates (the Khronos loader verifies registry
      * drivers with a DXGI factory, and MangoHud asks it for the GPU); its OpenGL init failed
      * and left no adapter (W086: VK_ERROR_INCOMPATIBLE_DRIVER).

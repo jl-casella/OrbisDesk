@@ -26,6 +26,10 @@ ROOT=pathlib.Path(__file__).resolve().parents[1]
 SOURCE=ROOT/'.deps/wine/source';BUILD=ROOT/'.deps/wine/runtime/build'
 overlay=ROOT/'.deps/wine/guest-hw-overlay';work=ROOT/'build/guest-hw';out=ROOT/'out/guest-hw'
 def sha(path):return hashlib.sha256(pathlib.Path(path).read_bytes()).hexdigest()
+# The programs MangoHud is never shown for: native/hw_mangohud_exclude.h, the one list (the launcher includes it too)
+NO_HUD_HEADER=ROOT/'native/hw_mangohud_exclude.h'
+NO_HUD=re.findall(r'"([a-z0-9_.-]+\.exe)"',re.sub(r'/\*.*?\*/','',NO_HUD_HEADER.read_text(),flags=re.S))
+if not NO_HUD:raise SystemExit('no program names in native/hw_mangohud_exclude.h')
 commit=subprocess.check_output(['git','-C',str(SOURCE),'rev-parse','HEAD'],text=True).strip()
 if commit!=json.loads((ROOT/'sources.lock.json').read_text())['sources']['wine']['commit']:
     raise SystemExit('Wine source is not the pinned revision')
@@ -5485,11 +5489,13 @@ revise('kernelbase','process','''        for (k = 0; k < live_dir_count; k++)
 # so with SeaMonkey in front the report went 0 and 1 (window=0x900ba presented=0) and ESTADISTICAS toggled the
 # overlay's own readout instead of MangoHud: MangoHud could not be hidden. The window in front keeps the state it had
 # while it presented until another window comes in front.
+# The list itself is native/hw_mangohud_exclude.h (NO_HUD above), which native/wine_hardware.c includes too: a program on
+# it started on its own also gets DISABLE_MANGOHUD=1 from the launcher. Add a program there only.
 revise('kernelbase','process','''#ifdef _WIN64
 /* W242: MangoHud counts for the program in front only (W240: one 64-bit program loaded it, and the''','''/* 04.26: the programs for which MangoHud is never shown (tools/build-guest-hw.py), by the guest EXE's file name */
 static BOOL ps4_guest_no_hud( struct ps4_guest *guest )
 {
-    static const WCHAR *const excluded[] = { L"seamonkey.exe", L"mdkd3d.exe", L"tq.exe" };
+    static const WCHAR *const excluded[] = { '''+', '.join('L"%s"'%n for n in NO_HUD)+''' };
     void *module = guest ? guest->module : NtCurrentTeb()->Peb->ImageBaseAddress;  /* alone: the main program */
     LDR_DATA_TABLE_ENTRY *mod;
     UINT i;
@@ -8832,6 +8838,7 @@ def build(arch,work,out):
                                  'platform/ps4/pw_regworker_start.inc.c':sha(ROOT/'platform/ps4/pw_regworker_start.inc.c')},
               'quiescence_sources':{name:sha(ROOT/name) for name in ('platform/ps4/pw_thread_quiesce.h','platform/ps4/pw_guest_quiesce.inc.c')},
               'compiler_sources':{name:sha(ROOT/name) for name in ('platform/ps4/pw_compiler_policy.h','platform/ps4/pw_compiler_guest.inc.c')},
+              'mangohud_exclusion_sources':{'native/hw_mangohud_exclude.h':sha(NO_HUD_HEADER)},
               'fault_context_sources':{'platform/ps4/pw_guest_fault_context.inc.c':sha(ROOT/'platform/ps4/pw_guest_fault_context.inc.c')},
               'input_sha256':{str((ROOT/'platform/ps4'/p.name).relative_to(ROOT)):sha(p) for p in
                               (overlay/'kernelbase/pw_execution_mode.h',overlay/'kernelbase/pw_execution_policy.h',
