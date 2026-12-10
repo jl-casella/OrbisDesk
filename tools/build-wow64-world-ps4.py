@@ -1106,6 +1106,11 @@ replace('virtual','''    /* Compute the alloc type flags */
     /* Compute the alloc type flags */
 
     if (!(type & (MEM_COMMIT | MEM_RESERVE | MEM_RESET))''')
+replace('virtual','''    LARGE_INTEGER offset;
+    sigset_t sigset;''','''    LARGE_INTEGER offset;
+    sigset_t sigset;
+    ULONG_PTR guest_limit;''','Track the guest section-map ceiling (W303).')
+
 replace('virtual','''    offset.QuadPart = offset_ptr ? offset_ptr->QuadPart : 0;
 
     if (pe_mapping)''','''    offset.QuadPart = offset_ptr ? offset_ptr->QuadPart : 0;
