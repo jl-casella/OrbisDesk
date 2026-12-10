@@ -2,6 +2,7 @@
 // S4's installer (steam_install.h).
 #include "../../platform/ps4/pw_trace.h"  // diagnostic lines only with traces
 #include "steam_install.h"
+#include "orbis/orbis_rmdir.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -1218,7 +1219,7 @@ void RemoveEntries(const std::string& root, const std::string& relative, Uninsta
     if (probe >= 0) {
       close(probe);
       RemoveEntries(root, inner, result, progress);
-      if (rmdir(path.c_str())) fail(inner, errno);
+      if (pw_steam_rmdir(path.c_str())) fail(inner, errno);
       else ++result->folders;
     } else if (unlink(path.c_str())) {
       fail(inner, errno);
@@ -1240,7 +1241,7 @@ UninstallResult RemoveGameFolder(const std::string& root, NoteFn note, void (*pr
       result.failures = 1;
       result.first_errno = errno;
       result.first_failure = kRecord;
-    } else if (rmdir(root.c_str())) {
+    } else if (pw_steam_rmdir(root.c_str())) {
       result.failures = 1;
       result.first_errno = errno;
       result.first_failure = ".";
