@@ -282,7 +282,7 @@ enum {STICK_UP=1,STICK_DOWN=2,STICK_LEFT=4,STICK_RIGHT=8,RSTICK_UP=16,RSTICK_DOW
 static struct {uint32_t button,stick,vk;} profile_keys[PROFILE_KEYS];
 static unsigned profile_count;
 static int profile_active,profile_stick_mouse,profile_touchpad;
-static uint32_t stick_keys_down,profile_buttons;
+static uint32_t stick_keys_down,profile_buttons,profile_sticks;
 /* W182: sources holding each key. In W181 two sources on one key (cross and the stick up, both
  * VK_UP in SMK's profile) sent their own up: letting go of one released the key while the other
  * still held it, and the kart stopped accelerating. A key goes down with its first source and up
@@ -412,8 +412,8 @@ void pw_hw_pad_profile(const char *exe)
     }
     profile_active=profile_count>0 || stick_set;
     /* 05.23: the buttons that send keys, which games then read released */
-    profile_buttons=0;
-    for(unsigned i=0;i<profile_count;i++) profile_buttons|=profile_keys[i].button;
+    profile_buttons=0;profile_sticks=0;
+    for(unsigned i=0;i<profile_count;i++) profile_buttons|=profile_keys[i].button,profile_sticks|=profile_keys[i].stick;
     if(profile_active || rstick_mouse) snprintf(profile_name,sizeof(profile_name),"%s",base);
     fprintf(stderr,"PWPAD profile=%s keys=%u stick=%s rstick=%s speed=%d deadzone=%d\n",base,profile_count,
             profile_stick_mouse?"mouse":"keys",rstick_mouse?"mouse":"-",rstick_speed,rstick_deadzone);
@@ -548,7 +548,7 @@ static void profile_reset(uint32_t *previous)
     for(unsigned i=0;i<sizeof(pad_map)/sizeof(pad_map[0]);i++)
         if(*previous&pad_map[i].button) push(pad_map[i].type,pad_map[i].code,0,"pad");
     *previous=0;
-    stick_keys_down=0;profile_buttons=0;profile_count=0;profile_active=0;profile_stick_mouse=0;profile_touchpad=0;profile_name[0]=0;
+    stick_keys_down=0;profile_buttons=0;profile_sticks=0;profile_count=0;profile_active=0;profile_stick_mouse=0;profile_touchpad=0;profile_name[0]=0;
     rstick_mouse=0;rstick_speed=RSTICK_SPEED;rstick_deadzone=DEADZONE;rstick_fx=rstick_fy=0;  /* W248 */
 }
 static void profile_apply_request(uint32_t *previous)
@@ -607,6 +607,13 @@ static int poll_controller(unsigned reads,uint32_t *previous,int *moved)
     pw_pad_game_view(&game,input);
     /* 05.23: a button the key profile maps sends its key, in game mode too (below), and games no longer see it */
     pw_pad_hide_buttons(&game,profile_buttons);
+    /* issue 278 (Oblivion, which reads the pad as a DirectInput joystick too): a stick whose directions send keys, or
+     * the profile's mouse look, reads centred for the game, or the game would move by its own stick handling as well
+     * as by the keys. Not in game mode (XInput), where the stick keys are released and the game has the stick. */
+    pw_pad_hide_sticks(&game,!game_mode && profile_active && !profile_stick_mouse &&
+                                 (profile_sticks&(STICK_UP|STICK_DOWN|STICK_LEFT|STICK_RIGHT)),
+                       rstick_mouse || (!game_mode && profile_active &&
+                                        (profile_sticks&(RSTICK_UP|RSTICK_DOWN|RSTICK_LEFT|RSTICK_RIGHT))));
     /* W178: the state xinput reads; a new packet number whenever an input changed */
     pthread_mutex_lock(&pad_state_lock);
     if(pad_last.buttons!=game.buttons || pad_last.connected!=game.connected ||
