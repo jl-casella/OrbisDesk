@@ -5,6 +5,7 @@
 #include <chrono>
 #include <cstdint>
 #include <cstring>
+#include "orbis/orbis_rmdir.h"
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -13,18 +14,6 @@
 #include <unistd.h>
 #ifndef STEAM_HOST
 #include <orbis/libkernel.h>
-// The PS4 SDK's POSIX rmdir import resolves to a libkernel_sys NID that is not
-// implemented by this firmware. Route native Steam-hosted cleanup (including
-// Playden's Cloud backend, which is linked into the same object) through the
-// supported SCE entry point instead. Keep host tests on the host libc.
-extern "C" int rmdir(const char* path) {
-  if (!path) { errno = EINVAL; return -1; }
-  const auto result = sceKernelRmdir(path);
-  if (result == 0) return 0;
-  const auto code = static_cast<std::uint32_t>(result);
-  errno = (code >> 16) == 0x8002 ? static_cast<int>(code & 0xffff) : EIO;
-  return -1;
-}
 #endif
 
 namespace orbisdesk {
@@ -173,13 +162,13 @@ bool RemoveOwned(const std::string& root,const std::string& token) {
     std::vector<std::string> names;int error=0;
     for(;;){errno=0;auto e=readdir(d);if(!e){error=errno;break;}std::string n=e->d_name;if(n!="."&&n!=".."&&!(path==root&&(n==token_name||n==record_name)))names.push_back(n);}
     closedir(d);if(error)return false;
-    for(const auto& n:names){auto p=path+"/"+n;if(Directory(p)){if(!remove(p)||rmdir(p.c_str()))return false;}else if(unlink(p.c_str()))return false;}
+    for(const auto& n:names){auto p=path+"/"+n;if(Directory(p)){if(!remove(p)||pw_steam_rmdir(p.c_str()))return false;}else if(unlink(p.c_str()))return false;}
     return true;
   };
   if(!remove(root))return false;
   if(unlink((root+"/"+record_name).c_str())&&errno!=ENOENT)return false;
   if(unlink((root+"/"+token_name).c_str()))return false;
-  return !rmdir(root.c_str());
+  return !pw_steam_rmdir(root.c_str());
 }
 bool SafeInstallDir(const std::string& value) {
   if(value.empty()||value=="."||value==".."||value.size()>180)return false;
@@ -481,7 +470,7 @@ bool FinishGameMove(std::uint32_t app,MoveProgress* progress,std::string* error,
   if(PathExists(f[0])){
     // A crash between removing the token and rmdir leaves an empty reservation.
     // Without the token, only rmdir is allowed: never recurse into unowned data.
-    const bool removed=Owned(f[0],f[2])?RemoveOwned(f[0],f[2]):!rmdir(f[0].c_str());
+    const bool removed=Owned(f[0],f[2])?RemoveOwned(f[0],f[2]):!pw_steam_rmdir(f[0].c_str());
     if(!removed)return fail("GAME MOVED, BUT THE OLD COPY COULD NOT BE REMOVED. RETRY CLEANUP.");
   }
   unlink((f[1]+"/"+token_name).c_str());
@@ -520,7 +509,7 @@ MoveResult MoveInstalledGame(std::uint32_t app,const std::string& source,GameSto
   if(!existing){
     if(PathExists(stage)&&!RemoveOwned(stage,token))return fail("COULD NOT RESET THE PREVIOUS PARTIAL COPY.");
     if(mkdir(stage.c_str(),0777))return fail("COULD NOT CREATE THE MOVE FOLDER.");
-    if(!Write(stage+"/"+token_name,token)){rmdir(stage.c_str());return fail("COULD NOT CREATE THE MOVE FOLDER.");}
+    if(!Write(stage+"/"+token_name,token)){pw_steam_rmdir(stage.c_str());return fail("COULD NOT CREATE THE MOVE FOLDER.");}
     for(const auto& rel:dirs)if(!GameStorageAvailable(target)||mkdir((stage+"/"+rel).c_str(),0777))return fail("DESTINATION DRIVE DISCONNECTED OR FOLDER CREATION FAILED.");
     // Native worker stacks are smaller than host defaults. Keep bulk I/O on the heap.
     p->phase=1;std::vector<char> buffer(262144);
@@ -559,7 +548,7 @@ MoveResult MoveInstalledGame(std::uint32_t app,const std::string& source,GameSto
   if (pw_trace_on()) note("PWSTEAM storage move phase=commit");
   if(!existing){
     if(mkdir(dest.c_str(),0777))return fail("DESTINATION ALREADY EXISTS; SOURCE KEPT.");
-    if(rename(stage.c_str(),dest.c_str())){rmdir(dest.c_str());return fail("COULD NOT PUBLISH THE VERIFIED COPY; SOURCE KEPT.");}
+    if(rename(stage.c_str(),dest.c_str())){pw_steam_rmdir(dest.c_str());return fail("COULD NOT PUBLISH THE VERIFIED COPY; SOURCE KEPT.");}
   }
   STORAGE_HOOK("destination_published",dest);
   if(!RecordMatches(dest,app)||!shortcuts(dest))return fail("COULD NOT UPDATE THE GAME SHORTCUTS; SOURCE KEPT. RESUME THE MOVE.");
