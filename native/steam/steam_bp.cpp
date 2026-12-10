@@ -106,7 +106,8 @@ float Painter::ButtonWidth(const std::string& label, bool primary, int icon) con
   return 56 + Width(20, label, primary) + (icon >= 0 ? 32 : 0);
 }
 
-float Painter::ButtonAt(float x, float y, const std::string& label, bool primary, bool focus, bool disabled, int icon) {
+float Painter::ButtonAt(float x, float y, const std::string& label, bool primary, bool focus, bool disabled, int icon,
+                        bool accent) {
   const float size = 20, h = 60;
   const float icon_w = icon >= 0 ? 32 : 0;
   const float w = ButtonWidth(label, primary, icon);
@@ -117,7 +118,9 @@ float Painter::ButtonAt(float x, float y, const std::string& label, bool primary
     sd_round(c_, x - 7, y - 7, w + 14, h + 14, 14, Alpha(kAccent, alpha));
     sd_round(c_, x - 4, y - 4, w + 8, h + 8, 12, kBottom);
   }
-  const bool lit = focus && !disabled;  // a disabled button keeps its dimmed raised look; the ring shows the focus
+  // a disabled button keeps its dimmed raised look; the ring shows the focus. `accent`: a screen's main action that the
+  // pad never selects (ADD on the found list, run by OPTIONS) keeps the fill, dimmed when disabled, as before #217
+  const bool lit = (focus && !disabled) || accent;
   sd_round(c_, x, y, w, h, 9, Alpha(lit ? kAccent : kRaise, alpha));
   const std::uint32_t ink = lit ? 0xff04121f : kInk;
   if (icon >= 0) sd_icon(c_, icon, x + 26, y + 18, 24, Alpha(ink, alpha));
@@ -854,7 +857,7 @@ void DrawFound(Painter& p, const FoundView& view) {
   if (first + shown < count) More(p, 1500, 690);
   p.Wrap(312, 700, 1300, 17, 25, kDim, view.note, 2);
   const std::string add = ticked == 1 ? "ADD 1 GAME" : "ADD " + std::to_string(ticked) + " GAMES";
-  const float w = p.ButtonAt(310, 780, add, true, false, ticked == 0);
+  const float w = p.ButtonAt(310, 780, add, true, false, ticked == 0, -1, true);
   p.ButtonAt(310 + w + 16, 780, "BROWSE FOR AN EXE...", false, false, false);
   p.HintBar(view.hints);
 }
