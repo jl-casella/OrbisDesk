@@ -1635,6 +1635,14 @@ NonSteamSeedRoute PrepareNonSteamRegistrySeed(const Game& game, orbisdesk::Launc
 
 // Play, and a Cloud game's shortcut, tile or steam://run (ServeOnlineRequest, with its arguments): true once the game
 // started and ended.
+#include "steam_layouts.inc.cpp"
+
+// "store:<app>": the Steam app a non-Steam game's cover came from, for its community controller layout
+std::uint32_t NonSteamStoreApp(const Game& game) {
+  if (game.ns.cover.compare(0, 6, "store:") != 0) return 0;
+  return static_cast<std::uint32_t>(strtoul(game.ns.cover.c_str() + 6, nullptr, 10));
+}
+
 bool PlayGame(Shell& shell, const Game& game, const std::string& extra_arguments) {
   const auto with_arguments = [&](orbisdesk::LaunchEntry entry) {
     if (!extra_arguments.empty()) entry.arguments += (entry.arguments.empty() ? "" : " ") + extra_arguments;
@@ -1651,6 +1659,7 @@ bool PlayGame(Shell& shell, const Game& game, const std::string& extra_arguments
     entry.image = game.ns.program;
     entry.arguments = game.ns.options;
     entry.directory = game.ns.folder.empty() ? orbisdesk::WindowsFolder(game.ns.program) : game.ns.folder;
+    FetchSteamLayout(shell, NonSteamStoreApp(game), game.ns.program);  // issue 278
     const auto seed_route = PrepareNonSteamRegistrySeed(game, &entry);
     if (seed_route == NonSteamSeedRoute::kError) {
       StorageMessage("PLAY\n" + game.name + "\nTHE TITLE REGISTRY SEED COULD NOT BE PREPARED.");
@@ -1663,6 +1672,10 @@ bool PlayGame(Shell& shell, const Game& game, const std::string& extra_arguments
   if (!orbisdesk::ReadInstallRecord(root, &record)) {
     StorageMessage("PLAY\n" + game.name + "\nTHE GAME'S INSTALL RECORD COULD NOT BE READ. VERIFY IT WITH VERIFY AND UPDATE.");
     return false;
+  }
+  {  // issue 278: the community controller layout, named after the executable Direct mode starts
+    const auto program = orbisdesk::ChooseLaunchEntry(record.launches, record.checks, root, record.language, false);
+    if (program.ok) FetchSteamLayout(shell, game.app, program.image);
   }
   // 05.84: a mode the overlay's STEAM tab kept while the game ran from its tile or shortcut, not applied yet
   ApplyPendingLaunchMode(game);
