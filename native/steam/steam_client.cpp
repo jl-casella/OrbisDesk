@@ -31,6 +31,7 @@
 #include <unistd.h>
 
 #include <strings.h>
+#include <dirent.h>
 
 #include <algorithm>
 #include <atomic>

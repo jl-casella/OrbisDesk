@@ -31,6 +31,7 @@
 #include "pop_loader_spawn.h"
 #include "hw_gpu_env.h"  /* 05.09: RADV/ACO/DXVK switches without a rebuild */
 #include "hw_dxvk_defaults.h"  /* 05.18: DXVK options for every program in the title */
+#include "hw_mangohud_exclude.h"  /* the programs MangoHud is never shown for (also kernelbase's, build-guest-hw.py) */
 #include "home_link.h"  /* PS4 Home-screen tiles: a forwarder's request, the session marker (docs/HOME_TILES.md) */
 #include <limits.h>
 #include <pthread.h>
@@ -1206,14 +1207,54 @@ static size_t reg_key_at(const char *p,const char **name)
     if(!end || (nl && nl<end)) return 0;
     *name=p+1;return (size_t)(end-p-1);
 }
+/* Locate the default-value line in one registry block. */
+static int reg_default_line(const char *data,size_t size,const char *key,const char **line,size_t *line_size)
+{
+    struct reg_key wanted={key,strlen(key)};
+    for(size_t pos=0;pos<size;) {
+        size_t end=pos;while(end<size && data[end]!='\n')end++;
+        if(data[pos]=='[') {
+            const char *name=NULL;size_t len=reg_key_at(data+pos,&name);
+            if(len && reg_key_equal(&wanted,name,len)) {
+                size_t block_end=end<size?end+1:end;
+                while(block_end<size && data[block_end]!='[') {
+                    size_t line_end=block_end;while(line_end<size && data[line_end]!='\n')line_end++;
+                    if(line_end-block_end>=2 && data[block_end]=='@' && data[block_end+1]=='=') {
+                        *line=data+block_end;*line_size=line_end+(line_end<size?1:0)-block_end;return 1;
+                    }
+                    block_end=line_end+(line_end<size?1:0);
+                }
+                return 0;
+            }
+        }
+        pos=end+(end<size?1:0);
+    }
+    return 0;
+}
+/* Update only a chosen default command from the build registry. This deliberately
+ * does not replace other values or keys in the user's persisted registry. */
+static int reg_sync_default(char *out,size_t *used,size_t capacity,const char *build,size_t build_size,const char *key)
+{
+    const char *source=NULL,*target=NULL;size_t source_size=0,target_size=0;
+    if(!reg_default_line(build,build_size,key,&source,&source_size) ||
+       !reg_default_line(out,*used,key,&target,&target_size)) return 0;
+    size_t offset=(size_t)(target-out);
+    if(source_size==target_size && !memcmp(target,source,target_size)) return 0;
+    if(source_size>capacity || *used-target_size>capacity-source_size) return -1;
+    memmove(out+offset+source_size,out+offset+target_size,*used-offset-target_size+1);
+    memcpy(out+offset,source,source_size);
+    *used=*used-target_size+source_size;
+    return 1;
+}
 static void merge_system_reg(void)
 {
     static const char live_path[]="/data/wine-prefix/system.reg",build_path[]="/data/wine-prefix/system.reg.build",
                       temp_path[]="/data/wine-prefix/system.reg.merge",marker_path[]=HW_DIR "/system-reg-merged.txt";
-    /* once per build: Wine does not save every key back (value-less parents, device keys it
-     * enumerates again), and merging those at each start would rewrite system.reg each time */
-    int marker=open(marker_path,O_RDONLY);
-    if(marker>=0) {close(marker);note(HW_BUILD " system_reg_merge already_done\n");return;}
+    /* Add general build keys once: Wine does not save every key back (value-less parents, device
+     * keys it enumerates again). The two configured URL handlers are synchronized separately. */
+    int marker=open(marker_path,O_RDONLY),already_done=marker>=0;
+    if(marker>=0) close(marker);
+    if(already_done) note(HW_BUILD " system_reg_merge already_done; syncing browser handlers\n");
     size_t live_size=0,build_size=0;
     char *build=read_whole(build_path,&build_size),*live=build?read_whole(live_path,&live_size):NULL;
     if(!build || !live || strncmp(live,"WINE REGISTRY Version 2",23) || strncmp(build,"WINE REGISTRY Version 2",23)) {
@@ -1225,12 +1266,14 @@ static void merge_system_reg(void)
     size_t slots=1;
     unsigned build_lines=0;
     for(const char *p=live;p;p=strchr(p,'\n')) {if(*p=='\n')p++;if(*p=='[')live_keys++;}
-    for(const char *p=build;p;p=strchr(p,'\n')) {if(*p=='\n')p++;if(*p=='[')build_lines++;}
+    for(const char *p=build;p;p=strchr(p,'\n')) {if(*p=='\n')p++;if(*p=='['){build_lines++;build_keys++;}}
     /* W230: room for the live keys and every build key it may add; sized for the live ones
      * only, a small live file and a large build one filled the table and the probe never ended */
     while(slots<((size_t)live_keys+build_lines)*2+16) slots<<=1;
     struct reg_key *table=calloc(slots,sizeof(*table));
-    char *out=table?malloc(live_size+build_size+2):NULL;
+    /* W304: the two URL command values can grow when the configured browser profile is added. */
+    size_t out_capacity=live_size+build_size+2048;
+    char *out=table?malloc(out_capacity+1):NULL;
     if(!out) {note(HW_BUILD " system_reg_merge no_memory\n");free(table);free(build);free(live);return;}
     for(const char *p=live;p && *p;) {
         const char *name;size_t len=reg_key_at(p,&name);
@@ -1244,11 +1287,10 @@ static void merge_system_reg(void)
     memcpy(out,live,live_size);size_t used=live_size;
     if(used && out[used-1]!='\n') out[used++]='\n';
     /* each build block runs from its key line to the next key line */
-    for(const char *p=build;p && *p;) {
+    for(const char *p=already_done?NULL:build;p && *p;) {
         const char *name;size_t len=reg_key_at(p,&name);
         const char *next=strchr(p,'\n');next=next?next+1:p+strlen(p);
         if(!len) {p=next;continue;}
-        build_keys++;
         const char *end=next;int values=0;
         while(*end && *end!='[') {
             if(*end=='"' || *end=='@') values=1;
@@ -1265,6 +1307,15 @@ static void merge_system_reg(void)
         }
         p=end;
     }
+    out[used]=0;
+    unsigned updated=0;
+    static const char *const browser_keys[]={"Software\\\\Classes\\\\http\\\\shell\\\\open\\\\command",
+                                            "Software\\\\Classes\\\\https\\\\shell\\\\open\\\\command"};
+    for(unsigned i=0;i<sizeof(browser_keys)/sizeof(browser_keys[0]);i++) {
+        int r=reg_sync_default(out,&used,out_capacity,build,build_size,browser_keys[i]);
+        if(r<0) {note(HW_BUILD " system_reg_merge browser_handler_capacity key=%u\n",i);}
+        else updated+=(unsigned)r;
+    }
     int rc=0;
     /* W230: never write unless both files look whole (the prefix's registry is about 1.4 MB and
      * 7000 keys); a cut read would replace system.reg with a fragment (W229) */
@@ -1274,7 +1325,7 @@ static void merge_system_reg(void)
              live_size,build_size,live_keys,build_keys);
         free(out);free(table);free(build);free(live);return;
     }
-    if(added) {
+    if(added || updated) {
         int fd=open(temp_path,O_CREAT|O_TRUNC|O_WRONLY,0666);
         size_t done=0;
         while(fd>=0 && done<used) {ssize_t n=write(fd,out+done,used-done);if(n<=0)break;done+=(size_t)n;}
@@ -1283,9 +1334,9 @@ static void merge_system_reg(void)
         if(!rc) rc=sceKernelRename(temp_path,live_path);
         if(rc) unlink(temp_path);
     }
-    note(HW_BUILD " system_reg_merge live_keys=%u build_keys=%u added=%u bytes=%zu rc=0x%08x\n",
-         live_keys,build_keys,added,added?used:live_size,(unsigned)rc);
-    if(!rc) {
+    note(HW_BUILD " system_reg_merge live_keys=%u build_keys=%u added=%u browser_handlers_updated=%u bytes=%zu rc=0x%08x\n",
+         live_keys,build_keys,added,updated,added||updated?used:live_size,(unsigned)rc);
+    if(!rc && (!already_done || added || updated)) {
         marker=open(marker_path,O_CREAT|O_WRONLY|O_TRUNC,0644);
         if(marker>=0) {
             char line[96];int n=snprintf(line,sizeof(line),"%s added=%u\n",HW_BUILD,added);
@@ -1616,6 +1667,24 @@ int main(void)
      * before this variable): an escape hatch, and not a path anything here writes. */
     static char mangohud_conf[]="--env=MANGOHUD_CONFIGFILE=C:\\users\\orbis\\AppData\\Roaming\\MangoHud\\MangoHud.conf";
     args[argc++]=mangohud_conf;
+    {   /* 06.01: a program on MangoHud's exclusion list (tools/build-guest-hw.py ps4_guest_no_hud) started on its own
+         * gets DISABLE_MANGOHUD=1 here, which the layer's manifest honours. The kernelbase answer for such a program
+         * did not reach its Vulkan loader: MDK (MDKD3D.EXE, translator mode, alone) loaded the i386 layer and faulted at
+         * libMangoHud.dll+0x9352 again (06.00 run-0233, no "PWGUEST mangohud excluded" line; 05.07 run-0230 the same). */
+        static const char *const no_hud[]={HW_MANGOHUD_EXCLUDED};  /* hw_mangohud_exclude.h, kernelbase's list too */
+        static char disable_hud[]="--env=DISABLE_MANGOHUD=1";
+        const char *path=exe_arg+sizeof("--wine-exe=")-1,*base=path;
+        for(const char *at=path;*at;at++) if(*at=='\\' || *at=='/') base=at+1;
+        for(unsigned i=0;i<sizeof(no_hud)/sizeof(no_hud[0]);i++) {
+            const char *a=base,*b=no_hud[i];
+            while(*a && *b && (*a|0x20)==*b) a++,b++;
+            if(!*a && !*b) {
+                args[argc++]=disable_hud;
+                note(HW_BUILD " PWHUD excluded program=%s: DISABLE_MANGOHUD=1\n",base);
+                break;
+            }
+        }
+    }
     /* W087: wined3d without 3D, so dxgi only enumerates (the Khronos loader verifies registry
      * drivers with a DXGI factory, and MangoHud asks it for the GPU); its OpenGL init failed
      * and left no adapter (W086: VK_ERROR_INCOMPATIBLE_DRIVER).

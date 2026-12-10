@@ -213,6 +213,10 @@ command[1:1]=['--wrap=setsockopt','--wrap=getsockopt',str(sockopt)]
 # filled from pthread_create, this link only; tools/build-wine-delete-server.py revises server/ptrace.c).
 threads=work/'pw_wine_threads.o';run([*flags,'-c',ROOT/'platform/ps4/pw_wine_threads.c','-o',threads])
 command[1:1]=['--wrap=pthread_create',str(threads)]
+# 05.51 (05.50 run-0150, Cyberpunk 2077): a direct map at NULL that fails (the kernel's default range is full) is
+# asked again from Crema's GPU window hint, 256 GiB (platform/ps4/pw_map_hint.c, this link only)
+map_hint=work/'pw_map_hint.o';run([*flags,'-c',ROOT/'platform/ps4/pw_map_hint.c','-o',map_hint])
+command[1:1]=['--wrap=sceKernelMapDirectMemory',str(map_hint)]
 # 05.17: the stall sampler (platform/ps4/pw_stall_sample.c): SIGPROF to running Wine threads, only with
 # /data/orbisdesk/stallsample.on (native/wine_hardware.c sets PW_STALLSAMPLE)
 stall_sample=work/'pw_stall_sample.o';run([*flags,'-c',ROOT/'platform/ps4/pw_stall_sample.c','-o',stall_sample])
@@ -452,8 +456,9 @@ for key,e in dxvk['files'].items():
     folder=prefix/'drive_c/windows'/('system32' if arch=='x64' else 'syswow64')
     copy_verified(ROOT/'out/dxvk'/e['path'],folder/name,e['sha256'])
     # W192: and as dxvk_dxgi.dll, which Wine's dxgi (tools/build-dxgi-hw.py) loads beside itself
-    # to create swap chains for DXVK devices in explorer's process
-    if key=='x64/dxgi.dll':copy_verified(ROOT/'out/dxvk'/e['path'],folder/'dxvk_dxgi.dll',e['sha256'])
+    # to create swap chains for DXVK devices in explorer's process; 05.90: x32 too, for the 32-bit
+    # guests of explorer's 32-bit world (Far Cry 3 DX11), whose builtin i386 dxgi is the hardware one
+    if key in ('x64/dxgi.dll','x32/dxgi.dll'):copy_verified(ROOT/'out/dxvk'/e['path'],folder/'dxvk_dxgi.dll',e['sha256'])
 # alpha-4: vkd3d-proton (tools/stage-vkd3d-proton.py) as the native d3d12/d3d12core of 64-bit programs, chosen by
 # user.reg DllOverrides below: Direct3D 12 for every program, not only those that carry their own copy (VF3 recomp).
 # Its swap chains go through DXVK's dxgi (tools/build-dxgi-hw.py); x86 is not staged (the stager says why).
@@ -504,6 +509,14 @@ for arch,windows in (('i386-windows','syswow64'),('x86_64-windows','system32')):
         # alpha-4 (05.13 shipped Wine's d3d12/d3d12core over vkd3d-proton's): system32 keeps the vkd3d-proton copies
         if windows=='system32' and name in vkd3d_system32:continue
         copy_verified(ROOT/'out/wine-i386'/e['path'],prefix/'drive_c/windows'/windows/name,e['sha256'])
+# 05.97 (Far Cry 3): XAudio2 with FAudio's decode taking its destination after OnBufferStart (tools/build-faudio-hw.py);
+# they replace the W261 copies above in both views.
+faudio_hw=json.loads((ROOT/'out/faudio-hw/manifest.json').read_text())
+if faudio_hw['builder_sha256']!=sha(ROOT/'tools/build-faudio-hw.py'):raise SystemExit('XAudio2 differs from its builder')
+for arch,windows in (('i386-windows','syswow64'),('x86_64-windows','system32')):
+    for name,e in faudio_hw['modules'][arch].items():
+        if name not in wow32['w261'][arch]:raise SystemExit(f'{name} ({arch}) is not one of the W261 modules it replaces')
+        copy_verified(ROOT/'out/faudio-hw'/e['path'],prefix/'drive_c/windows'/windows/name,e['sha256'])
 # ICU's data for Wine's icu.dll (time zones, locales). Wine sets WINEDATADIR in every process, and then ICU reads only
 # <WINEDATADIR>\nls\icudtl.dat (libs/icucommon/putil.cpp), which is /data/wine/share/wine/nls here (WINE_PS4_DATA_DIR).
 # Without it, MSVC's std::chrono time-zone database (msvcp140_atomic_wait.dll's __std_tzdb_get_time_zones) failed and
@@ -843,6 +856,11 @@ for source,digest in guest32['startup_sources'].items():
 if guest32['builder_sha256']!=sha(ROOT/'tools/build-guest-hw.py'):raise SystemExit('i386 guest DLLs differ from their builder')
 for source,digest in guest32['compiler_sources'].items():
     if sha(ROOT/source)!=digest:raise SystemExit('i386 guest compiler policy input differs from build: '+source)
+# kernelbase's MangoHud exclusion list and the launcher's (native/wine_hardware.c) come from one header: both guest
+# builds must have read the header this launcher includes
+for kind,built in (('x64',guest64),('i386',guest32)):
+    for source,digest in built.get('mangohud_exclusion_sources',{'native/hw_mangohud_exclude.h':None}).items():
+        if sha(ROOT/source)!=digest:raise SystemExit(kind+' guest MangoHud exclusion list differs from build: '+source)
 for source,digest in guest32['fault_context_sources'].items():
     if sha(ROOT/source)!=digest:raise SystemExit('i386 guest fault context input differs from build: '+source)
 for source,digest in guest32.get('input_sha256',{}).items():
@@ -921,6 +939,10 @@ for stem in ('dxgi','d3dcompiler_47','dwmapi','wined3d'):
     for target in (data/'wine/lib/wine/x86_64-windows'/source.name,system32/source.name):
         if target==system32/'dxgi.dll':continue  # W190: system32 holds DXVK's (see the DXVK block)
         copy_verified(source,target,vulkan_files[source.name])
+# 05.90: the i386 hardware dxgi replaces the builtin one staged from out/wine-i386 (W119). 32-bit guests in
+# explorer's 32-bit world load it as builtin; syswow64\dxgi.dll stays DXVK's (W172) for 32-bit programs alone.
+if 'dxgi_i386' not in dxgi_hw:raise SystemExit('dxgi-hw has no i386 build; run tools/build-dxgi-hw.py')
+copy_verified(ROOT/'out/dxgi-hw'/dxgi_hw['dxgi_i386']['path'],data/'wine/lib/wine/i386-windows/dxgi.dll',dxgi_hw['dxgi_i386']['sha256'])
 for source,target in ((vk/'build/vk-loader/loader/vulkan-1.dll',system32/'vulkan-1.dll'),
                       (vk/'build/mangohud/src/libMangoHud.dll',system32/'libMangoHud.dll'),
                       (vk/'build/vk-tools/cube/vkcube.exe',prefix/'drive_c/orbis/vkcube.exe')):
@@ -1073,6 +1095,23 @@ system_text+=mshtml_reg.read_text()
 dshow_reg=ROOT/'out/dshow-i386'/dshow['registry']['path']
 if sha(dshow_reg)!=dshow['registry']['sha256']:raise SystemExit('DirectShow registry differs from its manifest')
 system_text+=dshow_reg.read_text()
+# Wine's stock winebrowser.exe calls __wine_unix_spawnvp for host programs such as xdg-open/firefox.
+# OrbisDesk has no host desktop browser; its SeaMonkey is a Windows guest and is already installed on
+# the console. Route HTTP(S) links to that guest through OrbisDesk's normal guest-launch path.
+def set_registry_default(text,key,value):
+    header='['+key+']'
+    starts=[i for i,line in enumerate(text.splitlines()) if line.startswith(header+' ') or line==header]
+    if len(starts)!=1:raise SystemExit('system.reg: expected one '+header+' section, found '+str(len(starts)))
+    lines=text.splitlines(keepends=True)
+    start=starts[0]
+    end=next((i for i in range(start+1,len(lines)) if lines[i].startswith('[')),len(lines))
+    defaults=[i for i in range(start+1,end) if lines[i].startswith('@=')]
+    if len(defaults)!=1:raise SystemExit('system.reg: expected one default value in '+header)
+    lines[defaults[0]]='@='+json.dumps(value)+'\n'
+    return ''.join(lines)
+for scheme in ('http','https'):
+    key='Software\\\\Classes\\\\'+scheme+'\\\\shell\\\\open\\\\command'
+    system_text=set_registry_default(system_text,key,r'"C:\Program Files\SeaMonkey\seamonkey.exe" -no-remote -profile "C:\users\orbis\AppData\Roaming\Mozilla\SeaMonkey\Profiles\orbis" "%1"')
 # alpha-1: the build PC's name out of the shipped registry (the prefix was made on the host)
 system_text=rename_host(system_text,'system.reg',{'ComputerName':'ORBISDESK','Hostname':'orbisdesk'})
 system_text=orbis_profile(system_text,'system.reg')
@@ -1158,7 +1197,10 @@ text+='\n[Software\\\\Wine\\\\AppDefaults\\\\SocialClubHelper.exe] 1793390636\n#
 # alpha-4: GTA IV's execution modes as validated on the console (05.17-05.19): GTAIV.exe runs as a guest of explorer
 # and its launcher gta4Browser.exe in a separate process. By name, so any install folder gets them; a choice made in
 # winecfg or the overlay (the per-path OrbisDesk\Execution keys) still wins, and upload-hardware.py keeps the user's.
-for exe,mode in (('GTAIV.exe','guest'),('gta4Browser.exe','separate')):
+# Manhunt (05.60 run-0199/run-0200): manhunt.exe is not NX-compatible and runs a stub it writes on its own stack on its
+# first instruction (imul/add esp/jmp ecx at esp). As a guest of explorer that stack is not executable and the game
+# faults at once (PWFAULT eip=esp); run alone, Wine's "disabling no-exec" holds for the process and it plays.
+for exe,mode in (('GTAIV.exe','guest'),('gta4Browser.exe','separate'),('manhunt.exe','exclusive')):
     if '[Software\\\\Wine\\\\AppDefaults\\\\%s]'%exe in text:raise SystemExit('user.reg: unexpected %s AppDefaults'%exe)
     text+='\n[Software\\\\Wine\\\\AppDefaults\\\\%s] 1793390636\n#time=1dd68a9cb52bf36\n"OrbisExecutionMode"="%s"\n'%(exe,mode)
 # W045: a dark scheme through the system colours (the prefix's Colors key is empty, so Wine
