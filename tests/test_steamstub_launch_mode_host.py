@@ -94,6 +94,7 @@ extern "C" unsigned steam_ui_wait(unsigned mask){assert(!pad.empty());unsigned b
 extern "C" int steam_ui_show(const char*,const char*){return 0;}
 static bool RefreshLaunchPlan(uint32_t){++refreshed;return true;}
 static bool CloudRouted(uint32_t){return false;}  // steam_bigpicture_state.inc.cpp: no Steam Cloud game here
+static void RemoveLegacySteamDll(const std::string&){}  // the Online steam.dll copy (ProvideLegacySteamDll) has its own check
 ''' + part('struct ColdClientState {','// a second launcher') + part('bool ColdClientFilesReady(',"// The loader's ini")
 code += part("// The loader's ini",'// ---- each installed game')
 code += part('struct LaunchPlan {','bool RefreshLaunchPlan(')
