@@ -25,6 +25,7 @@ code = r'''#include <sys/stat.h>
 #include "steam/backend/cm_client.h"
 #include "steam/backend/http_client.h"
 #include "steam/backend/proto_wire.h"
+#include "steam/backend/json.h"
 namespace steam = playden::steam;
 namespace orbisdesk {
 std::string WindowsBasename(const std::string& w){auto i=w.find_last_of("\\/");return i==std::string::npos?w:w.substr(i+1);}
