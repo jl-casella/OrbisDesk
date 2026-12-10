@@ -11,7 +11,7 @@
 // C:\orbis\steam-layouts\<exe name, lower case>.vdf; a layout made of gamepad bindings only gives none. A game with
 // no such layout gets <exe>.none and is asked again after kLayoutRetryDays.
 #include "steam_input_padmap.h"
-#include "steam/backend/json.h"
+// steam/backend/json.h: included by steam_client.cpp at its top (this file is inside its namespace)
 
 namespace {
 
