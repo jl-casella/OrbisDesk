@@ -1109,7 +1109,7 @@ replace('virtual','''    /* Compute the alloc type flags */
 replace('virtual','''    LARGE_INTEGER offset;
     sigset_t sigset;''','''    LARGE_INTEGER offset;
     sigset_t sigset;
-    ULONG_PTR guest_limit;''','Track the guest section-map ceiling (W303).')
+    ULONG_PTR guest_limit;''')
 
 replace('virtual','''    offset.QuadPart = offset_ptr ? offset_ptr->QuadPart : 0;
 
