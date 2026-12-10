@@ -31,6 +31,8 @@
 #include <orbis/libkernel.h>
 #include <orbis/Pad.h>
 #include "hw_pad_remap.h"
+#include "hw_winpath.h"
+#include <sys/stat.h>
 #include <orbis/_types/keyboard.h>
 #include <orbis/Sysmodule.h>
 #define PW_XINPUT_PROFILE_BYTES 1024
@@ -331,12 +333,43 @@ static uint32_t profile_vk(const char *name)
     if((name[0]=='f' || name[0]=='F') && atoi(name+1)>=1 && atoi(name+1)<=12) return 0x6f+(uint32_t)atoi(name+1);
     return 0;
 }
+/* Issue 278: a pad map kept with the game, <name>.padmap.ini beside its EXE (FalloutNV.padmap.ini for FalloutNV.exe),
+ * becomes the program's map when it has none yet: copied into C:\orbis\padmaps\<exe>.ini at its start, where KEY
+ * MAPPING shows and edits it. A map already there (made on KEY MAPPING, or copied before) is never replaced. */
+static void padmap_from_folder(const char *exe)
+{
+    enum {PADMAP_FILE_MAX=8192};
+    static const char dir[]="/data/wine-prefix/drive_c/orbis/padmaps";
+    char folder[400],stem[96],from[520],to[256],temporary[272],text[PADMAP_FILE_MAX];
+    const char *base=exe;
+    struct stat info;
+    for(const char *at=exe;at && *at;at++) if(*at=='\\' || *at=='/') base=at+1;
+    if(!exe || base==exe || !base[0] || !hw_windows_program_folder(exe,folder,sizeof(folder),stem,sizeof(stem))) return;
+    if(snprintf(to,sizeof(to),"%s/%s.ini",dir,base)>=(int)sizeof(to) || !stat(to,&info)) return;
+    if(snprintf(from,sizeof(from),"%s/%s.padmap.ini",folder,stem)>=(int)sizeof(from)) return;
+    FILE *in=fopen(from,"r");
+    if(!in) return;
+    size_t got=fread(text,1,sizeof(text),in);
+    int too_big=got==sizeof(text);
+    fclose(in);
+    if(too_big) {fprintf(stderr,"PWPAD padmap_from_folder program=%s: %s.padmap.ini is over %d bytes, not taken\n",base,stem,PADMAP_FILE_MAX);return;}
+    mkdir(dir,0777);
+    snprintf(temporary,sizeof(temporary),"%s.tmp",to);
+    FILE *out=fopen(temporary,"w");
+    int ok=out && fwrite(text,1,got,out)==got;
+    if(out && fclose(out)) ok=0;
+    if(ok && rename(temporary,to)) ok=0;
+    if(!ok) unlink(temporary);
+    fprintf(stderr,"PWPAD padmap_from_folder program=%s file=%s.padmap.ini bytes=%zu copied=%d errno=%d\n",base,stem,got,ok,
+            ok?0:errno);
+}
 /* the launcher (native/wine_hardware.c) names the program it runs, by its Windows path, before
  * the input thread starts */
 void pw_hw_pad_profile(const char *exe)
 {
     const char *base=exe;
     for(const char *at=exe;at && *at;at++) if(*at=='\\' || *at=='/') base=at+1;
+    if(base!=exe) padmap_from_folder(exe);  /* issue 278 */
     char file[256],line[160];
     snprintf(file,sizeof(file),"/data/wine-prefix/drive_c/orbis/padmaps/%s.ini",base?base:"");
     FILE *ini=fopen(file,"r");
@@ -501,6 +534,7 @@ void pw_wine_pad_profile(const char *exe,int load)
     const char *base=exe;
     for(const char *at=exe;at && *at;at++) if(*at=='\\' || *at=='/') base=at+1;
     if(load && base!=exe) {extern void pw_hw_overlay_program_path(const char *path);pw_hw_overlay_program_path(exe);}
+    if(load && base!=exe) padmap_from_folder(exe);  /* issue 278: before the profile request below reads padmaps */
     pw_hw_overlay_program(base,load);
     pthread_mutex_lock(&profile_request_lock);
     snprintf(profile_request,sizeof(profile_request),"%s",base?base:"");
