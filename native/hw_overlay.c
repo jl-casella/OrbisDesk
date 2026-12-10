@@ -84,7 +84,7 @@ extern void pw_hw_pad_profile_reload(const char *exe);  /* 04.36: native/hw_pad.
 #ifndef TYPE_FILE
 #define TYPE_FILE "/data/wine-prefix/drive_c/orbis/padtype.txt"
 #endif
-#ifndef CONFIG_FILE
+#ifndef CONFIG_FILE  /* #215: tools/build-win32u-ps4.py (SPI_GETSNAPTODEFBUTTON) reads this path too */
 #define CONFIG_FILE "/data/wine-prefix/drive_c/orbis/overlay.ini"
 #endif
 /* W213: while it exists, a program with no CONTROL choice gets Xbox 360 instead of the generic gamepad (04.26) */
@@ -95,7 +95,7 @@ extern void pw_hw_pad_profile_reload(const char *exe);  /* 04.36: native/hw_pad.
 #endif
 /* 04.31: the items, grouped in sections (section_items below); EXIT is the rail's last section, drawn at its foot */
 enum {IT_FPS,IT_FRAMEGEN,IT_STATS,IT_RENDER,IT_STRETCH,IT_CONTROL,IT_SWAPSTICKS,IT_SWAPBUTTONS,IT_KEYMAP,IT_MOUSE,IT_CURSOR,IT_KEYBOARD,IT_LANG,IT_EXIT,
-      IT_STEAM,IT_SHARE,IT_EXECMODE,IT_DLLPRESET,IT_STEAMMODE,ITEMS};
+      IT_STEAM,IT_SHARE,IT_EXECMODE,IT_DLLPRESET,IT_STEAMMODE,IT_SNAP,ITEMS};
 enum {SEC_PERF,SEC_GRAPHICS,SEC_CONTROLS,SEC_SYSTEM,SEC_STEAM,SEC_EXIT,SECTIONS};
 enum {FOCUS_RAIL,FOCUS_ITEMS,FOCUS_PROFILE};
 enum {NAV_UP=1,NAV_DOWN=2,NAV_LEFT=4,NAV_RIGHT=8};
@@ -127,7 +127,7 @@ enum {S_ENTRY_EXIT,S_ENTRY_STATS,S_ENTRY_KEYBOARD,S_ENTRY_MOUSE,S_ENTRY_CONTROL,
       S_T_RENDER_SAVED,S_T_RENDER_FAILED,S_T_RENDER_NO_ANSWER,S_T_RENDER_NO_PROGRAM,
       S_ENTRY_FPS,S_FPS_AUTO,S_HELP_FPS,S_T_FPS_NO_PROGRAM,S_ENTRY_FRAMEGEN,S_HELP_FRAMEGEN,S_T_FRAMEGEN_NO_PROGRAM,
       S_PAD_GENERIC,S_T_PAD_NO_PROGRAM,
-      S_ON,S_OFF,
+      S_ON,S_OFF,S_ITEM_SNAP,S_HELP_SNAP,S_SCOPE_ALL,
       S_HELP_EXIT,S_HELP_EXIT_ALONE,S_HELP_STATS,S_HELP_STATS_HUD,S_HELP_KEYBOARD,S_HELP_MOUSE,S_HELP_CONTROL,S_HELP_CONFIG,
       S_KB_TITLE,S_KB_CAPS,S_KB_LOWER,S_KB_HINT1,S_KB_HINT2,
       S_KEY_SHIFT,S_KEY_SPACE,S_KEY_BACK,S_KEY_ENTER,S_KEY_HOME,S_KEY_END,S_KEY_DELETE,
@@ -299,6 +299,11 @@ static const char *const strings[LANGS][STRINGS]={
         [S_HELP_CURSOR]="JUEGO: LA FLECHA SE VE, SALVO EN PANTALLA COMPLETA SI EL JUEGO NO PONE CURSOR. SIEMPRE: SE VE "
                         "SIEMPRE. OCULTO: NO MIENTRAS EL PROGRAMA SIGA ABIERTO. EL MANDO LA MUEVE IGUAL.",
         [S_ON]="SÍ",[S_OFF]="NO",
+        /* #215: SNAP TO DIALOG BUTTON */
+        [S_ITEM_SNAP]="CURSOR AL BOTÓN DEL DIÁLOGO",
+        [S_HELP_SNAP]="AL ABRIRSE UN MENSAJE O DIÁLOGO, EL CURSOR SALTA A SU BOTÓN PREDETERMINADO (ACEPTAR, SÍ). UNO MODAL "
+                      "LO DEVUELVE AL CERRARSE SI SIGUE ENCIMA. PARA TODOS LOS PROGRAMAS, GUARDADO EN C:\\ORBIS\\OVERLAY.INI.",
+        [S_SCOPE_ALL]="TODOS LOS PROGRAMAS",
         [S_HELP_EXIT]="CIERRA EL PROGRAMA DE LA VENTANA ACTIVA, COMO SI TERMINARA DE GOLPE, Y QUEDA EL ESCRITORIO. "
                       "NO PREGUNTA NI GUARDA: LO NO GUARDADO SE PIERDE.",
         [S_HELP_EXIT_ALONE]="CIERRA ESTE PROGRAMA, QUE CORRE SOLO, Y LA APP SE REINICIA EN EL ESCRITORIO. NO PREGUNTA NI GUARDA.",
@@ -476,6 +481,11 @@ static const char *const strings[LANGS][STRINGS]={
         [S_HELP_CURSOR]="GAME: THE ARROW SHOWS, EXCEPT FULL SCREEN WHEN THE GAME SETS NO CURSOR. ALWAYS: IT ALWAYS SHOWS. "
                         "HIDDEN: NOT WHILE THE PROGRAM STAYS OPEN. THE PAD STILL MOVES IT.",
         [S_ON]="ON",[S_OFF]="OFF",
+        /* #215: SNAP TO DIALOG BUTTON */
+        [S_ITEM_SNAP]="SNAP TO DIALOG BUTTON",
+        [S_HELP_SNAP]="WHEN A MESSAGE BOX OR DIALOG OPENS, THE CURSOR JUMPS TO ITS DEFAULT BUTTON (OK, YES). A MODAL ONE "
+                      "PUTS IT BACK WHEN IT CLOSES IF IT IS STILL OVER IT. FOR ALL PROGRAMS, SAVED IN C:\\ORBIS\\OVERLAY.INI.",
+        [S_SCOPE_ALL]="ALL PROGRAMS",
         [S_HELP_EXIT]="CLOSES THE PROGRAM OF THE ACTIVE WINDOW, AS IF IT ENDED AT ONCE, AND THE DESKTOP STAYS. "
                       "IT DOES NOT ASK OR SAVE: UNSAVED WORK IS LOST.",
         [S_HELP_EXIT_ALONE]="CLOSES THIS PROGRAM, WHICH RUNS ALONE, AND THE APP RESTARTS INTO THE DESKTOP. IT DOES NOT ASK OR SAVE.",
@@ -536,14 +546,15 @@ static const struct {int name,help,kind;} item_info[ITEMS]={
     [IT_EXIT]={S_ITEM_EXIT,S_HELP_EXIT,KIND_ACTION},[IT_STEAM]={S_ITEM_STEAM,S_HELP_STEAM,KIND_ACTION},
     [IT_SHARE]={S_ITEM_SHARE,S_HELP_SHARE,KIND_ACTION},
     [IT_EXECMODE]={S_ITEM_EXEC,S_HELP_EXEC,KIND_CHOICE},[IT_DLLPRESET]={S_ITEM_PRESET,S_HELP_PRESET,KIND_ACTION},
-    [IT_STEAMMODE]={S_ITEM_STEAMMODE,S_HELP_STEAMMODE,KIND_CHOICE}};
+    [IT_STEAMMODE]={S_ITEM_STEAMMODE,S_HELP_STEAMMODE,KIND_CHOICE},
+    [IT_SNAP]={S_ITEM_SNAP,S_HELP_SNAP,KIND_TOGGLE}};  /* #215 */
 /* each section's items, -1 after the last; PERFORMANCE, GRAPHICS and CONTROLS hold per-program settings and show
  * the program they are saved for at their top */
 enum {SECTION_ITEMS=7};
 static const int section_items[SECTIONS][SECTION_ITEMS]={
     [SEC_PERF]={IT_FPS,IT_FRAMEGEN,IT_STATS,-1,-1,-1,-1},[SEC_GRAPHICS]={IT_RENDER,IT_STRETCH,-1,-1,-1,-1,-1},
     [SEC_CONTROLS]={IT_CONTROL,IT_SWAPSTICKS,IT_SWAPBUTTONS,IT_KEYMAP,IT_MOUSE,IT_CURSOR,IT_KEYBOARD},
-    [SEC_SYSTEM]={IT_EXECMODE,IT_DLLPRESET,IT_SHARE,IT_LANG,-1,-1,-1},
+    [SEC_SYSTEM]={IT_EXECMODE,IT_DLLPRESET,IT_SNAP,IT_SHARE,IT_LANG,-1,-1},
     [SEC_STEAM]={IT_STEAMMODE,IT_STEAM,-1,-1,-1,-1,-1},  /* 05.86: STEAM BIG PICTURE only here, not in EXIT */
     [SEC_EXIT]={IT_EXIT,-1,-1,-1,-1,-1,-1}};
 static const int section_names[SECTIONS]={S_SEC_PERF,S_SEC_GRAPHICS,S_SEC_CONTROLS,S_SEC_SYSTEM,S_SEC_STEAM,S_ENTRY_EXIT};
@@ -592,6 +603,9 @@ static int exit_pending;
 static uint64_t exit_deadline_us;
 /* W240: the language in use and the one chosen on the CONFIG page */
 static int lang,lang_choice;
+/* #215: SNAP TO DIALOG BUTTON, on unless overlay.ini says "snaptobutton=off"; win32u reads the same line
+ * (tools/build-win32u-ps4.py, SPI_GETSNAPTODEFBUTTON) when a dialog opens */
+static int snap_off;
 /* W261: the pointer's mode (the sink, pw_hw_cursor_mode) for the last program opened that is still open */
 enum {CURSOR_GAME,CURSOR_ALWAYS,CURSOR_HIDDEN,CURSOR_MODES};
 enum {PROGRAMS=8,CURSOR_SAVED=64};
@@ -727,11 +741,13 @@ static void read_config(void)
     char line[160];
     FILE *file=fopen(CONFIG_FILE,"r");
     lang=LANG_EN;  /* W303 (alpha-1): English until the user picks a language on the CONFIG page */
+    snap_off=0;
     while(file && fgets(line,sizeof(line),file)) {
         char *eq;int mode=-1,slot;
         line[strcspn(line,"\r\n")]=0;
         for(int i=0;i<LANGS;i++)
             if(!strncmp(line,"lang=",5) && !strncmp(line+5,lang_words[i],strlen(lang_words[i]))) lang=i;
+        if(!strcmp(line,"snaptobutton=off")) {snap_off=1;continue;}  /* #215 */
         if(!strncmp(line,"profile.",8) && (eq=strrchr(line,'='))) {
             *eq=0;int bits=!strcmp(eq+1,"64")?64:!strcmp(eq+1,"32")?32:0;
             pw_profiles_note(&profile_history,line+8,bits,1);continue;
@@ -801,6 +817,7 @@ static int write_config(int new_lang)
 {
     FILE *file=fopen(CONFIG_FILE ".tmp","w");
     int ok=file && fprintf(file,"lang=%s\n",lang_words[new_lang])>0;
+    if(ok && snap_off) ok=fprintf(file,"snaptobutton=off\n")>0;  /* #215: on writes no line */
     for(int i=0;ok && i<profile_history.count;i++)
         ok=fprintf(file,"profile.%s=%d\n",profile_history.rows[i].name,profile_history.rows[i].bits)>0;
     for(int i=0;ok && i<cursor_saved_count;i++) {
@@ -2771,6 +2788,11 @@ static int panel_input(uint32_t pressed,uint32_t nav)
     case IT_CURSOR: cursor_choose();break;
     case IT_STRETCH: stretch_toggle();break;
     case IT_SWAPSTICKS: case IT_SWAPBUTTONS: case IT_MOUSE: profile_store(it,!profile_value(it));break;
+    case IT_SNAP:  /* #215: the next dialog that opens reads it */
+        snap_off=!snap_off;
+        if(!write_config(lang)) {snap_off=!snap_off;set_toast(str(S_T_CONFIG_NOT_SAVED));}
+        fprintf(stderr,"PWOVERLAY snaptobutton=%s\n",snap_off?"off":"on");
+        break;
     case IT_RENDER:
         if(render_unavailable()) {
             set_toast(str(S_T_RENDER_64));
@@ -3326,7 +3348,7 @@ static void draw_panel(const struct surface *s,int alone,int hud)
             slider(s,cx+16,cw-32,y+44,names,n,pending>=0 && pending<n?pending:current,current);
         } else if(kind==KIND_TOGGLE) {
             if(it==IT_STATS && hud) text(s,right-text_width("MANGOHUD",2),y+15,"MANGOHUD",C_ON,2);
-            else toggle(s,right,y+11,it==IT_STATS?stats_on:profile_value(it));
+            else toggle(s,right,y+11,it==IT_STATS?stats_on:it==IT_SNAP?!snap_off:profile_value(it));
         } else {
             text(s,right-text_width(">",2),y+15,">",selected?C_TEXT:C_DIM,2);
             if(it==IT_DLLPRESET) {  /* what is saved: the preset, or CUSTOM and its native DLLs when they fit */
@@ -3346,10 +3368,10 @@ static void draw_panel(const struct surface *s,int alone,int hud)
         int it=section_items[section][in_items && item<count?item:0];
         int wine=it==IT_EXECMODE || it==IT_DLLPRESET;
         int scoped=wine || it==IT_FPS || it==IT_FRAMEGEN || it==IT_RENDER || it==IT_STRETCH || it==IT_CONTROL || it==IT_KEYMAP || it==IT_CURSOR || it==IT_SWAPSTICKS || it==IT_SWAPBUTTONS || it==IT_MOUSE;
-        const char *scope=it==IT_STEAMMODE?str(S_STEAM_SCOPE):scoped?str(wine || it==IT_RENDER || !profile_live()?S_PROFILE_NEXT:S_PROFILE_NOW):
+        const char *scope=it==IT_STEAMMODE?str(S_STEAM_SCOPE):it==IT_SNAP?str(S_SCOPE_ALL):scoped?str(wine || it==IT_RENDER || !profile_live()?S_PROFILE_NEXT:S_PROFILE_NOW):
             str(it==IT_SHARE?S_SHARE_SCOPE:S_PROFILE_SESSION);  /* SHARE SETTINGS reads the selected profile */
         text(s,x0+16,foot+10,scope,C_EDGE,1);
-        if(!scoped && it!=IT_SHARE && it!=IT_STEAMMODE && cursor_program[0]) text(s,x0+16,foot+23,cursor_program,C_DIM,1);
+        if(!scoped && it!=IT_SHARE && it!=IT_STEAMMODE && it!=IT_SNAP && cursor_program[0]) text(s,x0+16,foot+23,cursor_program,C_DIM,1);
         /* 1.5x text: 56 columns and 5 lines, room for the longest help (about 200 characters) */
         wrapped(s,x0+16,foot+40,(W-32)/9,focus==FOCUS_PROFILE?str(S_PROFILE_PICK_HELP):item_help(it,alone,hud),C_DIM,0,h-38);
         text(s,x0+16,h-28,focus==FOCUS_PROFILE?"X: EXE     O: <":in_items?item_buttons(it,hud):str(S_FOOT_RAIL),C_TEXT,2);

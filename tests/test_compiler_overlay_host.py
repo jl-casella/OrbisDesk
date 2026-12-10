@@ -31,7 +31,7 @@ static const char *lang_words[]={"es","en"},*cursor_words[]={"game","always","hi
 static const int fps_values[]={0,30,60,-1};
 static const char *strings[2][1]={{"es"},{"en"}};
 static struct {char name[64];int mode,stretch,fps,fg,pad,swapsticks,swapbuttons,rsmouse;} cursor_saved[64];
-static int cursor_saved_count,compiler_choice,compiler_saved,lang,lang_choice,toast;
+static int cursor_saved_count,compiler_choice,compiler_saved,lang,lang_choice,toast,snap_off;
 static char cursor_program[64];
 static const char *str(int id){return id==S_T_COMPILER_SAVED?"saved":id==S_T_COMPILER_FAILED?"failed":"no program";}
 static void set_toast(const char *s){toast=!strcmp(s,"saved")?3:!strcmp(s,"failed")?2:1;}
@@ -51,7 +51,14 @@ int main(void){
  f=fopen(CONFIG_FILE,"r");char text[4096];size_t n=fread(text,1,sizeof(text)-1,f);text[n]=0;fclose(f);
  assert(!strstr(text,"compiler."));
  assert(cursor_saved[a].mode==CURSOR_HIDDEN&&cursor_saved[a].fg&&cursor_saved[a].fps==60);
- puts("PASS: retired compiler rows ignored without slot exhaustion, removed on save; language, FPS, FG, input and cursor preserved; failed atomic save preserves disk");
+ /* #215: SNAP TO DIALOG BUTTON: on writes no line, off writes the line win32u reads, and both survive a reload */
+ assert(!snap_off&&!strstr(text,"snaptobutton"));
+ snap_off=1;assert(save_config(LANG_EN));
+ f=fopen(CONFIG_FILE,"r");n=fread(text,1,sizeof(text)-1,f);text[n]=0;fclose(f);
+ assert(strstr(text,"\nsnaptobutton=off\n"));
+ snap_off=0;load();assert(snap_off&&lang==LANG_EN&&cursor_saved[cursor_slot("game.exe",0)].fps==60);
+ snap_off=0;assert(save_config(LANG_EN));load();assert(!snap_off);
+ puts("PASS: retired compiler rows ignored without slot exhaustion, removed on save; language, FPS, FG, input and cursor preserved; failed atomic save preserves disk; snap to dialog button round-trips");
 }
 '''
 with tempfile.TemporaryDirectory() as tmp:

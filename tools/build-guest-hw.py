@@ -411,6 +411,103 @@ revise('user32','class','''    atom = NtUserRegisterClassExWOW( wc, &name, &vers
        '''    if (!wc->hInstance) { own = *wc; own.hInstance = GetModuleHandleW( NULL ); wc = &own; }  /* W304 */
     atom = NtUserRegisterClassExWOW( wc, &name, &version, menu_name, 0, 0, NULL );''',
        'A NULL-instance class belongs to the calling program (W304).')
+# #215: Snap To. Windows moves the cursor to a dialog's default button when the dialog appears if
+# SPI_GETSNAPTODEFBUTTON is on; Wine stores the setting and never acts on it. OrbisDesk answers it from the overlay's
+# SNAP TO DIALOG BUTTON (tools/build-win32u-ps4.py, on by default), so with the controller the cursor lands on OK or
+# Yes. ps5drv's SetCursorPos tells the pad's pointer (native/hw_pad.c, pw_hw_pad_pointer_at), so the stick moves on
+# from there. Once per dialog, when it first shows; a modal one (MessageBox, DialogBox) puts the cursor back where it
+# was when it closes, if the cursor is still over it (a click on one of its buttons), which Windows does not do.
+revise('user32','dialog','''static HWND DIALOG_CreateIndirect( HINSTANCE hInst, LPCVOID dlgTemplate,''','''/* OrbisDesk #215: Snap To; where the cursor was, kept for the way back (0 when absent: the bits are flipped) */
+static const WCHAR pw_snap_prop[] = L"OrbisDeskSnapFrom";
+/* a push button that is shown and enabled */
+static BOOL pw_snap_push_button( HWND child )
+{
+    WCHAR name[8];
+    LONG style = GetWindowLongW( child, GWL_STYLE );
+
+    if (!(style & WS_VISIBLE) || (style & WS_DISABLED)) return FALSE;
+    if (!GetClassNameW( child, name, ARRAY_SIZE(name) ) || wcsicmp( name, L"Button" )) return FALSE;
+    return (style & BS_TYPEMASK) == BS_PUSHBUTTON || (style & BS_TYPEMASK) == BS_DEFPUSHBUTTON;
+}
+/* also called by defdlg.c when the dialog is shown later (USER_DefDlgProc); once: a dialog that snapped keeps the prop */
+void pw_snap_to_default( HWND hwnd )
+{
+    BOOL snap = FALSE;
+    DWORD id;
+    HWND button = 0, child;
+    RECT rect;
+    POINT was;
+
+    if (GetPropW( hwnd, pw_snap_prop )) return;
+    if (!SystemParametersInfoW( SPI_GETSNAPTODEFBUTTON, 0, &snap, 0 ) || !snap) return;
+    if (GetWindowLongW( hwnd, GWL_STYLE ) & WS_CHILD || !IsWindowVisible( hwnd ) || IsIconic( hwnd )) return;
+    /* the button Enter presses: the push button with the focus, which a dialog draws as its default (Add/Remove
+     * Programs' Install inside its property sheet, 05.53 hardware test: DM_GETDEFID said the sheet's OK); else the
+     * default button (DM_GETDEFID); else the first push button that is shown and enabled */
+    if ((child = GetFocus()) && IsChild( hwnd, child ) && pw_snap_push_button( child )) button = child;
+    if (!button && HIWORD(id = SendMessageW( hwnd, DM_GETDEFID, 0, 0 )) == DC_HASDEFID)
+        button = GetDlgItem( hwnd, LOWORD(id) );
+    if (button && (!IsWindowVisible( button ) || !IsWindowEnabled( button ))) button = 0;
+    for (child = GetWindow( hwnd, GW_CHILD ); !button && child; child = GetWindow( child, GW_HWNDNEXT ))
+        if (pw_snap_push_button( child )) button = child;
+    if (!button || !GetWindowRect( button, &rect ) || !GetCursorPos( &was )) return;
+    SetPropW( hwnd, pw_snap_prop, (HANDLE)(ULONG_PTR)(MAKELONG( was.x, was.y ) ^ 0x80008000) );
+    NtUserSetCursorPos( (rect.left + rect.right) / 2, (rect.top + rect.bottom) / 2 );
+}
+/* OrbisDesk #215: a modal dialog closing: the cursor goes back if it is still over the dialog */
+static void pw_snap_back( HWND hwnd )
+{
+    ULONG_PTR from = (ULONG_PTR)RemovePropW( hwnd, pw_snap_prop );
+    RECT rect;
+    POINT now;
+
+    if (!from || !GetCursorPos( &now ) || !GetWindowRect( hwnd, &rect ) || !PtInRect( &rect, now )) return;
+    from ^= 0x80008000;
+    NtUserSetCursorPos( (short)LOWORD(from), (short)HIWORD(from) );
+}
+
+static HWND DIALOG_CreateIndirect( HINSTANCE hInst, LPCVOID dlgTemplate,''','Snap To: the helpers (#215).')
+revise('user32','dialog','''            NtUserShowWindow( hwnd, SW_SHOWNORMAL ); /* SW_SHOW doesn't always work */
+            UpdateWindow( hwnd );
+        }
+        return hwnd;''','''            NtUserShowWindow( hwnd, SW_SHOWNORMAL ); /* SW_SHOW doesn't always work */
+            UpdateWindow( hwnd );
+        }
+        if (GetWindowLongW( hwnd, GWL_STYLE ) & WS_VISIBLE) pw_snap_to_default( hwnd );  /* OrbisDesk #215 */
+        return hwnd;''','Snap To: a dialog shown when created (#215).')
+revise('user32','dialog','''                    /* ShowWindow the first time the queue goes empty */
+                    NtUserShowWindow( hwnd, SW_SHOWNORMAL );''','''                    /* ShowWindow the first time the queue goes empty */
+                    if (!NtUserShowWindow( hwnd, SW_SHOWNORMAL )) pw_snap_to_default( hwnd );  /* OrbisDesk #215 */''',
+       'Snap To: a modal dialog shown when the queue empties (#215).')
+revise('user32','dialog','''            if (bFirstEmpty && msg.message == WM_TIMER)
+            {
+                NtUserShowWindow( hwnd, SW_SHOWNORMAL );''','''            if (bFirstEmpty && msg.message == WM_TIMER)
+            {
+                if (!NtUserShowWindow( hwnd, SW_SHOWNORMAL )) pw_snap_to_default( hwnd );  /* OrbisDesk #215 */''',
+       'Snap To: a modal dialog shown at its first timer (#215).')
+revise('user32','dialog','''    retval = dlgInfo->idResult;
+    NtUserNotifyWinEvent( EVENT_SYSTEM_DIALOGEND, hwnd, OBJID_WINDOW, 0 );''','''    retval = dlgInfo->idResult;
+    pw_snap_back( hwnd );  /* OrbisDesk #215 */
+    NtUserNotifyWinEvent( EVENT_SYSTEM_DIALOGEND, hwnd, OBJID_WINDOW, 0 );''','Snap To: back where the cursor was (#215).')
+# a dialog created hidden and shown later by the program (CreateDialog, then ShowWindow): its first show, after the
+# program's dialog procedure has seen it
+revise('user32','defdlg','''LRESULT WINAPI USER_DefDlgProc( HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, BOOL unicode )
+{
+    if (unicode)
+        return USER_DefDlgProcW( hwnd, msg, wParam, lParam );
+    else
+        return USER_DefDlgProcA( hwnd, msg, wParam, lParam );
+}''','''void pw_snap_to_default( HWND hwnd );  /* OrbisDesk #215: dialog.c */
+
+LRESULT WINAPI USER_DefDlgProc( HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, BOOL unicode )
+{
+    LRESULT ret = unicode ? USER_DefDlgProcW( hwnd, msg, wParam, lParam ) : USER_DefDlgProcA( hwnd, msg, wParam, lParam );
+
+    if (msg == WM_WINDOWPOSCHANGED && lParam && (((WINDOWPOS *)lParam)->flags & SWP_SHOWWINDOW) && IsWindow( hwnd ))
+        pw_snap_to_default( hwnd );  /* OrbisDesk #215 */
+    return ret;
+}''','Snap To: a dialog the program shows itself (#215).')
+
 revise('kernelbase','thread','#include "kernelbase.h"','#include "kernelbase.h"\n#include "ps4_guest.h"','Guest state.')
 revise('kernelbase','thread','''    if (actctx)
     {

@@ -1273,7 +1273,8 @@ revise('dlls/win32u/sysparams.c','''#include <pthread.h>
 #include <assert.h>''','''#include <pthread.h>
 #include <assert.h>
 #include <errno.h>
-#include <time.h>''','Lock wait reports (Wnnn).')
+#include <stdio.h>  /* #215: overlay.ini (SPI_GETSNAPTODEFBUTTON) */
+#include <time.h>''','Lock wait reports (Wnnn); stdio for Snap To (#215).')
 revise('dlls/win32u/sysparams.c','''void user_lock(void)
 {
     pthread_mutex_lock( &user_mutex );''','''/* OrbisDesk Wnnn: a wait longer than 5 s is reported with the owner's thread id (0 when it
@@ -3949,6 +3950,34 @@ revise('dlls/win32u/ps5drv.c','''static BOOL ps5_SetCursorPos( INT x, INT y )
                  (UINT)GetCurrentThreadId() );
     return TRUE;
 }''','A program warp moves the title pointer (mouse look).')
+
+# #215: Snap To (the cursor to a dialog's default button). Wine keeps SPI_GETSNAPTODEFBUTTON but nothing acts on it;
+# the guest user32 (tools/build-guest-hw.py, dialog.c) does, and OrbisDesk's setting answers here: the overlay's
+# SYSTEM > SNAP TO DIALOG BUTTON (native/hw_overlay.c), on unless C:\orbis\overlay.ini has "snaptobutton=off". Read
+# when asked, so every process (desktop, separate, exclusive) sees a change at its next dialog. A global override: a
+# program's own SPI_SETSNAPTODEFBUTTON still writes the registry, but the answer is always the overlay's. The path is
+# hw_overlay.c's CONFIG_FILE, and the line matches as there: the whole line, CR/LF stripped.
+revise('dlls/win32u/sysparams.c','''    case SPI_GETSNAPTODEFBUTTON:
+        ret = get_entry( &entry_SNAPTODEFBUTTON, val, ptr );
+        break;''','''    case SPI_GETSNAPTODEFBUTTON:
+        ret = get_entry( &entry_SNAPTODEFBUTTON, val, ptr );
+        /* OrbisDesk #215: the overlay's SNAP TO DIALOG BUTTON, on unless overlay.ini says off; it overrides the
+         * registry value a program set (native/hw_overlay.c CONFIG_FILE, read_config's match) */
+        if (ret && ptr)
+        {
+            FILE *ini = fopen( "/data/wine-prefix/drive_c/orbis/overlay.ini", "r" );
+            char line[160];
+            BOOL snap = TRUE;
+
+            while (ini && fgets( line, sizeof(line), ini ))
+            {
+                line[strcspn( line, "\\r\\n" )] = 0;
+                if (!strcmp( line, "snaptobutton=off" )) snap = FALSE;
+            }
+            if (ini) fclose( ini );
+            *(BOOL *)ptr = snap;
+        }
+        break;''','Snap To follows the overlay setting, on by default (#215).')
 
 from wine_present_pixels import patch_vulkan, patch_driver
 for unit, transform in (('vulkan',patch_vulkan),('ps5drv',patch_driver)):
