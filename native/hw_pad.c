@@ -526,6 +526,11 @@ extern int pw_hw_overlay_exit_poll(void);
 extern void pw_hw_overlay_exit_result(const char *result);
 /* W261: and which program the overlay's cursor mode is for */
 extern void pw_hw_overlay_program(const char *exe,int load);
+static char guest_program[64];
+const char *pw_hw_pad_program(void)
+{
+    return guest_program;
+}
 void pw_wine_pad_profile(const char *exe,int load)
 {
     /* Steam: answers go back in the xinput profile buffer. */
@@ -613,6 +618,8 @@ void pw_wine_pad_profile(const char *exe,int load)
     if(load && base!=exe) {extern void pw_hw_overlay_program_path(const char *path);pw_hw_overlay_program_path(exe);}
     if(load && base!=exe) padmap_from_folder(exe);  /* issue 278: before the profile request below reads padmaps */
     pw_hw_overlay_program(base,load);
+    /* issue 284: the freeze report's program (the name only) */
+    if(base && *base && load) snprintf(guest_program,sizeof(guest_program),"%s",base);
     pthread_mutex_lock(&profile_request_lock);
     snprintf(profile_request,sizeof(profile_request),"%s",base?base:"");
     profile_request_kind=load?1:2;
@@ -989,6 +996,7 @@ static void *poll_input(void *unused)
         if(keyboard>=0) changed|=poll_keyboard(held,&held_count,&mods);
         if(moved) {flush_moves();pw_hw_cursor_moved();}  /* 04.26: relative motion, not the position */
         if(moved || changed) wake_all();
+        {extern void pw_hw_hang_input(int changed);pw_hw_hang_input(moved || changed);}  /* issue 284 */
         sceKernelUsleep(POLL_US);
     }
     return NULL;

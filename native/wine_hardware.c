@@ -910,6 +910,7 @@ static void crash_handler(int signal,siginfo_t *info,void *raw)
     if(signal==SIGSYS) {wait_for_system_close("sigsys");}
     __real__exit(0x80+signal);
 }
+#include "hw_hang.inc.c"  /* issue 284: the freeze report */
 static void install_crash_handler(void)
 {
     static const int signals[]={SIGSEGV,SIGBUS,SIGILL,SIGFPE,SIGSYS,SIGTRAP,SIGABRT};
@@ -1439,6 +1440,7 @@ int main(void)
 #endif
     {pthread_t sync_thread;int sync_rc=pthread_create(&sync_thread,NULL,log_sync,NULL);note(HW_BUILD " log_sync rc=%d\n",sync_rc);}
     install_crash_handler();
+    hang_start();
     trace_setup();
     /* Deliberately independent of trace.txt: bounded performance summaries, no verbose Wine channels. */
     {
