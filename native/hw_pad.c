@@ -109,7 +109,7 @@ static struct PwWineInput queue[QUEUE];
 /* The wheel has its own log budget per source: in W038 key and click events used up the
  * 48 lines before any scroll (W040), and in W040 the mouse used up the 16 before the stick (W041). */
 static unsigned head,count,logged,mouse_wheel_logged,pad_wheel_logged;
-static int pad=-1,mouse=-1,keyboard=-1,input_user=-1;
+static int pad=-1,mouse=-1,keyboard=-1,input_user=-1,pad_user=-1;
 static int width=800,height=600;
 static volatile int cursor_x,cursor_y,cursor_valid;
 static double fx,fy;
@@ -251,6 +251,74 @@ int pw_wine_pad(struct PwXinputPad *state)
 {
     return pad_state(state,1);
 }
+/* Issue 283: up to three more pads, one for each other signed-in PS4 user, as XInput controllers 1-3 in the order the
+ * users were first seen. Game controllers only: the pointer, overlay, key profiles and KEY MAPPING stay pad 1's. Swap
+ * sticks and swap buttons apply to them too. A user keeps their slot for the session (the title has no scePadClose):
+ * signing out or turning the pad off reads as disconnected, and the same user comes back in the same slot. */
+enum {EXTRA_PADS=3,USER_SCAN_READS=62};
+static struct {int handle,user;OrbisPadData last;uint32_t packet;int connected;} extra[EXTRA_PADS];
+static int extra_count;
+static void scan_users(void)
+{
+    OrbisUserServiceLoginUserIdList list;memset(&list,0,sizeof(list));
+    if(sceUserServiceGetLoginUserIdList(&list)) return;
+    for(int u=0;u<ORBIS_USER_SERVICE_MAX_LOGIN_USERS;u++) {
+        int user=list.userId[u],known=user==pad_user;
+        if(user==-1 || user==0) continue;
+        for(int i=0;i<extra_count && !known;i++) known=extra[i].user==user;
+        if(known) continue;
+        if(extra_count==EXTRA_PADS) {
+            static int full_logged;
+            if(!full_logged++) fprintf(stderr,"PWPAD extra_full user=%d\n",user);
+            continue;
+        }
+        int handle=scePadOpen(user,0,0,NULL);
+        fprintf(stderr,"PWPAD extra_open slot=%d user=%d handle=0x%08x\n",extra_count+1,user,(unsigned)handle);
+        if(handle<0) continue;
+        pthread_mutex_lock(&pad_state_lock);
+        extra[extra_count].handle=handle;extra[extra_count].user=user;++extra_count;
+        pthread_mutex_unlock(&pad_state_lock);
+    }
+}
+static void poll_extra(unsigned input)
+{
+    for(int i=0;i<extra_count;i++) {
+        OrbisPadData data;memset(&data,0,sizeof(data));
+        if(scePadReadState(extra[i].handle,&data)) data.connected=0;
+        pw_pad_remap(&data,input);
+        pthread_mutex_lock(&pad_state_lock);
+        OrbisPadData *last=&extra[i].last;
+        if(last->buttons!=data.buttons || last->connected!=data.connected ||
+           memcmp(&last->leftStick,&data.leftStick,sizeof(data.leftStick)) ||
+           memcmp(&last->rightStick,&data.rightStick,sizeof(data.rightStick)) ||
+           memcmp(&last->analogButtons,&data.analogButtons,sizeof(data.analogButtons))) ++extra[i].packet;
+        *last=data;
+        pthread_mutex_unlock(&pad_state_lock);
+        if(!!data.connected!=extra[i].connected) {
+            extra[i].connected=!!data.connected;
+            fprintf(stderr,"PWPAD extra slot=%d user=%d connected=%d\n",i+1,extra[i].user,extra[i].connected);
+        }
+    }
+}
+/* xinput's controller INDEX (tools/build-xinput-hw.py): 0 is pad 1 (pw_wine_pad), 1-3 the extra pads */
+int pw_wine_pad_index(unsigned index,struct PwXinputPad *state)
+{
+    if(!index) return pad_state(state,1);
+    memset(state,0,sizeof(*state));
+    if(index>EXTRA_PADS) return 0;
+    pthread_mutex_lock(&pad_state_lock);
+    int ok=(int)index<=extra_count && extra[index-1].last.connected;
+    OrbisPadData data=extra[index-1].last;uint32_t packet=extra[index-1].packet;
+    pthread_mutex_unlock(&pad_state_lock);
+    if(!ok) return 0;
+    state->packet=packet;state->connected=1;
+    for(unsigned i=0;i<sizeof(xinput_map)/sizeof(xinput_map[0]);i++)
+        if(data.buttons&xinput_map[i].orbis) state->buttons|=xinput_map[i].xinput;
+    state->left_trigger=data.analogButtons.l2;state->right_trigger=data.analogButtons.r2;
+    state->thumb_lx=thumb(data.leftStick.x,0);state->thumb_ly=thumb(data.leftStick.y,1);
+    state->thumb_rx=thumb(data.rightStick.x,0);state->thumb_ry=thumb(data.rightStick.y,1);
+    return 1;
+}
 /* HID stack (tools/build-hidstack-hw.py): winebus's pad bus reads the state every 8 ms whether or
  * not a game listens, so its reads do not count for game mode; a game that pairs the HID gamepad
  * with XInput (Unity, SDL) turns game mode on through pw_wine_pad. */
@@ -265,6 +333,15 @@ void pw_wine_set_rumble(uint32_t left,uint32_t right)
     static int logged;
     int rc=pad>=0?scePadSetVibration(pad,&vibe):-1;
     if(rc && logged<4) {++logged;fprintf(stderr,"PWPAD rumble_failed rc=0x%08x handle=%d\n",(unsigned)rc,pad);}
+}
+void pw_wine_set_rumble_index(unsigned index,uint32_t left,uint32_t right)
+{
+    if(!index) {pw_wine_set_rumble(left,right);return;}
+    pthread_mutex_lock(&pad_state_lock);
+    int handle=index<=EXTRA_PADS && (int)index<=extra_count?extra[index-1].handle:-1;
+    pthread_mutex_unlock(&pad_state_lock);
+    OrbisPadVibeParam vibe={(uint8_t)(left>>8),(uint8_t)(right>>8)};
+    if(handle>=0) scePadSetVibration(handle,&vibe);
 }
 
 /* W181: key profiles. SuperMarioKart (Blitz3D) reads only the keyboard: it enumerates joysticks once
@@ -905,6 +982,9 @@ static void *poll_input(void *unused)
         if(profile_request_kind) profile_apply_request(&pad_buttons);  /* W213: guest profiles */
         take_pointer();  /* 04.26: the stick and touchpad move from where the cursor is */
         if(pad>=0) changed|=poll_controller(reads,&pad_buttons,&moved);
+        /* issue 283: the other signed-in users' pads, looked for about once a second */
+        if(reads%USER_SCAN_READS==1) scan_users();
+        if(extra_count) {extern unsigned pw_hw_overlay_input_options(void);poll_extra(pw_hw_overlay_input_options());}
         if(mouse>=0) changed|=poll_mouse(&mouse_buttons,&moved);
         if(keyboard>=0) changed|=poll_keyboard(held,&held_count,&mods);
         if(moved) {flush_moves();pw_hw_cursor_moved();}  /* 04.26: relative motion, not the position */
@@ -916,7 +996,6 @@ static void *poll_input(void *unused)
 /* Phase 10: the pad is opened once, by the launcher's boot choice (native/wine_hardware.c reads it
  * before Wine starts; the title has no scePadClose to give a handle back) or by start() */
 static pthread_once_t pad_once=PTHREAD_ONCE_INIT;
-static int pad_user=-1;
 static void open_pad(void)
 {
     int rc_service=sceUserServiceInitialize(NULL);
