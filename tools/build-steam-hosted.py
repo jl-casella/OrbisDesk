@@ -131,10 +131,16 @@ compile(cc,ROOT/'native/steam/steam_draw.c',strict=True)
 for name in ('steam_session','steam_install','steam_storage','steam_shortcut','steam_emu','steam_bp','steam_covers','steam_nonsteam','steam_client'):
     compile(cxx,ROOT/'native/steam'/(name+'.cpp'),strict=True,extra=('-Wframe-larger-than=32768',) if name=='steam_storage' else ())
 for source in (PLAYDEN_PS4/'src/platform/managed_directory.cpp',PLAYDEN_PS4/'src/runtime/artifact_hash.cpp',
-               PLAYDEN_PS4/'src/update/file_ops.cpp',PLAYDEN_PS4/'src/update/zip_extract.cpp',
+               PLAYDEN_PS4/'src/update/zip_extract.cpp',
                PLAYDEN_PS4/'src/runtime/steam_client_install.cpp'):
     # their stat, lstat and fstat read the PS4 kernel's struct stat (native/steam/orbis/orbis_stat_fix.h)
     compile(cxx,source,strict=True,extra=('-include',ROOT/'native/steam/orbis/orbis_stat_fix.h'))
+ps4_source=work/'playden-ps4-source'
+file_ops=ps4_source/'src/update/file_ops.cpp';file_ops.parent.mkdir(parents=True,exist_ok=True)
+shutil.copyfile(PLAYDEN_PS4/'src/update/file_ops.cpp',file_ops)
+for patch in sorted((ROOT/'native/steam/patches-playden-ps4-source').glob('*.patch')):
+    run(['patch','--fuzz=0','-p1','-i',patch],cwd=ps4_source)
+compile(cxx,file_ops,strict=True,extra=('-include',ROOT/'native/steam/orbis/orbis_stat_fix.h'))
 compile(cc,PLAYDEN_PS4/'third_party/miniz/miniz.c',strict=True)
 compile(cxx,ROOT/'native/steam/steam_valve_client.cpp',strict=True,
         extra=('-include',ROOT/'native/steam/orbis/orbis_stat_fix.h'))
@@ -374,6 +380,7 @@ manifest={'build':BUILD,'object':str(out.relative_to(ROOT)),'object_sha256':sha(
     'playden_ps4_steam_host_revision':PLAYDEN_PS4_REVISION,
     'patches':{p.name:sha(p) for p in sorted((ROOT/'native/steam/patches').glob('*.patch'))},
     'playden_ps4_patches':{p.name:sha(p) for p in sorted((ROOT/'native/steam/patches-playden-ps4').glob('*.patch'))},
+    'playden_ps4_source_patches':{p.name:sha(p) for p in sorted((ROOT/'native/steam/patches-playden-ps4-source').glob('*.patch'))},
     'gbe_fork':{'tag':GBE_TAG,**GBE},'steamstub_addon':addon_manifest,
     'qrcodegen':QRCODEGEN,'stb_truetype_sha256':STBTT[1],'stb_image_write_sha256':STBIW[1],'sources_sha256':{s:sha(ROOT/s) for s in sources},
     'prefix_files':{str(p.relative_to(work/'prefix')):sha(p) for p in sorted((work/'prefix').rglob('*')) if p.is_file()},
