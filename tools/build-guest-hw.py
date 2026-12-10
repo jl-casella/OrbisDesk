@@ -91,6 +91,8 @@ struct ps4_guest
  * The threads of such a guest carry this mark, and ntdll's map_view (tools/build-wow64-world-ps4.py) places their
  * placement-free memory below 4 GiB first. */
 #define PS4_GUEST_LOW_MEMORY 0x4c345350
+/* W303 Alice run-0278: a PE32 without LARGE_ADDRESS_AWARE may not allocate at or above 2 GiB. */
+#define PS4_GUEST_NON_LAA 0x4e334350
 static inline struct ps4_guest *ps4_guest_current(void) { return *(struct ps4_guest **)NtCurrentTeb()->UserReserved; }
 static inline ULONG ps4_guest_memory_mark( struct ps4_guest *guest )
 {
@@ -98,10 +100,14 @@ static inline ULONG ps4_guest_memory_mark( struct ps4_guest *guest )
     IMAGE_NT_HEADERS *nt;
 
     if (!guest || !guest->module || !(nt = RtlImageNtHeader( guest->module ))) return 0;
-    if (nt->FileHeader.Machine != IMAGE_FILE_MACHINE_AMD64 ||
-        nt->OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC) return 0;
-    if (nt->OptionalHeader.DllCharacteristics & IMAGE_DLLCHARACTERISTICS_HIGH_ENTROPY_VA) return 0;
-    return PS4_GUEST_LOW_MEMORY;
+    if (nt->FileHeader.Machine == IMAGE_FILE_MACHINE_I386 &&
+        nt->OptionalHeader.Magic == IMAGE_NT_OPTIONAL_HDR32_MAGIC)
+        return nt->FileHeader.Characteristics & IMAGE_FILE_LARGE_ADDRESS_AWARE ? 0 : PS4_GUEST_NON_LAA;
+    if (nt->FileHeader.Machine == IMAGE_FILE_MACHINE_AMD64 &&
+        nt->OptionalHeader.Magic == IMAGE_NT_OPTIONAL_HDR64_MAGIC &&
+        !(nt->OptionalHeader.DllCharacteristics & IMAGE_DLLCHARACTERISTICS_HIGH_ENTROPY_VA))
+        return PS4_GUEST_LOW_MEMORY;
+    return 0;
 #else
     return 0;  /* 32-bit guests: the 32-bit world places their memory */
 #endif
@@ -150,6 +156,70 @@ static inline BOOL ps4_pw_traced( void )
 (overlay/'kernelbase').mkdir(parents=True,exist_ok=True);(overlay/'kernelbase/ps4_guest.h').write_text(GUEST_H)
 for header in ('pw_execution_mode.h','pw_execution_policy.h'):
     shutil.copyfile(ROOT/'platform/ps4'/header,overlay/'kernelbase'/header)
+
+# W303 (Alice run-0278): a PE32 guest shares the host WOW64 address space, but still has
+# the Windows 2 GiB ceiling unless its own image is LARGE_ADDRESS_AWARE.
+revise('ntdll','virtual','''static ULONG_PTR get_wow_user_space_limit(void)
+{
+#ifdef _WIN64
+    return user_space_wow_limit & ~granularity_mask;
+#endif
+    return (ULONG_PTR)user_space_limit;
+}''','''static ULONG_PTR ps4_guest_vm_limit(void)
+{
+#ifdef _WIN64
+    if (NtCurrentTeb()->UserReserved[4] == 0x4e334350) return limit_2g;
+#endif
+    return 0;
+}
+
+static ULONG_PTR get_wow_user_space_limit(void)
+{
+#ifdef _WIN64
+    ULONG_PTR limit = user_space_wow_limit;
+    ULONG_PTR guest_limit = ps4_guest_vm_limit();
+
+    if (guest_limit) limit = min( limit, guest_limit );
+    return limit & ~granularity_mask;
+#endif
+    return (ULONG_PTR)user_space_limit;
+}''','Honor each shared WOW64 guest PE32 address ceiling (W303).',source='dlls/ntdll/unix/virtual.c')
+revise('ntdll','virtual','''    SIZE_T size = *size_ptr;
+    NTSTATUS status = STATUS_SUCCESS;''','''    SIZE_T size = *size_ptr;
+    ULONG_PTR guest_limit;
+    NTSTATUS status = STATUS_SUCCESS;''','Track the current guest PE32 address ceiling (W303).',source='dlls/ntdll/unix/virtual.c')
+revise('ntdll','virtual','''    /* Compute the alloc type flags */
+
+    if (!(type & (MEM_COMMIT | MEM_RESERVE | MEM_RESET))''','''    /* A non-LAA PE32 guest cannot use the host's address space above 2 GiB. */
+    if ((guest_limit = ps4_guest_vm_limit()))
+    {
+        if (base)
+        {
+            if (is_beyond_limit( base, size, (void *)guest_limit )) return STATUS_INVALID_PARAMETER;
+        }
+        else if (!limit_high || limit_high > guest_limit) limit_high = guest_limit;
+    }
+
+    /* Compute the alloc type flags */
+
+    if (!(type & (MEM_COMMIT | MEM_RESERVE | MEM_RESET))''','Constrain PE32 VirtualAlloc reservations to the Windows user limit (W303).',source='dlls/ntdll/unix/virtual.c')
+revise('ntdll','virtual','''    LARGE_INTEGER offset;
+    sigset_t sigset;
+
+    switch(protect)''','''    LARGE_INTEGER offset;
+    sigset_t sigset;
+    ULONG_PTR guest_limit;
+
+    switch(protect)''','Track the current guest PE32 section-map ceiling (W303).',source='dlls/ntdll/unix/virtual.c')
+revise('ntdll','virtual','''    offset.QuadPart = offset_ptr ? offset_ptr->QuadPart : 0;
+
+    if (pe_mapping)''','''    offset.QuadPart = offset_ptr ? offset_ptr->QuadPart : 0;
+
+    /* Images and ordinary views share the per-guest address ceiling. */
+    if ((guest_limit = ps4_guest_vm_limit()) && (!limit_high || limit_high > guest_limit))
+        limit_high = guest_limit;
+
+    if (pe_mapping)''','Constrain PE32 section and image mappings to the Windows user limit (W303).',source='dlls/ntdll/unix/virtual.c')
 
 # ntdll: relocate and resolve imports of a guest EXE; a guest's exit ends the guest only.
 revise('ntdll','loader','''    if (!(nt->FileHeader.Characteristics & IMAGE_FILE_DLL) &&
