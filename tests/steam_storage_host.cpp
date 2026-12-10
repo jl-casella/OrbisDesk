@@ -83,14 +83,14 @@ int main(int argc,char**argv){
 }
 )VDF");
   std::string registration_error;
-  assert(RegisterValveSteamGame(src,client,"Z:\\orbisdesk\\steam-client\\client",&registration_error)&&registration_error.empty());
+  assert(RegisterValveSteamGame(src,client,"Z:\\orbisdesk\\steam-client\\client",&registration_error,nullptr)&&registration_error.empty());
   const auto alias=in+"/steamapps/common/Test Game";
   assert(fs::is_symlink(alias)&&fs::read_symlink(alias)==src);
   const auto manifest=get(in+"/steamapps/appmanifest_70.acf");
   assert(manifest.find("\"appid\"\t\t\"70\"")!=std::string::npos);
   assert(manifest.find("\"7001\"")!=std::string::npos&&manifest.find("\"manifest\"\t\t\"99001\"")!=std::string::npos);
   assert(manifest.find("\"dlcappid\"\t\t\"77\"")!=std::string::npos);
-  assert(RegisterValveSteamGame(src,client,"Z:\\orbisdesk\\steam-client\\client",&registration_error));
+  assert(RegisterValveSteamGame(src,client,"Z:\\orbisdesk\\steam-client\\client",&registration_error,nullptr));
   const auto libraries=get(client+"/steamapps/libraryfolders.vdf");
   assert(libraries.find("Keep this library")!=std::string::npos);
   assert(libraries.find("Z:\\\\orbisdesk\\\\steam-client\\\\client")!=std::string::npos);
