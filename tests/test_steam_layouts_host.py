@@ -14,6 +14,8 @@ code = r'''#include <sys/stat.h>
 #include <unistd.h>
 #include <cstdio>
 #include <cstring>
+#include <algorithm>
+#include <cstdlib>
 #include <cstdarg>
 #include <atomic>
 #include <chrono>
@@ -48,6 +50,19 @@ int main(){
   if(total!=42||files.size()!=2||files[0].id!=1234567890123ull||files[0].size!=900||files[0].url!="https://example/ugc/1")return 7;
   if(LogSafe(files[0].title)!="KB ?layout??")return 8;
   if(LayoutName("C:\\Games\\Oblivion\\Oblivion.EXE")!="oblivion.exe")return 9;
+  { /* 06.05 console: QueryFiles gave result and a varint id only */
+    steam::proto::Writer d2;d2.AddVarint(1,1);d2.AddVarint(2,3005504321ull);
+    steam::proto::Writer r2;r2.AddVarint(1,199);r2.AddMessage(2,d2);
+    std::uint32_t t2=0;auto f2=LayoutResults(r2.bytes(),&t2);
+    if(t2!=199||f2.size()!=1||f2[0].id!=3005504321ull||!f2[0].url.empty())return 10;
+    f2.push_back(LayoutFile());f2[1].id=77;
+    if(LayoutDetailsForm(f2)!="itemcount=2&publishedfileids%5B0%5D=3005504321&publishedfileids%5B1%5D=77")return 11;
+    const char* json="{\"response\":{\"result\":1,\"resultcount\":2,\"publishedfiledetails\":["
+      "{\"publishedfileid\":\"3005504321\",\"result\":1,\"file_url\":\"https://cdn/ugc/x/\",\"file_size\":\"4567\",\"title\":\"KB+M\"},"
+      "{\"publishedfileid\":\"77\",\"result\":9}]}}";
+    if(LayoutDetails(json,&f2)!=1||f2[0].url!="https://cdn/ugc/x/"||f2[0].size!=4567||f2[0].title!="KB+M"||!f2[1].url.empty())return 12;
+    if(LayoutDetails("{}",&f2)!=-1)return 13;
+  }
   puts("ok");return 0;}
 namespace playden::steam {
 const char* CmErrorName(CmError){return "stub";}
@@ -64,7 +79,7 @@ with tempfile.TemporaryDirectory() as work:
     subprocess.run(['g++', '-std=c++17', '-Wall', '-Wextra', '-Werror', '-Wno-misleading-indentation',
                     '-Wno-unused-parameter', '-fsanitize=address,undefined', '-fno-sanitize=vptr',
                     f'-I{root / "native"}', f'-I{root / "native/steam"}', f'-I{playden / "src"}',
-                    f'-I{playden / "include"}', str(source), str(playden / 'src/steam/backend/proto_wire.cpp'),
+                    f'-I{playden / "include"}', str(source), str(playden / 'src/steam/backend/proto_wire.cpp'), str(playden / 'src/steam/backend/json.cpp'),
                     '-o', str(binary)], check=True)
     result = subprocess.run([str(binary)], capture_output=True, text=True)
     assert result.returncode == 0 and result.stdout.strip() == 'ok', (result.returncode, result.stdout, result.stderr)
