@@ -322,8 +322,23 @@ bool RegisterValveSteamGame(const std::string& root,const std::string& client_ro
   if(!SafeInstallDir(record.install_dir))return fail("STEAM INSTALL DIRECTORY IS NOT A SAFE SINGLE FOLDER NAME");
   const std::string common=storage.library+"/steamapps/common";
   trace("common");
-  if(!Parents(common+"/"+record.install_dir)||!Directory(client_root)||!Directory(client_root+"/steamapps")||!Directory(common))
-    return fail("COULD NOT PREPARE VALVE STEAM COMMON FOLDER");
+  trace("common-parents-begin");
+  const bool parents_ok=Parents(common+"/"+record.install_dir);
+  if(note&&pw_trace_on())note("PWSTEAM registration common parents=%d errno=%d",parents_ok,errno);
+  if(!parents_ok)return fail("COULD NOT PREPARE VALVE STEAM COMMON FOLDER");
+  trace("common-client-root");
+  const bool client_root_ok=Directory(client_root);
+  if(note&&pw_trace_on())note("PWSTEAM registration common client_root=%d errno=%d",client_root_ok,errno);
+  if(!client_root_ok)return fail("VALVE STEAM CLIENT FOLDER IS NOT AVAILABLE");
+  trace("common-client-steamapps");
+  const bool client_steamapps_ok=Directory(client_root+"/steamapps");
+  if(note&&pw_trace_on())note("PWSTEAM registration common client_steamapps=%d errno=%d",client_steamapps_ok,errno);
+  if(!client_steamapps_ok)return fail("VALVE STEAM CLIENT STEAMAPPS FOLDER IS NOT AVAILABLE");
+  trace("common-library");
+  const bool common_ok=Directory(common);
+  if(note&&pw_trace_on())note("PWSTEAM registration common library=%d errno=%d",common_ok,errno);
+  if(!common_ok)return fail("VALVE STEAM COMMON FOLDER IS NOT AVAILABLE");
+  trace("common-ready");
   const std::string alias=common+"/"+record.install_dir;
   std::string target;
   bool alias_exists=false,replace_link=false;
