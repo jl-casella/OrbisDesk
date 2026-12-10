@@ -2126,6 +2126,7 @@ static char map_program[64];                         /* the program the screen e
 static char map_key[MAPS][MAP_KEY],map_saved[MAPS][MAP_KEY];  /* the pending keys, and the file's */
 static char map_base[MAP_BASE],map_base_saved[MAP_BASE];      /* the file's other lines, kept as they are */
 static int map_row,map_picking,pick_row,pick_index,map_base_full;
+static int map_rsmouse_pending;  /* issue 278: a Steam layout's right stick as mouse: RIGHT STICK MOUSE on at OPTIONS */
 /* lock held: one profile file into keys (lower case) and base (every line that is not a listed source's key line);
  * 0 when there is no file */
 static void map_parse_line(char *line,const char *path,char keys[MAPS][MAP_KEY],char *base,size_t *at,int *full);
@@ -2216,7 +2217,7 @@ static int map_auto_wasd(void)
 }
 static int map_dirty(void)
 {
-    return memcmp(map_key,map_saved,sizeof(map_key)) || strcmp(map_base,map_base_saved);
+    return memcmp(map_key,map_saved,sizeof(map_key)) || strcmp(map_base,map_base_saved) || map_rsmouse_pending;
 }
 /* lock held: the program's file into the pending and saved keys */
 static void map_load(void)
@@ -2226,6 +2227,7 @@ static void map_load(void)
     snprintf(path,sizeof(path),PADMAP_DIR "/%s.ini",map_program);
     found=map_read(path,map_saved,map_base_saved,&map_base_full);
     memcpy(map_key,map_saved,sizeof(map_key));memcpy(map_base,map_base_saved,sizeof(map_base));
+    map_rsmouse_pending=0;
     int keys=0;
     for(int i=0;i<MAPS;i++) keys+=map_key[i][0]!=0;
     if(pw_trace_on()) fprintf(stderr,"PWOVERLAY keymap program=%s file=%s keys=%d%s\n",map_program,found?"yes":"none",keys,
@@ -2287,7 +2289,13 @@ static int map_save(void)
     fprintf(stderr,"PWOVERLAY keymap saved program=%s lines=%d %s ok=%d errno=%d\n",map_program,lines,
             lines?"written":"removed",ok,ok?0:errno);
     if(!ok) return 0;
+    const int rsmouse=map_rsmouse_pending;
     map_load();
+    /* issue 278: the overlay's own RIGHT STICK MOUSE for the program, as a tick of that entry (profile_store) */
+    if(rsmouse && !strcasecmp(map_program,edit_program)) {
+        const int stored=profile_value(IT_MOUSE) || profile_store(IT_MOUSE,1);
+        fprintf(stderr,"PWOVERLAY keymap program=%s right_stick_mouse=on stored=%d\n",map_program,stored);
+    }
     if(program_count && !strcasecmp(map_program,cursor_program)) pw_hw_pad_profile_reload(map_program);  /* the pad thread applies it at its next read */
     return 1;
 }
@@ -2323,11 +2331,35 @@ static void map_steam(void)
             free(data);
         }
     }
-    if(mapped) map_parse(text,"steam_input.vdf",map_key,map_base,&full);
-    if(full) map_base[0]=0;
+    if(mapped) {
+        char value[16];
+        map_rsmouse_pending=0;
+        map_parse(text,"steam_input.vdf",map_key,map_base,&full);
+        if(full) map_base[0]=0;
+        /* the right stick as mouse is the overlay's RIGHT STICK MOUSE (ticked at OPTIONS), not the map's own
+         * "rstick = mouse" line: both would move the pointer */
+        map_base_value(map_base,"rstick",value,sizeof(value));
+        if(!strcmp(value,"mouse")) {
+            char kept[MAP_BASE],line[256];
+            size_t at=0;
+            kept[0]=0;
+            for(const char *p=map_base;*p;) {
+                size_t n=strcspn(p,"\n");
+                char source[32],key[32];
+                snprintf(line,sizeof(line),"%.*s",(int)(n<sizeof(line)?n:sizeof(line)-1),p);
+                p+=n;if(*p) p++;
+                if(line[0]!='#' && line[0]!=';' && sscanf(line," %31[^= \t] = %31s",source,key)==2 &&
+                   !strcasecmp(source,"rstick")) continue;
+                at+=(size_t)snprintf(kept+at,sizeof(kept)-at,"%s\n",line);
+                if(at>=sizeof(kept)) break;
+            }
+            snprintf(map_base,sizeof(map_base),"%s",kept);
+            map_rsmouse_pending=1;
+        }
+    }
     set_toast(str(mapped?S_T_KM_STEAM:found?S_T_KM_STEAM_EMPTY:S_T_KM_NO_STEAM));
-    fprintf(stderr,"PWOVERLAY keymap steam program=%s file=%s mapped=%d skipped=%d layout=\"%s\"\n",map_program,
-            found?"steam_input.vdf":"none",mapped,result.skipped,result.title);
+    fprintf(stderr,"PWOVERLAY keymap steam program=%s file=%s mapped=%d skipped=%d right_stick_mouse=%d layout=\"%s\"\n",
+            map_program,found?"steam_input.vdf":"none",mapped,result.skipped,map_rsmouse_pending,result.title);
 }
 /* ---- input ---- */
 /* SHARE SETTINGS (SYSTEM): the selected EXE profile's settings as a QR code of the compatibility report form
