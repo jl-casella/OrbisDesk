@@ -274,8 +274,19 @@ bool EnsureValveLibraryListed(const std::string& client_root,const std::string& 
   return ok;
 }
 bool SymlinkTarget(const std::string& path,std::string* target) {
+#ifdef STEAM_HOST
   char value[4096];const auto got=readlink(path.c_str(),value,sizeof(value)-1);
   if(got<0)return false;value[got]=0;*target=value;return true;
+#else
+  // PS4's SDK libc routes readlink through an unsupported syscall. OrbisDesk
+  // launches the game from its recorded install root, so native Steam only
+  // needs the app manifest; do not probe/create a common/ symlink here.
+  // Refuse an occupied alias because we cannot safely identify its target.
+  (void)target;
+  if(PathExists(path)){errno=EEXIST;return false;}
+  errno=ENOENT;
+  return false;
+#endif
 }
 bool RemoveSteamManifest(const std::string& path,std::uint32_t app) {
   errno=0;std::string text;if(!Read(path,&text))return errno==ENOENT;
@@ -381,11 +392,15 @@ bool RegisterValveSteamGame(const std::string& root,const std::string& client_ro
   }
   trace("library-listed");
   if(!alias_exists||replace_link){
+#ifdef STEAM_HOST
     if(replace_link&&unlink(alias.c_str()))return fail("COULD NOT UPDATE THE STEAM COMMON FOLDER LINK");
     if(symlink(root.c_str(),alias.c_str())){
       if(replace_link)symlink(target.c_str(),alias.c_str());
       return fail("COULD NOT LINK THE STEAM COMMON FOLDER TO THE EXISTING GAME");
     }
+#else
+    trace("alias-skipped-ps4");
+#endif
   }
   trace("alias-ready");
   if(!Write(manifest,SteamAppManifest(record))){
