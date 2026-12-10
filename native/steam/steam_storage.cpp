@@ -3,6 +3,7 @@
 #include "steam_storage.h"
 #include <algorithm>
 #include <chrono>
+#include <cstdint>
 #include <cstring>
 #include <dirent.h>
 #include <errno.h>
@@ -12,6 +13,18 @@
 #include <unistd.h>
 #ifndef STEAM_HOST
 #include <orbis/libkernel.h>
+// The PS4 SDK's POSIX rmdir import resolves to a libkernel_sys NID that is not
+// implemented by this firmware. Route native Steam-hosted cleanup (including
+// Playden's Cloud backend, which is linked into the same object) through the
+// supported SCE entry point instead. Keep host tests on the host libc.
+extern "C" int rmdir(const char* path) {
+  if (!path) { errno = EINVAL; return -1; }
+  const auto result = sceKernelRmdir(path);
+  if (result == 0) return 0;
+  const auto code = static_cast<std::uint32_t>(result);
+  errno = (code >> 16) == 0x8002 ? static_cast<int>(code & 0xffff) : EIO;
+  return -1;
+}
 #endif
 
 namespace orbisdesk {
