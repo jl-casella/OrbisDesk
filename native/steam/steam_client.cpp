@@ -811,7 +811,7 @@ std::string FinishInstall(const Game& game, const orbisdesk::InstallPlan& plan, 
     if(!orbisdesk::RememberGameStorage(game.app,storage,true))note("PWSTEAM storage installed location_save=0");
     std::string registration_error;
     const bool valve_registered=orbisdesk::RegisterValveSteamGame(
-        root,kValveClientFolder,orbisdesk::StorageWindowsPath(kValveClientFolder,""),&registration_error);
+        root,kValveClientFolder,orbisdesk::StorageWindowsPath(kValveClientFolder,""),&registration_error,note);
     note("PWSTEAM install valve_registration app=%u ok=%d reason=%s",game.app,valve_registered,
          valve_registered?"none":registration_error.c_str());
     // SteamStub, found in the installed executables (the check before the download is gone, PR 295): its own page,

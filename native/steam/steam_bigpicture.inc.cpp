@@ -1690,7 +1690,7 @@ bool PrepareOnline(Shell& shell, const Game& game, const orbisdesk::InstalledRec
   std::string registration_error;
   note("PWSTEAM valve registration begin app=%u", game.app);
   if (!orbisdesk::RegisterValveSteamGame(root, kValveClientFolder,
-                                         orbisdesk::StorageWindowsPath(kValveClientFolder, ""), &registration_error)) {
+                                         orbisdesk::StorageWindowsPath(kValveClientFolder, ""), &registration_error, note)) {
     note("PWSTEAM valve registration app=%u ok=0 reason=%s", game.app, registration_error.c_str());
     StorageMessage("PLAY\n" + game.name + "\nTHE GAME COULD NOT BE REGISTERED IN STEAM'S LIBRARY.\n" +
                    Upper(registration_error) + ".");
