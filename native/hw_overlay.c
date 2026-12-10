@@ -49,6 +49,7 @@
  * output frame before the flip (platform/ps4/pw_wine_sink_ps4.c). Drawn opaque: reading back the
  * output buffer, which the GPU writes, would be slow. The readout's background is a dither instead
  * (hud_background): part of the pixels take the background colour, the rest keep the picture. */
+#include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
 #include <pthread.h>
@@ -339,7 +340,7 @@ static const char *const strings[LANGS][STRINGS]={
         [S_HELP_KEYMAP]="UNA TECLA O UN CLIC DEL MOUSE PARA CADA BOTÓN Y DIRECCIÓN DE STICK DEL MANDO, POR PROGRAMA, PARA "
                         "JUEGOS QUE SOLO LEEN TECLADO Y MOUSE. SE GUARDA EN C:\\ORBIS\\PADMAPS.",
         [S_KM_HELP]="CON UNA TECLA ASIGNADA, LOS BOTONES VACÍOS NO HACEN NADA Y EL STICK IZQ. MANDA WASD (AUTO). R1 LEE "
-                    "STEAM_INPUT.VDF JUNTO AL EXE. A MANO: <NOMBRE DEL EXE>.PADMAP.INI JUNTO AL EXE DEL JUEGO.",
+                    "EL MANDO DE STEAM DEL JUEGO (O STEAM_INPUT.VDF JUNTO AL EXE). A MANO: <NOMBRE DEL EXE>.PADMAP.INI JUNTO AL EXE DEL JUEGO.",
         [S_KM_PICK_HELP]="LA TECLA O EL BOTÓN DEL MOUSE QUEDA APRETADO MIENTRAS SE MANTIENE EL BOTÓN DEL MANDO; EL CLIC VA "
                          "DONDE ESTÁ LA FLECHA. LA RUEDA DA UN PASO POR PULSACIÓN. OPTIONS GUARDA.",
         [S_KM_FOOT]="X: ASIGNAR   CUADRADO: QUITAR   TRIÁNGULO: PREDETERMINADO   R1: DE STEAM   O: VOLVER",
@@ -353,7 +354,7 @@ static const char *const strings[LANGS][STRINGS]={
         [S_T_KM_NO_PROGRAM]="MAPEO: NINGÚN PROGRAMA ABIERTO",[S_T_KM_SHARE]="SHARE ES DEL SISTEMA",
         [S_T_KM_DEFAULT]="PREDETERMINADO: OPTIONS LO GUARDA",[S_T_KM_NO_DEFAULT]="SIN PERFIL PREDETERMINADO: VACÍO",
         [S_T_KM_STEAM]="PERFIL DE STEAM: OPTIONS LO GUARDA",[S_T_KM_STEAM_EMPTY]="PERFIL DE STEAM SIN TECLAS",
-        [S_T_KM_NO_STEAM]="SIN STEAM_INPUT.VDF JUNTO AL EXE"},
+        [S_T_KM_NO_STEAM]="SIN DISPOSICIÓN DE STEAM: JUEGA DESDE STEAM"},
     [LANG_EN]={
         [S_ITEM_EXEC]="EXECUTION MODE",
         [S_HELP_EXEC]="HOW THIS EXE RUNS, AS IN WINECFG: AUTOMATIC, INSIDE THE DESKTOP, SEPARATE PROCESSES (GOLDHEN "
@@ -523,7 +524,7 @@ static const char *const strings[LANGS][STRINGS]={
         [S_HELP_KEYMAP]="A KEY OR A MOUSE CLICK FOR EACH BUTTON AND STICK DIRECTION OF THE PAD, PER PROGRAM, FOR GAMES "
                         "THAT READ ONLY THE KEYBOARD AND MOUSE. SAVED IN C:\\ORBIS\\PADMAPS.",
         [S_KM_HELP]="ONCE A KEY IS SET, EMPTY BUTTONS DO NOTHING AND THE LEFT STICK SENDS WASD (AUTO). R1 READS "
-                    "STEAM_INPUT.VDF NEXT TO THE EXE. BY HAND: <EXE NAME>.PADMAP.INI NEXT TO THE GAME'S EXE.",
+                    "THE GAME'S STEAM LAYOUT (OR STEAM_INPUT.VDF NEXT TO THE EXE). BY HAND: <EXE NAME>.PADMAP.INI NEXT TO THE GAME'S EXE.",
         [S_KM_PICK_HELP]="THE KEY OR MOUSE BUTTON STAYS DOWN WHILE THE PAD BUTTON IS HELD; A CLICK LANDS WHERE THE POINTER "
                          "IS. THE WHEEL TURNS ONE NOTCH PER PRESS. OPTIONS SAVES.",
         [S_KM_FOOT]="X: ASSIGN   SQUARE: CLEAR   TRIANGLE: DEFAULT   R1: READ FROM STEAM   O: BACK",
@@ -537,7 +538,7 @@ static const char *const strings[LANGS][STRINGS]={
         [S_T_KM_NO_PROGRAM]="KEY MAPPING: NO PROGRAM OPEN",[S_T_KM_SHARE]="SHARE BELONGS TO THE SYSTEM",
         [S_T_KM_DEFAULT]="DEFAULT LOADED: OPTIONS SAVES IT",[S_T_KM_NO_DEFAULT]="NO DEFAULT PROFILE: ALL CLEARED",
         [S_T_KM_STEAM]="STEAM LAYOUT LOADED: OPTIONS SAVES IT",[S_T_KM_STEAM_EMPTY]="STEAM LAYOUT: NO KEYS TO MAP",
-        [S_T_KM_NO_STEAM]="NO STEAM_INPUT.VDF NEXT TO THE EXE"}};
+        [S_T_KM_NO_STEAM]="NO STEAM LAYOUT: PLAY IT FROM STEAM ONCE"}};
 
 /* 04.31: what each item is: its name, its help, and how it is changed (a choice of values, on/off, or an action) */
 enum {KIND_CHOICE,KIND_TOGGLE,KIND_ACTION};
@@ -2313,16 +2314,32 @@ static void map_default(void)
 /* lock held: R1, READ FROM STEAM (issue 278): the Steam Input layout kept beside the program's EXE, steam_input.vdf,
  * converted (native/steam/steam_input_padmap.h) into pending keys; OPTIONS saves them as DEFAULT's do. A layout with
  * nothing a pad map can hold changes nothing. */
+#ifndef STEAM_LAYOUT_DIR  /* a host test points it elsewhere */
+#define STEAM_LAYOUT_DIR "/data/wine-prefix/drive_c/orbis/steam-layouts"
+#endif
 static void map_steam(void)
 {
     char folder[400],stem[96],path[520],text[MAP_BASE];
     struct sip_result result;
     int found=0,mapped=0,full=0;
+    const char *source="none";
     memset(&result,0,sizeof(result));
-    if(hw_windows_program_folder(program_path(map_program),folder,sizeof(folder),stem,sizeof(stem)) &&
-       snprintf(path,sizeof(path),"%s/steam_input.vdf",folder)<(int)sizeof(path)) {
+    /* steam_input.vdf beside the EXE first; else the community layout the Steam client saved at Play
+     * (steam_layouts.inc.cpp): STEAM_LAYOUT_DIR/<exe name, lower case>.vdf */
+    for(int pass=0;pass<2 && !found;pass++) {
+        if(!pass) {
+            if(!hw_windows_program_folder(program_path(map_program),folder,sizeof(folder),stem,sizeof(stem)) ||
+               snprintf(path,sizeof(path),"%s/steam_input.vdf",folder)>=(int)sizeof(path)) continue;
+        } else {
+            char lower[64];
+            size_t i=0;
+            for(;map_program[i] && i<sizeof(lower)-1;i++) lower[i]=(char)tolower((unsigned char)map_program[i]);
+            lower[i]=0;
+            if(!lower[0] || snprintf(path,sizeof(path),"%s/%s.vdf",STEAM_LAYOUT_DIR,lower)>=(int)sizeof(path)) continue;
+        }
         FILE *file=fopen(path,"rb");
         if(file) {
+            source=pass?"steam-layouts":"steam_input.vdf";
             char *data=malloc(SIP_MAX_BYTES+1);
             size_t got=data?fread(data,1,SIP_MAX_BYTES+1,file):0;
             fclose(file);
@@ -2334,7 +2351,7 @@ static void map_steam(void)
     if(mapped) {
         char value[16];
         map_rsmouse_pending=0;
-        map_parse(text,"steam_input.vdf",map_key,map_base,&full);
+        map_parse(text,source,map_key,map_base,&full);
         if(full) map_base[0]=0;
         /* the right stick as mouse is the overlay's RIGHT STICK MOUSE (ticked at OPTIONS), not the map's own
          * "rstick = mouse" line: both would move the pointer */
@@ -2359,7 +2376,7 @@ static void map_steam(void)
     }
     set_toast(str(mapped?S_T_KM_STEAM:found?S_T_KM_STEAM_EMPTY:S_T_KM_NO_STEAM));
     fprintf(stderr,"PWOVERLAY keymap steam program=%s file=%s mapped=%d skipped=%d right_stick_mouse=%d layout=\"%s\"\n",
-            map_program,found?"steam_input.vdf":"none",mapped,result.skipped,map_rsmouse_pending,result.title);
+            map_program,source,mapped,result.skipped,map_rsmouse_pending,result.title);
 }
 /* ---- input ---- */
 /* SHARE SETTINGS (SYSTEM): the selected EXE profile's settings as a QR code of the compatibility report form
