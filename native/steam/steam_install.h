@@ -156,8 +156,15 @@ bool Installed(const std::string& root);
 struct InstalledRecord {
   std::uint32_t app = 0;
   int format = 0;  // 2 from 01.11; 0 for 01.08..01.10's records (no launches or steam_api paths)
-  std::string language;
+  std::string name, install_dir, language, branch;
   std::string executable, arch;
+  struct Depot {
+    std::uint32_t id = 0;
+    std::uint64_t manifest = 0;
+    std::uint32_t owner_app = 0;
+  };
+  std::vector<Depot> depots;
+  std::uint64_t installed_at = 0;
   bool steamstub = false;
   bool steam_api = false;
   std::vector<std::string> steam_api_paths;

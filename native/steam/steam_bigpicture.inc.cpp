@@ -410,7 +410,6 @@ int LaunchReply(unsigned token, unsigned* value) {
 
 bool LaunchThroughExplorer(const orbisdesk::LaunchEntry& entry, unsigned* token);
 
-constexpr char kValveClientFolder[] = "/data/orbisdesk/steam-client/client";
 constexpr char kValveHostExe[] = "/data/wine-prefix/drive_c/orbis/steam/steam-host.exe";
 // the host's handshake files (steam_valve_host.h): DATA_DIR, which the host sees as Z:\orbisdesk\steam
 constexpr char kSteamHostStateDir[] = DATA_DIR;
@@ -1505,6 +1504,15 @@ bool PrepareOnline(Shell& shell, const Game& game, const orbisdesk::InstalledRec
     StorageMessage("PLAY\n" + game.name + "\nTHERE IS NO WINDOWS EXECUTABLE TO START: " + Upper(entry->skipped) + ".");
     return false;
   }
+  std::string registration_error;
+  if (!orbisdesk::RegisterValveSteamGame(root, kValveClientFolder,
+                                         orbisdesk::StorageWindowsPath(kValveClientFolder, ""), &registration_error)) {
+    note("PWSTEAM valve registration app=%u ok=0 reason=%s", game.app, registration_error.c_str());
+    StorageMessage("PLAY\n" + game.name + "\nTHE GAME COULD NOT BE REGISTERED IN STEAM'S LIBRARY.\n" +
+                   Upper(registration_error) + ".");
+    return false;
+  }
+  note("PWSTEAM valve registration app=%u ok=1 depots=%zu", game.app, record.depots.size());
   if (!ColdClientCompatibilityProfile(*entry, false) || !WriteSteamAppIdFiles(*entry, game.app)) {
     StorageMessage("PLAY\n" + game.name + "\nTHE STEAM APP ID OR STARTUP PROFILE COULD NOT BE PREPARED.");
     return false;
