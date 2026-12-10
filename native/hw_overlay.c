@@ -60,6 +60,8 @@
 #include <sys/types.h>
 #include <sys/stat.h>
 #include "pw_trace.h"  /* alpha 2: navigation and timing lines, traces only */
+#include "hw_winpath.h"
+#include "steam/steam_input_padmap.h"  /* issue 278 */
 #include <time.h>
 #include <unistd.h>
 #include <orbis/libkernel.h>
@@ -140,6 +142,7 @@ enum {S_ENTRY_EXIT,S_ENTRY_STATS,S_ENTRY_KEYBOARD,S_ENTRY_MOUSE,S_ENTRY_CONTROL,
       S_KM_MOUSE,S_KM_SYSTEM,S_KM_AUTO,S_KEY_UP,S_KEY_DOWN,S_KEY_LEFT,S_KEY_RIGHT,S_KEY_PGUP,S_KEY_PGDN,
       S_KEY_MOUSE_LEFT,S_KEY_MOUSE_RIGHT,S_KEY_MOUSE_MIDDLE,S_KEY_WHEEL_UP,S_KEY_WHEEL_DOWN,
       S_T_KM_SAVED,S_T_KM_NOT_SAVED,S_T_KM_NO_PROGRAM,S_T_KM_SHARE,S_T_KM_DEFAULT,S_T_KM_NO_DEFAULT,
+      S_T_KM_STEAM,S_T_KM_STEAM_EMPTY,S_T_KM_NO_STEAM,
       S_PROFILE_TITLE,S_PROFILE_ADD,S_PROFILE_NAME,S_PROFILE_INVALID,S_PROFILE_WAIT,S_PROFILE_RUNNING,S_PROFILE_CLOSED,
       S_PROFILE_PICK_HELP,S_PROFILE_PICK_FOOT,S_PROFILE_NAME_HELP,S_PROFILE_NAME_FOOT,S_PROFILE_NOW,S_PROFILE_NEXT,
       S_PROFILE_SESSION,S_PROFILE_EMPTY,S_PROFILE_READING,S_PROFILE_NAME_HINT,
@@ -330,12 +333,12 @@ static const char *const strings[LANGS][STRINGS]={
         [S_ITEM_KEYMAP]="MAPEO DE TECLAS",
         [S_HELP_KEYMAP]="UNA TECLA O UN CLIC DEL MOUSE PARA CADA BOTÓN Y DIRECCIÓN DE STICK DEL MANDO, POR PROGRAMA, PARA "
                         "JUEGOS QUE SOLO LEEN TECLADO Y MOUSE. SE GUARDA EN C:\\ORBIS\\PADMAPS.",
-        [S_KM_HELP]="CON UNA TECLA ASIGNADA, LOS BOTONES VACÍOS NO HACEN NADA Y EL STICK IZQUIERDO MANDA WASD (AUTO). "
-                    "CON XINPUT (MODO JUEGO) LOS BOTONES CON TECLA MANDAN SU TECLA Y EL JUEGO RECIBE EL RESTO DEL MANDO.",
+        [S_KM_HELP]="CON UNA TECLA ASIGNADA, LOS BOTONES VACÍOS NO HACEN NADA Y EL STICK IZQ. MANDA WASD (AUTO). R1 LEE "
+                    "STEAM_INPUT.VDF JUNTO AL EXE. A MANO: <NOMBRE DEL EXE>.PADMAP.INI JUNTO AL EXE DEL JUEGO.",
         [S_KM_PICK_HELP]="LA TECLA O EL BOTÓN DEL MOUSE QUEDA APRETADO MIENTRAS SE MANTIENE EL BOTÓN DEL MANDO; EL CLIC VA "
                          "DONDE ESTÁ LA FLECHA. LA RUEDA DA UN PASO POR PULSACIÓN. OPTIONS GUARDA.",
-        [S_KM_FOOT]="X: ASIGNAR    CUADRADO: QUITAR    TRIÁNGULO: PREDETERMINADO    O: VOLVER",
-        [S_KM_FOOT_DIRTY]="X: ASIGNAR    CUADRADO: QUITAR    TRIÁNGULO: PREDETERMINADO    OPTIONS: GUARDAR    O: CANCELAR",
+        [S_KM_FOOT]="X: ASIGNAR   CUADRADO: QUITAR   TRIÁNGULO: PREDETERMINADO   R1: DE STEAM   O: VOLVER",
+        [S_KM_FOOT_DIRTY]="X: ASIGNAR  CUADRADO: QUITAR  TRIÁNGULO: PREDET.  R1: DE STEAM  OPTIONS: GUARDAR  O: CANCELAR",
         [S_KM_PICK_TITLE]="TECLA PARA",[S_KM_PICK_FOOT]="X: ASIGNAR    CUADRADO: SIN TECLA    O: CANCELAR",
         [S_KM_MOUSE]="PUNTERO",[S_KM_SYSTEM]="SISTEMA",[S_KM_AUTO]="AUTO",
         [S_KEY_UP]="ARRIBA",[S_KEY_DOWN]="ABAJO",[S_KEY_LEFT]="IZQUIERDA",[S_KEY_RIGHT]="DERECHA",[S_KEY_PGUP]="REPÁG",
@@ -343,7 +346,9 @@ static const char *const strings[LANGS][STRINGS]={
         [S_KEY_MOUSE_MIDDLE]="CLIC CENTRAL",[S_KEY_WHEEL_UP]="RUEDA ARRIBA",[S_KEY_WHEEL_DOWN]="RUEDA ABAJO",
         [S_T_KM_SAVED]="MAPEO DE TECLAS GUARDADO",[S_T_KM_NOT_SAVED]="MAPEO DE TECLAS: NO SE GUARDÓ",
         [S_T_KM_NO_PROGRAM]="MAPEO: NINGÚN PROGRAMA ABIERTO",[S_T_KM_SHARE]="SHARE ES DEL SISTEMA",
-        [S_T_KM_DEFAULT]="PREDETERMINADO: OPTIONS LO GUARDA",[S_T_KM_NO_DEFAULT]="SIN PERFIL PREDETERMINADO: VACÍO"},
+        [S_T_KM_DEFAULT]="PREDETERMINADO: OPTIONS LO GUARDA",[S_T_KM_NO_DEFAULT]="SIN PERFIL PREDETERMINADO: VACÍO",
+        [S_T_KM_STEAM]="PERFIL DE STEAM: OPTIONS LO GUARDA",[S_T_KM_STEAM_EMPTY]="PERFIL DE STEAM SIN TECLAS",
+        [S_T_KM_NO_STEAM]="SIN STEAM_INPUT.VDF JUNTO AL EXE"},
     [LANG_EN]={
         [S_ITEM_EXEC]="EXECUTION MODE",
         [S_HELP_EXEC]="HOW THIS EXE RUNS, AS IN WINECFG: AUTOMATIC, INSIDE THE DESKTOP, SEPARATE PROCESSES (GOLDHEN "
@@ -507,12 +512,12 @@ static const char *const strings[LANGS][STRINGS]={
         [S_ITEM_KEYMAP]="KEY MAPPING",
         [S_HELP_KEYMAP]="A KEY OR A MOUSE CLICK FOR EACH BUTTON AND STICK DIRECTION OF THE PAD, PER PROGRAM, FOR GAMES "
                         "THAT READ ONLY THE KEYBOARD AND MOUSE. SAVED IN C:\\ORBIS\\PADMAPS.",
-        [S_KM_HELP]="ONCE A KEY IS SET, EMPTY BUTTONS DO NOTHING AND THE LEFT STICK SENDS WASD (AUTO). A PROGRAM "
-                    "READING XINPUT (GAME MODE) GETS A MAPPED BUTTON'S KEY AND THE REST OF THE PAD.",
+        [S_KM_HELP]="ONCE A KEY IS SET, EMPTY BUTTONS DO NOTHING AND THE LEFT STICK SENDS WASD (AUTO). R1 READS "
+                    "STEAM_INPUT.VDF NEXT TO THE EXE. BY HAND: <EXE NAME>.PADMAP.INI NEXT TO THE GAME'S EXE.",
         [S_KM_PICK_HELP]="THE KEY OR MOUSE BUTTON STAYS DOWN WHILE THE PAD BUTTON IS HELD; A CLICK LANDS WHERE THE POINTER "
                          "IS. THE WHEEL TURNS ONE NOTCH PER PRESS. OPTIONS SAVES.",
-        [S_KM_FOOT]="X: ASSIGN    SQUARE: CLEAR    TRIANGLE: DEFAULT    O: BACK",
-        [S_KM_FOOT_DIRTY]="X: ASSIGN    SQUARE: CLEAR    TRIANGLE: DEFAULT    OPTIONS: SAVE    O: CANCEL",
+        [S_KM_FOOT]="X: ASSIGN   SQUARE: CLEAR   TRIANGLE: DEFAULT   R1: READ FROM STEAM   O: BACK",
+        [S_KM_FOOT_DIRTY]="X: ASSIGN   SQUARE: CLEAR   TRIANGLE: DEFAULT   R1: READ FROM STEAM   OPTIONS: SAVE   O: CANCEL",
         [S_KM_PICK_TITLE]="KEY FOR",[S_KM_PICK_FOOT]="X: ASSIGN    SQUARE: NO KEY    O: CANCEL",
         [S_KM_MOUSE]="POINTER",[S_KM_SYSTEM]="SYSTEM",[S_KM_AUTO]="AUTO",
         [S_KEY_UP]="UP",[S_KEY_DOWN]="DOWN",[S_KEY_LEFT]="LEFT",[S_KEY_RIGHT]="RIGHT",[S_KEY_PGUP]="PGUP",
@@ -520,7 +525,9 @@ static const char *const strings[LANGS][STRINGS]={
         [S_KEY_MOUSE_MIDDLE]="MOUSE MIDDLE",[S_KEY_WHEEL_UP]="WHEEL UP",[S_KEY_WHEEL_DOWN]="WHEEL DOWN",
         [S_T_KM_SAVED]="KEY MAPPING SAVED",[S_T_KM_NOT_SAVED]="KEY MAPPING: NOT SAVED",
         [S_T_KM_NO_PROGRAM]="KEY MAPPING: NO PROGRAM OPEN",[S_T_KM_SHARE]="SHARE BELONGS TO THE SYSTEM",
-        [S_T_KM_DEFAULT]="DEFAULT LOADED: OPTIONS SAVES IT",[S_T_KM_NO_DEFAULT]="NO DEFAULT PROFILE: ALL CLEARED"}};
+        [S_T_KM_DEFAULT]="DEFAULT LOADED: OPTIONS SAVES IT",[S_T_KM_NO_DEFAULT]="NO DEFAULT PROFILE: ALL CLEARED",
+        [S_T_KM_STEAM]="STEAM LAYOUT LOADED: OPTIONS SAVES IT",[S_T_KM_STEAM_EMPTY]="STEAM LAYOUT: NO KEYS TO MAP",
+        [S_T_KM_NO_STEAM]="NO STEAM_INPUT.VDF NEXT TO THE EXE"}};
 
 /* 04.31: what each item is: its name, its help, and how it is changed (a choice of values, on/off, or an action) */
 enum {KIND_CHOICE,KIND_TOGGLE,KIND_ACTION};
@@ -2104,6 +2111,7 @@ static char map_base[MAP_BASE],map_base_saved[MAP_BASE];      /* the file's othe
 static int map_row,map_picking,pick_row,pick_index,map_base_full;
 /* lock held: one profile file into keys (lower case) and base (every line that is not a listed source's key line);
  * 0 when there is no file */
+static void map_parse_line(char *line,const char *path,char keys[MAPS][MAP_KEY],char *base,size_t *at,int *full);
 static int map_read(const char *path,char keys[MAPS][MAP_KEY],char *base,int *full)
 {
     char line[256];
@@ -2111,7 +2119,27 @@ static int map_read(const char *path,char keys[MAPS][MAP_KEY],char *base,int *fu
     FILE *file=fopen(path,"r");
     memset(keys,0,sizeof(char[MAPS][MAP_KEY]));base[0]=0;*full=0;
     if(!file) return 0;
-    while(fgets(line,sizeof(line),file)) {
+    while(fgets(line,sizeof(line),file)) map_parse_line(line,path,keys,base,&at,full);
+    fclose(file);
+    return 1;
+}
+/* issue 278: the same from text (a converted Steam Input layout) */
+static void map_parse(const char *text,const char *what,char keys[MAPS][MAP_KEY],char *base,int *full)
+{
+    char line[256];
+    size_t at=0;
+    memset(keys,0,sizeof(char[MAPS][MAP_KEY]));base[0]=0;*full=0;
+    while(*text) {
+        size_t n=strcspn(text,"\n");
+        snprintf(line,sizeof(line),"%.*s",(int)(n<sizeof(line)?n:sizeof(line)-1),text);
+        text+=n;if(*text) text++;
+        map_parse_line(line,what,keys,base,&at,full);
+    }
+}
+/* one profile line: a listed source's key into keys, any other line kept in base */
+static void map_parse_line(char *line,const char *path,char keys[MAPS][MAP_KEY],char *base,size_t *at,int *full)
+{
+    {
         char source[32],key[32];
         int row=-1;
         line[strcspn(line,"\r\n")]=0;
@@ -2121,14 +2149,12 @@ static int map_read(const char *path,char keys[MAPS][MAP_KEY],char *base,int *fu
             if(keys[row][0]) fprintf(stderr,"PWOVERLAY keymap: %s named twice in %s, the last line kept\n",source,path);
             for(int c=0;key[c];c++) keys[row][c]=(char)(key[c]>='A' && key[c]<='Z'?key[c]-'A'+'a':key[c]);
             keys[row][strlen(key)]=0;
-            continue;
+            return;
         }
         size_t n=strlen(line);
-        if(at+n+2>MAP_BASE) {*full=1;continue;}
-        memcpy(base+at,line,n);at+=n;base[at++]='\n';base[at]=0;
+        if(*at+n+2>MAP_BASE) {*full=1;return;}
+        memcpy(base+*at,line,n);*at+=n;base[(*at)++]='\n';base[*at]=0;
     }
-    fclose(file);
-    return 1;
 }
 /* base's value for a source ("stick", "rstick"), lower case, "" when it has none */
 static void map_base_value(const char *base,const char *name,char *value,size_t size)
@@ -2258,6 +2284,33 @@ static void map_default(void)
     if(full) {map_base[0]=0;fprintf(stderr,"PWOVERLAY keymap: default %s too long, its other lines dropped\n",path);}
     set_toast(str(found?S_T_KM_DEFAULT:S_T_KM_NO_DEFAULT));
     fprintf(stderr,"PWOVERLAY keymap default program=%s file=%s\n",map_program,found?"yes":"none");
+}
+/* lock held: R1, READ FROM STEAM (issue 278): the Steam Input layout kept beside the program's EXE, steam_input.vdf,
+ * converted (native/steam/steam_input_padmap.h) into pending keys; OPTIONS saves them as DEFAULT's do. A layout with
+ * nothing a pad map can hold changes nothing. */
+static void map_steam(void)
+{
+    char folder[400],stem[96],path[520],text[MAP_BASE];
+    struct sip_result result;
+    int found=0,mapped=0,full=0;
+    memset(&result,0,sizeof(result));
+    if(hw_windows_program_folder(program_path(map_program),folder,sizeof(folder),stem,sizeof(stem)) &&
+       snprintf(path,sizeof(path),"%s/steam_input.vdf",folder)<(int)sizeof(path)) {
+        FILE *file=fopen(path,"rb");
+        if(file) {
+            char *data=malloc(SIP_MAX_BYTES+1);
+            size_t got=data?fread(data,1,SIP_MAX_BYTES+1,file):0;
+            fclose(file);
+            found=1;
+            if(data && got<=SIP_MAX_BYTES) mapped=sip_convert(data,got,text,sizeof(text),&result);
+            free(data);
+        }
+    }
+    if(mapped) map_parse(text,"steam_input.vdf",map_key,map_base,&full);
+    if(full) map_base[0]=0;
+    set_toast(str(mapped?S_T_KM_STEAM:found?S_T_KM_STEAM_EMPTY:S_T_KM_NO_STEAM));
+    fprintf(stderr,"PWOVERLAY keymap steam program=%s file=%s mapped=%d skipped=%d layout=\"%s\"\n",map_program,
+            found?"steam_input.vdf":"none",mapped,result.skipped,result.title);
 }
 /* ---- input ---- */
 /* SHARE SETTINGS (SYSTEM): the selected EXE profile's settings as a QR code of the compatibility report form
@@ -2874,6 +2927,7 @@ static void mapper_input(uint32_t pressed,uint32_t nav)
     }
     if((pressed&ORBIS_PAD_BUTTON_SQUARE) && map_row!=MAP_SHARE) map_key[map_row][0]=0;
     if(pressed&ORBIS_PAD_BUTTON_TRIANGLE) map_default();
+    if(pressed&ORBIS_PAD_BUTTON_R1) map_steam();  /* issue 278 */
     if((pressed&ORBIS_PAD_BUTTON_OPTIONS) && map_dirty()) set_toast(str(map_save()?S_T_KM_SAVED:S_T_KM_NOT_SAVED));
     if(pressed&ORBIS_PAD_BUTTON_CIRCLE) {
         if(map_dirty()) fprintf(stderr,"PWOVERLAY keymap program=%s: changes dropped\n",map_program);
