@@ -856,6 +856,11 @@ for source,digest in guest32['startup_sources'].items():
 if guest32['builder_sha256']!=sha(ROOT/'tools/build-guest-hw.py'):raise SystemExit('i386 guest DLLs differ from their builder')
 for source,digest in guest32['compiler_sources'].items():
     if sha(ROOT/source)!=digest:raise SystemExit('i386 guest compiler policy input differs from build: '+source)
+# kernelbase's MangoHud exclusion list and the launcher's (native/wine_hardware.c) come from one header: both guest
+# builds must have read the header this launcher includes
+for kind,built in (('x64',guest64),('i386',guest32)):
+    for source,digest in built.get('mangohud_exclusion_sources',{'native/hw_mangohud_exclude.h':None}).items():
+        if sha(ROOT/source)!=digest:raise SystemExit(kind+' guest MangoHud exclusion list differs from build: '+source)
 for source,digest in guest32['fault_context_sources'].items():
     if sha(ROOT/source)!=digest:raise SystemExit('i386 guest fault context input differs from build: '+source)
 for source,digest in guest32.get('input_sha256',{}).items():
