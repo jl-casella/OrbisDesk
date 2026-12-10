@@ -49,7 +49,7 @@ enum {STICK_UP=1,STICK_DOWN=2,STICK_LEFT=4,STICK_RIGHT=8,RSTICK_UP=16,RSTICK_DOW
 enum {PROFILE_MOUSE_LEFT=0x100,PROFILE_MOUSE_RIGHT,PROFILE_MOUSE_MIDDLE,PROFILE_WHEEL_UP,PROFILE_WHEEL_DOWN,PROFILE_TARGETS};
 struct {uint32_t button,stick,vk;} profile_keys[PROFILE_KEYS];
 unsigned profile_count;
-uint32_t profile_buttons;
+uint32_t profile_buttons,profile_sticks;
 int profile_active,profile_stick_mouse,profile_touchpad,rstick_mouse,rstick_speed=900,rstick_deadzone=24;
 char profile_name[96];
 '''+''.join(f"#define {name} (1u<<{i})\n" for i,name in enumerate(pad_buttons))+declaration('static const struct {const char *name;uint32_t button,stick;} profile_sources[]=')+r'''
