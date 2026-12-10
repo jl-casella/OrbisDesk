@@ -130,17 +130,18 @@ compile(cc,ROOT/'native/steam/steam_ui.c',strict=True)
 compile(cc,ROOT/'native/steam/steam_draw.c',strict=True)
 for name in ('steam_session','steam_install','steam_storage','steam_shortcut','steam_emu','steam_bp','steam_covers','steam_nonsteam','steam_client'):
     compile(cxx,ROOT/'native/steam'/(name+'.cpp'),strict=True,extra=('-Wframe-larger-than=32768',) if name=='steam_storage' else ())
-for source in (PLAYDEN_PS4/'src/platform/managed_directory.cpp',PLAYDEN_PS4/'src/runtime/artifact_hash.cpp',
-               PLAYDEN_PS4/'src/update/zip_extract.cpp',
+for source in (PLAYDEN_PS4/'src/runtime/artifact_hash.cpp',PLAYDEN_PS4/'src/update/zip_extract.cpp',
                PLAYDEN_PS4/'src/runtime/steam_client_install.cpp'):
     # their stat, lstat and fstat read the PS4 kernel's struct stat (native/steam/orbis/orbis_stat_fix.h)
     compile(cxx,source,strict=True,extra=('-include',ROOT/'native/steam/orbis/orbis_stat_fix.h'))
 ps4_source=work/'playden-ps4-source'
-file_ops=ps4_source/'src/update/file_ops.cpp';file_ops.parent.mkdir(parents=True,exist_ok=True)
-shutil.copyfile(PLAYDEN_PS4/'src/update/file_ops.cpp',file_ops)
+for relative in ('src/platform/managed_directory.cpp','src/update/file_ops.cpp'):
+    staged=ps4_source/relative;staged.parent.mkdir(parents=True,exist_ok=True)
+    shutil.copyfile(PLAYDEN_PS4/relative,staged)
 for patch in sorted((ROOT/'native/steam/patches-playden-ps4-source').glob('*.patch')):
     run(['patch','--fuzz=0','-p1','-i',patch],cwd=ps4_source)
-compile(cxx,file_ops,strict=True,extra=('-include',ROOT/'native/steam/orbis/orbis_stat_fix.h'))
+for relative in ('src/platform/managed_directory.cpp','src/update/file_ops.cpp'):
+    compile(cxx,ps4_source/relative,strict=True,extra=('-include',ROOT/'native/steam/orbis/orbis_stat_fix.h'))
 compile(cc,PLAYDEN_PS4/'third_party/miniz/miniz.c',strict=True)
 compile(cxx,ROOT/'native/steam/steam_valve_client.cpp',strict=True,
         extra=('-include',ROOT/'native/steam/orbis/orbis_stat_fix.h'))

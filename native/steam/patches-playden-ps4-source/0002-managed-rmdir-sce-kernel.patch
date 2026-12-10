@@ -8,6 +8,6 @@ diff -ru a/src/platform/managed_directory.cpp b/src/platform/managed_directory.c
  #include <cerrno>
  #include <fcntl.h>
  #include <limits.h>
-@@ -338 +339 @@
+@@ -340 +341 @@
 -    removed = directory ? ::rmdir((path_ / name).c_str()) : ::unlink((path_ / name).c_str());
 +    removed = directory ? pw_steam_rmdir((path_ / name).c_str()) : ::unlink((path_ / name).c_str());
