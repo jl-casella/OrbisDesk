@@ -179,13 +179,13 @@ std::vector<CoverPick> LocalCovers(const orbisdesk::NonSteamGame& game, int most
 
 // Issue 278: the store's app for a non-Steam game whose cover isn't a store one, for its community controller
 // layout: the first full game StoreCovers' search would offer (same terms and name rule), without its art.
-std::uint32_t StoreAppByName(Shell& shell, const orbisdesk::NonSteamGame& game) {
-  steam::HttpClient http(shell.context.ca);
+std::uint32_t StoreAppByName(const std::string& ca, const std::string& name, const std::string& program, bool named) {
+  steam::HttpClient http(ca);
   std::vector<std::uint8_t> body;
   long suggest_status = 0, items_status = 0;
   int tried = 0;
   std::uint32_t chosen = 0;
-  for (const auto& term : orbisdesk::StoreSearchTerms(game.name, game.program, game.named)) {
+  for (const auto& term : orbisdesk::StoreSearchTerms(name, program, named)) {
     ++tried;
     body.clear();
     suggest_status = FetchUrl(http, orbisdesk::StoreSuggestUrl(term), &body, 1 << 20);
@@ -204,7 +204,7 @@ std::uint32_t StoreAppByName(Shell& shell, const orbisdesk::NonSteamGame& game) 
     for (const auto app : found) {
       const auto item = items.find(app);
       if (item == items.end() || item->second.type != orbisdesk::Covers::kStoreGame ||
-          !orbisdesk::CoverNameMatches(game.name, game.program, game.named, item->second.name))
+          !orbisdesk::CoverNameMatches(name, program, named, item->second.name))
         continue;
       chosen = app;
       break;

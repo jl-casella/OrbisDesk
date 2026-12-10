@@ -1720,7 +1720,6 @@ NonSteamSeedRoute PrepareNonSteamRegistrySeed(const Game& game, orbisdesk::Launc
 #include "steam_layouts.inc.cpp"
 
 // "store:<app>": the Steam app a non-Steam game's cover came from, for its community controller layout
-std::uint32_t StoreAppByName(Shell& shell, const orbisdesk::NonSteamGame& game);  // steam_nonsteam_ui.inc.cpp
 std::uint32_t NonSteamStoreApp(const Game& game) {
   if (game.ns.cover.compare(0, 6, "store:") != 0) return 0;
   return static_cast<std::uint32_t>(strtoul(game.ns.cover.c_str() + 6, nullptr, 10));
@@ -1744,8 +1743,9 @@ bool PlayGame(Shell& shell, const Game& game, const std::string& extra_arguments
     entry.directory = game.ns.folder.empty() ? orbisdesk::WindowsFolder(game.ns.program) : game.ns.folder;
     if (SteamLayoutWanted(game.ns.program)) {  // issue 278: its store app, from its cover or a search by name
       Splash("LOOKING FOR A CONTROLLER LAYOUT");
-      std::uint32_t app = NonSteamStoreApp(game);
-      if (!app) app = StoreAppByName(shell, game.ns);
+      std::uint32_t app = UserLayoutApp(game.ns.program);  // KEY MAPPING's STEAM APP, when the user set it
+      if (!app) app = NonSteamStoreApp(game);
+      if (!app) app = StoreAppByName(shell.context.ca, game.ns.name, game.ns.program, game.ns.named);
       FetchSteamLayout(shell, app, game.ns.program);
     }
     const auto seed_route = PrepareNonSteamRegistrySeed(game, &entry);

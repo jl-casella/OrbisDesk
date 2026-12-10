@@ -26,6 +26,12 @@ code = r'''#include <sys/stat.h>
 #include "steam/backend/http_client.h"
 #include "steam/backend/proto_wire.h"
 #include "steam/backend/json.h"
+#include "steam/backend/ws_client.h"
+#include "steam/secret.h"
+#include "steam_session.h"
+#include <mutex>
+#define CA_BUNDLE "cacert.pem"
+#define DATA_DIR "steam-data"
 namespace steam = playden::steam;
 namespace orbisdesk {
 std::string WindowsBasename(const std::string& w){auto i=w.find_last_of("\\/");return i==std::string::npos?w:w.substr(i+1);}
@@ -38,7 +44,14 @@ struct Shell{Context& context;const playden::StoredSession& session;};
 void Splash(const std::string&,int=-1){}
 void note(const char* f,...){va_list a;va_start(a,f);vprintf(f,a);va_end(a);puts("");}
 bool WriteText(const std::string&,const std::string&,mode_t){return false;}
+bool ReadAll(const std::string&,std::string*,int* e){*e=2;return false;}
+bool DeviceSeed(const std::string&,std::string*){return false;}
+// inside an unnamed namespace, as steam_client.cpp includes it: what main doesn't reach isn't built
+namespace {
 #include "steam/steam_layouts.inc.cpp"
+std::uint32_t StoreAppByName(const std::string&,const std::string&,const std::string&,bool){return 0;}
+bool GuardedNetworkStart(int*){return false;}
+}  // namespace
 int main(){
   auto q=LayoutQuery(22330);
   steam::proto::Reader r(q);steam::proto::Field f;int n=0;
@@ -78,7 +91,7 @@ with tempfile.TemporaryDirectory() as work:
     binary = pathlib.Path(work) / 'check'
     source.write_text(code)
     subprocess.run(['g++', '-std=c++17', '-Wall', '-Wextra', '-Werror', '-Wno-misleading-indentation',
-                    '-Wno-unused-parameter', '-fsanitize=address,undefined', '-fno-sanitize=vptr',
+                    '-Wno-unused-parameter', '-Wno-unused-function', '-O1', '-fsanitize=address,undefined', '-fno-sanitize=vptr',
                     f'-I{root / "native"}', f'-I{root / "native/steam"}', f'-I{playden / "src"}',
                     f'-I{playden / "include"}', str(source), str(playden / 'src/steam/backend/proto_wire.cpp'), str(playden / 'src/steam/backend/json.cpp'),
                     '-o', str(binary)], check=True)
