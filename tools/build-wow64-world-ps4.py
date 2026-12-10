@@ -1064,12 +1064,24 @@ replace('virtual','''static ULONG_PTR get_wow_user_space_limit(void)
     return user_space_wow_limit & ~granularity_mask;
 #endif
     return (ULONG_PTR)user_space_limit;
-}''','''static ULONG_PTR get_wow_user_space_limit(void)
+}''','''static ULONG_PTR ps4_guest_vm_limit(void)
+{
+#ifdef _WIN64
+    TEB *teb = NtCurrentTeb();
+
+    /* Early Wine startup can call VirtualAlloc before its initial TEB exists. */
+    if (teb && teb->UserReserved[4] == 0x4e334350) return limit_2g;
+#endif
+    return 0;
+}
+
+static ULONG_PTR get_wow_user_space_limit(void)
 {
 #ifdef _WIN64
     ULONG_PTR limit = user_space_wow_limit;
 
-    if (NtCurrentTeb()->UserReserved[4] == 0x4e334350) limit = min( limit, limit_2g );
+    ULONG_PTR guest_limit = ps4_guest_vm_limit();
+    if (guest_limit) limit = min( limit, guest_limit );
     return limit & ~granularity_mask;
 #endif
     return (ULONG_PTR)user_space_limit;
@@ -1085,9 +1097,8 @@ replace('virtual','''    SIZE_T size = *size_ptr;
 replace('virtual','''    /* Compute the alloc type flags */
 
     if (!(type & (MEM_COMMIT | MEM_RESERVE | MEM_RESET))''','''    /* A non-LAA PE32 guest cannot allocate above its Windows user address ceiling. */
-    if (NtCurrentTeb()->UserReserved[4] == 0x4e334350)
+    if ((guest_limit = ps4_guest_vm_limit()))
     {
-        guest_limit = limit_2g;
         if (base && is_beyond_limit( base, size, (void *)guest_limit )) return STATUS_INVALID_PARAMETER;
         if (!base && (!limit_high || limit_high > guest_limit)) limit_high = guest_limit;
     }
@@ -1100,8 +1111,8 @@ replace('virtual','''    offset.QuadPart = offset_ptr ? offset_ptr->QuadPart : 0
     if (pe_mapping)''','''    offset.QuadPart = offset_ptr ? offset_ptr->QuadPart : 0;
 
     /* Images and ordinary section views obey the same per-guest ceiling. */
-    if (NtCurrentTeb()->UserReserved[4] == 0x4e334350 && (!limit_high || limit_high > limit_2g))
-        limit_high = limit_2g;
+    if ((guest_limit = ps4_guest_vm_limit()) && (!limit_high || limit_high > guest_limit))
+        limit_high = guest_limit;
 
     if (pe_mapping)''')
 
