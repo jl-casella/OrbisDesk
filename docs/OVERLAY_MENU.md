@@ -69,8 +69,8 @@ The colours are the Steam client's: page `#1b2838`, band `#171a21`, highlight `#
 | | KEYBOARD | action: the on-screen keyboard | no |
 | SYSTEM | EXECUTION MODE: automatic, inside the desktop, separate processes, exclusive, exclusive x86 | slider | per program, Wine's registry, as winecfg (from its next start) |
 | | DLL OVERRIDES: a preset and each DLL as Wine or native | action: a screen of the program's DLLs | per program, `AppDefaults\<exe>\DllOverrides`, as winecfg (from its next start) |
+| | SNAP TO DIALOG BUTTON: when a message box or dialog opens, the cursor jumps to its default button (OK, Yes; else the first button) and a modal one puts it back when it closes, if it is still over the dialog. On by default, for all programs, over a program's own SPI_SETSNAPTODEFBUTTON; read when each dialog opens (#215) | toggle | `snaptobutton=off` (on writes no line) |
 | | SHARE SETTINGS | action: a QR code of the selected profile's settings for a compatibility report | `C:\orbis\compat\<exe>.txt` (read only) |
-| | SNAP TO DIALOG BUTTON: when a message box or dialog opens, the cursor jumps to its default button (OK, Yes; else the first button) and a modal one puts it back when it closes, if it is still over the dialog. On by default, for all programs; read when each dialog opens (#215) | toggle | `snaptobutton=off` (on writes no line) |
 | | LANGUAGE: Spanish, English, at the foot of the section | slider | `lang=` |
 | STEAM (05.83) | LAUNCH MODE: direct, Steam API emulator, full emulation, ColdClient + SteamStub, Valve Steam (Online) | slider | per Steam game, its folder's `.orbisdesk-launch-mode.txt`, written by the Steam client when the game closes |
 | | STEAM BIG PICTURE (05.86: only here) | action | no |
