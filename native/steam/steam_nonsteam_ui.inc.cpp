@@ -785,7 +785,8 @@ bp::GameView NonSteamView(Shell& shell, const Game& game, std::vector<NonSteamAc
     view.note = "Close the game before editing or removing it (OPTIONS). The overlay menu's Steam entry brings this page back over a running game.";
   } else {
     view.state = bp::kInstalled;
-    view.status = "ON " + where + (InOrbisDesk() ? "  \xc2\xb7  CROSS TO PLAY" : "");
+    view.status = "ON " + where;
+    view.cross_hint = InOrbisDesk();  // #217: CROSS TO <the selected button>
     if (InOrbisDesk()) add("PLAY", kNsPlay);
     add("CHANGE COVER", kNsCover);
     add("EDIT", kNsEdit);
