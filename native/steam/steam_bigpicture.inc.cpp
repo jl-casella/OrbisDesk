@@ -455,6 +455,178 @@ bool WriteSteamAppIdFiles(const orbisdesk::LaunchEntry& entry, std::uint32_t app
   return image_ok && directory_ok;
 }
 
+// A Steam2-era game (Dreamfall, app 6300; 05.60 run-0202) loads "steam.dll" by name for SteamStartup and
+// SteamIsAppSubscribed, and says it failed to find Steam when no folder it searches has one (status c0000135). The
+// Online client's own Steam.dll, in kValveClientFolder, still exports that API and talks to the running client, but
+// the game only searches its own folder and the system's. Online mode copies it beside a 32-bit executable (the
+// client's Steam.dll is 32-bit) whose folder has no steam.dll, when the game's folder tree has no steam_api.dll/
+// steam_api64.dll (a Steam game without steam_api is of that era; a launcher in the root may start a game in bin/)
+// or the executable names steam.dll. Dreamfall's executable is packed and builds the name at run time (05.62
+// run-0206: no "steam" in its bytes), so the folder decides for it. Hardware: Dreamfall loaded with that copy. A
+// steam.dll the game ships is set aside (kLegacySteamDllAside) and replaced too: Rag Doll Kung Fu's own 2005
+// steam.dll said "Error starting Steam: Missing interface" with today's client, and ran with the client's (06.03
+// run-0200). The copy is recorded in kLegacySteamDllMarker, refreshed when the client's changes, and removed when the
+// game starts in another mode, the game's own put back (RemoveLegacySteamDll). Names match as Windows matches them,
+// case ignored.
+constexpr char kLegacySteamDllMarker[] = "orbisdesk-steam-dll.folder";
+constexpr char kLegacySteamDllAside[] = ".orbisdesk-game";
+
+bool Is32BitPe(const std::string& path) {
+  const int fd = open(path.c_str(), O_RDONLY);
+  if (fd < 0) return false;
+  char header[4096];
+  const ssize_t got = read(fd, header, sizeof(header));
+  close(fd);
+  if (got < 0x40 || header[0] != 'M' || header[1] != 'Z') return false;
+  std::uint32_t pe = 0;
+  memcpy(&pe, header + 0x3c, 4);
+  if (pe > static_cast<std::uint32_t>(got) - 6 || memcmp(header + pe, "PE\0\0", 4)) return false;
+  std::uint16_t machine = 0;
+  memcpy(&machine, header + pe + 4, 2);
+  return machine == 0x14c;
+}
+
+// The entry of `folder` that is `name` with case ignored; "" when there is none
+std::string FindNoCase(const std::string& folder, const char* name) {
+  DIR* listing = opendir(folder.c_str());
+  if (!listing) return "";
+  std::string found;
+  while (dirent* item = readdir(listing))
+    if (!strcasecmp(item->d_name, name)) {
+      found = item->d_name;
+      break;
+    }
+  closedir(listing);
+  return found;
+}
+
+// steam_api.dll or steam_api64.dll in `folder` or its subfolders, `depth` levels down
+bool TreeHasSteamApi(const std::string& folder, int depth) {
+  DIR* listing = opendir(folder.c_str());
+  if (!listing) return false;
+  bool found = false;
+  std::vector<std::string> subfolders;
+  while (dirent* item = readdir(listing)) {
+    const char* name = item->d_name;
+    if (!strcmp(name, ".") || !strcmp(name, "..")) continue;
+    if (!strcasecmp(name, "steam_api.dll") || !strcasecmp(name, "steam_api64.dll")) {
+      found = true;
+      break;
+    }
+    struct stat info;
+    const std::string path = folder + "/" + name;
+    if (depth > 0 && !stat(path.c_str(), &info) && S_ISDIR(info.st_mode)) subfolders.push_back(path);
+  }
+  closedir(listing);
+  for (const auto& sub : subfolders)
+    if (!found && TreeHasSteamApi(sub, depth - 1)) found = true;
+  return found;
+}
+
+// "steam.dll" in the executable's bytes, case ignored, not the end of a longer name (xsteam.dll); read in chunks
+bool ExecutableNamesSteamDll(const std::string& path) {
+  const int fd = open(path.c_str(), O_RDONLY);
+  if (fd < 0) return false;
+  static const char needle[] = "steam.dll";
+  const std::size_t n = sizeof(needle) - 1;
+  std::vector<char> buffer(65536 + n);
+  buffer[0] = 0;         // the byte before the file's first
+  std::size_t kept = 1;  // carried over: a name across two reads, with the byte before it
+  bool found = false;
+  for (;;) {
+    const ssize_t got = read(fd, buffer.data() + kept, buffer.size() - kept);
+    if (got <= 0) break;
+    const std::size_t size = kept + static_cast<std::size_t>(got);
+    for (std::size_t i = 1; !found && i + n <= size; ++i) {
+      const char before = buffer[i - 1];
+      if ((before >= 'a' && before <= 'z') || (before >= 'A' && before <= 'Z') || (before >= '0' && before <= '9') ||
+          before == '_')
+        continue;
+      std::size_t k = 0;
+      while (k < n) {
+        const char c = buffer[i + k];
+        if ((c >= 'A' && c <= 'Z' ? static_cast<char>(c + 32) : c) != needle[k]) break;
+        ++k;
+      }
+      found = k == n;
+    }
+    if (found) break;
+    const std::size_t carry = size < n ? size : n;
+    memmove(buffer.data(), buffer.data() + size - carry, carry);
+    kept = carry;
+  }
+  close(fd);
+  return found;
+}
+
+// True when the game is of the Steam2 era and a steam.dll is beside its executable now (the client's copy, or the
+// game's own when it could not be replaced).
+// Such a game also starts without SteamAppId/SteamGameId, as a SteamStub game does: Dreamfall's executable is Steam's
+// old DRM wrapper (packed, kernel32 only, the game unpacked after SteamStartup), and with the variables set it waited
+// in SteamStartup inside steamclient.dll for good (05.63 run-0212, PWDUMP: steam.dll+0xaf76, SteamStartup). False
+// when the copy failed: the game keeps the variables, and the failure is said on screen.
+bool ProvideLegacySteamDll(const orbisdesk::LaunchEntry& entry, const std::string& root) {
+  const auto image = orbisdesk::WindowsToUnix(entry.image);
+  const auto slash = image.find_last_of('/');
+  if (root.empty() || image.empty() || slash == std::string::npos || !Is32BitPe(image)) return false;
+  const std::string folder = image.substr(0, slash);
+  const bool steam_api = TreeHasSteamApi(folder, 0) || TreeHasSteamApi(root, 3);
+  const bool names = steam_api && ExecutableNamesSteamDll(image);
+  const bool legacy = !steam_api || names;
+  const std::string present = FindNoCase(folder, "steam.dll");
+  std::string marker;
+  int error = 0;
+  const bool ours = ReadAll(root + "/" + kLegacySteamDllMarker, &marker, &error) && marker == folder;
+  const bool shipped = !present.empty() && !ours;  // the game's own
+  note("PWSTEAM online steam_dll needed=%d steam_api=%d names=%d shipped=%d ours=%d", legacy, steam_api, names,
+       shipped, ours);
+  if (!legacy) return false;
+  const std::string client = FindNoCase(kValveClientFolder, "steam.dll");
+  std::string dll;
+  const bool read = !client.empty() && ReadAll(std::string(kValveClientFolder) + "/" + client, &dll, &error);
+  if (!read || dll.empty()) {
+    note("PWSTEAM online steam_dll client_read=0 errno=%d", read ? 0 : error);
+    if (!present.empty()) return true;  // the game's own, or an older copy
+    StorageMessage("STEAM ONLINE\nSTEAM.DLL COULD NOT BE COPIED BESIDE THE GAME. IT MAY SAY IT CANNOT FIND STEAM.");
+    return false;
+  }
+  std::string current;
+  if (ours && !present.empty() && ReadAll(folder + "/" + present, &current, &error) && current == dll) return true;
+  const std::string own = folder + "/" + present;
+  const std::string aside = own + kLegacySteamDllAside;
+  if (shipped && rename(own.c_str(), aside.c_str())) {
+    note("PWSTEAM online steam_dll aside=0 errno=%d", errno);
+    return true;  // the game's own stays
+  }
+  const bool wrote =
+      WriteText(root + "/" + kLegacySteamDllMarker, folder, 0644) && WriteText(folder + "/steam.dll", dll, 0644);
+  if (!wrote) {
+    unlink((root + "/" + kLegacySteamDllMarker).c_str());
+    if (shipped) rename(aside.c_str(), own.c_str());
+  }
+  note("PWSTEAM online steam_dll copied=%d refreshed=%d aside=%d bytes=%zu", wrote, ours && !present.empty(), shipped,
+       dll.size());
+  if (!wrote && present.empty())
+    StorageMessage("STEAM ONLINE\nSTEAM.DLL COULD NOT BE COPIED BESIDE THE GAME. IT MAY SAY IT CANNOT FIND STEAM.");
+  return wrote || !present.empty();
+}
+
+// The steam.dll Online mode copied goes when the game starts in another mode (no Valve client runs there for it), and
+// the game's own comes back
+void RemoveLegacySteamDll(const std::string& root) {
+  std::string folder;
+  int error = 0;
+  if (root.empty() || !ReadAll(root + "/" + kLegacySteamDllMarker, &folder, &error) || folder.empty()) return;
+  const bool removed = !unlink((folder + "/steam.dll").c_str()) || errno == ENOENT;
+  const std::string aside = FindNoCase(folder, (std::string("steam.dll") + kLegacySteamDllAside).c_str());
+  bool restored = true;
+  if (removed && !aside.empty())
+    restored = !rename((folder + "/" + aside).c_str(),
+                       (folder + "/" + aside.substr(0, aside.size() - strlen(kLegacySteamDllAside))).c_str());
+  if (removed && restored) unlink((root + "/" + kLegacySteamDllMarker).c_str());
+  note("PWSTEAM steam_dll removed=%d restored=%d", removed, !aside.empty() && restored);
+}
+
 // ---- Valve's Steam client for Online mode: an entry of its own under Downloads, never fetched by Play ----
 constexpr char kValveClientName[] = "Steam client for Online mode";
 
@@ -1510,6 +1682,10 @@ bool PrepareOnline(Shell& shell, const Game& game, const orbisdesk::InstalledRec
     return false;
   }
   entry->environment = OnlineEnvironment(game.app, record);
+  if (ProvideLegacySteamDll(*entry, root) && !entry->environment.empty()) {
+    entry->environment.clear();
+    note("PWSTEAM online environment app=%u steam2 set=0", game.app);
+  }
   return StartSteamHost(shell, game);
 }
 
@@ -1567,6 +1743,10 @@ bool ServeOnlineRequest(Shell& shell) {
       auto entry = orbisdesk::ChooseLaunchEntry(record.launches, record.checks, root, record.language, true);
       if (entry.ok && !args.empty()) entry.arguments += (entry.arguments.empty() ? "" : " ") + args;
       entry.environment = OnlineEnvironment(request.app, record);
+      if (ProvideLegacySteamDll(entry, root) && !entry.environment.empty()) {
+        entry.environment.clear();
+        note("PWSTEAM online environment app=%u steam2 set=0", request.app);
+      }
       unsigned token = 0;
       const bool sent = entry.ok && LaunchThroughExplorer(entry, &token);
       note("PWSTEAM online request beside_running=1 sent=%d", sent);
@@ -1693,6 +1873,7 @@ bool PlayGame(Shell& shell, const Game& game, const std::string& extra_arguments
     AfterPlay(shell, game, root, record, outcome);
     return outcome.ended;
   }
+  RemoveLegacySteamDll(root);  // another mode: the copy Online made goes
   const bool full_emulation = ReadColdClient(root).on;  // the game's launch mode
   if (record.steamstub && !full_emulation && !orbisdesk::ReadLaunchOverride(root).set) {
     StorageMessage("PLAY\n" + game.name + "\n" WARN_LINE "STEAMSTUB DRM: DIRECT MODE CANNOT PASS THIS CHECK. PRESS "
@@ -2098,6 +2279,7 @@ bool ApplyLaunchMode(const Game& game, const orbisdesk::InstalledRecord& record,
     // the choice, kept in the game's folder; then the plan and the shortcuts follow it. 05.87: an older choice the
     // overlay kept in <app>.next goes, so the next Play does not put it back over this one
     const bool written = WriteText(root + "/" + kLaunchModeFile, std::string(kModeNames[selected]) + "\n", 0644);
+    if (selected != kModeOnline) RemoveLegacySteamDll(root);
     unlink(LaunchModesPath(game.app, ".next").c_str());
     RefreshLaunchPlan(game.app);
     orbisdesk::InstallResult installed;
