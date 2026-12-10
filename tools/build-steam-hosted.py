@@ -337,6 +337,7 @@ run(['x86_64-w64-mingw32-gcc','-O2','-Wall','-Wextra','-Werror','-mwindows','-Wl
 # only for those games (register_ubisoft)
 UBISOFT=[('ubiorbitapi_r2.dll','orbit_r2'),('uplay_r1.dll','uplay_r1')]
 ubisoft=prefix/'ubisoft';ubisoft.mkdir()
+shutil.copyfile(ROOT/'LICENSES/AC2-Orbit-MIT.txt',ubisoft/'AC2-Orbit-MIT.txt')
 for dll,stem in UBISOFT:
     run(['i686-w64-mingw32-gcc','-O2','-Wall','-Wextra','-Werror','-shared','-static-libgcc','-Wl,--no-insert-timestamp',
          *PREFIX_MAP,ROOT/'native/ubisoft'/(stem+'.c'),ROOT/'native/ubisoft/ubi_common.c',
@@ -366,6 +367,7 @@ sources=['native/steam/steam_client.cpp','native/steam/steam_storage_ui.inc.cpp'
          'native/steam/steam_valve_client.cpp','native/steam/steam_valve_client.h','native/steam/steam_valve_host.cpp','native/steam/steam_valve_host.h',
          'platform/ps4/pw_steamstub_profile.h','tools/build-steamstub-addon.py','LICENSES/Detours-MIT.txt',
          'native/ubisoft/ubi_common.h','native/ubisoft/ubi_common.c','native/ubisoft/orbit_r2.c','native/ubisoft/orbit_r2.def','native/ubisoft/orbit_osi.h','native/ubisoft/orbit_osi_frame.h',
+         'native/ubisoft/orbit_osi_mission.h','native/ubisoft/orbit_osi_resolve.h','LICENSES/AC2-Orbit-MIT.txt',
          'native/ubisoft/uplay_r1.c','native/ubisoft/uplay_r1.def']
 manifest={'build':BUILD,'object':str(out.relative_to(ROOT)),'object_sha256':sha(out),'exports':EXPORTS,
     'checked_against':str(wine.relative_to(ROOT)),'new_imports':new,'playden_revision':REVISION,
