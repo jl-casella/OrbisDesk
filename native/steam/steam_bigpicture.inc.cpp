@@ -1680,12 +1680,15 @@ std::string OnlineEnvironment(std::uint32_t app, const orbisdesk::InstalledRecor
 // entry to start, its steam_appid.txt files, and the host ready. False when it said on screen why not.
 bool PrepareOnline(Shell& shell, const Game& game, const orbisdesk::InstalledRecord& record, const std::string& root,
                    orbisdesk::LaunchEntry* entry) {
+  note("PWSTEAM online prepare begin app=%u", game.app);
   *entry = orbisdesk::ChooseLaunchEntry(record.launches, record.checks, root, record.language, true);
+  note("PWSTEAM online entry app=%u ok=%d chosen=%d", game.app, entry->ok, entry->chosen);
   if (!entry->ok) {
     StorageMessage("PLAY\n" + game.name + "\nTHERE IS NO WINDOWS EXECUTABLE TO START: " + Upper(entry->skipped) + ".");
     return false;
   }
   std::string registration_error;
+  note("PWSTEAM valve registration begin app=%u", game.app);
   if (!orbisdesk::RegisterValveSteamGame(root, kValveClientFolder,
                                          orbisdesk::StorageWindowsPath(kValveClientFolder, ""), &registration_error)) {
     note("PWSTEAM valve registration app=%u ok=0 reason=%s", game.app, registration_error.c_str());
@@ -1703,6 +1706,7 @@ bool PrepareOnline(Shell& shell, const Game& game, const orbisdesk::InstalledRec
     entry->environment.clear();
     note("PWSTEAM online environment app=%u steam2 set=0", game.app);
   }
+  note("PWSTEAM online prepare ready app=%u", game.app);
   return StartSteamHost(shell, game);
 }
 
@@ -1857,6 +1861,8 @@ bool PlayGame(Shell& shell, const Game& game, const std::string& extra_arguments
     return LaunchAndWait(shell, game, entry).ended;
   }
   const std::string root = GameRoot(game.app);
+  note("PWSTEAM play begin app=%u mode=%s root=%d", game.app,
+       kModeNames[CurrentLaunchMode(root)], !root.empty());
   orbisdesk::InstalledRecord record;
   if (!orbisdesk::ReadInstallRecord(root, &record)) {
     StorageMessage("PLAY\n" + game.name + "\nTHE GAME'S INSTALL RECORD COULD NOT BE READ. VERIFY IT WITH VERIFY AND UPDATE.");
@@ -1883,12 +1889,19 @@ bool PlayGame(Shell& shell, const Game& game, const std::string& extra_arguments
   }
   if (CurrentLaunchMode(root) == kModeOnline) {
     // the same Cloud check as the other modes, before the host signs in (AfterPlay syncs again once it ends)
-    if (!SyncCloudGame(shell, game, true, false)) {
+    note("PWSTEAM play online cloud begin app=%u", game.app);
+    const bool cloud_ok = SyncCloudGame(shell, game, true, false);
+    note("PWSTEAM play online cloud end app=%u ok=%d", game.app, cloud_ok);
+    if (!cloud_ok) {
       note("PWSTEAM play canceled app=%u reason=cloud-gate mode=online", game.app);
       return false;
     }
     orbisdesk::LaunchEntry entry;
-    if (!PrepareOnline(shell, game, record, root, &entry)) return false;
+    if (!PrepareOnline(shell, game, record, root, &entry)) {
+      note("PWSTEAM play online prepare failed app=%u", game.app);
+      return false;
+    }
+    note("PWSTEAM play online host ready app=%u", game.app);
     const auto outcome = LaunchAndWait(shell, game, with_arguments(entry), false);
     AfterPlay(shell, game, root, record, outcome);
     return outcome.ended;
