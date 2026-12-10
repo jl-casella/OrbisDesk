@@ -1720,6 +1720,7 @@ NonSteamSeedRoute PrepareNonSteamRegistrySeed(const Game& game, orbisdesk::Launc
 #include "steam_layouts.inc.cpp"
 
 // "store:<app>": the Steam app a non-Steam game's cover came from, for its community controller layout
+std::uint32_t StoreAppByName(Shell& shell, const orbisdesk::NonSteamGame& game);  // steam_nonsteam_ui.inc.cpp
 std::uint32_t NonSteamStoreApp(const Game& game) {
   if (game.ns.cover.compare(0, 6, "store:") != 0) return 0;
   return static_cast<std::uint32_t>(strtoul(game.ns.cover.c_str() + 6, nullptr, 10));
@@ -1741,7 +1742,12 @@ bool PlayGame(Shell& shell, const Game& game, const std::string& extra_arguments
     entry.image = game.ns.program;
     entry.arguments = game.ns.options;
     entry.directory = game.ns.folder.empty() ? orbisdesk::WindowsFolder(game.ns.program) : game.ns.folder;
-    FetchSteamLayout(shell, NonSteamStoreApp(game), game.ns.program);  // issue 278
+    if (SteamLayoutWanted(game.ns.program)) {  // issue 278: its store app, from its cover or a search by name
+      Splash("LOOKING FOR A CONTROLLER LAYOUT");
+      std::uint32_t app = NonSteamStoreApp(game);
+      if (!app) app = StoreAppByName(shell, game.ns);
+      FetchSteamLayout(shell, app, game.ns.program);
+    }
     const auto seed_route = PrepareNonSteamRegistrySeed(game, &entry);
     if (seed_route == NonSteamSeedRoute::kError) {
       StorageMessage("PLAY\n" + game.name + "\nTHE TITLE REGISTRY SEED COULD NOT BE PREPARED.");
