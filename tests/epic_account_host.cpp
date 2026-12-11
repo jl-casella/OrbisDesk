@@ -1,0 +1,376 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The Epic account worker (native/epic/epic_account.cpp) against a fake Epic: device-code sign-in, the library with
+// its filters, the saved sign-in and list on the next start, an expired sign-in, sign-out, and logs without secrets.
+// Built and run by tests/test_epic_host.py.
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <map>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "epic_account.h"
+#include "epic_install.h"
+#include "epic_library.h"
+#include "epic_session.h"
+
+namespace pe = playden::epic;
+namespace oe = orbisdesk::epic;
+using playden::steam::HttpRequest;
+using playden::steam::HttpResponse;
+
+static int failures = 0;
+#define CHECK(cond)                                                    \
+  do {                                                                 \
+    if (!(cond)) {                                                     \
+      std::fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); \
+      ++failures;                                                      \
+    }                                                                  \
+  } while (0)
+
+constexpr char kGame1[] = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+constexpr char kGame2[] = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+constexpr char kDlc[] = "cccccccccccccccccccccccccccccccc";
+constexpr char kEngine[] = "dddddddddddddddddddddddddddddddd";
+constexpr char kAccount[] = "0123456789abcdef0123456789abcdef";
+
+struct FakeEpic {
+  std::mutex mutex;
+  int device_polls = 0;
+  int catalog_requests = 0;
+  int refreshes = 0;
+  int kills = 0;
+  bool reject_refresh = false;
+  int generation = 0;  // the refresh token's number, rotated at each refresh
+
+  HttpResponse Reply(long status, const std::string& body) {
+    HttpResponse response;
+    response.status_code = status;
+    response.body.assign(body.begin(), body.end());
+    return response;
+  }
+
+  std::string Tokens() {
+    ++generation;
+    return std::string("{\"access_token\":\"ACCESS-SECRET-") + std::to_string(generation) +
+           "\",\"expires_in\":7200,\"refresh_token\":\"REFRESH-SECRET-" + std::to_string(generation) +
+           "\",\"refresh_expires\":28800,\"account_id\":\"" + kAccount + "\",\"displayName\":\"Player One\"}";
+  }
+
+  HttpResponse operator()(const HttpRequest& request, const std::atomic<bool>&) {
+    std::lock_guard<std::mutex> lock(mutex);
+    const std::string body(request.body.begin(), request.body.end());
+    const std::string& url = request.url;
+    auto has = [&](const char* text) { return url.find(text) != std::string::npos; };
+    if (has("/account/api/oauth/token")) {
+      if (body.find("grant_type=client_credentials") != std::string::npos)
+        return Reply(200, "{\"access_token\":\"CLIENT-SECRET\",\"expires_in\":14400}");
+      if (body.find("grant_type=device_code") != std::string::npos) {
+        if (++device_polls == 1)
+          return Reply(400, "{\"errorCode\":\"errors.com.epicgames.account.oauth.authorization_pending\"}");
+        return Reply(200, "{\"access_token\":\"CONSOLE-SECRET\"}");
+      }
+      if (body.find("grant_type=exchange_code") != std::string::npos) return Reply(200, Tokens());
+      if (body.find("grant_type=refresh_token") != std::string::npos) {
+        ++refreshes;
+        if (reject_refresh)
+          return Reply(400, "{\"errorCode\":\"errors.com.epicgames.account.auth_token.invalid_refresh_token\"}");
+        if (body.find("REFRESH-SECRET-") == std::string::npos) return Reply(400, "{\"errorCode\":\"bad\"}");
+        return Reply(200, Tokens());
+      }
+      return Reply(400, "{}");
+    }
+    if (has("/account/api/oauth/deviceAuthorization"))
+      return Reply(200,
+                   "{\"user_code\":\"ABCD1234\",\"device_code\":\"DEVICE-SECRET\","
+                   "\"verification_uri\":\"https://www.epicgames.com/activate\","
+                   "\"verification_uri_complete\":\"https://www.epicgames.com/activate?userCode=ABCD1234\","
+                   "\"expires_in\":600,\"interval\":0}");
+    if (has("/account/api/oauth/exchange")) return Reply(200, "{\"code\":\"EXCHANGE-SECRET\",\"expiresInSeconds\":300}");
+    if (has("/account/api/oauth/sessions/kill")) {
+      ++kills;
+      return Reply(204, "");
+    }
+    if (has("/launcher/api/public/assets/Windows"))
+      return Reply(200, std::string("[") +
+                            "{\"appName\":\"Game1\",\"buildVersion\":\"1\",\"catalogItemId\":\"" + kGame1 +
+                            "\",\"namespace\":\"ns1\",\"labelName\":\"Live\",\"assetId\":\"Game1\"}," +
+                            "{\"appName\":\"Game2\",\"buildVersion\":\"1\",\"catalogItemId\":\"" + kGame2 +
+                            "\",\"namespace\":\"ns2\",\"labelName\":\"Live\",\"assetId\":\"Game2\"}," +
+                            "{\"appName\":\"Game2Dlc\",\"buildVersion\":\"1\",\"catalogItemId\":\"" + kDlc +
+                            "\",\"namespace\":\"ns2\",\"labelName\":\"Live\",\"assetId\":\"Game2Dlc\"}," +
+                            "{\"appName\":\"Engine\",\"buildVersion\":\"1\",\"catalogItemId\":\"" + kEngine +
+                            "\",\"namespace\":\"ue\",\"labelName\":\"Live\",\"assetId\":\"Engine\"}]");
+    if (has("/library/api/public/items"))
+      return Reply(200, std::string("{\"records\":[{\"namespace\":\"ns1\",\"catalogItemId\":\"") + kGame1 +
+                            "\",\"appName\":\"Game1\",\"sandboxType\":\"PUBLIC\"}],\"responseMetadata\":{}}");
+    if (has("/catalog/api/shared/namespace/")) {
+      ++catalog_requests;
+      const char* ids[] = {kGame1, kGame2, kDlc};
+      const char* titles[] = {"Zeta Game", "alpha game", "Alpha DLC"};
+      for (int i = 0; i < 3; ++i) {
+        if (!has(ids[i])) continue;
+        std::string entry = std::string("{\"") + ids[i] + "\":{\"id\":\"" + ids[i] + "\",\"title\":\"" + titles[i] +
+                            "\",\"keyImages\":[{\"type\":\"DieselGameBoxTall\",\"url\":\"https://cdn1.epicgames.com/" +
+                            ids[i] + ".jpg\"}],\"categories\":[{\"path\":\"games\"}]";
+        if (i == 2) entry += std::string(",\"mainGameItem\":{\"id\":\"") + kGame2 + "\"}";
+        return Reply(200, entry + "}}");
+      }
+      return Reply(404, "{}");
+    }
+    return Reply(404, "{}");
+  }
+};
+
+struct Logs {
+  std::mutex mutex;
+  std::vector<std::string> lines;
+  void Add(const std::string& line) {
+    std::lock_guard<std::mutex> lock(mutex);
+    lines.push_back(line);
+  }
+  bool Leaks() {
+    std::lock_guard<std::mutex> lock(mutex);
+    for (const auto& line : lines)
+      for (const char* secret : {"SECRET", "ABCD1234", "Player One", kAccount})
+        if (line.find(secret) != std::string::npos) return true;
+    return false;
+  }
+};
+
+template <typename Ready>
+bool WaitFor(oe::Account& account, Ready ready) {
+  for (int i = 0; i < 3000; ++i) {
+    if (ready(account.View())) return true;
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  }
+  return false;
+}
+
+oe::Account::Options MakeOptions(const std::string& dir, FakeEpic& fake, Logs& logs) {
+  oe::Account::Options options;
+  options.dir = dir;
+  options.transport = [&fake](const HttpRequest& request, const std::atomic<bool>& cancel) {
+    return fake(request, cancel);
+  };
+  options.log = [&logs](const std::string& line) { logs.Add(line); };
+  options.min_poll_seconds = 0;
+  return options;
+}
+
+bool Exists(const std::string& path) {
+  struct stat st;
+  return stat(path.c_str(), &st) == 0;
+}
+
+int main(int argc, char** argv) {
+  if (argc != 2) return 2;
+  const std::string dir = std::string(argv[1]) + "/epic";
+  FakeEpic fake;
+  Logs logs;
+
+  {  // nothing saved: signed out; then a device-code sign-in and the library
+    oe::Account account(MakeOptions(dir, fake, logs));
+    account.Start();
+    CHECK(WaitFor(account, [](const oe::AccountView& v) { return v.state == oe::AccountState::kSignedOut; }));
+    account.SignIn();
+    CHECK(WaitFor(account, [](const oe::AccountView& v) {
+      return v.state == oe::AccountState::kSignedIn && !v.loading;
+    }));
+    const auto view = account.View();
+    CHECK(view.display_name == "Player One");
+    CHECK(fake.device_polls == 2);
+    // the engine asset is never asked about; the DLC is read and hidden; titles sort without case
+    CHECK(fake.catalog_requests == 3);
+    CHECK(view.games.size() == 2);
+    if (view.games.size() == 2) {
+      CHECK(view.games[0].title == "alpha game");
+      CHECK(view.games[1].title == "Zeta Game");
+      CHECK(view.games[1].cover_url == std::string("https://cdn1.epicgames.com/") + kGame1 + ".jpg");
+    }
+    CHECK(Exists(dir + "/session.bin"));
+    CHECK(Exists(dir + "/library.txt"));
+  }
+
+  {  // the code page shows the code and the page with it in
+    FakeEpic slow;
+    Logs quiet;
+    const std::string other = std::string(argv[1]) + "/epic-code";
+    auto options = MakeOptions(other, slow, quiet);
+    options.min_poll_seconds = 60;  // stays on the code until canceled
+    oe::Account account(options);
+    account.Start();
+    CHECK(WaitFor(account, [](const oe::AccountView& v) { return v.state == oe::AccountState::kSignedOut; }));
+    account.SignIn();
+    CHECK(WaitFor(account, [](const oe::AccountView& v) { return v.state == oe::AccountState::kCode; }));
+    const auto view = account.View();
+    CHECK(view.user_code == "ABCD1234");
+    CHECK(view.verify_url == "https://www.epicgames.com/activate?userCode=ABCD1234");
+    account.CancelSignIn();
+    CHECK(WaitFor(account, [](const oe::AccountView& v) { return v.state == oe::AccountState::kSignedOut; }));
+    CHECK(slow.device_polls == 0);
+  }
+
+  {  // the next start: the saved sign-in is refreshed and the saved list needs no catalog requests
+    const int catalog_before = fake.catalog_requests;
+    oe::Account account(MakeOptions(dir, fake, logs));
+    account.Start();
+    CHECK(WaitFor(account, [](const oe::AccountView& v) {
+      return v.state == oe::AccountState::kSignedIn && !v.loading;
+    }));
+    CHECK(fake.refreshes == 1);
+    CHECK(fake.catalog_requests == catalog_before);
+    CHECK(account.View().games.size() == 2);
+    CHECK(account.View().message.empty());
+    // the rotated refresh token was saved
+    oe::SavedSession saved;
+    CHECK(oe::LoadSession(dir, &saved) == orbisdesk::SessionFileError::kNone);
+    CHECK(saved.refresh_token == "REFRESH-SECRET-" + std::to_string(fake.generation));
+    CHECK(saved.display_name == "Player One");
+  }
+
+  {  // Epic refuses the saved sign-in: signed out, and nothing of it is kept
+    fake.reject_refresh = true;
+    oe::Account account(MakeOptions(dir, fake, logs));
+    account.Start();
+    CHECK(WaitFor(account, [](const oe::AccountView& v) { return v.state == oe::AccountState::kSignedOut; }));
+    CHECK(!account.View().message.empty());
+    CHECK(account.View().games.empty());
+    CHECK(!Exists(dir + "/session.bin"));
+    CHECK(!Exists(dir + "/library.txt"));
+    fake.reject_refresh = false;
+  }
+
+  {  // sign in again, then sign out: Epic's session is ended and the files are gone
+    oe::Account account(MakeOptions(dir, fake, logs));
+    account.Start();
+    CHECK(WaitFor(account, [](const oe::AccountView& v) { return v.state == oe::AccountState::kSignedOut; }));
+    fake.device_polls = 0;
+    account.SignIn();
+    CHECK(WaitFor(account, [](const oe::AccountView& v) {
+      return v.state == oe::AccountState::kSignedIn && !v.loading;
+    }));
+    // a token for the installer, from another thread: refreshed when Epic refused it, none once canceled
+    std::atomic<bool> go{false}, stop{true};
+    oe::WorkToken first;
+    std::thread asker([&] { first = account.Token(go); });
+    asker.join();
+    CHECK(first.status == oe::WorkToken::Status::kOk);
+    CHECK(first.token.rfind("ACCESS-SECRET-", 0) == 0);
+    CHECK(first.account_id == kAccount);
+    CHECK(first.generation > 0);
+    const int refreshes_before = fake.refreshes;
+    CHECK(account.Token(go).generation == first.generation);  // still good: no refresh
+    CHECK(fake.refreshes == refreshes_before);
+    account.InvalidateToken(first.generation);
+    const auto second = account.Token(go);
+    CHECK(second.status == oe::WorkToken::Status::kOk);
+    CHECK(second.generation > first.generation);
+    CHECK(second.token != first.token);
+    CHECK(fake.refreshes == refreshes_before + 1);
+    account.InvalidateToken(first.generation);  // an older generation changes nothing
+    CHECK(account.Token(go).generation == second.generation);
+    CHECK(account.Token(stop).status == oe::WorkToken::Status::kCanceled);
+
+    // an install Epic has no build for stops with an error, and leaves no install record
+    const std::string root = std::string(argv[1]) + "/epic-games/" + kGame1;
+    oe::InstallHooks hooks;
+    hooks.make_transport = [&fake]() -> playden::epic::Transport {
+      return [&fake](const HttpRequest& request, const std::atomic<bool>& cancel) { return fake(request, cancel); };
+    };
+    hooks.free_bytes = [](const std::string&) { return std::uint64_t(1) << 40; };
+    hooks.log = [&logs](const std::string& line) { logs.Add(line); };
+    hooks.parallel = 2;
+    oe::InstallJob job;
+    job.catalog_item_id = kGame1;
+    job.title = "Zeta Game";
+    job.root = root;
+    const auto outcome = oe::RunInstall(account, job, hooks, go);
+    std::printf("install outcome=%s\n", oe::InstallErrorName(outcome.error));
+    CHECK(outcome.error != oe::InstallOutcome::Error::kNone);
+    CHECK(!outcome.record_saved);
+    CHECK(Exists(root));
+    CHECK(!Exists(root + "/" + oe::kInstallRecordName));
+    CHECK(!oe::InstallErrorText(outcome.error).empty());
+
+    const int kills_before = fake.kills;
+    account.SignOut();
+    CHECK(WaitFor(account, [](const oe::AccountView& v) { return v.state == oe::AccountState::kSignedOut; }));
+    CHECK(fake.kills == kills_before + 1);
+    CHECK(!Exists(dir + "/session.bin"));
+    CHECK(!Exists(dir + "/session.key"));
+    CHECK(!Exists(dir + "/library.txt"));
+  }
+
+  {  // the install record's format, and where games go
+    oe::InstallRecord record;
+    record.catalog_item_id = kGame1;
+    record.title = "Line\nbreak";
+    record.launch_exe = "Binaries/Win64/Game.exe";
+    record.launch_arguments = "-a=b";
+    record.install_bytes = 123456789012ull;
+    record.files = 42;
+    record.can_run_offline = false;
+    record.installed_at = 1700000000;
+    const auto back = oe::DecodeInstallRecord(oe::EncodeInstallRecord(record));
+    CHECK(back.has_value());
+    if (back) {
+      CHECK(back->title == "Line break");
+      CHECK(back->launch_exe == record.launch_exe);
+      CHECK(back->launch_arguments == "-a=b");
+      CHECK(back->install_bytes == record.install_bytes);
+      CHECK(back->files == 42);
+      CHECK(!back->can_run_offline);
+      CHECK(back->installed_at == 1700000000);
+    }
+    CHECK(!oe::DecodeInstallRecord("odepic-install 1\ntitle=x\n"));  // no catalog item
+    const std::string root = std::string(argv[1]) + "/record";
+    mkdir(root.c_str(), 0755);
+    CHECK(oe::WriteInstallRecord(root, record));
+    CHECK(oe::ReadInstallRecord(root).has_value());
+    CHECK(oe::EpicGamesDir("") == "/data/orbisdesk/epic-games");
+    CHECK(oe::EpicGameRoot("/mnt/usb0", kGame1) == std::string("/mnt/usb0/Epic Games/") + kGame1);
+  }
+
+  {  // the saved list's format
+    std::vector<oe::LibraryGame> games(2);
+    games[0].catalog_item_id = kGame1;
+    games[0].namespace_id = "ns1";
+    games[0].app_name = "Game1";
+    games[0].title = "Tab\there";
+    games[0].cover_url = "https://cdn1.epicgames.com/a.jpg";
+    games[0].fetched_at = 123;
+    games[1] = games[0];
+    games[1].catalog_item_id = kDlc;
+    games[1].hidden = true;
+    games[1].cover_url = "https://evil.example.com/a.jpg";
+    std::vector<oe::LibraryGame> back;
+    CHECK(oe::DecodeLibrary(oe::EncodeLibrary(games), &back));
+    CHECK(back.size() == 2);
+    if (back.size() == 2) {
+      CHECK(back[0].title == "Tab here");
+      CHECK(back[0].fetched_at == 123);
+      CHECK(!back[0].hidden && back[1].hidden);
+      CHECK(back[0].cover_url == "https://cdn1.epicgames.com/a.jpg");
+      CHECK(back[1].cover_url.empty());  // not an Epic image host
+    }
+    CHECK(!oe::DecodeLibrary("something else\n", &back));
+  }
+
+  CHECK(!logs.Leaks());
+  {
+    std::lock_guard<std::mutex> lock(logs.mutex);
+    for (const auto& line : logs.lines) std::printf("%s\n", line.c_str());
+  }
+  if (failures) {
+    std::fprintf(stderr, "%d failure(s)\n", failures);
+    return 1;
+  }
+  std::printf("epic account host test: ok\n");
+  return 0;
+}
