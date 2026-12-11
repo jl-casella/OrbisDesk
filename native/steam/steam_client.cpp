@@ -115,6 +115,7 @@ namespace {
 int log_fd = -1;
 std::mutex secrets_mutex;
 std::vector<std::string> secrets;  // this run's account name and tokens: no log line may hold them
+constexpr char kValveClientFolder[] = "/data/orbisdesk/steam-client/client";
 
 void Secret(const std::string& value) {
   if (value.size() < 3) return;
@@ -809,11 +810,18 @@ std::string FinishInstall(const Game& game, const orbisdesk::InstallPlan& plan, 
   std::string page;
   if (result.ok) {
     if(!orbisdesk::RememberGameStorage(game.app,storage,true))note("PWSTEAM storage installed location_save=0");
+    std::string registration_error;
+    const bool valve_registered=orbisdesk::RegisterValveSteamGame(
+        root,kValveClientFolder,orbisdesk::StorageWindowsPath(kValveClientFolder,""),&registration_error,note);
+    note("PWSTEAM install valve_registration app=%u ok=%d reason=%s",game.app,valve_registered,
+         valve_registered?"none":registration_error.c_str());
     // SteamStub, found in the installed executables (the check before the download is gone, PR 295): its own page,
     // and Valve Steam (Online) as the game's mode when nobody chose one, before the shortcuts below follow the mode
     page = std::string(result.steamstub ? "INSTALLED - STEAMSTUB DRM\n" : "INSTALLED\n") + game.name + "\n";
     if (result.steamstub) page += SteamStubInstallLines(game, root);
     page += "FILES: " + std::to_string(result.verified) + " VERIFIED - " + Size(result.bytes) + "\n";
+    if(!valve_registered)
+      page += WARN_LINE "VALVE STEAM COULD NOT REGISTER THIS INSTALL YET: " + Upper(registration_error) + ".\n";
     if (orbisdesk::RegistrySeedState(root) == "pending")
       page += "TITLE REGISTRY SEED: IT WILL BE APPLIED ON THIS GAME'S FIRST START.\n";
     // the program Play starts: the chosen one when there is one (EXECUTABLE, or a known game's, written by this install:
@@ -1262,14 +1270,21 @@ bool UninstallGame(const Game& game, const orbisdesk::InstalledRecord& record) {
   // the shortcuts only once the game is gone: a removal that stopped leaves the game installed and its
   // shortcuts in place, and OPTIONS can try again
   orbisdesk::ShortcutRemoval links;
-  if (removed.ok) {links = orbisdesk::RemoveGameShortcuts(game.app, game.name);orbisdesk::ForgetGameStorage(game.app);}
+  bool valve_library_removed=true;
+  if (removed.ok) {
+    valve_library_removed=orbisdesk::UnregisterValveSteamGame(record,root,kValveClientFolder);
+    links = orbisdesk::RemoveGameShortcuts(game.app, game.name);
+    orbisdesk::ForgetGameStorage(game.app);
+  }
   note("PWSTEAM uninstall done ok=%d ms=%lld shortcuts_prefix=%d desktop=%s start=%s shortcut_errno=%d", removed.ok,
        static_cast<long long>(ms), links.prefix, removed.ok ? links.desktop.c_str() : "kept",
        removed.ok ? links.start.c_str() : "kept", links.error);
+  if(removed.ok)note("PWSTEAM uninstall valve_library_removed=%d",valve_library_removed);
   std::string page;
   if (removed.ok) {
     page = "UNINSTALLED\n" + game.name + "\nDELETED: " + std::to_string(removed.files) + " FILES IN " +
            std::to_string(removed.folders + 1) + " FOLDERS.\n";
+    if(!valve_library_removed)page+="\n" WARN_LINE "THE STEAM CLIENT'S INSTALLED-GAME ENTRY COULD NOT BE REMOVED.\n";
     const auto said = [](const std::string& where, const std::string& state) {
       if (state == "removed") return where + ": SHORTCUT DELETED.\n";
       if (state == "absent") return where + ": NO SHORTCUT.\n";
