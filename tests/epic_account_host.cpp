@@ -8,6 +8,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <map>
 #include <mutex>
 #include <string>
@@ -20,6 +21,9 @@
 #include "epic_launch.h"
 #include "epic_library.h"
 #include "epic_session.h"
+#include "epic/chunk.h"
+#include "epic/hash.h"
+#include "epic/manifest.h"
 
 namespace pe = playden::epic;
 namespace oe = orbisdesk::epic;
@@ -43,6 +47,79 @@ constexpr char kAccount[] = "0123456789abcdef0123456789abcdef";
 // a build of Game1: one 1024-byte program in one chunk of 800 bytes (Playden's epic_api_test JSON manifest)
 constexpr char kManifest[] = R"({"ManifestFileVersion":"013000000000","bIsFileData":false,"AppID":"000000000000","AppNameString":"Game1","BuildVersionString":"1.9.1","LaunchExeString":"Bin\\Game.exe","LaunchCommand":"","FileManifestList":[{"Filename":"Bin/Game.exe","FileHash":"001002003004005006007008009010011012013014015016017018019020","FileChunkParts":[{"Guid":"0102030405060708090A0B0C0D0E0F10","Offset":"000000000000","Size":"000004000000"}]}],"ChunkHashList":{"0102030405060708090A0B0C0D0E0F10":"232003000000000000000000"},"ChunkShaList":{"0102030405060708090A0B0C0D0E0F10":"00112233445566778899aabbccddeeff00112233"},"DataGroupList":{"0102030405060708090A0B0C0D0E0F10":"005"},"ChunkFilesizeList":{"0102030405060708090A0B0C0D0E0F10":"032003000000"}})";
 
+// ---- a synthetic Epic build (an update's test): each file in its own uncompressed chunk, named by its content, so a
+// file two builds share is the same chunk ----
+struct TestBuild {
+  std::string version, manifest, sha1;
+  std::map<std::string, std::string> chunks;  // ChunksV3/... -> the chunk's bytes on the CDN
+};
+
+std::string UeBlob(const void* data, std::size_t n) {
+  std::string out;
+  char three[4];
+  for (std::size_t i = 0; i < n; ++i) {
+    std::snprintf(three, sizeof(three), "%03u", static_cast<unsigned>(static_cast<const std::uint8_t*>(data)[i]));
+    out += three;
+  }
+  return out;
+}
+std::string UeNumber(std::uint64_t value, std::size_t bytes) {
+  std::uint8_t b[8];
+  for (std::size_t i = 0; i < 8; ++i) b[i] = static_cast<std::uint8_t>(value >> (8 * i));
+  return UeBlob(b, bytes);
+}
+std::string Hex(const pe::Sha1Digest& digest) {
+  std::string out;
+  char two[3];
+  for (const auto byte : digest) {
+    std::snprintf(two, sizeof(two), "%02x", byte);
+    out += two;
+  }
+  return out;
+}
+
+TestBuild MakeBuild(const std::string& version, const std::vector<std::pair<std::string, std::string>>& files) {
+  TestBuild b;
+  b.version = version;
+  std::string list, hashes, shas, groups, sizes, windows;
+  for (const auto& [path, content] : files) {
+    const auto sha = pe::Sha1Of(content.data(), content.size());
+    pe::Guid guid;
+    std::memcpy(&guid.a, sha.data(), 4);
+    std::memcpy(&guid.b, sha.data() + 4, 4);
+    std::memcpy(&guid.c, sha.data() + 8, 4);
+    std::memcpy(&guid.d, sha.data() + 12, 4);
+    playden::Bytes raw;
+    CHECK(pe::EncodeTestChunk(guid, content.data(), content.size(), 7, false, nullptr, nullptr, &raw));
+    pe::ChunkInfo info;
+    info.guid = guid;
+    info.rolling_hash = 7;
+    info.sha1 = sha;
+    info.group_number = pe::JsonChunkGroupNumber(guid);
+    info.window_size = static_cast<std::uint32_t>(content.size());
+    info.file_size = raw.size();
+    b.chunks[pe::ChunkRelativePath(info, 13)] = std::string(raw.begin(), raw.end());
+    const std::string g = guid.ToUpperHex(), sep = list.empty() ? "" : ",";
+    char group[4];
+    std::snprintf(group, sizeof(group), "%03u", static_cast<unsigned>(info.group_number));
+    list += sep + "{\"Filename\":\"" + path + "\",\"FileHash\":\"" + UeBlob(sha.data(), 20) +
+            "\",\"FileChunkParts\":[{\"Guid\":\"" + g + "\",\"Offset\":\"" + UeNumber(0, 4) + "\",\"Size\":\"" +
+            UeNumber(content.size(), 4) + "\"}]}";
+    hashes += sep + "\"" + g + "\":\"" + UeNumber(7, 8) + "\"";
+    shas += sep + "\"" + g + "\":\"" + Hex(sha) + "\"";
+    groups += sep + "\"" + g + "\":\"" + group + "\"";
+    sizes += sep + "\"" + g + "\":\"" + UeNumber(raw.size(), 8) + "\"";
+    windows += sep + "\"" + g + "\":\"" + UeNumber(content.size(), 4) + "\"";
+  }
+  b.manifest = "{\"ManifestFileVersion\":\"013000000000\",\"bIsFileData\":false,\"AppID\":\"000000000000\","
+               "\"AppNameString\":\"Game1\",\"BuildVersionString\":\"" + version +
+               "\",\"LaunchExeString\":\"Bin\\\\Game.exe\",\"LaunchCommand\":\"\",\"FileManifestList\":[" + list +
+               "],\"ChunkHashList\":{" + hashes + "},\"ChunkShaList\":{" + shas + "},\"DataGroupList\":{" + groups +
+               "},\"ChunkFilesizeList\":{" + sizes + "},\"ChunkWindowSizeList\":{" + windows + "}}";
+  b.sha1 = Hex(pe::Sha1Of(b.manifest.data(), b.manifest.size()));
+  return b;
+}
+
 struct FakeEpic {
   std::mutex mutex;
   int device_polls = 0;
@@ -50,6 +127,8 @@ struct FakeEpic {
   int ownership_requests = 0;
   bool refuse_ownership = false;
   bool partner_launcher = false;
+  const TestBuild* build = nullptr;  // Game1's live build; none: kManifest, without its chunk
+  int chunk_requests = 0;
   int refreshes = 0;
   int kills = 0;
   bool reject_refresh = false;
@@ -110,9 +189,15 @@ struct FakeEpic {
                          body == "nsCatalogItemId=8549e5bffe744f67933bf4f8689030c4%3Aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
       return right ? Reply(200, "OVT-SECRET-BYTES") : Reply(400, "{}");
     }
-    if (url == "https://cdn.example/Builds/x/m.manifest") return Reply(200, kManifest);
+    if (url == "https://cdn.example/Builds/x/m.manifest") return Reply(200, build ? build->manifest : kManifest);
+    if (build && url.rfind("https://cdn.example/Builds/x/", 0) == 0) {
+      ++chunk_requests;
+      const auto chunk = build->chunks.find(url.substr(std::string("https://cdn.example/Builds/x/").size()));
+      return chunk == build->chunks.end() ? Reply(404, "") : Reply(200, chunk->second);
+    }
     if (has("/launcher/api/public/assets/v2/platform/Windows/namespace/"))  // a manifest location, with its sidecar
-      return Reply(200, "{\"elements\":[{\"hash\":\"71a98f230da730d1cab6c76a50574ad8ce9bdde1\",\"buildVersion\":\"1.9.1\","
+      return Reply(200, "{\"elements\":[{\"hash\":\"" + (build ? build->sha1 : "71a98f230da730d1cab6c76a50574ad8ce9bdde1") +
+                            "\",\"buildVersion\":\"" + (build ? build->version : "1.9.1") + "\","
                         "\"manifests\":[{\"uri\":\"https://cdn.example/Builds/x/m.manifest\"}],"
                         "\"sidecar\":{\"config\":\"{\\\"deploymentId\\\":\\\"dep0123\\\"}\"}}]}");
     if (has("/launcher/api/public/assets/Windows"))
@@ -191,6 +276,17 @@ oe::Account::Options MakeOptions(const std::string& dir, FakeEpic& fake, Logs& l
 bool Exists(const std::string& path) {
   struct stat st;
   return stat(path.c_str(), &st) == 0;
+}
+
+std::string ReadFile(const std::string& path) {
+  std::string text;
+  if (FILE* file = std::fopen(path.c_str(), "rb")) {
+    char buffer[4096];
+    std::size_t got;
+    while ((got = std::fread(buffer, 1, sizeof(buffer), file)) > 0) text.append(buffer, got);
+    std::fclose(file);
+  }
+  return text;
 }
 
 int main(int argc, char** argv) {
@@ -389,6 +485,50 @@ int main(int argc, char** argv) {
     CHECK(Exists(root));
     CHECK(!Exists(root + "/" + oe::kInstallRecordName));
     CHECK(!oe::InstallErrorText(outcome.error).empty());
+
+    {  // an update: install 1.0, then 2.0 stages only what changed, waits while the game runs, then goes in place
+      const std::string exe1(3000, 'a'), exe2(3500, 'b'), same(2000, 's'), old_file(500, 'o'), new_file(700, 'n');
+      const TestBuild v1 = MakeBuild("1.0", {{"Bin/Game.exe", exe1}, {"Data/same.bin", same}, {"Data/old.txt", old_file}});
+      const TestBuild v2 = MakeBuild("2.0", {{"Bin/Game.exe", exe2}, {"Data/same.bin", same}, {"Data/new.txt", new_file}});
+      const std::string game = std::string(argv[1]) + "/epic-update/" + kGame1;
+      fake.build = &v1;
+      oe::InstallJob first = job;
+      first.root = game;
+      const auto installed = oe::RunInstall(account, first, hooks, go);
+      CHECK(installed.error == oe::InstallOutcome::Error::kNone && installed.record.build_version == "1.0");
+      CHECK(ReadFile(game + "/Bin/Game.exe") == exe1 && ReadFile(game + "/Data/old.txt") == old_file);
+      CHECK(oe::PendingUpdate(game) == oe::UpdateStep::kNone);
+
+      fake.build = &v2;
+      fake.chunk_requests = 0;
+      const auto waiting = oe::RunUpdate(account, game, "Zeta Game", hooks, go, {}, [] { return false; });
+      CHECK(waiting.waiting_for_game && waiting.staged_files == 2 && waiting.removed_files == 1);
+      CHECK(fake.chunk_requests == 2);  // the new exe and new.txt; same.bin is the game's already
+      CHECK(oe::PendingUpdate(game) == oe::UpdateStep::kStaging);
+      CHECK(ReadFile(game + "/Bin/Game.exe") == exe1);  // nothing changed while the game runs
+      CHECK(oe::ReadInstallRecord(game)->build_version == "1.0");
+
+      fake.chunk_requests = 0;
+      const auto done = oe::RunUpdate(account, game, "Zeta Game", hooks, go, {}, [] { return true; });
+      CHECK(done.error == oe::InstallOutcome::Error::kNone && done.record.build_version == "2.0");
+      CHECK(done.replaced == 2 && done.deleted == 1 && fake.chunk_requests == 0);  // staged already: no download
+      CHECK(ReadFile(game + "/Bin/Game.exe") == exe2 && ReadFile(game + "/Data/new.txt") == new_file);
+      CHECK(ReadFile(game + "/Data/same.bin") == same && !Exists(game + "/Data/old.txt"));
+      CHECK(oe::PendingUpdate(game) == oe::UpdateStep::kNone && !Exists(game + "/.playden-update"));
+      const auto after = oe::ReadInstallRecord(game);
+      CHECK(after && after->build_version == "2.0" && after->title == "Zeta Game" &&
+            after->manifest_sha1 == v2.sha1 && after->install_bytes == exe2.size() + same.size() + new_file.size());
+
+      // a stopped update is discarded, and the game stays as it is
+      const TestBuild v3 = MakeBuild("3.0", {{"Bin/Game.exe", exe1}, {"Data/same.bin", same}});
+      fake.build = &v3;
+      CHECK(oe::RunUpdate(account, game, "", hooks, stop).error == oe::InstallOutcome::Error::kCanceled);
+      CHECK(oe::PendingUpdate(game) == oe::UpdateStep::kStaging);
+      CHECK(oe::DiscardUpdate(game) && oe::PendingUpdate(game) == oe::UpdateStep::kNone);
+      CHECK(ReadFile(game + "/Bin/Game.exe") == exe2 && oe::ReadInstallRecord(game)->build_version == "2.0");
+      fake.build = nullptr;
+      CHECK(!logs.Leaks());
+    }
 
     const int kills_before = fake.kills;
     account.SignOut();

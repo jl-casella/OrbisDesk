@@ -45,13 +45,28 @@
 #include <atomic>
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace playden::stores {
 
-// The work folder's record, renamed over .playden-install.json when the update finishes.
+// The work folder's record, renamed over the game's record when the update finishes.
 inline constexpr char kEpicUpdateRecordName[] = "record";
+
+// OrbisDesk: the game's record is OrbisDesk's own (.orbisdesk-epic, native/epic/epic_install.cpp, which defines these),
+// not Playden's .playden-install.json. An update reads only these facts of it.
+struct EpicUpdateRecord {
+  std::string catalog_item_id, build_version, manifest_sha1;
+  struct Dlc {
+    std::string catalog_item_id, build_version, manifest_sha1;
+  };
+  std::vector<Dlc> dlc_builds;  // by catalog item ID, as the plan header names them
+  std::uint64_t install_bytes = 0;
+};
+extern const char kEpicGameRecordName[];  // the record's name in the game's folder
+std::optional<EpicUpdateRecord> ReadEpicUpdateRecord(const std::string& path);
 
 struct EpicUpdateHooks {
   // Tests: after each staged file is renamed into place, with its path. May be empty.

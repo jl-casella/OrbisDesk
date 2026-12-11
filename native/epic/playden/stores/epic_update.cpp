@@ -6,7 +6,6 @@
 #include "epic/plan_file.h"
 #include "epic/update_diff.h"
 #include "installs/install_record.h"
-#include "steam/backend/depot_installer.h"
 
 #include <dirent.h>
 #include <fcntl.h>
@@ -444,14 +443,14 @@ bool EpicUpdateStaged(const std::string& root) {
   if (!IsDirectory(work) || !IsRegular(Join(work, epic::kUpdateStagedName)) ||
       !IsRegular(Join(work, epic::kUpdateOldName)) || !IsRegular(Join(work, epic::kUpdateFilesName)))
     return false;
-  const auto record = installs::ReadInstallRecord(Join(work, kEpicUpdateRecordName));
-  if (!record || !record->epic) return false;
+  const auto record = ReadEpicUpdateRecord(Join(work, kEpicUpdateRecordName));
+  if (!record) return false;
   const auto header = epic::ReadPlanHeader(epic::UpdateLayout(root).plan);
-  if (!header || header->build_version != record->epic->build_version ||
-      header->manifest_sha1 != record->epic->manifest_sha1 || header->catalog_item_id != record->epic->catalog_item_id)
+  if (!header || header->build_version != record->build_version ||
+      header->manifest_sha1 != record->manifest_sha1 || header->catalog_item_id != record->catalog_item_id)
     return false;
   // The same DLC builds as the plan staged (#1483): a record from another staging is not put in place.
-  const auto& builds = record->epic->dlc_builds;
+  const auto& builds = record->dlc_builds;
   if (builds.size() != header->dlc.size()) return false;
   for (std::size_t i = 0; i < builds.size(); ++i) {
     if (builds[i].catalog_item_id != header->dlc[i].catalog_item_id ||
@@ -666,7 +665,7 @@ EpicApplyResult ApplyEpicUpdate(const std::string& root, const std::atomic<bool>
     return fail(Error::kStorage);
 
   // 4. The record: it says the game holds the new build.
-  if (!MoveIfPresent(Join(work, kEpicUpdateRecordName), Join(root, installs::kInstallRecordName)))
+  if (!MoveIfPresent(Join(work, kEpicUpdateRecordName), Join(root, kEpicGameRecordName)))
     return fail(Error::kStorage);
   SyncFolder(root);
 
@@ -694,14 +693,26 @@ EpicApplyResult ApplyEpicUpdate(const std::string& root, const std::atomic<bool>
     return fail(Error::kStorage);
   (void)RemoveTree(work);
 
-  const auto record = installs::ReadInstallRecord(Join(root, installs::kInstallRecordName));
+  const auto record = ReadEpicUpdateRecord(Join(root, kEpicGameRecordName));
   result.install_bytes = record ? record->install_bytes : 0;
   result.error = Error::kNone;
   return result;
 }
 
+// OrbisDesk: the work folder goes here (Playden asks steam::DiscardManagedUpdate, which this copy doesn't build).
 bool DiscardEpicUpdate(const std::string& root, std::string* failure) {
-  return steam::DiscardManagedUpdate(root, failure);
+  const auto state = installs::ReadUpdateState(root);
+  if (state && state->phase != installs::UpdatePhase::kStaging) {
+    if (failure) *failure = "The update is being put in place; it has to finish.";
+    return false;
+  }
+  const auto work = Join(root, epic::kUpdateDirName);
+  if (!ValidRoot(root) || (!IsDirectory(work) && !Present(work))) return true;
+  if (!RemoveTree(work)) {
+    if (failure) *failure = "The update's files could not be deleted.";
+    return false;
+  }
+  return true;
 }
 
 }  // namespace playden::stores
