@@ -24,7 +24,7 @@ The tab bar holds Home, Library, Downloads, Storage and Settings, the download i
 | Game page | Cover, state, a button row and the install's facts | Left/right choose a button; the old shortcuts stay: square language, triangle Steam API emulator, R1 move, OPTIONS uninstall |
 | Install location | The drives with free space and space after the install | X installs there, square makes it the default |
 | Move | Destination, confirmation, the five stages with progress, the result | Circle stops a move; the original stays |
-| Downloads | The download in progress, queued games, paused installs, what ended this session | Square pauses or removes |
+| Downloads | The download in progress, queued games, paused installs, what ended this session | Square pauses or removes, Cross starts a queued game when nothing downloads |
 | Storage | Each drive's use (Steam games, other files, free) and its games | Square makes the drive the default, triangle measures again |
 | Settings | Startup mode, install location, Steam language, exit or restart, account | Left/right change a value |
 | Power | Exit to desktop (or Back to the desktop), Close OrbisDesk, Cancel | A game still running asks before it is closed, with Return to the game preselected |
@@ -33,7 +33,7 @@ The pages the client already had (sign-in with its QR code, the install plan, St
 
 ## Downloads in the background
 
-In the client, the install's plan and confirmation stay as before; once confirmed, the download runs on a thread of its own while every screen stays usable. Steam's shared CM connection still handles only one active download at a time. **Add to queue** runs the depot plan, destination picker, SteamStub check and final queue confirmation when the game is added, then saves the app ID and choices in `queued-installs.txt` and `queued-install-options.txt`. A title with no Windows depots is rejected before asking for a destination. Downloads shows queued games in order; Square removes one. When an active download ends, the next confirmed game starts without waiting on a result-page Back prompt. If a saved drive or plan is no longer usable, that item is skipped and the rest of the queue continues. Leaving the client, signing out or switching modes pauses the active download after asking; what was downloaded stays and the next install resumes it.
+In the client, the install's plan and confirmation stay as before; once confirmed, the download runs on a thread of its own while every screen stays usable. Steam's shared CM connection still handles only one active download at a time, and the active download keeps it for as long as it runs. **Add to queue** therefore asks only for the destination while another game downloads: an installed or paused game keeps its own folder, a new one goes to the default drive or the picker, and a page shows its size, the free space and the folder before X adds it. Its depots are chosen when its turn comes, with the connection free. With nothing downloading, Add to queue runs the full plan, destination and space pages first. The app ID and choices are saved in `queued-installs.txt` and `queued-install-options.txt`. Downloads shows queued games in order; Square removes one, and Cross starts it now when nothing downloads. When a download ends on its own, the next queued game starts without waiting on a result-page Back prompt; pausing a download leaves the queue waiting. A queued game that cannot start (no Windows depots, the saved drive gone, a move to finish, a failed check) leaves the queue with a line under FINISHED THIS SESSION, and the rest continues. Leaving the client, signing out or switching modes pauses the active download after asking; what was downloaded stays and the next install resumes it.
 
 ## Play
 
@@ -143,7 +143,7 @@ The log has counts and outcomes only: `PWSTEAM nonsteam found shortcuts=… fold
 
 ## Saved choices
 
-In `/data/orbisdesk/steam/`: `favorites.txt` (app ids), `played.txt` (app id and last Play time), `install-location.txt` (the default drive's id; empty means ask every time), `queued-installs.txt` (Big Picture install queue, in order) and `art/`. The Steam language stays in `steam-language.txt`. Logs never hold game names or the account name; the account name is only drawn on the Settings tab.
+In `/data/orbisdesk/steam/`: `favorites.txt` (app ids), `played.txt` (app id and last Play time), `install-location.txt` (the default drive's id; empty means ask every time), `queued-installs.txt` (Big Picture install queue, in order), `queued-install-options.txt` (each queued game's drive, language and choices) and `art/`. The Steam language stays in `steam-language.txt`. Logs never hold game names or the account name; the account name is only drawn on the Settings tab.
 
 ## Rendering
 

@@ -855,10 +855,45 @@ void InstallGame(Context& context, const playden::StoredSession& session, const 
                  const QueuedInstallOptions* queued = nullptr, bool* skipped = nullptr) {
   if (skipped) *skipped = false;
   if (queue_add && DownloadRunning()) {
-    // RunInstall uses the shared CM client only until its depot manifests are prepared. Wait for that phase before
-    // planning another game or probing its executable.
-    while (DownloadRunning() && download->progress.phase.load() == 0)
-      std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    // The running download owns the shared CM client for as long as it runs (depot keys, CDN tokens, reconnects),
+    // so a game added now is not planned here: only its destination is chosen. Its depots are planned when its
+    // turn comes, with the connection free; a plan that fails then skips it (StartNextQueuedInstall).
+    orbisdesk::GameStorage storage;
+    std::string root = GameRoot(game.app);
+    if (orbisdesk::PendingGameMove(game.app)) {
+      StorageMessage("DOWNLOAD QUEUE\n" + game.name + " HAS A MOVE TO FINISH. OPEN IT AFTER THE DOWNLOAD ENDS.");
+      return;
+    }
+    if (orbisdesk::KnownInstalledGame(game.app) || orbisdesk::PathExists(root + "/" + kLanguageFile)) {
+      // installed or paused: it resumes in its own folder
+      if (!orbisdesk::GameLocationAvailable(game.app) || !orbisdesk::StorageForGame(root, &storage)) {
+        StorageMessage("STORAGE UNAVAILABLE\nRECONNECT THE DRIVE THAT HOLDS THIS GAME.");
+        return;
+      }
+    } else {
+      bool make_default = false;
+      if (!DefaultInstallStorage(&storage) &&
+          !ChooseStorage("ADD TO QUEUE\n" + game.name, "", &storage, game.windows_bytes, true, &make_default))
+        return;
+      if (make_default) SaveDefaultStorageId(storage.id);
+      root = orbisdesk::StorageGameRoot(storage, game.app);
+    }
+    const auto space = orbisdesk::MeasureFreeSpace(root);
+    steam_ui_show(("ADD TO DOWNLOAD QUEUE\n" + game.name + "\nINSTALL SIZE: " + Size(game.windows_bytes) +
+                   "\nFREE ON SELECTED STORAGE: " + (space.ok ? Size(space.bytes) : std::string("COULD NOT BE MEASURED")) +
+                   "\nFOLDER: " + root + "\nITS DEPOTS ARE CHOSEN WHEN ITS TURN COMES, AFTER " + download->name + "." +
+                   (space.ok ? PAGE_FOOTER "X: ADD TO QUEUE     O: BACK" : PAGE_FOOTER "X: QUEUE ANYWAY     O: BACK"))
+                      .c_str(),
+                  nullptr);
+    if (steam_ui_wait(STEAM_UI_CROSS | STEAM_UI_CIRCLE) != STEAM_UI_CROSS) return;
+    // an empty language: the installed, paused or Steam language when it starts (InstallGame's own order).
+    // steamstub_ok: no executable was checked; the game's own install page and launch mode handle SteamStub.
+    if (!QueueInstall(game.app, {storage.id, language, true, !space.ok})) {
+      StorageMessage("DOWNLOAD QUEUE\nTHIS GAME IS ALREADY DOWNLOADING OR QUEUED, OR THE QUEUE IS FULL.");
+      return;
+    }
+    StorageMessage("DOWNLOAD QUEUE\n" + game.name + " ADDED. IT STARTS AFTER THE GAMES BEFORE IT.");
+    return;
   }
   if (DownloadRunning() && !queue_add) {
     // one install at a time: the running one shares the CM connection this one would plan with
@@ -892,8 +927,19 @@ void InstallGame(Context& context, const playden::StoredSession& session, const 
   orbisdesk::InstallPlan plan;
   std::string root = GameRoot(game.app);
   orbisdesk::GameStorage storage;
-  if(orbisdesk::PendingGameMove(game.app)){MoveGame(game);return;}
+  if (orbisdesk::PendingGameMove(game.app)) {
+    // a queued run never opens the move's pages on its own: the game leaves the queue (StartNextQueuedInstall)
+    if (queued) {
+      if (skipped) *skipped = true;
+      note("PWSTEAM install_queue skipped app=%u reason=pending-move", game.app);
+      return;
+    }
+    MoveGame(game);
+    return;
+  }
   const bool known=orbisdesk::KnownInstalledGame(game.app);
+  // installed or paused: it stays in its own folder, queued or not
+  const bool has_folder = known || orbisdesk::PathExists(root + "/" + kLanguageFile);
   if (queued) {
     auto drives = orbisdesk::GameStorages();
     auto selected = std::find_if(drives.begin(), drives.end(), [&](const auto& drive) {
@@ -907,9 +953,9 @@ void InstallGame(Context& context, const playden::StoredSession& session, const 
     }
     storage = *selected;
     root = orbisdesk::StorageGameRoot(storage, game.app);
-  } else if (queue_add) {
+  } else if (queue_add && !has_folder) {
     // Resolve the Windows depot plan before asking where to put the game.
-  } else if(known||orbisdesk::PathExists(root+"/"+kLanguageFile)){
+  } else if(has_folder){
     if(!orbisdesk::GameLocationAvailable(game.app)||!orbisdesk::StorageForGame(root,&storage)){StorageMessage("STORAGE UNAVAILABLE\nRECONNECT THE DRIVE THAT HOLDS THIS GAME.");return;}
   }else{
     // Big Picture: the default drive when one is set and present, else the picker
@@ -994,7 +1040,7 @@ void InstallGame(Context& context, const playden::StoredSession& session, const 
       return;
     }
   }
-  if (queue_add) {
+  if (queue_add && !has_folder) {
     bool make_default = false;
     if (!ChooseStorage("ADD TO QUEUE\n" + game.name, "", &storage, plan.install_bytes, true, &make_default)) return;
     if (make_default) SaveDefaultStorageId(storage.id);
@@ -1117,6 +1163,10 @@ void InstallGame(Context& context, const playden::StoredSession& session, const 
       const bool forgot = orbisdesk::ForgetEmulator(root);
       note("PWSTEAM install emu_restore_failed forgot=%d errno=%d", forgot, forgot ? 0 : errno);
       if (!forgot) {
+        if (queued) {  // no page in a queued run: it leaves the queue (RunQueuedInstall)
+          if (skipped) *skipped = true;
+          return;
+        }
         steam_ui_show(("CANNOT VERIFY\n" + game.name + "\n" + failure + PAGE_FOOTER "O: BACK").c_str(), nullptr);
         steam_ui_wait(STEAM_UI_CIRCLE);
         return;
