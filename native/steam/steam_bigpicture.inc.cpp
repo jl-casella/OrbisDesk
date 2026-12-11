@@ -137,6 +137,7 @@ struct GameInfo {
 
 // the library's first views (Views below adds Non-Steam, Favorites and the drives after them)
 enum LibraryViewIndex { kViewSteam, kViewSteamInstalled, kViewFixed };
+constexpr char kEpicView[] = "Epic Games";
 
 struct Shell {
   Shell(Context& c, const playden::StoredSession& s, Library& l, Installs* i)
@@ -175,8 +176,20 @@ struct Shell {
   bool nonsteam_dirty = false;
 };
 
+// the Epic Games Store (native/epic/epic_ui.inc.cpp, included below with the non-Steam screens)
+bool EpicAvailable();
+bool EpicListShown();
+void EpicRefresh();
+std::string EpicSubtitle();
+std::string EpicSettingValue();
+void EpicSettingText(bp::SettingsView* view);
+
 void RefreshGame(Shell& shell, const Game& game) {
   GameInfo info;
+  if (game.epic) {  // not installable yet: never installed
+    shell.info[game.app] = info;
+    return;
+  }
   if (game.non_steam) {
     // installed by definition; offline when its program (its drive) isn't there
     info.installed = true;
@@ -254,6 +267,7 @@ bp::Cover CoverFor(Shell& shell, const Game& game) {
   if (DownloadingApp(game.app)) cover.progress = download->Permille();
   cover.favorite = shell.favorites.count(game.app) != 0;
   cover.non_steam = game.non_steam;
+  cover.epic = game.epic;
   return cover;
 }
 
@@ -282,7 +296,8 @@ std::vector<const Game*> Sorted(Shell& shell, std::vector<const Game*> games) {
 const char* SortName(int sort) { return sort == 1 ? "SIZE" : sort == 2 ? "LAST PLAYED" : "NAME A\xe2\x80\x93Z"; }
 
 // the library's views: Steam Games (every Steam app), Steam Installed, Non-Steam (in OrbisDesk, where games can be
-// added, or once one is), Favorites, then one per drive holding games
+// added, or once one is), Epic Games (signed in to Epic, or its games still listed), Favorites, then one per drive
+// holding games
 struct LibraryViews {
   std::vector<std::string> names;
   std::vector<std::vector<const Game*>> games;
@@ -293,18 +308,24 @@ LibraryViews Views(Shell& shell) {
   views.names = {"Steam Games", "Steam Installed"};
   views.games.resize(kViewFixed);
   std::map<std::string, std::vector<const Game*>> drives;
-  std::vector<const Game*> non_steam, favorites;
+  std::vector<const Game*> non_steam, epic, favorites;
   for (const auto& game : shell.library.games) {
     const auto& info = Info(shell, game);
-    if (!game.non_steam) views.games[kViewSteam].push_back(&game);
-    if (!game.non_steam && info.installed) views.games[kViewSteamInstalled].push_back(&game);
+    const bool steam_game = !game.non_steam && !game.epic;
+    if (steam_game) views.games[kViewSteam].push_back(&game);
+    if (steam_game && info.installed) views.games[kViewSteamInstalled].push_back(&game);
     if (game.non_steam) non_steam.push_back(&game);
+    if (game.epic) epic.push_back(&game);
     if (shell.favorites.count(game.app)) favorites.push_back(&game);
     if (info.installed && !info.drive_short.empty()) drives[info.drive_short].push_back(&game);
   }
   if (InOrbisDesk() || !non_steam.empty()) {
     views.names.push_back("Non-Steam");
     views.games.push_back(non_steam);
+  }
+  if (EpicListShown() || !epic.empty()) {
+    views.names.push_back(kEpicView);
+    views.games.push_back(epic);
   }
   views.names.push_back("Favorites");
   views.games.push_back(favorites);
@@ -2409,6 +2430,7 @@ int ApplyPendingLaunchMode(const Game& game, bool with_default) {
 }
 
 #include "steam_nonsteam_ui.inc.cpp"
+#include "epic_ui.inc.cpp"  // native/epic: the Epic Games Store
 
 // the page's view and the action behind each button
 bp::GameView GameViewFor(Shell& shell, const Game& game, std::vector<Action>* actions, orbisdesk::InstalledRecord* out_record) {
@@ -2572,6 +2594,10 @@ bp::GameView GameViewFor(Shell& shell, const Game& game, std::vector<Action>* ac
 void GameScreen(Shell& shell, const Game& game) {
   if (game.non_steam) {
     NonSteamScreen(shell, game);
+    return;
+  }
+  if (game.epic) {
+    EpicGameScreen(shell, game);
     return;
   }
   int focus = 0;
@@ -2800,11 +2826,11 @@ void DrawTab(Shell& shell) {
       if (shell.lib_view >= static_cast<int>(views.names.size())) shell.lib_view = kViewSteam;
       bp::LibraryView view;
       view.frame = FrameFor(shell, bp::kLibrary);
-      std::size_t non_steam = 0;
-      for (const auto& game : shell.library.games) non_steam += game.non_steam;
-      view.subtitle = std::to_string(shell.library.games.size() - non_steam) + " GAMES WITH WINDOWS CONTENT \xc2\xb7 " +
+      std::size_t non_steam = 0, epic = 0;
+      for (const auto& game : shell.library.games) non_steam += game.non_steam, epic += game.epic;
+      view.subtitle = std::to_string(shell.library.games.size() - non_steam - epic) + " GAMES WITH WINDOWS CONTENT \xc2\xb7 " +
                       std::to_string(shell.library.owned) + " OWNED" +
-                      (non_steam ? " \xc2\xb7 " + std::to_string(non_steam) + " NON-STEAM" : "");
+                      (non_steam ? " \xc2\xb7 " + std::to_string(non_steam) + " NON-STEAM" : "") + EpicSubtitle();
       if (shell.library_refresh_asked) view.subtitle += " \xc2\xb7 ASKING STEAM AGAIN...";
       else if (!shell.library_refresh_note.empty()) view.subtitle += " \xc2\xb7 " + shell.library_refresh_note;
       view.add_tile = AddTileShown(shell, views);
@@ -2950,7 +2976,8 @@ void DrawTab(Shell& shell) {
         for (const auto& drive : shell.drives)
           if (drive.id == id) location = Upper(DriveShort(drive));
       }
-      std::vector<int> kinds;  // 0 startup, 1 location, 2 language, 3 switch, 4 account, 5 non-Steam, 6 shortcuts
+      std::vector<int> kinds;  // 0 startup, 1 location, 2 language, 3 switch, 4 account, 5 non-Steam, 6 shortcuts,
+                               // 7 Steam Online, 8 Epic account
       if (InOrbisDesk()) {
         view.rows.push_back({"Start OrbisDesk in", StartupBigPicture() ? "STEAM BIG PICTURE" : "DESKTOP", true, false});
         kinds.push_back(0);
@@ -2974,6 +3001,10 @@ void DrawTab(Shell& shell) {
         view.rows.push_back({"Steam Online", host_in_use ? "IN USE" : host_active ? "SIGNED IN \xc2\xb7 CROSS STOPS IT" : "NOT RUNNING",
                              false, !host_active});
         kinds.push_back(7);
+      }
+      if (EpicAvailable()) {
+        view.rows.push_back({"Epic Games account", EpicSettingValue(), false, true});
+        kinds.push_back(8);
       }
       view.rows.push_back({"Steam account", shell.session.account_name.empty() ? "SIGN OUT" : shell.session.account_name, false, false});
       kinds.push_back(4);
@@ -3019,6 +3050,9 @@ void DrawTab(Shell& shell) {
           view.detail = "It stops after 15 minutes without an Online game, when you sign out and when OrbisDesk closes. "
                         "Cross stops it now; the next Online game signs in again.";
           break;
+        case 8:
+          EpicSettingText(&view);
+          break;
         default:
           view.lead = "Signing out deletes the saved Steam session from this console.";
           view.detail = "Installed games and their shortcuts stay. Signing in again uses the Steam app on your phone.";
@@ -3059,6 +3093,8 @@ ShellExit TabButton(Shell& shell, unsigned button) {
         if (button == STEAM_UI_UP && shell.lib_view > 0) --shell.lib_view, shell.lib_index = 0;
         else if (button == STEAM_UI_DOWN && shell.lib_view + 1 < static_cast<int>(views.names.size())) ++shell.lib_view, shell.lib_index = 0;
         else if ((button == STEAM_UI_RIGHT || button == STEAM_UI_CROSS) && n) shell.lib_views_focus = false;
+        else if (button == STEAM_UI_TRIANGLE && views.names[static_cast<std::size_t>(shell.lib_view)] == kEpicView)
+          EpicRefresh();
         else if (button == STEAM_UI_TRIANGLE) AskLibraryRefresh(shell);
         else if (button == STEAM_UI_CIRCLE) return Back(shell);
       } else {
@@ -3158,6 +3194,7 @@ ShellExit TabButton(Shell& shell, unsigned button) {
       kinds.push_back(1);
       kinds.push_back(2);
       if (InOrbisDesk()) kinds.push_back(3), kinds.push_back(5), kinds.push_back(6), kinds.push_back(7);
+      if (EpicAvailable()) kinds.push_back(8);
       kinds.push_back(4);
       const int n = static_cast<int>(kinds.size());
       int& row = shell.set_row;
@@ -3223,6 +3260,8 @@ ShellExit TabButton(Shell& shell, unsigned button) {
           Splash("STOPPING STEAM ONLINE");
           StopSteamHostNow("settings");
         }
+      } else if (kind == 8 && button == STEAM_UI_CROSS) {
+        EpicAccountScreen(shell);
       } else if (kind == 4 && button == STEAM_UI_CROSS) {
         if (DownloadRunning()) StorageMessage("SIGN OUT\nPAUSE THE DOWNLOAD FIRST.");
         else if (ConfirmSignOut()) return kSignOut;
@@ -3238,9 +3277,9 @@ ShellExit TabButton(Shell& shell, unsigned button) {
 void StartCovers(Shell& shell) {
   std::vector<std::uint32_t> apps;
   for (const auto& game : shell.library.games)
-    if (!game.non_steam && Info(shell, game).installed) apps.push_back(game.app);
+    if (!game.non_steam && !game.epic && Info(shell, game).installed) apps.push_back(game.app);
   for (const auto& game : shell.library.games)
-    if (!game.non_steam && !Info(shell, game).installed) apps.push_back(game.app);
+    if (!game.non_steam && !game.epic && !Info(shell, game).installed) apps.push_back(game.app);
   shell.covers.Start(kArtDir, apps, ArtFetch(shell), [] { steam_ui_poke(); }, note);
 }
 
@@ -3254,11 +3293,12 @@ void TakeLibraryRefresh(Shell& shell) {
   if (complete) {
     std::set<std::uint32_t> before, after;
     for (const auto& game : shell.library.games)
-      if (!game.non_steam) before.insert(game.app);
+      if (!game.non_steam && !game.epic) before.insert(game.app);
     for (const auto& game : library_refresh->result.games) after.insert(game.app);
     for (const auto app : after) added += before.count(app) == 0;
     shell.library = std::move(library_refresh->result);
     MergeNonSteam(&shell.library);
+    MergeEpic(&shell.library);
     shell.info.clear();
     Refresh(shell);
     if (before != after) StartCovers(shell);
@@ -3302,6 +3342,8 @@ bool BigPictureShell(Context& context, const playden::StoredSession& session, Li
   ClaimSteamRegistration(0, false);
   trace_note("PWSTEAM bigpicture open mode=%s games=%zu favorites=%zu", shell.big_picture ? "bigpicture" : "client",
        library.games.size(), shell.favorites.size());
+  StartEpic(shell);
+  MergeEpic(&shell.library);
   Refresh(shell);
   StartCovers(shell);
   // Big Picture's own start: the client in front of a desktop without a shell
@@ -3312,9 +3354,11 @@ bool BigPictureShell(Context& context, const playden::StoredSession& session, Li
   while (exit == kStay) {
     if (CollectDownload(installs, true)) Refresh(shell);
     TakeLibraryRefresh(shell);
+    TakeEpic(shell);
     if (shell.nonsteam_dirty) {
       shell.nonsteam_dirty = false;
       MergeNonSteam(&shell.library);
+      MergeEpic(&shell.library);
       shell.info.clear();
       Refresh(shell);
     }
@@ -3343,6 +3387,7 @@ bool BigPictureShell(Context& context, const playden::StoredSession& session, Li
   }
   if (exit == kSignOut && DownloadRunning()) PauseDownload(installs);
   shell.covers.Stop();
+  StopEpicCovers();
   background_installs = false;
   picker_default_id = nullptr;
   trace_note("PWSTEAM bigpicture close reason=%s", exit == kSignOut ? "sign_out" : "leave");

@@ -87,6 +87,7 @@ struct Cover {
   int progress = -1;       // permille of a running download
   bool favorite = false;
   bool non_steam = false;  // a game added from the console: the NON-STEAM chip
+  bool epic = false;       // an Epic Games Store game (native/epic): the EPIC chip
 };
 void DrawCover(Painter& p, const Cover& cover, float x, float y, float w, float h, bool focus, bool foot = true);
 
