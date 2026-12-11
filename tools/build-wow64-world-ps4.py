@@ -1054,6 +1054,73 @@ replace('server','''void process_exit_wrapper( int status )
              (unsigned int)HandleToULong( NtCurrentTeb()->ClientId.UniqueThread ) );  /* OrbisDesk W255 */
     close( fd_socket );''')
 
+# W303 (Alice run-0278): a shared PE32 guest without IMAGE_FILE_LARGE_ADDRESS_AWARE still has
+# Windows' 2 GiB user address ceiling. The guest launcher marks only that image in TEB.UserReserved[4]
+# (tools/build-guest-hw.py); enforce the limit here in Wine's Unix virtual-memory implementation,
+# not in the PE guest DLL builder. LAA PE32 and 64-bit guest policies keep their existing limits.
+replace('virtual','''static ULONG_PTR get_wow_user_space_limit(void)
+{
+#ifdef _WIN64
+    return user_space_wow_limit & ~granularity_mask;
+#endif
+    return (ULONG_PTR)user_space_limit;
+}''','''static ULONG_PTR ps4_guest_vm_limit(void)
+{
+#ifdef _WIN64
+    TEB *teb = NtCurrentTeb();
+
+    /* Early Wine startup can call VirtualAlloc before its initial TEB exists. */
+    if (teb && teb->UserReserved[4] == 0x4e334350) return limit_2g;
+#endif
+    return 0;
+}
+
+static ULONG_PTR get_wow_user_space_limit(void)
+{
+#ifdef _WIN64
+    ULONG_PTR limit = user_space_wow_limit;
+
+    ULONG_PTR guest_limit = ps4_guest_vm_limit();
+    if (guest_limit) limit = min( limit, guest_limit );
+    return limit & ~granularity_mask;
+#endif
+    return (ULONG_PTR)user_space_limit;
+}''')
+replace('virtual','''    SIZE_T size = *size_ptr;
+    NTSTATUS status = STATUS_SUCCESS;
+
+    /* Round parameters to a page boundary */''','''    SIZE_T size = *size_ptr;
+    ULONG_PTR guest_limit = 0;
+    NTSTATUS status = STATUS_SUCCESS;
+
+    /* Round parameters to a page boundary */''')
+replace('virtual','''    /* Compute the alloc type flags */
+
+    if (!(type & (MEM_COMMIT | MEM_RESERVE | MEM_RESET))''','''    /* A non-LAA PE32 guest cannot allocate above its Windows user address ceiling. */
+    if ((guest_limit = ps4_guest_vm_limit()))
+    {
+        if (base && is_beyond_limit( base, size, (void *)guest_limit )) return STATUS_INVALID_PARAMETER;
+        if (!base && (!limit_high || limit_high > guest_limit)) limit_high = guest_limit;
+    }
+
+    /* Compute the alloc type flags */
+
+    if (!(type & (MEM_COMMIT | MEM_RESERVE | MEM_RESET))''')
+replace('virtual','''    LARGE_INTEGER offset;
+    sigset_t sigset;''','''    LARGE_INTEGER offset;
+    sigset_t sigset;
+    ULONG_PTR guest_limit;''')
+
+replace('virtual','''    offset.QuadPart = offset_ptr ? offset_ptr->QuadPart : 0;
+
+    if (pe_mapping)''','''    offset.QuadPart = offset_ptr ? offset_ptr->QuadPart : 0;
+
+    /* Images and ordinary section views obey the same per-guest ceiling. */
+    if ((guest_limit = ps4_guest_vm_limit()) && (!limit_high || limit_high > guest_limit))
+        limit_high = guest_limit;
+
+    if (pe_mapping)''')
+
 texts['thread']=patch_thread(texts['thread'])
 shutil.copyfile(ROOT/'platform/ps4/pw_thread_quiesce.h',include/'pw_thread_quiesce.h')
 objects={};inputs={}

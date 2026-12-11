@@ -91,6 +91,8 @@ struct ps4_guest
  * The threads of such a guest carry this mark, and ntdll's map_view (tools/build-wow64-world-ps4.py) places their
  * placement-free memory below 4 GiB first. */
 #define PS4_GUEST_LOW_MEMORY 0x4c345350
+/* W303 Alice run-0278: a PE32 without LARGE_ADDRESS_AWARE keeps Windows' 2 GiB user ceiling. */
+#define PS4_GUEST_NON_LAA 0x4e334350
 static inline struct ps4_guest *ps4_guest_current(void) { return *(struct ps4_guest **)NtCurrentTeb()->UserReserved; }
 static inline ULONG ps4_guest_memory_mark( struct ps4_guest *guest )
 {
@@ -98,10 +100,14 @@ static inline ULONG ps4_guest_memory_mark( struct ps4_guest *guest )
     IMAGE_NT_HEADERS *nt;
 
     if (!guest || !guest->module || !(nt = RtlImageNtHeader( guest->module ))) return 0;
-    if (nt->FileHeader.Machine != IMAGE_FILE_MACHINE_AMD64 ||
-        nt->OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC) return 0;
-    if (nt->OptionalHeader.DllCharacteristics & IMAGE_DLLCHARACTERISTICS_HIGH_ENTROPY_VA) return 0;
-    return PS4_GUEST_LOW_MEMORY;
+    if (nt->FileHeader.Machine == IMAGE_FILE_MACHINE_I386 &&
+        nt->OptionalHeader.Magic == IMAGE_NT_OPTIONAL_HDR32_MAGIC)
+        return nt->FileHeader.Characteristics & IMAGE_FILE_LARGE_ADDRESS_AWARE ? 0 : PS4_GUEST_NON_LAA;
+    if (nt->FileHeader.Machine == IMAGE_FILE_MACHINE_AMD64 &&
+        nt->OptionalHeader.Magic == IMAGE_NT_OPTIONAL_HDR64_MAGIC &&
+        !(nt->OptionalHeader.DllCharacteristics & IMAGE_DLLCHARACTERISTICS_HIGH_ENTROPY_VA))
+        return PS4_GUEST_LOW_MEMORY;
+    return 0;
 #else
     return 0;  /* 32-bit guests: the 32-bit world places their memory */
 #endif
