@@ -5,7 +5,8 @@
 // Settings > Epic Games account signs in with a device code: a QR code and a short code the player enters at
 // epicgames.com/activate, on a phone or in the console's browser. The account's games then join the library under
 // Library > Epic Games, with their Epic covers. A game's page installs it into its own Epic Games folder on the chosen
-// drive (native/epic/epic_install.h), as a download under Downloads; playing it comes later.
+// drive (native/epic/epic_install.h), as a download under Downloads; once installed, the page plays it with Epic's
+// sign-in arguments (native/epic/epic_launch.h).
 //
 // The account itself (native/epic/epic_account.cpp) works on its own thread; the shell only reads its View() between
 // screens (TakeEpic) and joins its games to the library there, where nothing holds a reference into the list.
@@ -420,7 +421,9 @@ void EpicDelete(Shell& shell, const Game& game, const std::string& root, bool in
 }
 
 // Starts the installed game's program (its install record's launch program, folder and arguments) and waits until it
-// ends, as Play does for a Steam game. For now without Epic's sign-in arguments: an offline start.
+// ends, as Play does for a Steam game. Epic's sign-in arguments go after the game's own (epic_launch.h): a one-time
+// code asked from Epic now, which the game's Epic Online Services redeem. Without Epic, a game that can run offline may
+// start without them.
 bool EpicPlay(Shell& shell, const Game& game) {
   orbisdesk::GameStorage storage;
   const std::string root = EpicFindRoot(shell, game, true, &storage);
@@ -450,9 +453,32 @@ bool EpicPlay(Shell& shell, const Game& game) {
   entry.image = orbisdesk::StorageWindowsPath(root, exe);
   entry.directory = orbisdesk::StorageWindowsPath(root, folder);
   entry.arguments = record->launch_arguments;
-  note("PWEPIC play start image=%s offline=1 can_run_offline=%d ownership_token=%d", entry.image.c_str(),
-       record->can_run_offline, record->ownership_token);
+  Splash("SIGNING IN TO EPIC");
+  const std::atomic<bool> no_cancel{false};
+  oe::LaunchSignIn sign_in = oe::PrepareSignIn(*epic_account, *record, playden::epic::ClientTransport(shell.context.ca),
+                                               no_cancel, [](const std::string& line) { note("%s", line.c_str()); });
+  const bool signed_in = sign_in.status == oe::LaunchSignIn::Status::kOk;
+  if (signed_in) {
+    entry.arguments += (entry.arguments.empty() ? "" : " ") + sign_in.arguments;
+  } else {
+    const std::string why = sign_in.status == oe::LaunchSignIn::Status::kSignedOut
+                                ? "You are signed out of Epic Games. Sign in under Settings \xe2\x80\xba Epic Games account."
+                                : "Epic did not answer, so the game can't sign in to Epic.";
+    if (!record->can_run_offline) {
+      StorageMessage("PLAY\n" + game.name + "\n" + Upper(why) + " THIS GAME NEEDS EPIC TO START.");
+      note("PWEPIC play canceled sign_in=%s can_run_offline=0", oe::LaunchSignInName(sign_in.status));
+      return false;
+    }
+    if (!Confirm("EPIC GAMES", game.name, why + " Start it without Epic? A game that uses Epic online may close at once.",
+                 "START", "CANCEL", true, 1)) {
+      note("PWEPIC play canceled sign_in=%s", oe::LaunchSignInName(sign_in.status));
+      return false;
+    }
+  }
+  note("PWEPIC play start image=%s sign_in=%s can_run_offline=%d ownership_token=%d", entry.image.c_str(),
+       oe::LaunchSignInName(sign_in.status), record->can_run_offline, record->ownership_token);
   const auto outcome = LaunchAndWait(shell, game, entry);
+  playden::platform::ZeroizeSecret(entry.arguments);
   note("PWEPIC play end started=%d ended=%d seconds=%lld state=%d value=%u", outcome.started, outcome.ended,
        static_cast<long long>(outcome.seconds), outcome.state, outcome.value);
   return outcome.ended;
@@ -476,8 +502,7 @@ void EpicGameScreen(Shell& shell, const Game& game) {
       actions = {"STOP DOWNLOAD", "BACK"};
     } else if (info.installed) {
       page.text = "Installed on " + info.drive_name + (info.bytes ? " (" + Size(info.bytes) + ")" : std::string()) +
-                  ".\n\nPlay starts it offline, without Epic's sign-in: a game that needs Epic online may not start "
-                  "yet.";
+                  ".";
       actions = {"PLAY", "UNINSTALL", "BACK"};
     } else if (info.paused) {
       page.text = "The download was stopped. Go on downloads only what is missing.";

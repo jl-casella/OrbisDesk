@@ -16,6 +16,7 @@
 
 #include "epic_account.h"
 #include "epic_install.h"
+#include "epic_launch.h"
 #include "epic_library.h"
 #include "epic_session.h"
 
@@ -276,6 +277,32 @@ int main(int argc, char** argv) {
     account.InvalidateToken(first.generation);  // an older generation changes nothing
     CHECK(account.Token(go).generation == second.generation);
     CHECK(account.Token(stop).status == oe::WorkToken::Status::kCanceled);
+
+    // Play's sign-in arguments: a fresh exchange code, the account and the game, as Epic's launcher gives them
+    {
+      oe::InstallRecord record;
+      record.app_name = "1fb35ad93dd64570a1a8b08525ea83de";
+      record.namespace_id = "8549e5bffe744f67933bf4f8689030c4";
+      std::vector<std::string> lines;
+      const auto transport = [&fake](const HttpRequest& request, const std::atomic<bool>& cancel) {
+        return fake(request, cancel);
+      };
+      auto sign_in = oe::PrepareSignIn(account, record, transport, go, [&](const std::string& line) { lines.push_back(line); });
+      CHECK(sign_in.status == oe::LaunchSignIn::Status::kOk);
+      CHECK(sign_in.arguments == "-AUTH_LOGIN=unused -AUTH_PASSWORD=EXCHANGE-SECRET -AUTH_TYPE=exchangecode "
+                                 "-epicapp=1fb35ad93dd64570a1a8b08525ea83de -epicenv=Prod -EpicPortal "
+                                 "-epicusername=\"Player One\" -epicuserid=" + std::string(kAccount) +
+                                 " -epiclocale=en -epicsandboxid=8549e5bffe744f67933bf4f8689030c4");
+      for (const auto& line : lines) CHECK(line.find("EXCHANGE-SECRET") == std::string::npos);  // never logged
+      CHECK(oe::PrepareSignIn(account, record, transport, stop, nullptr).status == oe::LaunchSignIn::Status::kCanceled);
+      oe::InstallRecord empty;
+      CHECK(oe::PrepareSignIn(account, empty, transport, go, nullptr).status == oe::LaunchSignIn::Status::kRejected);
+      CHECK(oe::WindowsArgument("plain") == "plain");
+      CHECK(oe::WindowsArgument("") == "\"\"");
+      CHECK(oe::WindowsArgument("a b") == "\"a b\"");
+      CHECK(oe::WindowsArgument("say \"hi\"") == "\"say \\\"hi\\\"\"");
+      CHECK(oe::WindowsArgument("dir\\ x\\") == "\"dir\\ x\\\\\"");
+    }
 
     // an install Epic has no build for stops with an error, and leaves no install record
     const std::string root = std::string(argv[1]) + "/epic-games/" + kGame1;
