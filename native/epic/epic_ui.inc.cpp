@@ -424,6 +424,30 @@ void EpicDelete(Shell& shell, const Game& game, const std::string& root, bool in
 // ends, as Play does for a Steam game. Epic's sign-in arguments go after the game's own (epic_launch.h): a one-time
 // code asked from Epic now, which the game's Epic Online Services redeem. Without Epic, a game that can run offline may
 // start without them.
+// The ownership token file a game that needs one reads (-epicovt=), beside the Epic account's data. It lives only while
+// the game runs.
+constexpr char kEpicOwnershipTokenFile[] = "launch.ovt";
+
+// Writes the token through a temporary file, owner-only, so the game never reads half of it.
+bool WriteOwnershipToken(const std::string& path, const std::string& token) {
+  const std::string temp = path + ".tmp";
+  const int fd = open(temp.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
+  if (fd < 0) return false;
+  std::size_t written = 0;
+  while (written < token.size()) {
+    const ssize_t n = write(fd, token.data() + written, token.size() - written);
+    if (n <= 0) break;
+    written += static_cast<std::size_t>(n);
+  }
+  const bool ok = written == token.size() && fsync(fd) == 0;
+  close(fd);
+  if (!ok || rename(temp.c_str(), path.c_str()) != 0) {
+    unlink(temp.c_str());
+    return false;
+  }
+  return true;
+}
+
 bool EpicPlay(Shell& shell, const Game& game) {
   orbisdesk::GameStorage storage;
   const std::string root = EpicFindRoot(shell, game, true, &storage);
@@ -455,9 +479,26 @@ bool EpicPlay(Shell& shell, const Game& game) {
   entry.arguments = record->launch_arguments;
   Splash("SIGNING IN TO EPIC");
   const std::atomic<bool> no_cancel{false};
+  const std::string ovt_file = std::string(EPIC_DIR) + "/" + kEpicOwnershipTokenFile;
+  unlink(ovt_file.c_str());  // a token a previous start left (OrbisDesk closed while the game ran)
   oe::LaunchSignIn sign_in = oe::PrepareSignIn(*epic_account, *record, playden::epic::ClientTransport(shell.context.ca),
+                                               orbisdesk::StorageWindowsPath(EPIC_DIR, kEpicOwnershipTokenFile),
                                                no_cancel, [](const std::string& line) { note("%s", line.c_str()); });
   const bool signed_in = sign_in.status == oe::LaunchSignIn::Status::kOk;
+  if (signed_in && record->ownership_token && !WriteOwnershipToken(ovt_file, sign_in.ownership_token)) {
+    note("PWEPIC play ownership_token write=0 errno=%d", errno);
+    StorageMessage("PLAY\n" + game.name + "\nORBISDESK COULD NOT SAVE THIS GAME'S EPIC OWNERSHIP TOKEN. TRY AGAIN.");
+    return false;
+  }
+  if (sign_in.ownership_failed || (!signed_in && record->ownership_token)) {
+    StorageMessage("PLAY\n" + game.name + "\n" +
+                   (sign_in.status == oe::LaunchSignIn::Status::kSignedOut
+                        ? std::string("YOU ARE SIGNED OUT OF EPIC GAMES. SIGN IN UNDER SETTINGS \xe2\x80\xba EPIC GAMES ACCOUNT.")
+                        : std::string("EPIC DID NOT GIVE THIS GAME ITS OWNERSHIP TOKEN.")) +
+                   " THIS GAME NEEDS EPIC ONLINE TO START.");
+    note("PWEPIC play canceled sign_in=%s ownership_token=1", oe::LaunchSignInName(sign_in.status));
+    return false;
+  }
   if (sign_in.learned_deployment) note("PWEPIC play record deployment saved=%d", oe::WriteInstallRecord(root, *record));
   if (signed_in) {
     entry.arguments += (entry.arguments.empty() ? "" : " ") + sign_in.arguments;
@@ -481,6 +522,7 @@ bool EpicPlay(Shell& shell, const Game& game) {
        record->ownership_token);
   const auto outcome = LaunchAndWait(shell, game, entry);
   playden::platform::ZeroizeSecret(entry.arguments);
+  if (record->ownership_token) unlink(ovt_file.c_str());  // the game has read it; it goes as soon as the game ends
   note("PWEPIC play end started=%d ended=%d seconds=%lld state=%d value=%u", outcome.started, outcome.ended,
        static_cast<long long>(outcome.seconds), outcome.state, outcome.value);
   return outcome.ended;

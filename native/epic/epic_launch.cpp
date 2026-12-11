@@ -38,10 +38,15 @@ std::string SignInArguments(const InstallRecord& record, const SignInFacts& fact
                     WindowsArgument(facts.locale.empty() ? "en" : facts.locale) +
                     " -epicsandboxid=" + WindowsArgument(record.namespace_id);
   if (!record.deployment_id.empty()) out += " -epicdeploymentid=" + WindowsArgument(record.deployment_id);
+  if (!facts.ovt_path.empty()) out += " -epicovt=" + WindowsArgument(facts.ovt_path);
   return out;
 }
 
-LaunchSignIn::~LaunchSignIn() { ZeroizeSecret(arguments); }
+LaunchSignIn::~LaunchSignIn() {
+  ZeroizeSecret(arguments);
+  ZeroizeSecret(ownership_token);
+}
+
 
 const char* LaunchSignInName(LaunchSignIn::Status status) {
   switch (status) {
@@ -55,7 +60,7 @@ const char* LaunchSignInName(LaunchSignIn::Status status) {
 }
 
 LaunchSignIn PrepareSignIn(Account& account, InstallRecord& record, const playden::epic::Transport& transport,
-                           const std::atomic<bool>& cancel, const std::function<void(const std::string&)>& log) {
+                           const std::string& ovt_windows_path, const std::atomic<bool>& cancel, const std::function<void(const std::string&)>& log) {
   LaunchSignIn out;
   const auto say = [&](const std::string& line) {
     if (log) log(line);
@@ -95,6 +100,28 @@ LaunchSignIn PrepareSignIn(Account& account, InstallRecord& record, const playde
             " http=" + std::to_string(where.http_status) + " found=" + (out.learned_deployment ? "1" : "0"));
       }
       SignInFacts facts;
+      if (record.ownership_token) {
+        long status = 0;
+        bool got = false;
+        if (!ovt_windows_path.empty()) {
+          // as Legendary and Playden's epic-launch ask for it: the ecommerce service, by namespace and catalog item
+          pe::DownloadBytesResult token = pe::FetchOwnershipToken(http, config, work.account_id, record.namespace_id,
+                                                                  record.catalog_item_id, work.token, cancel);
+          status = token.http_status;
+          got = token.status == pe::ApiStatus::kOk && !token.bytes.empty();
+          if (got) out.ownership_token.assign(token.bytes.begin(), token.bytes.end());
+          ZeroizeSecret(token.bytes);
+        }
+        say("PWEPIC play ownership_token status=" + std::to_string(status) + " ok=" + (got ? "1" : "0") +
+            " bytes=" + std::to_string(out.ownership_token.size()));
+        if (!got) {
+          ZeroizeSecret(code.code);
+          out.ownership_failed = true;
+          out.status = status == 0 ? LaunchSignIn::Status::kNetwork : LaunchSignIn::Status::kRejected;
+          return out;
+        }
+        facts.ovt_path = ovt_windows_path;
+      }
       facts.exchange_code = code.code;
       facts.account_id = work.account_id;
       facts.display_name = account.View().display_name;
