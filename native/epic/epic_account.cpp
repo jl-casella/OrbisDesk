@@ -505,7 +505,9 @@ void Account::LoadLibrary() {
         if (unanswered >= kMaxUnanswered) break;
       }
     }
-    if ((i + 1) % kCatalogBatch == 0) {
+    // the first read shows games as they arrive; a later one keeps the saved list until it is done (a part of it
+    // would hide the games not reached yet)
+    if (before.empty() && (i + 1) % kCatalogBatch == 0) {
       auto shown = Shown(items);
       Publish([&](AccountView& view) { view.games = std::move(shown); });
     }
