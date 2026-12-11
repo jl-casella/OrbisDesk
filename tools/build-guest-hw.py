@@ -565,43 +565,6 @@ revise('kernelbase','thread','''    if (actctx)
         }
     }''','Threads inherit the guest.')
 revise('kernelbase','process','#include "kernelbase.h"','#include "kernelbase.h"\n#include "ps4_guest.h"','Guest state.')
-# Issue #289: Control Panel applets are DLLs, not guest executables. When the PS4 guest
-# adapter receives a .cpl launch (for example from Explorer's Run box), dispatch it through
-# the Windows control.exe guest and pass the applet path as its argument.
-revise('kernelbase','process','''    WCHAR flag[4];
-    HANDLE thread, copy;''','''    WCHAR flag[4];
-    WCHAR cpl_image[MAX_PATH], cpl_command[MAX_PATH * 2 + 8], cpl_target[MAX_PATH], system_dir[MAX_PATH];
-    HANDLE thread, copy;''','Reserve command-line storage for a Control Panel applet redirect.')
-revise('kernelbase','process','''    if (!GetEnvironmentVariableW( L"WINE_PS4_GUESTS", flag, ARRAY_SIZE(flag) ) || !(subsystem = ps4_guest_image( app_name )))
-        return FALSE;''',r'''    if (!GetEnvironmentVariableW( L"WINE_PS4_GUESTS", flag, ARRAY_SIZE(flag) )) return FALSE;
-    /* Issue #289: .cpl files are DLL-style applets; control.exe is the guest executable. */
-    {
-        const WCHAR *ext = wcsrchr( app_name, '.' );
-        DWORD system_len, target_len;
-
-        if (ext && !wcsicmp( ext, L".cpl" ))
-        {
-            system_len = GetSystemDirectoryW( system_dir, ARRAY_SIZE(system_dir) );
-            target_len = GetFullPathNameW( app_name, ARRAY_SIZE(cpl_target), cpl_target, NULL );
-            if (!system_len || system_len >= ARRAY_SIZE(system_dir) || !target_len || target_len >= ARRAY_SIZE(cpl_target))
-            {
-                ERR( "PWGUEST cpl redirect path failed app=%s system=%lu target=%lu error=%lu\n",
-                     debugstr_w(app_name), system_len, target_len, GetLastError() );
-                return FALSE;
-            }
-            if (swprintf( cpl_image, ARRAY_SIZE(cpl_image), L"%s\\control.exe", system_dir ) < 0 ||
-                swprintf( cpl_command, ARRAY_SIZE(cpl_command), L"\"%s\" \"%s\"", cpl_image, cpl_target ) < 0)
-            {
-                ERR( "PWGUEST cpl redirect command overflow app=%s\n", debugstr_w(app_name) );
-                return FALSE;
-            }
-            ERR( "PWGUEST cpl redirect app=%s control=%s\n", debugstr_w(cpl_target), debugstr_w(cpl_image) );
-            app_name = cpl_image;
-            cmd_line = cpl_command;
-        }
-    }
-    if (!(subsystem = ps4_guest_image( app_name ))) return FALSE;''',
-       'Run a .cpl through control.exe in the PS4 guest path (Issue #289).')
 revise('kernelbase','process','''LPSTR WINAPI GetCommandLineA(void)
 {
     return command_lineA;''','''LPSTR WINAPI GetCommandLineA(void)
@@ -1014,6 +977,7 @@ static BOOL ps4_guest_launch( const WCHAR *app_name, const WCHAR *cmd_line, DWOR
     struct ps4_guest *guest, *parent;
     IMAGE_NT_HEADERS *nt;
     WCHAR flag[4];
+    WCHAR cpl_image[MAX_PATH], cpl_command[MAX_PATH * 2 + 8], cpl_target[MAX_PATH], system_dir[MAX_PATH];
     HANDLE thread, copy;
     DWORD tid;
     WORD subsystem;
@@ -1024,8 +988,34 @@ static BOOL ps4_guest_launch( const WCHAR *app_name, const WCHAR *cmd_line, DWOR
     ULONG_PTR guest_actctx_cookie = 0;
 #endif
 
-    if (!GetEnvironmentVariableW( L"WINE_PS4_GUESTS", flag, ARRAY_SIZE(flag) ) || !(subsystem = ps4_guest_image( app_name )))
-        return FALSE;
+    if (!GetEnvironmentVariableW( L"WINE_PS4_GUESTS", flag, ARRAY_SIZE(flag) )) return FALSE;
+    /* Issue #289: .cpl files are DLL-style applets; control.exe is the guest executable. */
+    {
+        const WCHAR *ext = wcsrchr( app_name, '.' );
+        DWORD system_len, target_len;
+
+        if (ext && !wcsicmp( ext, L".cpl" ))
+        {
+            system_len = GetSystemDirectoryW( system_dir, ARRAY_SIZE(system_dir) );
+            target_len = GetFullPathNameW( app_name, ARRAY_SIZE(cpl_target), cpl_target, NULL );
+            if (!system_len || system_len >= ARRAY_SIZE(system_dir) || !target_len || target_len >= ARRAY_SIZE(cpl_target))
+            {
+                ERR( "PWGUEST cpl redirect path failed app=%s system=%lu target=%lu error=%lu\\n",
+                     debugstr_w(app_name), system_len, target_len, GetLastError() );
+                return FALSE;
+            }
+            if (swprintf( cpl_image, ARRAY_SIZE(cpl_image), L"%s\\\\control.exe", system_dir ) < 0 ||
+                swprintf( cpl_command, ARRAY_SIZE(cpl_command), L"\\\"%s\\\" \\\"%s\\\"", cpl_image, cpl_target ) < 0)
+            {
+                ERR( "PWGUEST cpl redirect command overflow app=%s\\n", debugstr_w(app_name) );
+                return FALSE;
+            }
+            ERR( "PWGUEST cpl redirect app=%s control=%s\\n", debugstr_w(cpl_target), debugstr_w(cpl_image) );
+            app_name = cpl_image;
+            cmd_line = cpl_command;
+        }
+    }
+    if (!(subsystem = ps4_guest_image( app_name ))) return FALSE;
     /* W095: wineboot is Wine's helper, never a guest. ExitWindowsEx starts "wineboot --shutdown",
      * which NtCreateUserProcess turns into the end of the title (prepare-wine-boot.py). Until
      * W093 wineboot failed to load as a guest (ws2_32's initialisation failed) and reached that
