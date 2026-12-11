@@ -100,9 +100,14 @@ src=work/'playden/src'
 for part in ('steam','platform','library'):shutil.copytree(PLAYDEN/'src'/part,src/part)
 for patch in sorted((ROOT/'native/steam/patches').glob('*.patch')):run(['patch','--fuzz=0','-p1','-i',patch],cwd=work/'playden')
 # the Epic Games Store protocol: newer Playden files kept in native/epic/playden (SOURCE.md), on this Playden copy
-EPIC_PROTOCOL=['client_config','http','hash','auth','api']
+EPIC_PROTOCOL=['client_config','http','hash','auth','api',
+               # its installer (stage 2): manifests, chunks, the install plan and journal
+               'manifest','chunk','chunk_fetch','plan_file','path_rules','update_diff','language_tags','installer']
 shutil.copytree(ROOT/'native/epic/playden/epic',src/'epic')
 shutil.copyfile(ROOT/'native/epic/playden/platform/secret.h',src/'platform/secret.h')
+# stand-ins for the two Playden headers the installer needs that this Playden copy doesn't have (native/epic/shim)
+shutil.copyfile(ROOT/'native/epic/shim/epic/session.h',src/'epic/session.h')
+shutil.copyfile(ROOT/'native/epic/shim/platform/owned_heap.h',src/'platform/owned_heap.h')
 (work/'third_party').mkdir();shutil.copyfile(STB[0],work/'third_party/stb_image.h')
 shutil.copyfile(STBTT[0],work/'third_party/stb_truetype.h')
 shutil.copyfile(STBIW[0],work/'third_party/stb_image_write.h')
