@@ -2977,7 +2977,7 @@ void DrawTab(Shell& shell) {
           if (drive.id == id) location = Upper(DriveShort(drive));
       }
       std::vector<int> kinds;  // 0 startup, 1 location, 2 language, 3 switch, 4 account, 5 non-Steam, 6 shortcuts,
-                               // 7 Steam Online, 8 Epic account
+                               // 7 Steam Online, 10 Epic account (8 and 9: #171)
       if (InOrbisDesk()) {
         view.rows.push_back({"Start OrbisDesk in", StartupBigPicture() ? "STEAM BIG PICTURE" : "DESKTOP", true, false});
         kinds.push_back(0);
@@ -3004,7 +3004,7 @@ void DrawTab(Shell& shell) {
       }
       if (EpicAvailable()) {
         view.rows.push_back({"Epic Games account", EpicSettingValue(), false, true});
-        kinds.push_back(8);
+        kinds.push_back(10);
       }
       view.rows.push_back({"Steam account", shell.session.account_name.empty() ? "SIGN OUT" : shell.session.account_name, false, false});
       kinds.push_back(4);
@@ -3050,7 +3050,7 @@ void DrawTab(Shell& shell) {
           view.detail = "It stops after 15 minutes without an Online game, when you sign out and when OrbisDesk closes. "
                         "Cross stops it now; the next Online game signs in again.";
           break;
-        case 8:
+        case 10:
           EpicSettingText(&view);
           break;
         default:
@@ -3194,7 +3194,7 @@ ShellExit TabButton(Shell& shell, unsigned button) {
       kinds.push_back(1);
       kinds.push_back(2);
       if (InOrbisDesk()) kinds.push_back(3), kinds.push_back(5), kinds.push_back(6), kinds.push_back(7);
-      if (EpicAvailable()) kinds.push_back(8);
+      if (EpicAvailable()) kinds.push_back(10);
       kinds.push_back(4);
       const int n = static_cast<int>(kinds.size());
       int& row = shell.set_row;
@@ -3260,7 +3260,7 @@ ShellExit TabButton(Shell& shell, unsigned button) {
           Splash("STOPPING STEAM ONLINE");
           StopSteamHostNow("settings");
         }
-      } else if (kind == 8 && button == STEAM_UI_CROSS) {
+      } else if (kind == 10 && button == STEAM_UI_CROSS) {
         EpicAccountScreen(shell);
       } else if (kind == 4 && button == STEAM_UI_CROSS) {
         if (DownloadRunning()) StorageMessage("SIGN OUT\nPAUSE THE DOWNLOAD FIRST.");
