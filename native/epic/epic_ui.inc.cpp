@@ -530,49 +530,202 @@ bool EpicPlay(Shell& shell, const Game& game) {
   return outcome.ended;
 }
 
+// ---- an Epic game's details for its page ----
+// What an install downloads and takes, the build, the program it starts and whether it needs Epic online, asked of
+// Epic on a thread the first time a page opens (oe::FetchGameDetails) and kept for the title's life. An answer that
+// failed is asked again the next time the page opens.
+struct EpicDetailsStore {
+  std::mutex mutex;
+  std::map<std::string, oe::GameDetails> answers;  // by catalog item ID
+  std::set<std::string> asking;
+};
+EpicDetailsStore* epic_details = new EpicDetailsStore;  // never freed: an asking thread may outlive every page
+
+// Starts asking for `game` when it has no answer yet (or, `again`, a failed one); false while there is none to show.
+bool EpicDetailsFor(Shell& shell, const Game& game, bool again, oe::GameDetails* out) {
+  std::string namespace_id, app_name;
+  for (const auto& known : epic_games)
+    if (known.catalog_item_id == game.epic_id) namespace_id = known.namespace_id, app_name = known.app_name;
+  std::lock_guard<std::mutex> lock(epic_details->mutex);
+  const auto found = epic_details->answers.find(game.epic_id);
+  const bool have = found != epic_details->answers.end();
+  const bool settled = have && (found->second.status == oe::GameDetails::Status::kOk ||
+                                found->second.status == oe::GameDetails::Status::kNotInstallable);
+  if (have) *out = found->second;
+  if (settled || (have && !again) || !epic_account || namespace_id.empty() || epic_details->asking.count(game.epic_id))
+    return have;
+  epic_details->asking.insert(game.epic_id);
+  const std::string id = game.epic_id, ca = shell.context.ca;
+  oe::Account* account = epic_account;
+  std::thread([account, id, namespace_id, app_name, ca] {
+    static const std::atomic<bool> no_cancel{false};
+    auto answer = oe::FetchGameDetails(*account, namespace_id, id, app_name, playden::epic::ClientTransport(ca),
+                                       no_cancel, [](const std::string& line) { note("%s", line.c_str()); });
+    {
+      std::lock_guard<std::mutex> done(epic_details->mutex);
+      epic_details->answers[id] = std::move(answer);
+      epic_details->asking.erase(id);
+    }
+    steam_ui_poke();
+  }).detach();
+  return have;
+}
+
+bool EpicDetailsAsking(const Game& game) {
+  std::lock_guard<std::mutex> lock(epic_details->mutex);
+  return epic_details->asking.count(game.epic_id) != 0;
+}
+
+std::string EpicOnlineFact(bool can_run_offline, bool ownership_token) {
+  if (ownership_token) return "Needed to start  \xc2\xb7  the game checks its ownership token";
+  if (!can_run_offline) return "Needed to start";
+  return "Signs in when online  \xc2\xb7  starts offline too";
+}
+
+// The page as Steam's games have it (GameViewFor): the cover, a status line, the facts and a note, its buttons in
+// `actions`.
+bp::GameView EpicGameView(Shell& shell, const Game& game, bool asking_again, std::vector<std::string>* actions) {
+  bp::GameView view;
+  view.frame = FrameFor(shell, bp::kLibrary);
+  view.cover = CoverFor(shell, game);
+  view.status_chip = "EPIC GAMES";
+  const auto& info = shell.info[game.app];
+  actions->clear();
+  auto add = [&](const std::string& label, bool disabled = false) {
+    view.buttons.push_back(label);
+    view.disabled.push_back(disabled);
+    actions->push_back(label);
+  };
+  oe::GameDetails details;
+  const bool have = EpicDetailsFor(shell, game, asking_again, &details);
+  const bool asking = EpicDetailsAsking(game);
+  const bool sized = have && details.status == oe::GameDetails::Status::kOk && !details.installer_only;
+  const std::string checking = asking ? "Asking Epic\xe2\x80\xa6" : "Epic did not answer";
+  if (DownloadingApp(game.app)) {
+    view.state = bp::kDownloading;
+    download->Sample();
+    const int permille = download->Permille();
+    view.progress = permille;
+    view.status = download->cancel.load() ? "STOPPING..." : "DOWNLOADING \xc2\xb7 " + Percent(permille);
+    add("STOP DOWNLOAD", download->cancel.load());
+    add("BACK");
+    view.facts = {{"DOWNLOAD SIZE", sized ? Size(details.download_bytes) : checking},
+                  {"INSTALL SIZE", sized ? Size(details.install_bytes) : checking},
+                  {"INSTALL TO", orbisdesk::StorageWindowsPath(download->root, "")}};
+    view.note = "The download goes on while you use the rest of OrbisDesk. Follow it under Downloads; stopping keeps "
+                "what was downloaded.";
+    return view;
+  }
+  if (info.installed) {
+    orbisdesk::GameStorage storage;
+    const std::string root = EpicFindRoot(shell, game, true, &storage);
+    const auto record = root.empty() ? std::nullopt : oe::ReadInstallRecord(root);
+    view.state = bp::kInstalled;
+    view.status = "INSTALLED ON " + Upper(info.drive_name.empty() ? "this console" : info.drive_name);
+    view.cross_hint = true;
+    add("PLAY", !record);
+    add("UNINSTALL");
+    add("BACK");
+    view.chip = info.drive_name.empty() ? "" : Upper(info.drive_name);
+    view.facts.push_back({"SIZE", Size(record && record->install_bytes ? record->install_bytes : info.bytes)});
+    view.facts.push_back({"LOCATION", orbisdesk::StorageWindowsPath(root, "")});
+    if (record) {
+      view.facts.push_back({"STARTS", record->launch_exe});
+      view.facts.push_back({"VERSION", record->build_version +
+                                           (sized && details.build_version != record->build_version
+                                                ? "  \xc2\xb7  EPIC HAS " + details.build_version
+                                                : std::string())});
+      view.facts.push_back({"EPIC ONLINE", EpicOnlineFact(record->can_run_offline, record->ownership_token)});
+      view.note = "Play signs the game in to Epic with your account, then starts " + Basename(record->launch_exe) +
+                  ". The game takes the screen; this page comes back when it closes.";
+    } else {
+      view.note = "The game's install record can't be read, so it can't be started. Uninstall it and install it again.";
+      view.note_warn = true;
+    }
+    return view;
+  }
+  view.state = info.paused ? bp::kPaused : bp::kNotInstalled;
+  view.cross_hint = true;
+  const bool blocked = have && details.status == oe::GameDetails::Status::kNotInstallable;
+  if (info.paused) {
+    view.status = "STOPPED  \xc2\xb7  GO ON DOWNLOADS ONLY WHAT IS MISSING";
+    add("GO ON");
+    add("DELETE DOWNLOAD");
+  } else {
+    view.status = sized ? "NOT INSTALLED  \xc2\xb7  NEEDS " + Size(details.install_bytes)
+                  : blocked ? "CAN'T BE INSTALLED HERE"
+                            : "NOT INSTALLED";
+    add("INSTALL", blocked);
+  }
+  add("BACK");
+  orbisdesk::GameStorage target;
+  std::string to = "Asks every time  \xc2\xb7  SETTINGS CHANGES IT";
+  bool short_of_space = false;
+  if (DefaultInstallStorage(&target)) {
+    to = DriveShort(target);
+    if (target.free.ok) {
+      to += "  \xc2\xb7  " + Size(target.free.bytes) + " free";
+      short_of_space = sized && target.free.bytes < details.install_bytes;
+    }
+  }
+  if (blocked) {
+    view.facts = {{"EPIC", details.why}};
+    view.note = details.why;
+    view.note_warn = true;
+    return view;
+  }
+  view.facts = {{"DOWNLOAD SIZE", sized ? Size(details.download_bytes)
+                                        : have && details.installer_only ? "Not known: the build is the game's own "
+                                                                           "installer"
+                                                                         : checking},
+                {"INSTALL SIZE", sized ? Size(details.install_bytes) : have && details.installer_only ? "Not known" : checking},
+                {"INSTALL TO", to}};
+  if (have && details.status == oe::GameDetails::Status::kOk) {
+    view.facts.push_back({"VERSION", details.build_version});
+    view.facts.push_back({"STARTS", details.launch_exe});
+    view.facts.push_back({"EPIC ONLINE", EpicOnlineFact(details.can_run_offline, details.ownership_token)});
+    if (!details.developer.empty()) view.facts.push_back({"DEVELOPER", details.developer});
+  }
+  if (short_of_space) {
+    view.note = "Not enough space on " + DriveShort(target) + ": the game takes " + Size(details.install_bytes) +
+                ". Free some space, or choose another drive under Settings.";
+    view.note_warn = true;
+  } else if (have && details.status == oe::GameDetails::Status::kSignedOut) {
+    view.note = "Sign in under Settings \xe2\x80\xba Epic Games account to install this game.";
+    view.note_warn = true;
+  } else {
+    view.note = "Install downloads the game's Windows version from Epic into its own Epic Games folder on the drive. "
+                "You can keep using OrbisDesk while it downloads.";
+  }
+  return view;
+}
+
 // An Epic game's page: play it, install it, follow or stop its download, go on with a stopped one, or uninstall it.
 void EpicGameScreen(Shell& shell, const Game& game) {
   int focus = 0;
+  bool ask_again = true;  // a failed answer is asked again once, as the page opens
   std::vector<std::string> shown;  // the buttons last drawn: when they change, focus goes back to the first
   for (;;) {
     RefreshGame(shell, game);
-    const auto& info = shell.info[game.app];
-    const bool downloading = DownloadingApp(game.app);
-    bp::MessageView page;
-    page.label = "EPIC GAMES";
-    page.title = game.name;
     std::vector<std::string> actions;
-    if (downloading) {
-      page.text = "Downloading to " + download->drive + ". Follow it under Downloads; you can keep using OrbisDesk.";
-      page.permille = download->Permille();
-      actions = {"STOP DOWNLOAD", "BACK"};
-    } else if (info.installed) {
-      page.text = "Installed on " + info.drive_name + (info.bytes ? " (" + Size(info.bytes) + ")" : std::string()) +
-                  ".";
-      actions = {"PLAY", "UNINSTALL", "BACK"};
-    } else if (info.paused) {
-      page.text = "The download was stopped. Go on downloads only what is missing.";
-      actions = {"GO ON", "DELETE DOWNLOAD", "BACK"};
-    } else {
-      page.text = "In your Epic Games library. Install downloads the game's Windows version into its own Epic Games "
-                  "folder on the drive you choose.";
-      actions = {"INSTALL", "BACK"};
-    }
+    bp::GameView view = EpicGameView(shell, game, ask_again, &actions);
+    ask_again = false;
     if (actions != shown || focus >= static_cast<int>(actions.size())) focus = 0;
     shown = actions;
-    page.buttons = actions;
-    page.focus = focus;
-    page.hints = {{bp::kCross, "", actions[static_cast<std::size_t>(focus)]}, {bp::kNoButton, bp::kLeftRight, "CHOOSE"},
+    view.focus = focus;
+    view.hints = {{bp::kCross, "", actions[static_cast<std::size_t>(focus)]}, {bp::kNoButton, bp::kLeftRight, "ACTIONS"},
                   {bp::kCircle, "", "BACK"}};
-    Present([&](bp::Painter& p) { bp::DrawMessage(p, page); });
+    Present([&](bp::Painter& p) { bp::DrawGame(p, view); });
     const int count = static_cast<int>(actions.size());
     const unsigned keys = STEAM_UI_CROSS | STEAM_UI_CIRCLE | STEAM_UI_LEFT | STEAM_UI_RIGHT;
-    // while it downloads the page is drawn again every second (its progress bar); else it waits for a button
-    const unsigned button = downloading ? steam_ui_wait_for(keys, 1000) : steam_ui_wait(keys);
+    // drawn again every second while it downloads (its progress bar) or Epic is asked (an answer pokes it sooner)
+    const bool moving = view.state == bp::kDownloading || EpicDetailsAsking(game);
+    const unsigned button = moving ? steam_ui_wait_for(keys, 1000) : steam_ui_wait(keys);
     if (button == STEAM_UI_LEFT) focus = (focus + count - 1) % count;
     else if (button == STEAM_UI_RIGHT) focus = (focus + 1) % count;
     else if (button == STEAM_UI_CIRCLE) return;
     else if (button == STEAM_UI_CROSS) {
+      if (view.disabled[static_cast<std::size_t>(focus)]) continue;
       const std::string& action = actions[static_cast<std::size_t>(focus)];
       if (action == "BACK") return;
       if (action == "PLAY") {
