@@ -8938,6 +8938,94 @@ revise('kernelbase','process','''        ERR( "PS4 guest module %p: other_thread
     }
     if (loader_locked) LdrUnlockLoaderLock( 0, loader_magic );''','The heap gate opens once the exiting guest\'s other threads are gone (05.91, W303 run-0094).')
 
+# W303 run-0237 (Skyrim SE): a launcher relaunched alone (base_taken64) is the title's main program. Its Play starts
+# SkyrimSE.exe as a guest and the launcher then exits, as it does on Windows; its ExitProcess ended the PS4 process
+# and the game with it (PWEXIT process_exit status=0, 11.6 s). On Windows the game outlives its launcher. Now the main
+# program of a title that runs alone (not explorer) waits in ExitProcess for the guests it started; the process ends
+# when the last one has ended. kernelbase keeps a named event set while no guest is live (conhost is not counted);
+# ntdll's RtlExitUserProcess waits on it only when it exists, which is never in explorer.
+revise('kernelbase','process','''/* at a guest's launch, before its EXE loads */''','''#ifdef _WIN64
+/* W303 run-0237: in a title that runs alone, an event set while no guest is live (ntdll RtlExitUserProcess waits on
+ * it before the main program's exit ends the process) */
+static void ps4_alone_guests_note(void)
+{
+    static const WCHAR explorer[] = L"\\\\explorer.exe";
+    static WCHAR event_name[] = L"\\\\BaseNamedObjects\\\\OrbisDeskAloneGuests";
+    static HANDLE event;
+    static LONG alone = -1;
+    UNICODE_STRING name;
+    OBJECT_ATTRIBUTES attr;
+    UINT i, live = 0;
+
+    if (alone < 0)
+    {
+        const UNICODE_STRING *image = &NtCurrentTeb()->Peb->ProcessParameters->ImagePathName;
+        const size_t length = image->Buffer ? image->Length / sizeof(WCHAR) : 0, tail = ARRAY_SIZE(explorer) - 1;
+
+        alone = !(length >= tail && !wcsnicmp( image->Buffer + length - tail, explorer, tail ));
+    }
+    if (!alone) return;
+    RtlAcquireSRWLockExclusive( &ps4_live_lock );
+    for (i = 0; i < ps4_live_count; i++) if (!ps4_live_guests[i]->console_host) live++;
+    if (!event)
+    {
+        RtlInitUnicodeString( &name, event_name );
+        InitializeObjectAttributes( &attr, &name, OBJ_OPENIF, 0, NULL );
+        if (NtCreateEvent( &event, EVENT_ALL_ACCESS, &attr, NotificationEvent, TRUE ) < 0) event = 0;
+    }
+    if (event)
+    {
+        if (live) NtResetEvent( event, NULL );
+        else NtSetEvent( event, NULL );
+    }
+    RtlReleaseSRWLockExclusive( &ps4_live_lock );
+}
+#else
+static void ps4_alone_guests_note(void) {}
+#endif
+
+/* at a guest's launch, before its EXE loads */''','W303 run-0237: an event that says whether a title that runs alone has live guests.')
+revise('kernelbase','process','''        ps4_cwd_taken = TRUE;
+    }
+    RtlReleaseSRWLockExclusive( &ps4_live_lock );
+}''','''        ps4_cwd_taken = TRUE;
+    }
+    RtlReleaseSRWLockExclusive( &ps4_live_lock );
+    ps4_alone_guests_note();  /* W303 run-0237 */
+}''','W303 run-0237: a guest\'s launch is noted for the main program\'s exit.')
+revise('kernelbase','process','''    RtlReleaseSRWLockExclusive( &ps4_live_lock );
+    if (restore && !ps4_cwd_launching)''','''    RtlReleaseSRWLockExclusive( &ps4_live_lock );
+    ps4_alone_guests_note();  /* W303 run-0237 */
+    if (restore && !ps4_cwd_launching)''','W303 run-0237: a guest\'s end is noted for the main program\'s exit.')
+revise('ntdll','loader','''    if (guest && guest[0]) ((void (WINAPI *)(void *, DWORD))guest[0])( guest, status );
+    RtlEnterCriticalSection( &loader_section );''','''    if (guest && guest[0]) ((void (WINAPI *)(void *, DWORD))guest[0])( guest, status );
+#ifdef _WIN64
+    /* W303 run-0237 (Skyrim SE): the main program of a title that runs alone (kernelbase ps4_alone_guests_note)
+     * waits for the guests it started, as a game outlives its launcher on Windows; the process then ends */
+    {
+        static WCHAR event_name[] = L"\\\\BaseNamedObjects\\\\OrbisDeskAloneGuests";
+        UNICODE_STRING name;
+        OBJECT_ATTRIBUTES attr;
+        LARGE_INTEGER zero;
+        HANDLE event;
+
+        RtlInitUnicodeString( &name, event_name );
+        InitializeObjectAttributes( &attr, &name, 0, 0, NULL );
+        if (!NtOpenEvent( &event, SYNCHRONIZE, &attr ))
+        {
+            zero.QuadPart = 0;
+            if (NtWaitForSingleObject( event, FALSE, &zero ) == STATUS_TIMEOUT)
+            {
+                ERR( "PWGUEST alone_exit status=%#lx: the main program waits for its guests\\n", (unsigned long)status );
+                NtWaitForSingleObject( event, FALSE, NULL );
+                ERR( "PWGUEST alone_exit status=%#lx: its guests ended\\n", (unsigned long)status );
+            }
+            NtClose( event );
+        }
+    }
+#endif
+    RtlEnterCriticalSection( &loader_section );''','W303 run-0237: the main program of a title that runs alone exits after its guests.')
+
 def build(arch,work,out):
     for folder in (work,out):folder.mkdir(parents=True,exist_ok=True)
     modules={}
