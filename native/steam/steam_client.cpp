@@ -815,10 +815,25 @@ std::string FinishInstall(const Game& game, const orbisdesk::InstallPlan& plan, 
     page += "FILES: " + std::to_string(result.verified) + " VERIFIED - " + Size(result.bytes) + "\n";
     if (orbisdesk::RegistrySeedState(root) == "pending")
       page += "TITLE REGISTRY SEED: IT WILL BE APPLIED ON THIS GAME'S FIRST START.\n";
-    if (!plan.executable.empty())
+    // the program Play starts: the chosen one when there is one (EXECUTABLE, or a known game's, written by this install:
+    // Skyrim SE's SkyrimSE.exe over Steam's SkyrimSELauncher.exe), with Steam's entry beside it
+    const auto chosen = orbisdesk::ReadLaunchOverride(root);
+    if (chosen.set && strcasecmp(chosen.program.c_str(), plan.executable.c_str()) != 0) {
+      orbisdesk::LaunchCheck check;
+      const int fd = open((root + "/" + chosen.program).c_str(), O_RDONLY);
+      if (fd >= 0) {
+        orbisdesk::ParsePe([fd](std::uint8_t* data, std::size_t size, std::uint64_t offset) {
+          return pread(fd, data, size, static_cast<off_t>(offset)) == static_cast<ssize_t>(size);
+        }, &check);
+        close(fd);
+      }
+      page += "EXECUTABLE: " + chosen.program + " - " + (check.pe && !check.arch.empty() ? check.arch : "NOT READ") +
+              (plan.executable.empty() ? std::string() : " (STEAM'S ENTRY: " + plan.executable + ")") + "\n";
+    } else if (!plan.executable.empty()) {
       page += "EXECUTABLE: " + plan.executable + " - " + (result.arch.empty() ? "NOT READ" : result.arch) + "\n";
-    else
+    } else {
       page += "STEAM GIVES NO WINDOWS EXECUTABLE.\n";
+    }
     page += std::string("USES STEAM API: ") + (result.steam_api ? "YES" : "NO") + "\n";
     if (plan.languages.size() > 1) page += "LANGUAGE: " + LanguageName(plan.language) + "\n";
     // S5: a launcher in OrbisDesk's Explorer (Desktop and Start menu - Programs - Steam)
@@ -843,7 +858,8 @@ std::string FinishInstall(const Game& game, const orbisdesk::InstallPlan& plan, 
       // its configs.user.ini is written again, with the language just installed
       page += on ? "STEAM API EMULATOR: TURNED BACK ON, IN " + LanguageName(plan.language.empty() ? "english" : plan.language) + ".\n"
                  : "STEAM API EMULATOR: " + failure + "\n";
-    } else if (result.steam_api) {
+    } else if (result.steam_api && !result.steamstub) {
+      // not for SteamStub: the emulator does not get past it, the page above says Online
       page += "TO PLAY WITHOUT STEAM: OPEN IT FROM THE LIST AND TURN ON THE STEAM API EMULATOR.\n";
     }
   } else {

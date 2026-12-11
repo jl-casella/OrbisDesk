@@ -108,7 +108,8 @@ Steam AppID, each entry with the console run that showed it is needed. A choice 
   `PWSTEAM launch_mode default`).
 - **Executable.** A new install writes it as the game's chosen executable (`.orbisdesk-launch-exe.txt`) when nobody chose
   one and the file is in the game's folder. EXECUTABLE shows it as the choice, and USE STEAM'S goes back to Steam's entry
-  for good. Log: `PWSTEAM install known_executable app=… present=… written=…`.
+  for good. The install's result page names it, with Steam's entry beside it. Log:
+  `PWSTEAM install known_executable app=… present=… written=…`.
 - **Settings file.** Written below the Wine user's Documents when it is not there, at install and before each Play (Big
   Picture, a tile, a shortcut or `steam://run`): the game's own default file, then a quality preset it ships, then a few
   listed lines, each key replacing the one before it. That is what the game's own launcher writes; a game started without

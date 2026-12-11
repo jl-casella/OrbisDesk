@@ -108,7 +108,8 @@ del usuario siempre les gana.
   tile del Home de PS4; registro `PWSTEAM launch_mode default`).
 - **Ejecutable.** Una instalación nueva lo escribe como el ejecutable elegido del juego (`.orbisdesk-launch-exe.txt`)
   cuando nadie eligió uno y el archivo está en la carpeta del juego. EXECUTABLE lo muestra como la elección, y USE
-  STEAM'S vuelve a la entrada de Steam para siempre. Registro: `PWSTEAM install known_executable app=… present=… written=…`.
+  STEAM'S vuelve a la entrada de Steam para siempre. La página de resultado de la instalación lo nombra, con la entrada
+  de Steam al lado. Registro: `PWSTEAM install known_executable app=… present=… written=…`.
 - **Archivo de configuración.** Se escribe bajo Documents del usuario de Wine cuando no está, al instalar y antes de
   cada Jugar (Big Picture, una tile, un acceso directo o `steam://run`): el archivo por defecto del propio juego, después
   un preset de calidad que trae, después unas líneas de la lista, cada clave reemplazando a la anterior. Es lo que

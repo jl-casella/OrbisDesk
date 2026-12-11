@@ -221,6 +221,9 @@ cannot start the game and Online starts it with the signed-in account. Then:
 - **Online that can't apply** (no Windows executable to start) or an install record that can't be read: an amber line
   says so and the mode is left as it is.
 
+The page leaves out "TO PLAY WITHOUT STEAM: ... STEAM API EMULATOR", which a SteamStub game's `steam_api` used to bring:
+the emulator does not get past SteamStub.
+
 Log: `PWSTEAM steamstub_install app=… mode=… chosen=0|1 set=0|1`, `online_unavailable=1`, `valve_client=0|1`. The
 install no longer logs
 `PWSTEAM precheck ...`, `install from_precheck=1` or `install prefetched=`. What follows is the 2026-11-08 design, kept

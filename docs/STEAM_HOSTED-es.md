@@ -222,6 +222,9 @@ dice que el modo Direct no puede arrancar el juego y que Online lo arranca con l
 - **Online que no puede aplicarse** (sin ejecutable de Windows para arrancar) o un registro de instalación que no se
   puede leer: una línea ámbar lo dice y el modo queda como está.
 
+La página deja afuera "TO PLAY WITHOUT STEAM: ... STEAM API EMULATOR", que antes traía el `steam_api` de un juego con
+SteamStub: el emulador no pasa SteamStub.
+
 Registro: `PWSTEAM steamstub_install app=… mode=… chosen=0|1 set=0|1`, `online_unavailable=1`, `valve_client=0|1`. La
 instalación ya no registra `PWSTEAM precheck ...`,
 `install from_precheck=1` ni `install prefetched=`. Lo que sigue es el diseño del 2026-11-08, guardado como historia.
