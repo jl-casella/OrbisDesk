@@ -177,6 +177,9 @@ std::string RegistrySeedState(const std::string& root);
 std::string RegistrySeedPrefixId();
 bool SetRegistrySeedState(const std::string& root, const std::string& state);
 bool InitializeRegistrySeedState(const std::string& root, bool had_completed_install);
+// installscript.vdf's "Registry" section as a registry seed, as Steam writes it at install (HKEY_LOCAL_MACHINE in the
+// 32-bit view, %INSTALLDIR% = install_dir); empty when there is nothing to write. A new install arms it.
+std::string InstallScriptRegistrySeed(const std::string& script, const std::string& install_dir, unsigned* values);
 
 // Whether a file or folder exists, by opening it read-only. Not access(): in this title's libc it fails
 // for every path, existing or not (S4 01.09 on the console walked /data/orbisdesk/steam-games/<app> up

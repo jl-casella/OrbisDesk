@@ -2,6 +2,10 @@
 // S4's installer (steam_install.h).
 #include "../../platform/ps4/pw_trace.h"  // diagnostic lines only with traces
 #include "steam_install.h"
+#include "steam_known_games.h"
+#include "steam_shortcut.h"
+#include "steam_storage.h"
+#include <stdlib.h>
 
 #include <errno.h>
 #include <fcntl.h>
@@ -821,6 +825,333 @@ bool PlanInstall(const steam::AppInfo& app, const std::vector<steam::AppInfo>& d
   return true;
 }
 
+namespace {
+
+// One token of a text KeyValues file (Steam's .vdf): a quoted or bare string, '{' or '}'
+struct VdfNode {
+  std::string key, value;
+  bool block = false;
+  std::vector<VdfNode> children;
+};
+bool VdfToken(const std::string& text, std::size_t* at, std::string* token, bool* quoted) {
+  for (;;) {
+    while (*at < text.size() && isspace(static_cast<unsigned char>(text[*at]))) ++*at;
+    if (*at + 1 < text.size() && text[*at] == '/' && text[*at + 1] == '/') {
+      while (*at < text.size() && text[*at] != '\n') ++*at;
+      continue;
+    }
+    break;
+  }
+  if (*at >= text.size()) return false;
+  token->clear();
+  *quoted = text[*at] == '"';
+  if (text[*at] == '{' || text[*at] == '}') {
+    *token = text[(*at)++];
+    return true;
+  }
+  if (*quoted) {
+    for (++*at; *at < text.size() && text[*at] != '"'; ++*at) {
+      if (text[*at] == '\\' && *at + 1 < text.size()) {
+        const char next = text[++*at];
+        *token += next == 'n' ? '\n' : next == 't' ? '\t' : next;  // \\ and \" as themselves
+      } else {
+        *token += text[*at];
+      }
+    }
+    if (*at >= text.size()) return false;
+    ++*at;
+    return true;
+  }
+  while (*at < text.size() && !isspace(static_cast<unsigned char>(text[*at])) && text[*at] != '{' && text[*at] != '}' &&
+         text[*at] != '"')
+    *token += text[(*at)++];
+  return true;
+}
+// a block's children up to its '}' (or the end at depth 0); false on malformed text
+bool VdfBlock(const std::string& text, std::size_t* at, std::vector<VdfNode>* children, int depth) {
+  std::string token;
+  bool quoted = false;
+  while (VdfToken(text, at, &token, &quoted)) {
+    if (!quoted && token == "}") return depth > 0;
+    if (!quoted && token == "{") return false;
+    VdfNode node;
+    node.key = token;
+    std::string next;
+    if (!VdfToken(text, at, &next, &quoted)) return false;
+    if (!quoted && next == "{") {
+      node.block = true;
+      if (depth > 16 || !VdfBlock(text, at, &node.children, depth + 1)) return false;
+    } else if (!quoted && next == "}") {
+      return false;
+    } else {
+      node.value = next;
+    }
+    children->push_back(std::move(node));
+  }
+  return depth == 0;
+}
+const VdfNode* VdfChild(const std::vector<VdfNode>& children, const char* key) {
+  for (const auto& child : children)
+    if (child.block && Lower(child.key) == Lower(key)) return &child;
+  return nullptr;
+}
+std::string SeedQuoted(const std::string& text) {
+  std::string out;
+  for (const char c : text) {
+    if (c == '\\' || c == '"') out += '\\';
+    out += c == '\n' ? ' ' : c;
+  }
+  return out;
+}
+
+}  // namespace
+
+// installscript.vdf's "Registry" section as a registry seed (docs/STEAM_REGISTRY_SEEDS.md): what Steam writes when
+// it installs the game. Steam is a 32-bit program, so HKEY_LOCAL_MACHINE keys go to the 32-bit view (HKLM32,
+// WOW6432Node); %INSTALLDIR% is the game's folder as Windows sees it. A value with any other %...% token is left
+// out. Empty when there is nothing to write. *values: how many values the seed has.
+std::string InstallScriptRegistrySeed(const std::string& script, const std::string& install_dir, unsigned* values) {
+  *values = 0;
+  std::vector<VdfNode> top;
+  std::size_t at = 0;
+  if (!VdfBlock(script, &at, &top, 0)) return {};
+  const VdfNode* install = VdfChild(top, "InstallScript");
+  const VdfNode* registry = install ? VdfChild(install->children, "Registry") : nullptr;
+  if (!registry) return {};
+  std::string seed;
+  for (const auto& key : registry->children) {
+    if (!key.block) continue;
+    std::string path = key.key, hive;
+    for (auto& c : path)
+      if (c == '/') c = '\\';
+    while (!path.empty() && path.back() == '\\') path.pop_back();
+    const std::string lower = Lower(path);
+    for (const auto& [prefix, name] : {std::pair<const char*, const char*>{"hkey_local_machine\\", "HKLM32"},
+                                       {"hklm\\", "HKLM32"},
+                                       {"hkey_current_user\\", "HKCU"},
+                                       {"hkcu\\", "HKCU"}})
+      if (lower.rfind(prefix, 0) == 0) {
+        hive = name;
+        path.erase(0, strlen(prefix));
+        break;
+      }
+    if (hive.empty() || path.empty() || path.find_first_of("[]\"\r\n") != std::string::npos) continue;
+    std::string lines;
+    for (const auto& type : key.children) {
+      const std::string kind = Lower(type.key);
+      if (!type.block || (kind != "string" && kind != "dword")) continue;
+      for (const auto& value : type.children) {
+        if (value.block || value.key.empty() || value.key.find_first_of("\"\r\n") != std::string::npos) continue;
+        std::string data = value.value;
+        const auto token = Lower(data).find("%installdir%");
+        if (token != std::string::npos) data.replace(token, 12, install_dir);
+        if (data.find('%') != std::string::npos) continue;
+        if (kind == "dword") {
+          char* end = nullptr;
+          const unsigned long number = strtoul(data.c_str(), &end, 0);
+          if (data.empty() || *end || number > 0xffffffffUL) continue;
+          lines += "\"" + SeedQuoted(value.key) + "\"=dword:" + std::to_string(number) + "\n";
+        } else {
+          lines += "\"" + SeedQuoted(value.key) + "\"=string:\"" + SeedQuoted(data) + "\"\n";
+        }
+        ++*values;
+      }
+    }
+    if (!lines.empty()) seed += "\n[" + hive + "\\" + path + "]\n" + lines;
+  }
+  if (seed.empty()) return {};
+  return "; Written by OrbisDesk from the game's installscript.vdf (\"Registry\"), as Steam does at install.\n" + seed;
+}
+
+namespace {
+
+#ifdef STEAM_HOST
+constexpr char kInstallPrefix[] = "wine-prefix";  // a host run: a folder of its own, laid out as the prefix
+#else
+constexpr char kInstallPrefix[] = "/data/wine-prefix";
+#endif
+
+bool ReadSmall(const std::string& path, std::string* text) {
+  const int fd = open(path.c_str(), O_RDONLY | O_NOFOLLOW);
+  if (fd < 0) return false;
+  text->clear();
+  char buffer[4096];
+  ssize_t got = 0;
+  while (text->size() < 262144 && (got = read(fd, buffer, sizeof(buffer))) > 0) text->append(buffer, static_cast<std::size_t>(got));
+  close(fd);
+  return got == 0;
+}
+
+bool WriteSmall(const std::string& path, const std::string& text) {
+  const std::string temporary = path + ".tmp";
+  const int fd = open(temporary.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, 0666);
+  bool written = fd >= 0 && write(fd, text.data(), text.size()) == static_cast<ssize_t>(text.size()) && fsync(fd) == 0;
+  if (fd >= 0) close(fd);
+  written = written && !rename(temporary.c_str(), path.c_str());
+  if (!written) unlink(temporary.c_str());
+  return written;
+}
+
+// a folder's files into another, below it too (four levels), never over a file that is there
+void CopyMissing(const std::string& from, const std::string& to, int depth, unsigned* copied, unsigned* kept,
+                 unsigned* failed) {
+  DIR* listing = opendir(from.c_str());
+  if (!listing) return;
+  std::vector<std::pair<std::string, bool>> names;
+  while (dirent* entry = readdir(listing)) {
+    const std::string name = entry->d_name;
+    if (name == "." || name == "..") continue;
+    struct stat info;
+    if (lstat((from + "/" + name).c_str(), &info) || S_ISLNK(info.st_mode)) continue;
+    if (S_ISDIR(info.st_mode) || S_ISREG(info.st_mode)) names.emplace_back(name, S_ISDIR(info.st_mode));
+  }
+  closedir(listing);
+  for (const auto& [name, folder] : names) {
+    if (folder) {
+      if (depth < 4) CopyMissing(from + "/" + name, to + "/" + name, depth + 1, copied, kept, failed);
+      continue;
+    }
+    const std::string target = to + "/" + name;
+    std::string bytes;
+    if (PathExists(target)) ++*kept;
+    else if (ReadSmall(from + "/" + name, &bytes) && MakeParents(target) && WriteSmall(target, bytes)) ++*copied;
+    else ++*failed;
+  }
+}
+
+// installscript.vdf's "Copy Folders": SrcFolder N below the game's folder (%INSTALLDIR%) into DstFolder N below the
+// Wine user's Documents (%USER_MYDOCS%), as Steam does at install; anything else is left out
+void CopyInstallScriptFolders(const std::string& script, const std::string& root, const std::string& documents,
+                              unsigned* folders, unsigned* copied, unsigned* kept, unsigned* failed) {
+  std::vector<VdfNode> top;
+  std::size_t at = 0;
+  if (!VdfBlock(script, &at, &top, 0)) return;
+  const VdfNode* install = VdfChild(top, "InstallScript");
+  const VdfNode* copy = install ? VdfChild(install->children, "Copy Folders") : nullptr;
+  if (!copy) return;
+  const auto relative = [](std::string path, const char* token, std::string* out) {
+    for (auto& c : path)
+      if (c == '\\') c = '/';
+    const std::string lower = Lower(path), prefix = Lower(token);
+    if (lower.rfind(prefix, 0) != 0) return false;
+    path.erase(0, prefix.size());
+    while (!path.empty() && path.front() == '/') path.erase(path.begin());
+    while (!path.empty() && path.back() == '/') path.pop_back();
+    if (path.find('%') != std::string::npos || path == ".." || path.rfind("../", 0) == 0 ||
+        path.find("/../") != std::string::npos || (path.size() >= 3 && !path.compare(path.size() - 3, 3, "/..")))
+      return false;
+    *out = path;
+    return true;
+  };
+  for (const auto& group : copy->children) {
+    if (!group.block) continue;
+    for (const auto& source : group.children) {
+      if (source.block || Lower(source.key).rfind("srcfolder", 0) != 0) continue;
+      const std::string number = source.key.substr(9);
+      std::string from, to;
+      for (const auto& destination : group.children)
+        if (!destination.block && Lower(destination.key) == "dstfolder" + Lower(number))
+          to = destination.value;
+      std::string from_relative, to_relative;
+      if (to.empty() || !relative(source.value, "%INSTALLDIR%", &from_relative) ||
+          !relative(to, "%USER_MYDOCS%", &to_relative) || to_relative.empty())
+        continue;
+      ++*folders;
+      CopyMissing(from_relative.empty() ? root : root + "/" + from_relative, documents + "/" + to_relative, 0, copied,
+                  kept, failed);
+    }
+  }
+}
+
+// A new install's defaults the game's Steam data gives or OrbisDesk knows (steam_known_games.h). Never over a
+// choice already there: a seed the user put in the folder, an executable chosen with EXECUTABLE.
+void NewInstallDefaults(const std::string& root, std::uint32_t app, const std::map<std::string, Placement>& files,
+                        NoteFn note) {
+  // installscript.vdf's registry values, through the title's registry seed (armed: pending)
+  std::string script;
+  if (files.count("installscript.vdf") && !PathExists(RegistrySeedPath(root)) && RegistrySeedState(root) == "none") {
+    const int fd = open((root + "/" + files.at("installscript.vdf").file->path).c_str(), O_RDONLY);
+    char buffer[4096];
+    ssize_t got = 0;
+    while (fd >= 0 && script.size() < 262144 && (got = read(fd, buffer, sizeof(buffer))) > 0)
+      script.append(buffer, static_cast<std::size_t>(got));
+    if (fd >= 0) close(fd);
+    unsigned values = 0;
+    const std::string windows = StorageWindowsPath(root, "");
+    const std::string seed = windows.empty() ? std::string() : InstallScriptRegistrySeed(script, windows, &values);
+    bool written = false, armed = false;
+    if (!seed.empty()) {
+      const std::string path = RegistrySeedPath(root), temporary = path + ".tmp";
+      const int out = open(temporary.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, 0644);
+      written = out >= 0 && write(out, seed.data(), seed.size()) == static_cast<ssize_t>(seed.size()) && fsync(out) == 0;
+      if (out >= 0) close(out);
+      written = written && !rename(temporary.c_str(), path.c_str());
+      if (!written) unlink(temporary.c_str());
+      armed = written && SetRegistrySeedState(root, "pending");
+    }
+    note("PWSTEAM install installscript registry values=%u seed=%d armed=%d", values, written, armed);
+  }
+  // the settings file OrbisDesk knows works (its launcher's preset), then installscript.vdf's Copy Folders
+  const std::string documents = std::string(kInstallPrefix) + "/drive_c/users/orbis/Documents";
+  if (const KnownSettings* known = KnownSettingsFor(app)) {
+    const std::string target = documents + "/" + known->target;
+    std::string preset;
+    const bool exists = PathExists(target),
+               read = !exists && files.count(Lower(known->preset)) &&
+                      ReadSmall(root + "/" + files.at(Lower(known->preset)).file->path, &preset);
+    bool written = false;
+    if (read) {
+      const std::string lines = known->lines;
+      const auto header = Lower(preset).find(Lower(known->section));
+      if (header == std::string::npos) {
+        preset += std::string(preset.empty() || preset.back() == '\n' ? "" : "\r\n") + known->section + "\r\n";
+        preset += lines;
+      } else {
+        auto after = preset.find('\n', header);
+        after = after == std::string::npos ? preset.size() : after + 1;
+        if (after == preset.size() && preset.back() != '\n') preset += "\r\n", after = preset.size();
+        preset.insert(after, lines);
+      }
+      written = MakeParents(target) && WriteSmall(target, preset);
+    }
+    note("PWSTEAM install known_settings app=%u present=%d read=%d written=%d", app, exists, read, written);
+  }
+  if (!script.empty() || (files.count("installscript.vdf") &&
+                          ReadSmall(root + "/" + files.at("installscript.vdf").file->path, &script))) {
+    unsigned folders = 0, copied = 0, kept = 0, failed = 0;
+    CopyInstallScriptFolders(script, root, documents, &folders, &copied, &kept, &failed);
+    if (folders) note("PWSTEAM install installscript copy_folders=%u copied=%u kept=%u failed=%u", folders, copied, kept, failed);
+  }
+  // the program Play starts, when OrbisDesk knows a better one than Steam's entry
+  if (const char* program = KnownExecutableProgram(app); program && !ReadLaunchOverride(root).set) {
+    const bool present = files.count(Lower(program)) != 0;
+    LaunchOverride chosen;
+    chosen.set = true;
+    chosen.program = present ? files.at(Lower(program)).file->path : program;
+    const bool written = present && WriteLaunchOverride(root, chosen);
+    note("PWSTEAM install known_executable app=%u present=%d written=%d", app, present, written);
+  }
+}
+
+// SteamStub on an executable in the game's folder that is not one of Steam's entries (Skyrim SE: the entry is the
+// launcher, SkyrimSE.exe has the stub, run-0247): the record says so, and so does Online's environment.
+unsigned FolderSteamStub(const std::string& root, const std::map<std::string, Placement>& files,
+                         const std::vector<Launch>& launches, NoteFn note) {
+  unsigned found = 0, read = 0;
+  for (const auto& [key, placed] : files) {
+    if (key.find('/') != std::string::npos || key.size() < 5 || key.compare(key.size() - 4, 4, ".exe")) continue;
+    bool entry = false;
+    for (const auto& launch : launches) entry = entry || Lower(launch.executable) == key;
+    if (entry || read >= 32) continue;
+    LaunchCheck check;
+    ReadExecutable(root + "/" + placed.file->path, &check, 100 + read++, note);
+    if (check.present && check.pe && check.steamstub) ++found;
+  }
+  return found;
+}
+
+}  // namespace
+
 InstallResult RunInstall(const std::string& ca, steam::CmClient& cm, const playden::StoredSession& session,
                          const InstallPlan& plan, const std::string& root, const std::atomic<bool>& cancel,
                          bool unmeasured_ok, InstallProgress* progress, NoteFn note, const Precheck* precheck,
@@ -1103,6 +1434,10 @@ InstallResult RunInstall(const std::string& ca, steam::CmClient& cm, const playd
     result.arch = result.checks.front().arch;
     result.steamstub = result.checks.front().steamstub;
   }
+  if (const unsigned stub = FolderSteamStub(root, files, launches, note)) {
+    result.steamstub = true;
+    note("PWSTEAM install steamstub folder_exes=%u", stub);
+  }
   std::string record = "{\n \"format\": 2,\n \"app\": " + std::to_string(plan.app) + ",\n \"name\": " + JsonText(plan.name) +
                        ",\n \"installdir\": " + JsonText(plan.install_dir) + ",\n \"language\": " + JsonText(plan.language) +
                        ",\n \"branch\": \"public\",\n \"depots\": [";
@@ -1136,6 +1471,7 @@ InstallResult RunInstall(const std::string& ca, steam::CmClient& cm, const playd
   if (!written || rename((record_path + ".tmp").c_str(), record_path.c_str()))
     return fail("record", "COULD NOT WRITE THE INSTALL RECORD.");
   result.ok = true;
+  if (!had_completed_install && !had_previous_record_file) NewInstallDefaults(root, plan.app, files, note);
   note("PWSTEAM install done");
   return result;
 }

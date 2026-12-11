@@ -196,5 +196,31 @@ int main(int argc,char**argv){
     assert(entry.ok&&!entry.chosen&&!entry.chosen_missing&&entry.image==steams.image);
     pass("chosen executable: Play, shortcut and plan start it; SteamStub, gone, escape and Steam's entry again");
   }
+  {
+    // installscript.vdf's Registry as a seed: Skyrim SE's own script (HKLM to the 32-bit view, %INSTALLDIR%)
+    const std::string skyrim=
+      "\"InstallScript\"\n{\n\t\"Registry\"\n\t{\n\t\t\"HKEY_LOCAL_MACHINE\\\\SOFTWARE\\\\Bethesda Softworks\\\\Skyrim Special Edition\\\\\"\n"
+      "\t\t{\n\t\t\t\"string\"\n\t\t\t{\n\t\t\t\t\"Installed Path\"\t\t\"%INSTALLDIR%\\\\\"\n\t\t\t}\n\t\t}\n\t}\n"
+      "\t\"Copy Folders\"\n\t{\n\t\t\"Skyrim Special Edition\"\n\t\t{\n\t\t\t\"SrcFolder 1\"\t\t\"%INSTALLDIR%\\\\Skyrim\"\n"
+      "\t\t\t\"DstFolder 1\"\t\t\"%USER_MYDOCS%\\\\My Games\\\\Skyrim Special Edition\"\n\t\t}\n\t}\n}\n"
+      "\"kvsignatures\"\n{\n\t\"InstallScript\"\t\t\"a59e\"\n}\n";
+    unsigned values=0;
+    const std::string seed=InstallScriptRegistrySeed(skyrim,"Z:\\orbisdesk\\steam-games\\489830",&values);
+    assert(values==1);
+    assert(seed.find("\n[HKLM32\\SOFTWARE\\Bethesda Softworks\\Skyrim Special Edition]\n"
+                     "\"Installed Path\"=string:\"Z:\\\\orbisdesk\\\\steam-games\\\\489830\\\\\"\n")!=std::string::npos);
+    // HKCU, a dword, a value with another token left out, a hive Steam does not write, comments
+    const std::string mixed=
+      "// a comment\n\"InstallScript\" { \"Registry\" { \"HKEY_CURRENT_USER\\\\Software\\\\Example\" {"
+      " \"dword\" { \"Number\" \"0x2a\" \"Bad\" \"x1\" } \"string\" { \"Docs\" \"%USER_MYDOCS%\\\\x\" \"Q\" \"say \\\"hi\\\"\" } }"
+      " \"HKEY_CLASSES_ROOT\\\\x\" { \"string\" { \"a\" \"b\" } } } }";
+    const std::string second=InstallScriptRegistrySeed(mixed,"D:\\g",&values);
+    assert(values==2&&second.find("[HKCU\\Software\\Example]\n\"Number\"=dword:42\n\"Q\"=string:\"say \\\"hi\\\"\"\n")!=std::string::npos);
+    assert(second.find("Docs")==std::string::npos&&second.find("Bad")==std::string::npos&&second.find("x]")==std::string::npos);
+    // nothing to write, malformed
+    assert(InstallScriptRegistrySeed("\"InstallScript\" { }",".",&values).empty()&&!values);
+    assert(InstallScriptRegistrySeed("\"InstallScript\" { \"Registry\" { ",".",&values).empty()&&!values);
+    pass("installscript.vdf Registry as a registry seed");
+  }
   StorageTestHook({});fs::current_path("/");fs::remove_all(home);std::cout<<"Storage cases passed: "<<cases<<std::endl;
 }

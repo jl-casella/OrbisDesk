@@ -1417,8 +1417,18 @@ bool ApiEmulatorPossible(const orbisdesk::InstalledRecord& record) {
   return record.format >= 2 && !record.steam_api_paths.empty();
 }
 
-// SteamStub: explicit startup compatibility; Steam API: the emulator; else Direct
+// A game listed in steam_known_games.h: its mode (kModeNames), -1 when not listed
+int KnownLaunchMode(std::uint32_t app) {
+  if (const char* name = orbisdesk::KnownLaunchModeName(app))
+    for (int mode = 0; mode < kModeCount; ++mode)
+      if (!strcmp(name, kModeNames[mode])) return mode;
+  return -1;
+}
+
+// A listed game: its mode (steam_known_games.h). SteamStub: explicit startup compatibility; Steam API: the
+// emulator; else Direct
 int RecommendedLaunchMode(const orbisdesk::InstalledRecord& record) {
+  if (const int known = KnownLaunchMode(record.app); known >= 0) return known;
   if (HasSteamStub(record)) return kModeOnline;
   if (record.steam_api && ApiEmulatorPossible(record)) return kModeApi;
   return kModeDirect;
@@ -2375,9 +2385,13 @@ int TakePendingLaunchMode(std::uint32_t app) {
 
 // 05.85: the mode a game starts in when nobody chose one. Direct, unless the game calls the Steam API: its own
 // steam_api then finds no Steam client and the game closes by itself (Balatro after ~9 s), so the API emulator, the
-// recommended mode, goes in. Online (SteamStub games) needs Valve's sign-in and stays a choice; -1 keeps the current mode.
+// recommended mode, goes in. Online (SteamStub games) needs Valve's sign-in and stays a choice, except for a game
+// listed in steam_known_games.h: its mode goes in whatever the mode in effect, when it can apply (Online: a Windows
+// executable to start). -1 keeps the current mode.
 int DefaultLaunchMode(const std::string& root, const orbisdesk::InstalledRecord& record) {
   if (UserChoseLaunchMode(root)) return -1;
+  if (const int known = KnownLaunchMode(record.app); known >= 0)
+    return known != CurrentLaunchMode(root) && LaunchModeUnavailable(known, root, record).empty() ? known : -1;
   if (CurrentLaunchMode(root) != kModeDirect || RecommendedLaunchMode(record) != kModeApi) return -1;
   return LaunchModeUnavailable(kModeApi, root, record).empty() ? kModeApi : -1;
 }

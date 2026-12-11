@@ -63,6 +63,7 @@
 #include "steam_session.h"
 #include "steam_emu.h"
 #include "steam_shortcut.h"
+#include "steam_known_games.h"
 #include "steam_storage.h"
 #include "steam_nonsteam.h"
 #include "steam_bp.h"

@@ -97,6 +97,40 @@ Desde el 2026-11-29 la página de un juego de Steam instalado tiene un botón EX
 
 La elección se escribe en `.orbisdesk-launch-exe.txt` en la carpeta del juego, relativa al juego (`program=`, `folder=`, `arguments=`; `.` es la carpeta del propio juego; cualquier cosa con `..` se rechaza al leer y al escribir), así se mueve con el juego y sigue después de reinicios, actualizaciones de la biblioteca y Verify; desinstalar la borra con la carpeta. `ChooseLaunchEntry` la lee primero, así que Jugar, el plan de arranque (`steam-open --play`, `steam://run`), el ini del loader de la emulación completa y los accesos directos del Escritorio y de Inicio arrancan el exe elegido, en el modo de arranque que tenga el juego; guardar reescribe el plan y los accesos directos. Si el exe elegido es una de las entradas de Steam, la comprobación de SteamStub de esa entrada sigue valiendo; un registro con SteamStub ya no bloquea Jugar cuando el exe elegido es otro. Si el archivo elegido desaparece, Jugar arranca la entrada de Steam y la página lo dice. La línea STARTS de la página marca "your choice". Registro: `PWSTEAM launch_exe open chosen=…`, `launch_exe set app=… chosen=… saved=…`, `launch_exe shortcuts desktop=… start=… launcher=… failed=…`, `launch_plan app=… state=… coldclient=… chosen=… saved=…` (el `.plan` lleva `chosen=0|1`), `play entry app=… chosen=… chosen_missing=… coldclient=…`.
 
+### Juegos conocidos
+
+Algunos juegos necesitan un valor por defecto que sus datos de Steam no dicen. `native/steam/steam_known_games.h` guarda
+tres listas cortas, por AppID de Steam, cada entrada con la corrida en la consola que mostró que hace falta. Una elección
+del usuario siempre les gana.
+
+- **Modo de arranque.** El modo recomendado del juego y con el que arranca mientras nadie eligió uno con Triángulo, sea
+  cual sea el modo vigente, cuando puede aplicarse. Se aplica como el valor por defecto de 05.85 de arriba (Jugar y la
+  tile del Home de PS4; registro `PWSTEAM launch_mode default`).
+- **Ejecutable.** Una instalación nueva lo escribe como el ejecutable elegido del juego (`.orbisdesk-launch-exe.txt`)
+  cuando nadie eligió uno y el archivo está en la carpeta del juego. EXECUTABLE lo muestra como la elección, y USE
+  STEAM'S vuelve a la entrada de Steam para siempre. Registro: `PWSTEAM install known_executable app=… present=… written=…`.
+- **Archivo de configuración.** Una instalación nueva lo escribe bajo Documents del usuario de Wine cuando no está, a
+  partir de un preset que trae el juego, con unas líneas puestas primero en una sección: lo que escribiría el propio
+  launcher del juego. Registro: `PWSTEAM install known_settings app=… present=… read=… written=…`.
+
+Hoy las listas tienen un juego, The Elder Scrolls V: Skyrim Special Edition (489830): Online (el steamclient de
+ColdClient no puede darle al juego el ticket firmado de Valve, salida 51), `SkyrimSE.exe` (la entrada de Steam,
+`SkyrimSELauncher.exe`, no tiene relocaciones y reinicia el título solo, llevándose el host del cliente de Online), y
+`Low.ini` a 1280x720, pantalla completa sin bordes, como `My Games/Skyrim Special Edition/SkyrimPrefs.ini`.
+
+Una instalación nueva también lee los archivos del propio juego para hacer lo que Steam hace al instalar:
+
+- SteamStub en un `.exe` de la carpeta del juego que no es una de las entradas de Steam marca el registro como SteamStub
+  (Skyrim SE: la entrada es el launcher, `SkyrimSE.exe` tiene el stub), así Online no le pone `SteamAppId`. Registro:
+  `PWSTEAM install steamstub folder_exes=…`.
+- La sección "Registry" de `installscript.vdf` pasa a ser la [semilla de registro](STEAM_REGISTRY_SEEDS-es.md) del
+  juego, y sus "Copy Folders" (`%INSTALLDIR%` a `%USER_MYDOCS%`) se copian a Documents del usuario de Wine sin
+  reemplazar ningún archivo. Registros: `PWSTEAM install installscript registry values=… seed=… armed=…`,
+  `PWSTEAM install installscript copy_folders=… copied=… kept=… failed=…`.
+
+Esto corre una vez, en una instalación en una carpeta sin un registro de instalación anterior; una actualización o un
+Verify no lo cambian.
+
 ## Cambio de modo
 
 | Archivo | Lo escribe | Lo lee |

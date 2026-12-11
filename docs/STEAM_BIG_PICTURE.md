@@ -98,6 +98,39 @@ Since 2026-11-29 an installed Steam game's page has an EXECUTABLE button that ed
 
 The choice is written to `.orbisdesk-launch-exe.txt` in the game's folder, game-relative (`program=`, `folder=`, `arguments=`; `.` is the game's own folder; anything with `..` is refused on reading and on writing), so it moves with the game and stays after restarts, library refreshes and Verify; uninstalling removes it with the folder. `ChooseLaunchEntry` reads it first, so Play, the launch plan (`steam-open --play`, `steam://run`), full emulation's loader ini and the Desktop and Start shortcuts all start the chosen exe, in whatever launch mode the game has; saving rewrites the plan and the shortcuts. When the chosen exe is one of Steam's entries, that entry's SteamStub check still applies; a SteamStub record no longer blocks Play when the chosen exe is another one. If the chosen file disappears, Play starts Steam's entry and the page says so. The page's STARTS line marks "your choice". Log: `PWSTEAM launch_exe open chosen=…`, `launch_exe set app=… chosen=… saved=…`, `launch_exe shortcuts desktop=… start=… launcher=… failed=…`, `launch_plan app=… state=… coldclient=… chosen=… saved=…` (the `.plan` file carries `chosen=0|1`), `play entry app=… chosen=… chosen_missing=… coldclient=…`.
 
+### Known games
+
+Some games need a default their Steam data does not say. `native/steam/steam_known_games.h` keeps three short lists, by
+Steam AppID, each entry with the console run that showed it is needed. A choice the user made always wins over them.
+
+- **Launch mode.** The game's recommended mode and the one it starts in while nobody chose one with Triangle, whatever the
+  mode in effect, when it can apply. It is applied as the 05.85 default above (Play and the PS4 Home tile; log
+  `PWSTEAM launch_mode default`).
+- **Executable.** A new install writes it as the game's chosen executable (`.orbisdesk-launch-exe.txt`) when nobody chose
+  one and the file is in the game's folder. EXECUTABLE shows it as the choice, and USE STEAM'S goes back to Steam's entry
+  for good. Log: `PWSTEAM install known_executable app=… present=… written=…`.
+- **Settings file.** A new install writes it below the Wine user's Documents when it is not there, from a preset the game
+  ships, with a few lines put first in one section: what the game's own launcher would write. Log:
+  `PWSTEAM install known_settings app=… present=… read=… written=…`.
+
+Today the lists have one game, The Elder Scrolls V: Skyrim Special Edition (489830): Online (ColdClient's steamclient
+cannot give the game Valve's signed ticket, exit 51), `SkyrimSE.exe` (Steam's entry, `SkyrimSELauncher.exe`, has no
+relocations and restarts the title alone, taking Online's client host with it), and `Low.ini` at 1280x720, borderless
+full screen, as `My Games/Skyrim Special Edition/SkyrimPrefs.ini`.
+
+A new install also reads the game's own files for what Steam does at install:
+
+- SteamStub on an `.exe` in the game's folder that is not one of Steam's entries marks the record as SteamStub (Skyrim SE:
+  the entry is the launcher, `SkyrimSE.exe` has the stub), so Online does not set `SteamAppId` for it. Log:
+  `PWSTEAM install steamstub folder_exes=…`.
+- `installscript.vdf`'s "Registry" section becomes the game's [registry seed](STEAM_REGISTRY_SEEDS.md), and its
+  "Copy Folders" (`%INSTALLDIR%` into `%USER_MYDOCS%`) are copied into the Wine user's Documents without replacing a
+  file. Logs: `PWSTEAM install installscript registry values=… seed=… armed=…`,
+  `PWSTEAM install installscript copy_folders=… copied=… kept=… failed=…`.
+
+These run once, on an install into a folder without an earlier install record; an update or a Verify does not change
+them.
+
 ## Switching modes
 
 | File | Written by | Read by |

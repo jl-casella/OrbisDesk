@@ -27,6 +27,7 @@ code = r'''
 #include "steam_ui.h"
 #include "steam_bp.h"
 #include "pw_steamstub_profile.h"
+#include "steam_known_games.h"
 namespace fs=std::filesystem;
 static std::string game_root;
 static std::string failure;
@@ -49,7 +50,7 @@ static bool WriteText(const std::string& p,const std::string& s,int) {
 }
 namespace orbisdesk {
 struct Check {bool present=true,pe=true,steamstub=true;std::string arch="x86";};
-struct InstalledRecord {bool steamstub=true,steam_api=true;int format=2;std::vector<std::string> steam_api_paths={"steam_api.dll"};
+struct InstalledRecord {uint32_t app=0;bool steamstub=true,steam_api=true;int format=2;std::vector<std::string> steam_api_paths={"steam_api.dll"};
  std::vector<Check> checks={{}};std::vector<int> launches;std::string language="english",arch="x86";};
 struct LaunchEntry {bool ok=true;size_t index=0;std::string image,directory,arguments,skipped;bool chosen=false,chosen_missing=false;};
 struct InstallResult {bool ok;std::vector<int> launches;std::vector<Check> checks;};
@@ -202,6 +203,16 @@ int main(int argc,char** argv){
   pad={STEAM_UI_UP,STEAM_UI_CROSS};assert(LaunchModeMenu(game,page,api)&&CurrentLaunchMode(fresh)==kModeDirect);
   assert(!fs::exists(kLaunchPlanDir+"/19680.next"));  /* 05.87: Triangle's choice drops the overlay's older one */
   assert(UserChoseLaunchMode(fresh)&&DefaultLaunchMode(fresh,api)==-1);  /* Direct chosen by hand stays */
+  game_root=kept;}
+ {/* a known game (steam_known_games.h, Skyrim SE): its mode is recommended and goes in, from any unchosen mode */
+  std::string fresh=std::string(argv[1])+"/known";fs::create_directories(fresh);std::string kept=game_root;game_root=fresh;
+  orbisdesk::InstalledRecord skyrim;skyrim.app=489830;skyrim.steamstub=false;for(auto& check:skyrim.checks)check.steamstub=false;
+  assert(RecommendedLaunchMode(skyrim)==kModeOnline&&DefaultLaunchMode(fresh,skyrim)==kModeOnline);
+  assert(ApplyLaunchMode(game,skyrim,kModeApi)&&CurrentLaunchMode(fresh)==kModeApi);
+  assert(!UserChoseLaunchMode(fresh)||DefaultLaunchMode(fresh,skyrim)==-1);
+  if(!UserChoseLaunchMode(fresh))assert(DefaultLaunchMode(fresh,skyrim)==kModeOnline);
+  assert(ApplyLaunchMode(game,skyrim,kModeOnline)&&CurrentLaunchMode(fresh)==kModeOnline&&DefaultLaunchMode(fresh,skyrim)==-1);
+  orbisdesk::InstalledRecord other=skyrim;other.app=12345;assert(RecommendedLaunchMode(other)==kModeApi);
   game_root=kept;}
  assert(!fs::exists(std::string(argv[1])+"/two/game.exe"+PW_STEAMSTUB_SUFFIX));
  puts("PASS actual launch modes: old ColdClient unchanged, Online Steam mode and its online launch plan, protected DLL restore failure, opt-in, Play and plan, disable, failures/rollback, missing payload, EXE unchanged");
