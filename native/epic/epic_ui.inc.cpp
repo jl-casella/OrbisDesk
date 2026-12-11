@@ -37,6 +37,10 @@ bool EpicListShown() {
   return view.state == oe::AccountState::kSignedIn || !epic_games.empty();
 }
 
+// The ownership token file a game that needs one reads (-epicovt=), beside the Epic account's data. It lives only while
+// the game runs: Play deletes it when the game ends, and OrbisDesk when it starts, in case it went down with the game.
+constexpr char kEpicOwnershipTokenFile[] = "launch.ovt";
+
 void StartEpic(Shell& shell) {
   if (!InOrbisDesk() || epic_account) return;
   oe::Account::Options options;
@@ -45,8 +49,10 @@ void StartEpic(Shell& shell) {
   options.log = [](const std::string& line) { note("%s", line.c_str()); };
   options.changed = [] { steam_ui_poke(); };
   epic_account = new oe::Account(std::move(options));
+  const std::string ovt_file = std::string(EPIC_DIR) + "/" + kEpicOwnershipTokenFile;
+  const bool left = unlink(ovt_file.c_str()) == 0;
   epic_account->Start();
-  note("PWEPIC start");
+  note("PWEPIC start ownership_token_removed=%d", left);
 }
 
 // Epic's games joined to the library (any already there are replaced), by name. Only where nothing holds a reference
@@ -424,10 +430,6 @@ void EpicDelete(Shell& shell, const Game& game, const std::string& root, bool in
 // ends, as Play does for a Steam game. Epic's sign-in arguments go after the game's own (epic_launch.h): a one-time
 // code asked from Epic now, which the game's Epic Online Services redeem. Without Epic, a game that can run offline may
 // start without them.
-// The ownership token file a game that needs one reads (-epicovt=), beside the Epic account's data. It lives only while
-// the game runs.
-constexpr char kEpicOwnershipTokenFile[] = "launch.ovt";
-
 // Writes the token through a temporary file, owner-only, so the game never reads half of it.
 bool WriteOwnershipToken(const std::string& path, const std::string& token) {
   const std::string temp = path + ".tmp";
