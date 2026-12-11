@@ -648,6 +648,37 @@ bool EpicDetailsAsking(const Game& game) {
   return epic_details->asking.count(game.epic_id) != 0;
 }
 
+// The DLC an install takes, as one fact: "2 · Dead Money, Honest Hearts (1.2 GB)".
+std::string EpicDlcFact(const oe::GameDetails& details) {
+  std::string names;
+  std::uint64_t bytes = 0;
+  for (const auto& d : details.dlc) {
+    bytes += d.install_bytes;
+    const std::string name = d.title.empty() ? "untitled" : d.title;
+    if (names.size() + name.size() > 90) {
+      names += names.empty() ? "" : ", \xe2\x80\xa6";
+      break;
+    }
+    names += (names.empty() ? "" : ", ") + name;
+  }
+  return std::to_string(details.dlc.size()) + "  \xc2\xb7  " + names + " (" + Size(bytes) + ")";
+}
+
+// Epic has another build of the game, or of a DLC it holds, or a DLC it owns now that the install lacks.
+bool EpicNewer(const oe::GameDetails& details, const oe::InstallRecord& record) {
+  if (details.build_version != record.build_version) return true;
+  if (details.dlc_failed) return false;
+  for (const auto& live : details.dlc) {
+    bool held = false;
+    for (const auto& d : record.dlc)
+      if (d.catalog_item_id == live.catalog_item_id) held = d.build_version == live.build_version;
+    bool left_out = false;
+    for (const auto& id : record.excluded_dlc) left_out = left_out || id == live.catalog_item_id;
+    if (!held && !left_out) return true;
+  }
+  return false;
+}
+
 std::string EpicOnlineFact(bool can_run_offline, bool ownership_token) {
   if (ownership_token) return "Needed to start  \xc2\xb7  the game checks its ownership token";
   if (!can_run_offline) return "Needed to start";
@@ -704,7 +735,7 @@ bp::GameView EpicGameView(Shell& shell, const Game& game, bool asking_again, std
     view.status = "INSTALLED ON " + Upper(info.drive_name.empty() ? "this console" : info.drive_name);
     view.cross_hint = true;
     const auto pending = root.empty() ? oe::UpdateStep::kNone : oe::PendingUpdate(root);
-    const bool newer = record && sized && details.build_version != record->build_version;
+    const bool newer = record && sized && EpicNewer(details, *record);
     if (pending == oe::UpdateStep::kApplying) {
       view.status += "  \xc2\xb7  UPDATE HALF IN PLACE";
       add("FINISH UPDATE");
@@ -731,8 +762,11 @@ bp::GameView EpicGameView(Shell& shell, const Game& game, bool asking_again, std
                                                 ? "  \xc2\xb7  EPIC HAS " + details.build_version
                                                 : std::string())});
       view.facts.push_back({"EPIC ONLINE", EpicOnlineFact(record->can_run_offline, record->ownership_token)});
-      if (!record->dlc.empty())
-        view.facts.push_back({"DLC", std::to_string(record->dlc.size()) + " installed with the game"});
+      if (!record->dlc.empty() || (sized && !details.dlc.empty()))
+        view.facts.push_back({"DLC", std::to_string(record->dlc.size()) + " installed" +
+                                         (sized && details.dlc.size() > record->dlc.size()
+                                              ? "  \xc2\xb7  " + std::to_string(details.dlc.size()) + " owned"
+                                              : std::string())});
       if (pending == oe::UpdateStep::kApplying) {
         view.note = "An update was stopped while its files were going in place. Finish update completes it from what "
                     "was downloaded, without the network; the game can't be played until then.";
@@ -793,6 +827,7 @@ bp::GameView EpicGameView(Shell& shell, const Game& game, bool asking_again, std
     view.facts.push_back({"VERSION", details.build_version});
     view.facts.push_back({"STARTS", details.launch_exe});
     view.facts.push_back({"EPIC ONLINE", EpicOnlineFact(details.can_run_offline, details.ownership_token)});
+    if (!details.dlc.empty()) view.facts.push_back({"DLC", EpicDlcFact(details)});
     if (!details.developer.empty()) view.facts.push_back({"DEVELOPER", details.developer});
   }
   if (short_of_space) {
@@ -803,8 +838,9 @@ bp::GameView EpicGameView(Shell& shell, const Game& game, bool asking_again, std
     view.note = "Sign in under Settings \xe2\x80\xba Epic Games account to install this game.";
     view.note_warn = true;
   } else {
-    view.note = "Install downloads the game's Windows version from Epic into its own Epic Games folder on the drive. "
-                "You can keep using OrbisDesk while it downloads.";
+    view.note = "Install downloads the game's Windows version from Epic into its own Epic Games folder on the drive" +
+                std::string(have && !details.dlc.empty() ? ", with the DLC you own (counted in the sizes)" : "") +
+                ". You can keep using OrbisDesk while it downloads.";
   }
   return view;
 }

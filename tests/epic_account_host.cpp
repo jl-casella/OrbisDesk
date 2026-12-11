@@ -444,6 +444,15 @@ int main(int argc, char** argv) {
       CHECK(details.developer == "Zeta Studio");
       CHECK(!said.empty() && said.back().find("download=800 install=1024") != std::string::npos);
       for (const auto& line : said) CHECK(line.find("ACCESS-SECRET") == std::string::npos);
+      CHECK(details.dlc.empty() && !details.dlc_failed && details.base_install_bytes == 1024);
+      // a game's DLC: Game2's own catalog item lists none, the DLC names Game2 as its main game; counted in the sizes
+      auto with_dlc = oe::FetchGameDetails(account, "ns2", kGame2, "Game2", transport, go, nullptr);
+      CHECK(with_dlc.status == oe::GameDetails::Status::kOk && !with_dlc.dlc_failed && with_dlc.dlc.size() == 1);
+      if (with_dlc.dlc.size() == 1) {
+        CHECK(with_dlc.dlc[0].catalog_item_id == kDlc && with_dlc.dlc[0].title == "Alpha DLC");
+        CHECK(with_dlc.dlc[0].install_bytes == 1024 && with_dlc.dlc[0].build_version == "1.9.1");
+      }
+      CHECK(with_dlc.base_install_bytes == 1024 && with_dlc.install_bytes == 2048 && with_dlc.download_bytes == 1600);
       fake.partner_launcher = true;
       details = oe::FetchGameDetails(account, "ns1", kGame1, "Game1", transport, go, nullptr);
       CHECK(details.status == oe::GameDetails::Status::kNotInstallable && !details.why.empty());
@@ -549,6 +558,8 @@ int main(int argc, char** argv) {
     record.files = 42;
     record.can_run_offline = false;
     record.installed_at = 1700000000;
+    record.dlc.push_back({kDlc, "Game2Dlc", "ns2", "1.0 beta", "0123456789abcdef0123456789abcdef01234567"});
+    record.excluded_dlc.push_back(kGame2);
     const auto back = oe::DecodeInstallRecord(oe::EncodeInstallRecord(record));
     CHECK(back.has_value());
     if (back) {
@@ -559,6 +570,9 @@ int main(int argc, char** argv) {
       CHECK(back->files == 42);
       CHECK(!back->can_run_offline);
       CHECK(back->installed_at == 1700000000);
+      CHECK(back->dlc.size() == 1 && back->dlc[0].catalog_item_id == kDlc && back->dlc[0].app_name == "Game2Dlc" &&
+            back->dlc[0].build_version == "1.0 beta" && back->dlc[0].namespace_id == "ns2");
+      CHECK(back->excluded_dlc.size() == 1 && back->excluded_dlc[0] == kGame2);
     }
     CHECK(!oe::DecodeInstallRecord("odepic-install 1\ntitle=x\n"));  // no catalog item
     const std::string root = std::string(argv[1]) + "/record";
