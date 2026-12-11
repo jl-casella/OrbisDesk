@@ -133,7 +133,7 @@ def compile(compiler,source,name=None,strict=False,extra=()):
 for name in BACKEND:compile(cxx,src/'steam/backend'/(name+'.cpp'))
 compile(cxx,src/'library/store.cpp')
 for name in EPIC_PROTOCOL:compile(cxx,src/'epic'/(name+'.cpp'),name='epic_'+name)
-for name in ('epic_session','epic_library','epic_account'):compile(cxx,ROOT/'native/epic'/(name+'.cpp'),strict=True)
+for name in ('epic_session','epic_library','epic_account','epic_install'):compile(cxx,ROOT/'native/epic'/(name+'.cpp'),strict=True)
 compile(cxx,ROOT/'native/steam/orbis/storage_none.cpp')
 compile(cc,QRDIR/'qrcodegen.c')
 compile(cc,ROOT/'native/steam/steam_tls.c',strict=True)
