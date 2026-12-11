@@ -977,7 +977,6 @@ static BOOL ps4_guest_launch( const WCHAR *app_name, const WCHAR *cmd_line, DWOR
     struct ps4_guest *guest, *parent;
     IMAGE_NT_HEADERS *nt;
     WCHAR flag[4];
-    WCHAR cpl_image[MAX_PATH], cpl_command[MAX_PATH * 2 + 8], cpl_target[MAX_PATH], system_dir[MAX_PATH];
     HANDLE thread, copy;
     DWORD tid;
     WORD subsystem;
@@ -988,34 +987,8 @@ static BOOL ps4_guest_launch( const WCHAR *app_name, const WCHAR *cmd_line, DWOR
     ULONG_PTR guest_actctx_cookie = 0;
 #endif
 
-    if (!GetEnvironmentVariableW( L"WINE_PS4_GUESTS", flag, ARRAY_SIZE(flag) )) return FALSE;
-    /* Issue #289: .cpl files are DLL-style applets; control.exe is the guest executable. */
-    {
-        const WCHAR *ext = wcsrchr( app_name, '.' );
-        DWORD system_len, target_len;
-
-        if (ext && !wcsicmp( ext, L".cpl" ))
-        {
-            system_len = GetSystemDirectoryW( system_dir, ARRAY_SIZE(system_dir) );
-            target_len = GetFullPathNameW( app_name, ARRAY_SIZE(cpl_target), cpl_target, NULL );
-            if (!system_len || system_len >= ARRAY_SIZE(system_dir) || !target_len || target_len >= ARRAY_SIZE(cpl_target))
-            {
-                ERR( "PWGUEST cpl redirect path failed app=%s system=%lu target=%lu error=%lu\\n",
-                     debugstr_w(app_name), system_len, target_len, GetLastError() );
-                return FALSE;
-            }
-            if (swprintf( cpl_image, ARRAY_SIZE(cpl_image), L"%s\\\\control.exe", system_dir ) < 0 ||
-                swprintf( cpl_command, ARRAY_SIZE(cpl_command), L"\\\"%s\\\" \\\"%s\\\"", cpl_image, cpl_target ) < 0)
-            {
-                ERR( "PWGUEST cpl redirect command overflow app=%s\\n", debugstr_w(app_name) );
-                return FALSE;
-            }
-            ERR( "PWGUEST cpl redirect app=%s control=%s\\n", debugstr_w(cpl_target), debugstr_w(cpl_image) );
-            app_name = cpl_image;
-            cmd_line = cpl_command;
-        }
-    }
-    if (!(subsystem = ps4_guest_image( app_name ))) return FALSE;
+    if (!GetEnvironmentVariableW( L"WINE_PS4_GUESTS", flag, ARRAY_SIZE(flag) ) || !(subsystem = ps4_guest_image( app_name )))
+        return FALSE;
     /* W095: wineboot is Wine's helper, never a guest. ExitWindowsEx starts "wineboot --shutdown",
      * which NtCreateUserProcess turns into the end of the title (prepare-wine-boot.py). Until
      * W093 wineboot failed to load as a guest (ws2_32's initialisation failed) and reached that
@@ -4784,6 +4757,41 @@ revise('kernelbase','process','''    if (!GetEnvironmentVariableW( L"WINE_PS4_GU
         return FALSE;''','''    if (!GetEnvironmentVariableW( L"WINE_PS4_GUESTS", flag, ARRAY_SIZE(flag) )) return FALSE;
     ps4_overlay_closer_start();  /* W236: also when this is a PE32 for the 32-bit world */
     if (!(subsystem = ps4_guest_image( app_name ))) return FALSE;''','Start the overlay closer with the first program (W236).')
+
+# Issue #289: a .cpl is a DLL-style applet, not an executable. The guest CreateProcess path
+# runs it through control.exe and quotes the resolved applet path as the command-line argument.
+revise('kernelbase','process','''    if (!GetEnvironmentVariableW( L"WINE_PS4_GUESTS", flag, ARRAY_SIZE(flag) )) return FALSE;
+    ps4_overlay_closer_start();  /* W236: also when this is a PE32 for the 32-bit world */
+    if (!(subsystem = ps4_guest_image( app_name ))) return FALSE;''',r'''    if (!GetEnvironmentVariableW( L"WINE_PS4_GUESTS", flag, ARRAY_SIZE(flag) )) return FALSE;
+    ps4_overlay_closer_start();  /* W236: also when this is a PE32 for the 32-bit world */
+    {
+        const WCHAR *ext = wcsrchr( app_name, '.' );
+        WCHAR control[MAX_PATH], command[MAX_PATH * 2 + 8], target[MAX_PATH], system_dir[MAX_PATH];
+        DWORD system_len, target_len;
+
+        if (ext && !wcsicmp( ext, L".cpl" ))
+        {
+            system_len = GetSystemDirectoryW( system_dir, ARRAY_SIZE(system_dir) );
+            target_len = GetFullPathNameW( app_name, ARRAY_SIZE(target), target, NULL );
+            if (!system_len || system_len >= ARRAY_SIZE(system_dir) || !target_len || target_len >= ARRAY_SIZE(target))
+            {
+                ERR( "PWGUEST cpl redirect path failed app=%s system=%lu target=%lu error=%lu\n",
+                     debugstr_w(app_name), system_len, target_len, GetLastError() );
+                return FALSE;
+            }
+            if (swprintf( control, ARRAY_SIZE(control), L"%s\\control.exe", system_dir ) < 0 ||
+                swprintf( command, ARRAY_SIZE(command), L"\"%s\" \"%s\"", control, target ) < 0)
+            {
+                ERR( "PWGUEST cpl redirect command overflow app=%s\n", debugstr_w(app_name) );
+                return FALSE;
+            }
+            ERR( "PWGUEST cpl redirect app=%s control=%s\n", debugstr_w(target), debugstr_w(control) );
+            app_name = control;
+            cmd_line = command;
+        }
+    }
+    if (!(subsystem = ps4_guest_image( app_name ))) return FALSE;''',
+       'Redirect a .cpl applet through control.exe in the guest path (Issue #289).')
 
 # W244 (W242: gta-vc.exe faulted in ntdll32's alloc_tls_slot writing its TLS index, 0x006DF9E0): a guest EXE's
 # layout and protections are traced before that write; writable sections the mapping left read-only become
