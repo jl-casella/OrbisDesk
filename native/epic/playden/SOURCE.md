@@ -18,6 +18,12 @@ two things from its HTTP client that it didn't have yet, an `HttpMethod::kDelete
 `native/steam/patches/0012-http-delete-and-connect-timeout.patch` adds both. The installer also needs
 `IsEpicValue` from `library/store.h`, which `native/steam/patches/0013-library-is-epic-value.patch` adds.
 
+One OrbisDesk change: the installer writes each file's first slice before its other slices (`installer.cpp`, the
+download loop; `installer.h`, two counters in `Stats`). On the PS4's drive a slice written before its file's first slice
+can come back damaged. Steam's chunks start at 1 MiB steps inside a file, Epic's slices don't. A later slice waits in
+memory until its file's first slice is written, and a resume writes again a file it kept without its first slice.
+Keep this change when updating from Playden.
+
 The installer includes two Playden headers that aren't copied here. `native/epic/shim` has OrbisDesk stand-ins for them:
 `epic/session.h` holds only `AccessToken` (the installer gets its tokens through a callback; Playden's own session
 needs a newer `Storage` than this Playden copy has), and `platform/owned_heap.h` reports no PS5 owned heap.

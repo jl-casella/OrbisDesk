@@ -1931,6 +1931,16 @@ EpicInstaller::Outcome EpicInstaller::Run(const Target& target, const std::atomi
 
       for (std::size_t fi = 0; fi < entries.size(); ++fi) {
         if (entries[fi].directory || verified[fi]) continue;
+        // A file's first slice goes on the drive before any other (the PS4 drive can lose a later slice written
+        // before it): a file kept without its first slice is written again from the start.
+        if (const auto partial = resume.kept.find(fi);
+            partial != resume.kept.end() && !partial->second.empty() && !partial->second[0]) {
+          if (!AppendDroppedFileJournal(journal_fp, journal_fd, fi)) {
+            out.error = WriteErrorFromErrno(errno);
+            return;
+          }
+          resume.kept.erase(partial);
+        }
         // A file with kept parts is written in place; any other is truncated first.
         const auto kept = resume.kept.find(fi);
         file_pool.ResetPrepared(fi, kept != resume.kept.end());
@@ -1970,6 +1980,20 @@ EpicInstaller::Outcome EpicInstaller::Run(const Target& target, const std::atomi
       std::sort(work_items.begin(), work_items.end(), [](const ChunkWorkItem& a, const ChunkWorkItem& b) {
         return a.first_file_index < b.first_file_index;
       });
+
+      // A file's later slices wait in memory until its first slice is written: on the PS4 drive a slice written
+      // before the file's first one can come back damaged. Only the first slice is ordered; the rest land as they
+      // come. head_written is true for a file whose first slice isn't in this pass (kept, or no slices at all).
+      struct HeldSlice {
+        ChunkSliceUse use;
+        std::vector<std::uint8_t> bytes;
+      };
+      std::vector<bool> head_written(entries.size(), true);
+      for (const auto& item : work_items)
+        for (const auto& use : item.uses)
+          if (use.part_index == 0) head_written[use.file_index] = false;
+      std::unordered_map<std::size_t, std::vector<HeldSlice>> held;
+      std::uint64_t held_bytes = 0;
 
       std::atomic<std::size_t> next_job{0};
       std::atomic<bool> stop_workers{false};
@@ -2075,6 +2099,35 @@ EpicInstaller::Outcome EpicInstaller::Run(const Target& target, const std::atomi
 
           // Write every slice referencing this chunk into its target file.
           std::vector<std::size_t> finished_now;
+          // Writes one slice and journals it; false stops the worker (the error is recorded)
+          const auto write_slice = [&](const ChunkSliceUse& use, const std::uint8_t* data,
+                                       std::uint32_t window_size_seen) -> bool {
+            Error werr = Error::kNone;
+            if (!file_pool.WriteSlice(use.file_index, use.file_offset, data, use.slice_size, &werr)) {
+              record_error(werr);
+              return false;
+            }
+            // The slice's journal line carries its SHA-1, for a resume to check it on the drive before keeping it: a
+            // slice that is the whole chunk has the chunk's, already checked.
+            const PlanPart& written = entries[use.file_index].parts[use.part_index];
+            const Sha1Digest slice_sha1 =
+                use.slice_offset == 0 && use.slice_size == written.window_size && window_size_seen == written.window_size
+                    ? written.chunk_sha1
+                    : Sha1Of(data, use.slice_size);
+            std::lock_guard<std::mutex> lock(state_mu);
+            if (!AppendPartJournal(journal_fp, use.file_index, use.part_index, slice_sha1)) {
+              if (pass_error == Error::kNone) pass_error = WriteErrorFromErrno(errno);
+              stop_workers.store(true);
+              return false;
+            }
+            if (remaining_parts[use.file_index] > 0 && --remaining_parts[use.file_index] == 0) {
+              finished_now.push_back(use.file_index);
+            }
+            return true;
+          };
+          const auto drop_held = [](std::vector<HeldSlice>& slices) {
+            for (auto& h : slices) platform::ZeroizeSecret(h.bytes);
+          };
           for (const auto& use : job.uses) {
             if (use.slice_offset > fetched.plain.size() || use.slice_size > fetched.plain.size() - use.slice_offset) {
               log("epic %s step=download result=slice_outside chunk=%s plain=%zu offset=%u size=%u", job_kind,
@@ -2083,32 +2136,43 @@ EpicInstaller::Outcome EpicInstaller::Run(const Target& target, const std::atomi
               record_error(Error::kCorrupt);
               return;
             }
-            Error werr = Error::kNone;
-            if (!file_pool.WriteSlice(use.file_index, use.file_offset, fetched.plain.data() + use.slice_offset,
-                                      use.slice_size, &werr)) {
+            const std::uint8_t* data = fetched.plain.data() + use.slice_offset;
+            if (use.part_index != 0) {
+              std::lock_guard<std::mutex> lock(state_mu);
+              if (!head_written[use.file_index]) {
+                held[use.file_index].push_back(HeldSlice{use, std::vector<std::uint8_t>(data, data + use.slice_size)});
+                held_bytes += use.slice_size;
+                ++out.stats.held_slices;
+                out.stats.held_peak_bytes = std::max(out.stats.held_peak_bytes, held_bytes);
+                continue;
+              }
+            }
+            if (!write_slice(use, data, static_cast<std::uint32_t>(fetched.plain.size()))) {
               platform::ZeroizeSecret(fetched.plain);
-              record_error(werr);
               return;
             }
-            // The slice's journal line carries its SHA-1, for a resume to check it on the drive before keeping it: a
-            // slice that is the whole chunk has the chunk's, already checked.
-            const PlanPart& written = entries[use.file_index].parts[use.part_index];
-            const Sha1Digest slice_sha1 =
-                use.slice_offset == 0 && use.slice_size == written.window_size && fetched.plain.size() == written.window_size
-                    ? written.chunk_sha1
-                    : Sha1Of(fetched.plain.data() + use.slice_offset, use.slice_size);
+            if (use.part_index != 0) continue;
+            // The first slice is on the drive: the slices that waited for it go now, and later ones go straight in.
+            std::vector<HeldSlice> waiting;
             {
               std::lock_guard<std::mutex> lock(state_mu);
-              if (!AppendPartJournal(journal_fp, use.file_index, use.part_index, slice_sha1)) {
-                if (pass_error == Error::kNone) pass_error = WriteErrorFromErrno(errno);
-                stop_workers.store(true);
+              head_written[use.file_index] = true;
+              const auto it = held.find(use.file_index);
+              if (it != held.end()) {
+                waiting = std::move(it->second);
+                held.erase(it);
+                for (const auto& h : waiting) held_bytes -= h.bytes.size();
+              }
+            }
+            for (auto& h : waiting) {
+              // A held slice is a copy of its own: its chunk-sized SHA-1 shortcut doesn't apply
+              if (!write_slice(h.use, h.bytes.data(), 0)) {
+                drop_held(waiting);
                 platform::ZeroizeSecret(fetched.plain);
                 return;
               }
-              if (remaining_parts[use.file_index] > 0 && --remaining_parts[use.file_index] == 0) {
-                finished_now.push_back(use.file_index);
-              }
             }
+            drop_held(waiting);
           }
           platform::ZeroizeSecret(fetched.plain);
 
@@ -2183,6 +2247,12 @@ EpicInstaller::Outcome EpicInstaller::Run(const Target& target, const std::atomi
         out.error = cancel.load() && pass_error != Error::kNoSpace ? Error::kCanceled : pass_error;
         return;
       }
+      // Every file's first slice was in the pass, so nothing waits once it ends; a slice still held was never written
+      if (!held.empty()) {
+        log("epic %s step=download result=held_unwritten files=%zu", job_kind, held.size());
+        out.error = Error::kCorrupt;
+        return;
+      }
       if (corrupt_files.empty()) {
         out.error = Error::kNone;
         break;
@@ -2209,8 +2279,11 @@ EpicInstaller::Outcome EpicInstaller::Run(const Target& target, const std::atomi
     // Written in full: an update that waits for the game to close holds all it staged, which free space already counts.
     if (progress) progress(Progress{out.download_bytes, out.download_bytes, held_when_done});
     out.error = Error::kNone;
-    log("epic %s step=download result=ok files=%zu corrupt_retries=%d stalls=%d links=%d redone=%d", job_kind, out.files,
-        out.stats.corrupt_retries, out.stats.stalls, out.stats.link_fetches, out.stats.redone_files);
+    log("epic %s step=download result=ok files=%zu corrupt_retries=%d stalls=%d links=%d redone=%d held=%llu "
+        "held_peak=%llu",
+        job_kind, out.files, out.stats.corrupt_retries, out.stats.stalls, out.stats.link_fetches,
+        out.stats.redone_files, static_cast<unsigned long long>(out.stats.held_slices),
+        static_cast<unsigned long long>(out.stats.held_peak_bytes));
     if (const auto end_heap = heap_bytes()) {
       sample_heap();
       log("epic %s step=download heap=%zu peak=%zu", job_kind, *end_heap, peak_heap.load());
