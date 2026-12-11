@@ -136,8 +136,18 @@ struct GameInfo {
 };
 
 // the library's first views (Views below adds Non-Steam, Favorites and the drives after them)
-enum LibraryViewIndex { kViewSteam, kViewSteamInstalled, kViewFixed };
+enum LibraryViewIndex { kViewAll, kViewInstalled, kViewFixed };
+
+// The stores a library game comes from: a view of its own each, and Library's store filter (Square on the views),
+// which narrows All Games, Installed, Favorites and the drives to one store. A new store (GOG) is one more row here.
+enum GameStore { kStoreSteam, kStoreEpic, kStoreLocal, kStores };
+struct StoreRow {
+  const char* view;    // its view in Library's column
+  const char* filter;  // its name in the store filter
+};
+constexpr StoreRow kStoreRows[kStores] = {{"Steam", "STEAM"}, {"Epic Games", "EPIC"}, {"Local", "LOCAL"}};
 constexpr char kEpicView[] = "Epic Games";
+constexpr char kLocalView[] = "Local";
 
 struct Shell {
   Shell(Context& c, const playden::StoredSession& s, Library& l, Installs* i)
@@ -149,7 +159,8 @@ struct Shell {
   bool big_picture = false;
   int tab = bp::kHome;
   int home_shelf = 0, home_index[2] = {0, 0};
-  int lib_view = kViewSteam, lib_index = 0, sort = 0;
+  int lib_view = kViewAll, lib_index = 0, sort = 0;
+  int store_filter = -1;  // Library's store filter: -1 every store, else a GameStore
   bool lib_views_focus = false;
   int dl_selected = 0;
   int st_drive = 0, st_game = 0;
@@ -183,6 +194,10 @@ void EpicRefresh();
 std::string EpicSubtitle();
 std::string EpicSettingValue();
 void EpicSettingText(bp::SettingsView* view);
+
+GameStore StoreOf(const Game& game) {
+  return game.epic ? kStoreEpic : game.non_steam ? kStoreLocal : kStoreSteam;
+}
 
 void RefreshGame(Shell& shell, const Game& game) {
   GameInfo info;
@@ -295,37 +310,45 @@ std::vector<const Game*> Sorted(Shell& shell, std::vector<const Game*> games) {
 }
 const char* SortName(int sort) { return sort == 1 ? "SIZE" : sort == 2 ? "LAST PLAYED" : "NAME A\xe2\x80\x93Z"; }
 
-// the library's views: Steam Games (every Steam app), Steam Installed, Non-Steam (in OrbisDesk, where games can be
-// added, or once one is), Epic Games (signed in to Epic, or its games still listed), Favorites, then one per drive
-// holding games
+// the library's views: All Games and Installed, then one per store (Steam always, Epic Games once signed in or while
+// its games are listed, Local in OrbisDesk or once a local game is added), Favorites, then one per drive holding
+// games. The store filter narrows the views that aren't a store's own.
 struct LibraryViews {
   std::vector<std::string> names;
   std::vector<std::vector<const Game*>> games;
   int separator = -1;
 };
+std::vector<int> FilterStores(Shell& shell) {
+  std::vector<int> stores = {-1, kStoreSteam};
+  bool has[kStores] = {};
+  for (const auto& game : shell.library.games) has[StoreOf(game)] = true;
+  if (has[kStoreEpic] || EpicListShown()) stores.push_back(kStoreEpic);
+  if (has[kStoreLocal]) stores.push_back(kStoreLocal);
+  return stores;
+}
+const char* FilterName(int store) { return store < 0 ? "ALL" : kStoreRows[store].filter; }
 LibraryViews Views(Shell& shell) {
   LibraryViews views;
-  views.names = {"Steam Games", "Steam Installed"};
+  views.names = {"All Games", "Installed"};
   views.games.resize(kViewFixed);
   std::map<std::string, std::vector<const Game*>> drives;
-  std::vector<const Game*> non_steam, epic, favorites;
+  std::vector<const Game*> stores[kStores], favorites;
   for (const auto& game : shell.library.games) {
     const auto& info = Info(shell, game);
-    const bool steam_game = !game.non_steam && !game.epic;
-    if (steam_game) views.games[kViewSteam].push_back(&game);
-    if (steam_game && info.installed) views.games[kViewSteamInstalled].push_back(&game);
-    if (game.non_steam) non_steam.push_back(&game);
-    if (game.epic) epic.push_back(&game);
+    const int store = StoreOf(game);
+    stores[store].push_back(&game);
+    if (shell.store_filter >= 0 && store != shell.store_filter) continue;
+    views.games[kViewAll].push_back(&game);
+    if (info.installed) views.games[kViewInstalled].push_back(&game);
     if (shell.favorites.count(game.app)) favorites.push_back(&game);
     if (info.installed && !info.drive_short.empty()) drives[info.drive_short].push_back(&game);
   }
-  if (InOrbisDesk() || !non_steam.empty()) {
-    views.names.push_back("Non-Steam");
-    views.games.push_back(non_steam);
-  }
-  if (EpicListShown() || !epic.empty()) {
-    views.names.push_back(kEpicView);
-    views.games.push_back(epic);
+  const bool shown[kStores] = {true, EpicListShown() || !stores[kStoreEpic].empty(),
+                               InOrbisDesk() || !stores[kStoreLocal].empty()};
+  for (int store = 0; store < kStores; ++store) {
+    if (!shown[store]) continue;
+    views.names.push_back(kStoreRows[store].view);
+    views.games.push_back(stores[store]);
   }
   views.names.push_back("Favorites");
   views.games.push_back(favorites);
@@ -341,7 +364,7 @@ LibraryViews Views(Shell& shell) {
 bool AddTileShown(Shell& shell, const LibraryViews& views) {
   if (!InOrbisDesk() || shell.lib_view >= static_cast<int>(views.names.size())) return false;
   const auto& name = views.names[static_cast<std::size_t>(shell.lib_view)];
-  return name == "Non-Steam";
+  return name == kLocalView;
 }
 
 // the Home shelves: what was played last (else what is installed, else the library), and what is installed
@@ -2823,14 +2846,14 @@ void DrawTab(Shell& shell) {
     }
     case bp::kLibrary: {
       const auto views = Views(shell);
-      if (shell.lib_view >= static_cast<int>(views.names.size())) shell.lib_view = kViewSteam;
+      if (shell.lib_view >= static_cast<int>(views.names.size())) shell.lib_view = kViewAll;
       bp::LibraryView view;
       view.frame = FrameFor(shell, bp::kLibrary);
       std::size_t non_steam = 0, epic = 0;
       for (const auto& game : shell.library.games) non_steam += game.non_steam, epic += game.epic;
-      view.subtitle = std::to_string(shell.library.games.size() - non_steam - epic) + " GAMES WITH WINDOWS CONTENT \xc2\xb7 " +
-                      std::to_string(shell.library.owned) + " OWNED" +
-                      (non_steam ? " \xc2\xb7 " + std::to_string(non_steam) + " NON-STEAM" : "") + EpicSubtitle();
+      view.subtitle = std::to_string(shell.library.games.size() - non_steam - epic) + " STEAM GAMES WITH WINDOWS CONTENT \xc2\xb7 " +
+                      std::to_string(shell.library.owned) + " OWNED" + EpicSubtitle() +
+                      (non_steam ? " \xc2\xb7 " + std::to_string(non_steam) + " LOCAL" : "");
       if (shell.library_refresh_asked) view.subtitle += " \xc2\xb7 ASKING STEAM AGAIN...";
       else if (!shell.library_refresh_note.empty()) view.subtitle += " \xc2\xb7 " + shell.library_refresh_note;
       view.add_tile = AddTileShown(shell, views);
@@ -2855,11 +2878,14 @@ void DrawTab(Shell& shell) {
       }
       view.index = shell.lib_index;
       view.sort = SortName(shell.sort);
+      view.store = FilterName(shell.store_filter);
       const std::string& shown = views.names[static_cast<std::size_t>(shell.lib_view)];
-      view.empty = shell.lib_view == kViewSteamInstalled ? "NO STEAM GAME IS INSTALLED YET."
-                   : shell.lib_view == kViewSteam        ? "NO STEAM GAMES WITH WINDOWS CONTENT."
-                   : shown == "Favorites"                ? "NO FAVORITES YET. SQUARE ON A GAME MAKES IT ONE."
-                                                         : "NO GAMES WITH WINDOWS CONTENT.";
+      const std::string narrowed = shell.store_filter < 0 ? "" : std::string(" FROM ") + FilterName(shell.store_filter);
+      view.empty = shell.lib_view == kViewInstalled ? "NO GAME" + narrowed + " IS INSTALLED YET."
+                   : shown == "Favorites"           ? "NO FAVORITES" + narrowed + " YET. SQUARE ON A GAME MAKES IT ONE."
+                   : shown == kEpicView             ? "NO EPIC GAMES YET. SIGN IN UNDER SETTINGS \xe2\x80\xba EPIC GAMES ACCOUNT."
+                   : shown == kLocalView            ? "NO LOCAL GAMES YET."
+                                                    : "NO GAMES" + narrowed + " WITH WINDOWS CONTENT.";
       Present([&](bp::Painter& p) { bp::DrawLibrary(p, view); });
       break;
     }
@@ -3093,7 +3119,16 @@ ShellExit TabButton(Shell& shell, unsigned button) {
         if (button == STEAM_UI_UP && shell.lib_view > 0) --shell.lib_view, shell.lib_index = 0;
         else if (button == STEAM_UI_DOWN && shell.lib_view + 1 < static_cast<int>(views.names.size())) ++shell.lib_view, shell.lib_index = 0;
         else if ((button == STEAM_UI_RIGHT || button == STEAM_UI_CROSS) && n) shell.lib_views_focus = false;
-        else if (button == STEAM_UI_TRIANGLE && views.names[static_cast<std::size_t>(shell.lib_view)] == kEpicView)
+        else if (button == STEAM_UI_SQUARE) {
+          // the store filter: every store, then each one with games
+          const auto stores = FilterStores(shell);
+          std::size_t at = 0;
+          for (std::size_t k = 0; k < stores.size(); ++k)
+            if (stores[k] == shell.store_filter) at = k;
+          shell.store_filter = stores[(at + 1) % stores.size()];
+          shell.lib_index = 0;
+          trace_note("PWSTEAM library store_filter=%s", FilterName(shell.store_filter));
+        } else if (button == STEAM_UI_TRIANGLE && views.names[static_cast<std::size_t>(shell.lib_view)] == kEpicView)
           EpicRefresh();
         else if (button == STEAM_UI_TRIANGLE) AskLibraryRefresh(shell);
         else if (button == STEAM_UI_CIRCLE) return Back(shell);
