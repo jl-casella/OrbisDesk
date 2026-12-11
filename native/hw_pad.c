@@ -674,6 +674,20 @@ static int poll_controller(unsigned reads,uint32_t *previous,int *moved)
     /* a failing read is recorded now and then; the input path itself is proven (W035-W037) */
     if(rc && reads%625==1) fprintf(stderr,"PWBOOT pad_read_failed n=%u rc=0x%08x\n",reads,(unsigned)rc);
     if(rc) return 0;
+    /* issue 284: the freeze watch counts the pad's own changes as input, whoever takes them (Big Picture and the
+     * overlay take the pad before the events below, so those alone missed a press there; 06.08 run-0294) */
+    {
+        static uint32_t raw_buttons;static int raw_x,raw_y,raw_rx,raw_ry;
+        /* a resting stick jitters a few units around 128: only a tilt past twice the dead zone counts */
+#define HANG_TILT(v) (abs((int)(v)-128)<=2*DEADZONE?0:((int)(v)-128)/32)
+        int x=HANG_TILT(data.leftStick.x),y=HANG_TILT(data.leftStick.y),rx=HANG_TILT(data.rightStick.x),ry=HANG_TILT(data.rightStick.y);
+#undef HANG_TILT
+        if(data.buttons!=raw_buttons || x!=raw_x || y!=raw_y || rx!=raw_rx || ry!=raw_ry) {
+            extern void pw_hw_hang_input(int changed);
+            if(reads>1) pw_hw_hang_input(1);
+            raw_buttons=data.buttons;raw_x=x;raw_y=y;raw_rx=rx;raw_ry=ry;
+        }
+    }
     /* W236: while the overlay has the pad (L3+R3), programs and the emulation read it neutral: connected,
      * nothing pressed, sticks centred, no finger. What they held is released below, as on any release. */
     if(pw_hw_overlay_pad(&data) || pw_hw_steam_pad(&data)) {
