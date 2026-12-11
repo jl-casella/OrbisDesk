@@ -12,7 +12,7 @@ manifest location. OrbisDesk keeps the session itself (`native/epic/epic_session
 
 The rest of OrbisDesk's Playden code is the older pinned commit `fb74dbf` (`upstream/playden-ps5`). These files need
 two things from its HTTP client that it didn't have yet, an `HttpMethod::kDelete` and `HttpRequest::connect_timeout_ms`.
-`native/steam/patches/0011-http-delete-and-connect-timeout.patch` adds both.
+`native/steam/patches/0012-http-delete-and-connect-timeout.patch` adds both.
 
 `tools/build-steam-hosted.py` copies this folder into its Playden build tree and compiles the `.cpp` files with the
 Steam client.
