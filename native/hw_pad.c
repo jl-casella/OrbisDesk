@@ -31,6 +31,8 @@
 #include <orbis/libkernel.h>
 #include <orbis/Pad.h>
 #include "hw_pad_remap.h"
+#include "hw_winpath.h"
+#include <sys/stat.h>
 #include <orbis/_types/keyboard.h>
 #include <orbis/Sysmodule.h>
 #define PW_XINPUT_PROFILE_BYTES 1024
@@ -280,7 +282,7 @@ enum {STICK_UP=1,STICK_DOWN=2,STICK_LEFT=4,STICK_RIGHT=8,RSTICK_UP=16,RSTICK_DOW
 static struct {uint32_t button,stick,vk;} profile_keys[PROFILE_KEYS];
 static unsigned profile_count;
 static int profile_active,profile_stick_mouse,profile_touchpad;
-static uint32_t stick_keys_down,profile_buttons;
+static uint32_t stick_keys_down,profile_buttons,profile_sticks;
 /* W182: sources holding each key. In W181 two sources on one key (cross and the stick up, both
  * VK_UP in SMK's profile) sent their own up: letting go of one released the key while the other
  * still held it, and the kart stopped accelerating. A key goes down with its first source and up
@@ -331,12 +333,43 @@ static uint32_t profile_vk(const char *name)
     if((name[0]=='f' || name[0]=='F') && atoi(name+1)>=1 && atoi(name+1)<=12) return 0x6f+(uint32_t)atoi(name+1);
     return 0;
 }
+/* Issue 278: a pad map kept with the game, <name>.padmap.ini beside its EXE (FalloutNV.padmap.ini for FalloutNV.exe),
+ * becomes the program's map when it has none yet: copied into C:\orbis\padmaps\<exe>.ini at its start, where KEY
+ * MAPPING shows and edits it. A map already there (made on KEY MAPPING, or copied before) is never replaced. */
+static void padmap_from_folder(const char *exe)
+{
+    enum {PADMAP_FILE_MAX=8192};
+    static const char dir[]="/data/wine-prefix/drive_c/orbis/padmaps";
+    char folder[400],stem[96],from[520],to[256],temporary[272],text[PADMAP_FILE_MAX];
+    const char *base=exe;
+    struct stat info;
+    for(const char *at=exe;at && *at;at++) if(*at=='\\' || *at=='/') base=at+1;
+    if(!exe || base==exe || !base[0] || !hw_windows_program_folder(exe,folder,sizeof(folder),stem,sizeof(stem))) return;
+    if(snprintf(to,sizeof(to),"%s/%s.ini",dir,base)>=(int)sizeof(to) || !stat(to,&info)) return;
+    if(snprintf(from,sizeof(from),"%s/%s.padmap.ini",folder,stem)>=(int)sizeof(from)) return;
+    FILE *in=fopen(from,"r");
+    if(!in) return;
+    size_t got=fread(text,1,sizeof(text),in);
+    int too_big=got==sizeof(text);
+    fclose(in);
+    if(too_big) {fprintf(stderr,"PWPAD padmap_from_folder program=%s: %s.padmap.ini is over %d bytes, not taken\n",base,stem,PADMAP_FILE_MAX);return;}
+    mkdir(dir,0777);
+    snprintf(temporary,sizeof(temporary),"%s.tmp",to);
+    FILE *out=fopen(temporary,"w");
+    int ok=out && fwrite(text,1,got,out)==got;
+    if(out && fclose(out)) ok=0;
+    if(ok && rename(temporary,to)) ok=0;
+    if(!ok) unlink(temporary);
+    fprintf(stderr,"PWPAD padmap_from_folder program=%s file=%s.padmap.ini bytes=%zu copied=%d errno=%d\n",base,stem,got,ok,
+            ok?0:errno);
+}
 /* the launcher (native/wine_hardware.c) names the program it runs, by its Windows path, before
  * the input thread starts */
 void pw_hw_pad_profile(const char *exe)
 {
     const char *base=exe;
     for(const char *at=exe;at && *at;at++) if(*at=='\\' || *at=='/') base=at+1;
+    if(base!=exe) padmap_from_folder(exe);  /* issue 278 */
     char file[256],line[160];
     snprintf(file,sizeof(file),"/data/wine-prefix/drive_c/orbis/padmaps/%s.ini",base?base:"");
     FILE *ini=fopen(file,"r");
@@ -379,8 +412,8 @@ void pw_hw_pad_profile(const char *exe)
     }
     profile_active=profile_count>0 || stick_set;
     /* 05.23: the buttons that send keys, which games then read released */
-    profile_buttons=0;
-    for(unsigned i=0;i<profile_count;i++) profile_buttons|=profile_keys[i].button;
+    profile_buttons=0;profile_sticks=0;
+    for(unsigned i=0;i<profile_count;i++) profile_buttons|=profile_keys[i].button,profile_sticks|=profile_keys[i].stick;
     if(profile_active || rstick_mouse) snprintf(profile_name,sizeof(profile_name),"%s",base);
     fprintf(stderr,"PWPAD profile=%s keys=%u stick=%s rstick=%s speed=%d deadzone=%d\n",base,profile_count,
             profile_stick_mouse?"mouse":"keys",rstick_mouse?"mouse":"-",rstick_speed,rstick_deadzone);
@@ -501,6 +534,7 @@ void pw_wine_pad_profile(const char *exe,int load)
     const char *base=exe;
     for(const char *at=exe;at && *at;at++) if(*at=='\\' || *at=='/') base=at+1;
     if(load && base!=exe) {extern void pw_hw_overlay_program_path(const char *path);pw_hw_overlay_program_path(exe);}
+    if(load && base!=exe) padmap_from_folder(exe);  /* issue 278: before the profile request below reads padmaps */
     pw_hw_overlay_program(base,load);
     pthread_mutex_lock(&profile_request_lock);
     snprintf(profile_request,sizeof(profile_request),"%s",base?base:"");
@@ -514,7 +548,7 @@ static void profile_reset(uint32_t *previous)
     for(unsigned i=0;i<sizeof(pad_map)/sizeof(pad_map[0]);i++)
         if(*previous&pad_map[i].button) push(pad_map[i].type,pad_map[i].code,0,"pad");
     *previous=0;
-    stick_keys_down=0;profile_buttons=0;profile_count=0;profile_active=0;profile_stick_mouse=0;profile_touchpad=0;profile_name[0]=0;
+    stick_keys_down=0;profile_buttons=0;profile_sticks=0;profile_count=0;profile_active=0;profile_stick_mouse=0;profile_touchpad=0;profile_name[0]=0;
     rstick_mouse=0;rstick_speed=RSTICK_SPEED;rstick_deadzone=DEADZONE;rstick_fx=rstick_fy=0;  /* W248 */
 }
 static void profile_apply_request(uint32_t *previous)
@@ -573,6 +607,13 @@ static int poll_controller(unsigned reads,uint32_t *previous,int *moved)
     pw_pad_game_view(&game,input);
     /* 05.23: a button the key profile maps sends its key, in game mode too (below), and games no longer see it */
     pw_pad_hide_buttons(&game,profile_buttons);
+    /* issue 278 (Oblivion, which reads the pad as a DirectInput joystick too): a stick whose directions send keys, or
+     * the profile's mouse look, reads centred for the game, or the game would move by its own stick handling as well
+     * as by the keys. Not in game mode (XInput), where the stick keys are released and the game has the stick. */
+    pw_pad_hide_sticks(&game,!game_mode && profile_active && !profile_stick_mouse &&
+                                 (profile_sticks&(STICK_UP|STICK_DOWN|STICK_LEFT|STICK_RIGHT)),
+                       rstick_mouse || (!game_mode && profile_active &&
+                                        (profile_sticks&(RSTICK_UP|RSTICK_DOWN|RSTICK_LEFT|RSTICK_RIGHT))));
     /* W178: the state xinput reads; a new packet number whenever an input changed */
     pthread_mutex_lock(&pad_state_lock);
     if(pad_last.buttons!=game.buttons || pad_last.connected!=game.connected ||
