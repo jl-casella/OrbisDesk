@@ -31,7 +31,6 @@ Regenerar ambos idiomas: `python3 tools/build-doc-index.py`.
 
 - [GAMES-es.md](GAMES-es.md) — W114: juegos en Start → Programs → Games
 - [STEAM_BIG_PICTURE-es.md](STEAM_BIG_PICTURE-es.md) — Steam Big Picture
-- [RELEASE_UPDATES-es.md](RELEASE_UPDATES-es.md) — Avisos y descargas de versiones estables de OrbisDesk
 - [STEAM_HOSTED-es.md](STEAM_HOSTED-es.md) — El cliente de Steam dentro de OrbisDesk
 - [STEAM_ONLINE-es.md](STEAM_ONLINE-es.md) — Modo de lanzamiento de Steam Online nativo
 - [STEAM_REGISTRY_SEEDS-es.md](STEAM_REGISTRY_SEEDS-es.md) — Semillas de registro por título
@@ -242,6 +241,7 @@ Regenerar ambos idiomas: `python3 tools/build-doc-index.py`.
 - [RELEASES-es.md](RELEASES-es.md) — Construcción del producto, releases y rama de desarrollo
 - [RELEASE_LICENSES-es.md](RELEASE_LICENSES-es.md) — Licencias del release (alpha-1)
 - [RELEASE_TRACES-es.md](RELEASE_TRACES-es.md) — Trazas en release: un solo interruptor para el alpha-1
+- [RELEASE_UPDATES-es.md](RELEASE_UPDATES-es.md) — Actualizaciones de OrbisDesk
 - [RUNTIME_SIZE-es.md](RUNTIME_SIZE-es.md) — Tamaño del runtime
 - [SEAMONKEY_DESCRIPTORS-es.md](SEAMONKEY_DESCRIPTORS-es.md) — SeaMonkey y los descriptores de archivo del título
 - [SEAMONKEY_FILE_LOCKS-es.md](SEAMONKEY_FILE_LOCKS-es.md) — SeaMonkey, SQLite y los bloqueos de rangos de bytes
