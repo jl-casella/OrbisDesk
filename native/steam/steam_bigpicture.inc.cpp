@@ -84,7 +84,7 @@ bool CollectDownload(Installs* installs, bool show, bool start_queued = true) {
   if (!download || !download->done.load()) return false;
   if (download->threaded) pthread_join(download->runner, nullptr);
   const auto& result = download->result;
-  const bool steam_client = download->steam_client;
+  const bool steam_client = download->steam_client, epic = download->epic;
   if (steam_client) {
     // not a game: Installs counts games
   } else if (result.ok) ++installs->ok;
@@ -97,6 +97,10 @@ bool CollectDownload(Installs* installs, bool show, bool start_queued = true) {
   if (steam_client)
     finished.detail = result.ok ? "INSTALLED AND VERIFIED \xc2\xb7 GAMES IN ONLINE MODE CAN START"
                       : result.canceled ? "STOPPED \xc2\xb7 PLAY ON AN ONLINE GAME DOWNLOADS THE REST"
+                                        : "NOT INSTALLED \xc2\xb7 " + Upper(result.failure);
+  else if (epic)
+    finished.detail = result.ok ? "INSTALLED ON " + download->drive + " \xc2\xb7 PLAYING EPIC GAMES COMES IN A LATER VERSION"
+                      : result.canceled ? "PAUSED \xc2\xb7 INSTALL AGAIN TO GO ON"
                                         : "NOT INSTALLED \xc2\xb7 " + Upper(result.failure);
   else
     finished.detail = result.ok ? "INSTALLED ON " + download->drive + " \xc2\xb7 SHORTCUTS ON THE DESKTOP AND IN START"
@@ -194,6 +198,8 @@ void EpicRefresh();
 std::string EpicSubtitle();
 std::string EpicSettingValue();
 void EpicSettingText(bp::SettingsView* view);
+void EpicGameInfo(Shell& shell, const Game& game, GameInfo* info);
+void EpicResume(Shell& shell, const Game& game);
 
 GameStore StoreOf(const Game& game) {
   return game.epic ? kStoreEpic : game.non_steam ? kStoreLocal : kStoreSteam;
@@ -201,7 +207,8 @@ GameStore StoreOf(const Game& game) {
 
 void RefreshGame(Shell& shell, const Game& game) {
   GameInfo info;
-  if (game.epic) {  // not installable yet: never installed
+  if (game.epic) {  // installed when its drive's Epic folder holds it (epic_ui.inc.cpp)
+    EpicGameInfo(shell, game, &info);
     shell.info[game.app] = info;
     return;
   }
@@ -3180,7 +3187,11 @@ ShellExit TabButton(Shell& shell, unsigned button) {
           steam_client_queued = nullptr;
           note("PWSTEAM valve_client queued_removed=1");
         } else if (DownloadRunning()) download->cancel = true;
-        else if (s < n && rows[static_cast<std::size_t>(s)] && Info(shell, *rows[static_cast<std::size_t>(s)]).paused) {
+        else if (s < n && rows[static_cast<std::size_t>(s)] && rows[static_cast<std::size_t>(s)]->epic &&
+                 Info(shell, *rows[static_cast<std::size_t>(s)]).paused) {
+          EpicResume(shell, *rows[static_cast<std::size_t>(s)]);
+          RefreshGame(shell, *rows[static_cast<std::size_t>(s)]);
+        } else if (s < n && rows[static_cast<std::size_t>(s)] && Info(shell, *rows[static_cast<std::size_t>(s)]).paused) {
           InstallGame(shell.context, shell.session, shell.library, *rows[static_cast<std::size_t>(s)], shell.installs, "", false);
           RefreshGame(shell, *rows[static_cast<std::size_t>(s)]);
         }

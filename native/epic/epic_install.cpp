@@ -76,13 +76,13 @@ bool MakeDirs(const std::string& path) {
 
 }  // namespace
 
-std::string EpicGamesDir(const std::string& mount) {
-  if (mount == "/data") return kInternalEpicGames;
-  return mount + "/" + kExternalEpicGames;
+std::string EpicGamesDir(const std::string& usb_mount) {
+  if (usb_mount.empty()) return kInternalEpicGames;
+  return usb_mount + "/" + kExternalEpicGames;
 }
 
-std::string EpicGameRoot(const std::string& mount, const std::string& catalog_item_id) {
-  return EpicGamesDir(mount) + "/" + catalog_item_id;
+std::string EpicGameRoot(const std::string& usb_mount, const std::string& catalog_item_id) {
+  return EpicGamesDir(usb_mount) + "/" + catalog_item_id;
 }
 
 std::string EncodeInstallRecord(const InstallRecord& r) {
@@ -219,7 +219,7 @@ std::string InstallErrorText(Error error) {
 }
 
 InstallOutcome RunInstall(Account& account, const InstallJob& job, const InstallHooks& hooks,
-                          const std::atomic<bool>& cancel, InstallProgress* progress) {
+                          const std::atomic<bool>& cancel, const InstallProgressFn& progress) {
   const auto log = [&](const std::string& line) {
     if (hooks.log) hooks.log("PWEPIC " + line);
   };
@@ -272,10 +272,7 @@ InstallOutcome RunInstall(Account& account, const InstallJob& job, const Install
       (job.language.empty() ? std::string("all") : job.language));
   pe::EpicInstaller installer(std::move(installer_hooks));
   const auto outcome = installer.Run(target, cancel, [&](const pe::EpicInstaller::Progress& now) {
-    if (!progress) return;
-    progress->total = now.total;
-    progress->done = now.done;
-    progress->held = now.held;
+    if (progress) progress(now.done, now.total);
   });
   result.error = MapError(outcome.error);
   result.download_bytes = outcome.download_bytes;

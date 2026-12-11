@@ -290,8 +290,7 @@ int main(int argc, char** argv) {
     job.catalog_item_id = kGame1;
     job.title = "Zeta Game";
     job.root = root;
-    oe::InstallProgress progress;
-    const auto outcome = oe::RunInstall(account, job, hooks, go, &progress);
+    const auto outcome = oe::RunInstall(account, job, hooks, go);
     std::printf("install outcome=%s\n", oe::InstallErrorName(outcome.error));
     CHECK(outcome.error != oe::InstallOutcome::Error::kNone);
     CHECK(!outcome.record_saved);
@@ -334,7 +333,7 @@ int main(int argc, char** argv) {
     mkdir(root.c_str(), 0755);
     CHECK(oe::WriteInstallRecord(root, record));
     CHECK(oe::ReadInstallRecord(root).has_value());
-    CHECK(oe::EpicGamesDir("/data") == "/data/orbisdesk/epic-games");
+    CHECK(oe::EpicGamesDir("") == "/data/orbisdesk/epic-games");
     CHECK(oe::EpicGameRoot("/mnt/usb0", kGame1) == std::string("/mnt/usb0/Epic Games/") + kGame1);
   }
 

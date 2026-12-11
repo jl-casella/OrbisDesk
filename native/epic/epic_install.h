@@ -22,10 +22,10 @@ constexpr char kInternalEpicGames[] = "/data/orbisdesk/epic-games";
 constexpr char kExternalEpicGames[] = "Epic Games";  // on a USB drive, beside "Steam Games"
 constexpr char kInstallRecordName[] = ".orbisdesk-epic";
 
-// The Epic folder on the drive mounted at `mount` ("/data" for the internal drive).
-std::string EpicGamesDir(const std::string& mount);
+// The Epic folder on the USB drive mounted at `usb_mount`, or on the internal drive when it is empty.
+std::string EpicGamesDir(const std::string& usb_mount);
 // A game's folder in that Epic folder.
-std::string EpicGameRoot(const std::string& mount, const std::string& catalog_item_id);
+std::string EpicGameRoot(const std::string& usb_mount, const std::string& catalog_item_id);
 
 // What .orbisdesk-epic holds: the installed build and how to start it.
 struct InstallRecord {
@@ -51,9 +51,8 @@ struct InstallJob {
   std::string language;         // a Steam language code (epic/language_tags.h); empty: every file
 };
 
-struct InstallProgress {
-  std::atomic<std::uint64_t> done{0}, total{0}, held{0};
-};
+// The bytes in place and the bytes the install needs, as files are placed (from the installer's threads).
+using InstallProgressFn = std::function<void(std::uint64_t done, std::uint64_t total)>;
 
 struct InstallOutcome {
   enum class Error {
@@ -79,8 +78,8 @@ struct InstallHooks {
 };
 
 // Installs (or resumes) `job` for the signed-in `account`. Blocks until it ends; `cancel` stops it and keeps what was
-// verified for the next run. `progress` is updated as files are placed.
+// verified for the next run.
 InstallOutcome RunInstall(Account& account, const InstallJob& job, const InstallHooks& hooks,
-                          const std::atomic<bool>& cancel, InstallProgress* progress);
+                          const std::atomic<bool>& cancel, const InstallProgressFn& progress = {});
 
 }  // namespace orbisdesk::epic
