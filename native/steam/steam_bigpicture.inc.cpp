@@ -84,6 +84,9 @@ bool CollectDownload(Installs* installs, bool show, bool start_queued = true) {
   if (download->threaded) pthread_join(download->runner, nullptr);
   const auto& result = download->result;
   const bool steam_client = download->steam_client;
+  // a paused game (Pause on its page, Square in Downloads) leaves the queue waiting: the user stopped the downloads
+  const bool next_game = start_queued && !steam_client && !result.canceled && !queued_installs.empty();
+  const bool next_queued = start_queued && (steam_client_queued || next_game);
   if (steam_client) {
     // not a game: Installs counts games
   } else if (result.ok) ++installs->ok;
@@ -104,6 +107,7 @@ bool CollectDownload(Installs* installs, bool show, bool start_queued = true) {
   // a paused game is listed under PAUSED from its folder; a stopped client download has no such place
   if (!result.canceled || steam_client) finished_downloads.insert(finished_downloads.begin(), finished);
   const std::string page = download->page;
+  if (next_game) queued_install_auto_start = true;
   download.reset();
   if (steam_client_queued) {
     Context* context = steam_client_queued;
@@ -111,7 +115,7 @@ bool CollectDownload(Installs* installs, bool show, bool start_queued = true) {
     if (start_queued) StartValveClientDownload(*context);
     else note("PWSTEAM valve_client queued_dropped=1");
   }
-  if (show && !page.empty()) {
+  if (show && !page.empty() && !next_queued) {
     steam_ui_show((page + PAGE_FOOTER "O: BACK").c_str(), nullptr);
     steam_ui_wait(STEAM_UI_CIRCLE);
   }
@@ -2116,8 +2120,8 @@ void HomeTileAction(Shell& shell, const Game& game, const orbisdesk::InstalledRe
 }
 
 // ---- the game page ----
-enum Action { kPlay, kResumeGame, kInstall, kVerify, kMove, kLanguage, kCloudSaves, kUninstall, kCheckDrives, kResumeMove,
-              kPauseDownload, kResumeDownload, kExecutable, kHomeTile };
+enum Action { kPlay, kResumeGame, kInstall, kQueueInstall, kRemoveQueuedInstall, kVerify, kMove, kLanguage, kCloudSaves,
+              kUninstall, kCheckDrives, kResumeMove, kPauseDownload, kResumeDownload, kExecutable, kHomeTile };
 
 // Steam's entries' exes, and the one the user chose (LaunchOverride)
 bool ExeRunning(const orbisdesk::InstalledRecord& record, const std::string& root) {
@@ -2470,6 +2474,43 @@ int ApplyPendingLaunchMode(const Game& game, bool with_default) {
 
 #include "steam_nonsteam_ui.inc.cpp"
 
+// One queued game, from the queue's front or Cross in Downloads: its saved choices, no pages of its own. Whatever
+// stops it before its download starts (no plan, the drive or a move, a failed check) takes it out of the queue with
+// a line under FINISHED, so the queue never waits on it.
+void RunQueuedInstall(Shell& shell, const Game& game) {
+  const std::uint32_t app = game.app;
+  const auto saved = queued_install_options.find(app);
+  const bool has_options = saved != queued_install_options.end();  // none when its options file failed to save
+  bool skipped = false;
+  if (has_options) {
+    const QueuedInstallOptions options = saved->second;
+    InstallGame(shell.context, shell.session, shell.library, game, shell.installs, options.language, false, false,
+                &options, &skipped);
+  }
+  const bool started = DownloadingApp(app);
+  RemoveQueuedInstall(app);
+  if (!started) {
+    finished_downloads.insert(finished_downloads.begin(),
+                              {app, game.name, !has_options
+                                                   ? "NOT QUEUED WITH INSTALL CHOICES - ADD IT AGAIN"
+                                                   : "SKIPPED - THE INSTALL PLAN OR SAVED DESTINATION IS NO LONGER VALID",
+                               false});
+    note("PWSTEAM install_queue not_started app=%u skipped=%d", app, skipped);
+  }
+}
+
+void StartNextQueuedInstall(Shell& shell) {
+  if (!queued_install_auto_start || DownloadRunning() || queued_installs.empty() || steam_client_queued) return;
+  const std::uint32_t app = queued_installs.front();
+  const auto found = std::find_if(shell.library.games.begin(), shell.library.games.end(),
+                                  [app](const Game& game) { return game.app == app && !game.non_steam; });
+  queued_install_auto_start = false;
+  if (found == shell.library.games.end()) RemoveQueuedInstall(app);
+  else RunQueuedInstall(shell, *found);
+  // the next one, unless this one is downloading now (CollectDownload arms the queue again when it ends)
+  if (!DownloadRunning()) queued_install_auto_start = !queued_installs.empty();
+}
+
 // the page's view and the action behind each button
 bp::GameView GameViewFor(Shell& shell, const Game& game, std::vector<Action>* actions, orbisdesk::InstalledRecord* out_record) {
   bp::GameView view;
@@ -2597,9 +2638,15 @@ bp::GameView GameViewFor(Shell& shell, const Game& game, std::vector<Action>* ac
     }
   } else {
     view.state = info.paused ? bp::kPaused : bp::kNotInstalled;
-    view.status = info.paused ? "PAUSED" : "NOT INSTALLED  \xc2\xb7  NEEDS " + Size(game.windows_bytes);
     view.cross_hint = true;  // #217: CROSS TO <the selected button>
-    add(info.paused ? "RESUME DOWNLOAD" : "INSTALL", info.paused ? kResumeDownload : kInstall, other_download);
+    if (IsInstallQueued(game.app)) {
+      view.status = "QUEUED \xc2\xb7 STARTS AFTER THE ACTIVE DOWNLOAD";
+      add("REMOVE FROM QUEUE", kRemoveQueuedInstall);
+    } else {
+      view.status = info.paused ? "PAUSED" : "NOT INSTALLED  \xc2\xb7  NEEDS " + Size(game.windows_bytes);
+      add(info.paused ? "RESUME DOWNLOAD" : "INSTALL", info.paused ? kResumeDownload : kInstall, other_download);
+      add("ADD TO QUEUE", kQueueInstall);
+    }
     add("LANGUAGE", kLanguage, other_download);
     const std::string id = DefaultStorageId();
     std::string to = "Asks every time  \xc2\xb7  SETTINGS CHANGES IT";
@@ -2610,7 +2657,7 @@ bp::GameView GameViewFor(Shell& shell, const Game& game, std::vector<Action>* ac
     }
     view.facts = {{"INSTALL SIZE", Size(game.windows_bytes)}, {"INSTALL TO", to}, {"LANGUAGE", LanguageName(SteamLanguage())},
                   {"WINDOWS", "Windows depots found for this account"}};
-    view.note = other_download ? download->name + " is downloading. One download at a time."
+    view.note = other_download ? download->name + " is downloading. Add games to the queue; Steam installs them in order."
                                : "Installing makes a shortcut on the desktop and in Start, and Play here starts it.";
   }
   // the hints follow the state
@@ -2647,6 +2694,7 @@ void GameScreen(Shell& shell, const Game& game) {
           !ExeRunning(pending_record, pending_root))
         note("PWSTEAM launch_mode overlay page app=%u applied=%d", game.app, ApplyPendingLaunchMode(game, false));
     }
+    StartNextQueuedInstall(shell);
     std::vector<Action> actions;
     orbisdesk::InstalledRecord record;
     bp::GameView view = GameViewFor(shell, game, &actions, &record);
@@ -2693,6 +2741,8 @@ void GameScreen(Shell& shell, const Game& game) {
         InstallGame(shell.context, shell.session, shell.library, game, shell.installs, "", false);
         break;
       case kLanguage: InstallGame(shell.context, shell.session, shell.library, game, shell.installs, "", true); break;
+      case kQueueInstall: InstallGame(shell.context, shell.session, shell.library, game, shell.installs, "", false, true); break;
+      case kRemoveQueuedInstall: RemoveQueuedInstall(game.app); break;
       case kCloudSaves: SyncCloudGame(shell, game, false, true); break;
       case kMove:
         if (MoveGame(game)) {
@@ -2929,8 +2979,14 @@ void DrawTab(Shell& shell) {
         else if (download->done.load()) view.state_line = "FINISHING...";
       }
       if (steam_client_queued) {
-        view.paused.push_back({bp::Cover{}, kValveClientName, "QUEUED \xc2\xb7 STARTS AFTER THE CURRENT DOWNLOAD",
+        view.queued.push_back({bp::Cover{}, kValveClientName, "QUEUED \xc2\xb7 STARTS AFTER THE CURRENT DOWNLOAD",
                                "SQUARE REMOVES IT"});
+      }
+      for (const auto app : queued_installs) {
+        const auto game = std::find_if(shell.library.games.begin(), shell.library.games.end(),
+                                       [app](const Game& value) { return value.app == app; });
+        if (game != shell.library.games.end())
+          view.queued.push_back({CoverFor(shell, *game), game->name, "QUEUED \xc2\xb7 INSTALLS IN ORDER", "SQUARE REMOVES IT"});
       }
       for (const auto& game : shell.library.games) {
         const auto& info = Info(shell, game);
@@ -2940,8 +2996,8 @@ void DrawTab(Shell& shell) {
       }
       for (const auto& f : finished_downloads) view.finished.push_back({bp::Cover{}, f.name, f.detail, ""});
       view.subtitle = std::string(download ? "1 ACTIVE" : "NONE ACTIVE") + " \xc2\xb7 " + std::to_string(paused) + " PAUSED" +
-                      (steam_client_queued ? " \xc2\xb7 1 QUEUED" : "");
-      const int rows = (view.active ? 1 : 0) + static_cast<int>(view.paused.size() + view.finished.size());
+                      " \xc2\xb7 " + std::to_string(queued_installs.size() + (steam_client_queued ? 1 : 0)) + " QUEUED";
+      const int rows = (view.active ? 1 : 0) + static_cast<int>(view.queued.size() + view.paused.size() + view.finished.size());
       if (shell.dl_selected >= rows) shell.dl_selected = rows ? rows - 1 : 0;
       view.selected = shell.dl_selected;
       Present([&](bp::Painter& p) { bp::DrawDownloads(p, view); });
@@ -3144,13 +3200,20 @@ ShellExit TabButton(Shell& shell, unsigned button) {
       return kStay;
     }
     case bp::kDownloads: {
-      std::vector<const Game*> rows;  // the active one, the paused ones, the finished ones
+      std::vector<const Game*> rows;  // active, queued, paused, finished; null is the Valve client
       if (download)
         for (const auto& game : shell.library.games)
           if (game.app == download->app) rows.push_back(&game);
       if (download && rows.empty()) rows.push_back(nullptr);
-      const int queued_row = steam_client_queued ? static_cast<int>(rows.size()) : -1;  // the Steam client, waiting
+      const int valve_row = steam_client_queued ? static_cast<int>(rows.size()) : -1;
       if (steam_client_queued) rows.push_back(nullptr);
+      const int game_queue_begin = static_cast<int>(rows.size());
+      for (const auto app : queued_installs) {
+        const auto found = std::find_if(shell.library.games.begin(), shell.library.games.end(),
+                                       [app](const Game& game) { return game.app == app; });
+        if (found != shell.library.games.end()) rows.push_back(&*found);
+      }
+      const int game_queue_end = static_cast<int>(rows.size());
       for (const auto& game : shell.library.games)
         if (Info(shell, game).paused && !DownloadingApp(game.app)) rows.push_back(&game);
       for (const auto& f : finished_downloads) {
@@ -3163,11 +3226,19 @@ ShellExit TabButton(Shell& shell, unsigned button) {
       int& s = shell.dl_selected;
       if (button == STEAM_UI_UP && s > 0) --s;
       else if (button == STEAM_UI_DOWN && s + 1 < n) ++s;
-      else if (button == STEAM_UI_CROSS && s < n && rows[static_cast<std::size_t>(s)]) GameScreen(shell, *rows[static_cast<std::size_t>(s)]);
+      else if (button == STEAM_UI_CROSS && s >= game_queue_begin && s < game_queue_end && !DownloadRunning() &&
+               rows[static_cast<std::size_t>(s)]) {
+        const Game& game = *rows[static_cast<std::size_t>(s)];
+        RunQueuedInstall(shell, game);  // Cross starts a queued game now, with the choices it was queued with
+        RefreshGame(shell, game);
+      } else if (button == STEAM_UI_CROSS && s < n && rows[static_cast<std::size_t>(s)])
+        GameScreen(shell, *rows[static_cast<std::size_t>(s)]);
       else if (button == STEAM_UI_SQUARE) {
-        if (s == queued_row) {
+        if (s == valve_row) {
           steam_client_queued = nullptr;
           note("PWSTEAM valve_client queued_removed=1");
+        } else if (s >= game_queue_begin && s < game_queue_end) {
+          RemoveQueuedInstall(rows[static_cast<std::size_t>(s)]->app);
         } else if (DownloadRunning()) download->cancel = true;
         else if (s < n && rows[static_cast<std::size_t>(s)] && Info(shell, *rows[static_cast<std::size_t>(s)]).paused) {
           InstallGame(shell.context, shell.session, shell.library, *rows[static_cast<std::size_t>(s)], shell.installs, "", false);
@@ -3356,6 +3427,8 @@ bool BigPictureShell(Context& context, const playden::StoredSession& session, Li
   shell.big_picture = BigPictureBoot();
   shell.favorites = LoadFavorites();
   shell.played = LoadPlayed();
+  LoadQueuedInstalls();
+  queued_install_auto_start = !queued_installs.empty();
   background_installs = true;
   picker_default_id = DefaultStorageId;
   steam_ui_started();  // past network, session and library: a Big Picture start that worked
@@ -3371,6 +3444,7 @@ bool BigPictureShell(Context& context, const playden::StoredSession& session, Li
                        STEAM_UI_LEFT | STEAM_UI_RIGHT | STEAM_UI_L1 | STEAM_UI_R1 | STEAM_UI_OPTIONS;
   while (exit == kStay) {
     if (CollectDownload(installs, true)) Refresh(shell);
+    StartNextQueuedInstall(shell);
     TakeLibraryRefresh(shell);
     if (shell.nonsteam_dirty) {
       shell.nonsteam_dirty = false;

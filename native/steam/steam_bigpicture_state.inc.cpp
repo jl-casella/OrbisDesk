@@ -12,6 +12,8 @@ constexpr char kStartupFile[] = ORBIS_DIR "/startup.ini";
 constexpr char kFavoritesFile[] = DATA_DIR "/favorites.txt";
 constexpr char kPlayedFile[] = DATA_DIR "/played.txt";
 constexpr char kInstallLocationFile[] = DATA_DIR "/install-location.txt";
+constexpr char kQueuedInstallsFile[] = DATA_DIR "/queued-installs.txt";
+constexpr char kQueuedInstallOptionsFile[] = DATA_DIR "/queued-install-options.txt";
 constexpr char kArtDir[] = DATA_DIR "/art";
 // platform/ps4/pw_shell_open.h: Explorer's launch bridge (Z:\orbisdesk\process-p014\title-launch)
 constexpr char kTitleLaunchDir[] = ORBIS_DIR "/process-p014";
@@ -169,6 +171,100 @@ struct FinishedDownload {
   bool ok = false;
 };
 std::vector<FinishedDownload> finished_downloads;
+
+struct QueuedInstallOptions {
+  std::string storage_id, language;
+  bool unmeasured_ok = false;
+};
+
+// Game installs queued from Big Picture. Choices are collected before an entry is queued, then the install runs
+// automatically when the active download ends.
+std::vector<std::uint32_t> queued_installs;
+std::map<std::uint32_t, QueuedInstallOptions> queued_install_options;
+bool queued_install_auto_start = false;
+bool DownloadingApp(std::uint32_t app);
+
+bool IsInstallQueued(std::uint32_t app) {
+  return std::find(queued_installs.begin(), queued_installs.end(), app) != queued_installs.end();
+}
+bool SaveQueuedInstalls() {
+  std::string text;
+  for (const auto app : queued_installs) text += std::to_string(app) + "\n";
+  const bool ids_saved = WriteText(kQueuedInstallsFile, text, 0600);
+  text.clear();
+  for (const auto app : queued_installs) {
+    const auto found = queued_install_options.find(app);
+    if (found == queued_install_options.end()) continue;
+    const auto& options = found->second;
+    text += std::to_string(app) + "\t" + options.storage_id + "\t" + options.language + "\t" +
+            (options.unmeasured_ok ? "1" : "0") + "\n";
+  }
+  const bool options_saved = WriteText(kQueuedInstallOptionsFile, text, 0600);
+  if (!ids_saved || !options_saved)
+    note("PWSTEAM install_queue saved=%d options_saved=%d errno=%d", ids_saved, options_saved, errno);
+  return ids_saved && options_saved;
+}
+void LoadQueuedInstalls() {
+  queued_installs.clear();
+  queued_install_options.clear();
+  std::string text;
+  int error = 0;
+  if (!ReadAll(kQueuedInstallsFile, &text, &error)) return;
+  for (std::size_t at = 0; at < text.size();) {
+    const auto end = text.find('\n', at);
+    const auto line = text.substr(at, end == std::string::npos ? std::string::npos : end - at);
+    char* tail = nullptr;
+    const unsigned long app = strtoul(line.c_str(), &tail, 10);
+    if (!line.empty() && tail && *tail == '\0' && app > 0 && app <= UINT32_MAX &&
+        std::find(queued_installs.begin(), queued_installs.end(), static_cast<std::uint32_t>(app)) == queued_installs.end())
+      queued_installs.push_back(static_cast<std::uint32_t>(app));
+    if (end == std::string::npos) break;
+    at = end + 1;
+  }
+  if (!ReadAll(kQueuedInstallOptionsFile, &text, &error)) return;
+  for (std::size_t at = 0; at < text.size();) {
+    const auto end = text.find('\n', at);
+    const auto line = text.substr(at, end == std::string::npos ? std::string::npos : end - at);
+    std::vector<std::string> fields;
+    for (std::size_t start = 0; start <= line.size();) {
+      const auto tab = line.find('\t', start);
+      fields.push_back(line.substr(start, tab == std::string::npos ? std::string::npos : tab - start));
+      if (tab == std::string::npos) break;
+      start = tab + 1;
+    }
+    char* tail = nullptr;
+    const unsigned long app = fields.empty() ? 0 : strtoul(fields[0].c_str(), &tail, 10);
+    if (fields.size() == 4 && tail && *tail == '\0' && app > 0 && app <= UINT32_MAX &&
+        std::find(queued_installs.begin(), queued_installs.end(), static_cast<std::uint32_t>(app)) != queued_installs.end()) {
+      queued_install_options[static_cast<std::uint32_t>(app)] =
+          {fields[1], fields[2], fields[3] == "1"};
+    }
+    if (end == std::string::npos) break;
+    at = end + 1;
+  }
+}
+bool QueueInstall(std::uint32_t app, const QueuedInstallOptions& options) {
+  if (!app || IsInstallQueued(app) || DownloadingApp(app) || queued_installs.size() >= 100) return false;
+  queued_installs.push_back(app);
+  queued_install_options[app] = options;
+  if (!SaveQueuedInstalls()) {
+    queued_installs.pop_back();
+    queued_install_options.erase(app);
+    SaveQueuedInstalls();
+    return false;
+  }
+  note("PWSTEAM install_queue added app=%u count=%zu", app, queued_installs.size());
+  return true;
+}
+bool RemoveQueuedInstall(std::uint32_t app) {
+  const auto old_size = queued_installs.size();
+  queued_installs.erase(std::remove(queued_installs.begin(), queued_installs.end(), app), queued_installs.end());
+  if (old_size == queued_installs.size()) return false;
+  queued_install_options.erase(app);
+  SaveQueuedInstalls();
+  note("PWSTEAM install_queue removed app=%u count=%zu", app, queued_installs.size());
+  return true;
+}
 
 // The Steam client's download, asked for while a game was downloading: it starts when that one ends
 // (CollectDownload), with this client context
