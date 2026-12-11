@@ -13,7 +13,8 @@
  *
  * The report holds the build, the program name and thread names: no paths, accounts or game data.
  * /data/orbisdesk/hang.txt: "0" turns the watch off; a number of seconds (3-120) is the limit (default 6).
- * /data/orbisdesk/hang-test.txt: the screen's thread blocks for 12 s once, a minute after start (the console test). */
+ * /data/orbisdesk/hang-test.txt: the screen's thread blocks for 12 s once, 20 s after the first button press (the
+ * console test; 06.08's minute after start fell in the boot, before any input). */
 #include "hw_hang.h"
 extern int sysctl(const int *,unsigned int,void *,size_t *,const void *,size_t);
 extern int pthread_getthreadid_np(void);
@@ -24,7 +25,7 @@ const char *pw_hw_pad_program(void);  /* native/hw_pad.c: the program whose key 
 #define HANG_TEST "/data/orbisdesk/hang-test.txt"
 #define HANG_NAME "pwhang"
 enum {HANG_BUFFER=3u<<20,HANG_DEFAULT_S=6,HANG_TEXT=64u<<10};
-static volatile uint64_t hang_flips,hang_loops,hang_input_us;
+static volatile uint64_t hang_flips,hang_loops,hang_input_us,hang_first_input_us;
 static volatile int hang_flip_tid,hang_input_tid,hang_test;
 static uint64_t hang_start_us;
 
@@ -32,7 +33,7 @@ void pw_hw_hang_flip(void)
 {
     if(!hang_flip_tid) hang_flip_tid=pthread_getthreadid_np();
     __atomic_add_fetch(&hang_flips,1,__ATOMIC_RELAXED);
-    if(hang_test==1 && sceKernelGetProcessTime()-hang_start_us>60000000ull) {
+    if(hang_test==1 && hang_first_input_us && sceKernelGetProcessTime()-hang_first_input_us>20000000ull) {
         hang_test=2;
         note(HW_BUILD " PWHANG test_block tid=%d s=12\n",pthread_getthreadid_np());
         sceKernelUsleep(12000000);
@@ -42,7 +43,10 @@ void pw_hw_hang_input(int changed)
 {
     if(!hang_input_tid) hang_input_tid=pthread_getthreadid_np();
     __atomic_add_fetch(&hang_loops,1,__ATOMIC_RELAXED);
-    if(changed) hang_input_us=sceKernelGetProcessTime();
+    if(changed) {
+        hang_input_us=sceKernelGetProcessTime();
+        if(!hang_first_input_us) hang_first_input_us=hang_input_us;
+    }
 }
 /* a switch file's first bytes, or -1 when it is not there */
 static int hang_read_switch(const char *path,char *text,int size)
