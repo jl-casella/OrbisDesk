@@ -123,14 +123,13 @@ bool DefaultInstallStorage(orbisdesk::GameStorage* storage) {
 // of its own while the screens stay usable (Big Picture only; the text client kept its progress page). Its
 // result is shown once it ends.
 struct Download {
-  // Valve's Steam client for games in Online mode (docs/STEAM_ONLINE.md), not a game: app stays 0, and plan,
-  // precheck and storage are unused
+  // Valve's Steam client for games in Online mode (docs/STEAM_ONLINE.md), not a game: app stays 0, and plan
+  // and storage are unused
   bool steam_client = false;
   std::uint32_t app = 0;
   std::string name, root, drive;
   orbisdesk::GameStorage storage;
   orbisdesk::InstallPlan plan;
-  orbisdesk::Precheck precheck;
   bool again = false, unmeasured_ok = false, emulator = false;
   std::atomic<bool> cancel{false}, done{false};
   orbisdesk::InstallProgress progress;
@@ -180,7 +179,7 @@ bool DownloadingApp(std::uint32_t app) { return download && download->app == app
 
 void StartDownload(Context& context, const playden::StoredSession& session, const Game& game,
                    orbisdesk::InstallPlan plan, const std::string& root, const orbisdesk::GameStorage& storage,
-                   bool unmeasured_ok, bool again, orbisdesk::Precheck precheck, bool emulator);
+                   bool unmeasured_ok, bool again, bool emulator);
 
 // ---- the Valve Steam host, which stays between Online games (docs/STEAM_ONLINE.md) ----
 // Signed in once, it takes the next game (steam-host.next) instead of signing in again. One game at a time: in_use
