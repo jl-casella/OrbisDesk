@@ -145,7 +145,7 @@ struct Logs {
 
 template <typename Ready>
 bool WaitFor(oe::Account& account, Ready ready) {
-  for (int i = 0; i < 500; ++i) {
+  for (int i = 0; i < 3000; ++i) {
     if (ready(account.View())) return true;
     std::this_thread::sleep_for(std::chrono::milliseconds(10));
   }

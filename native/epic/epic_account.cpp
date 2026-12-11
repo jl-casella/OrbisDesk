@@ -208,6 +208,11 @@ void Account::Refresh() {
 }
 
 WorkToken Account::Token(const std::atomic<bool>& cancel) {
+  if (cancel) {  // already stopped: no token, even when the worker would answer before the wait below began
+    WorkToken canceled;
+    canceled.status = WorkToken::Status::kCanceled;
+    return canceled;
+  }
   auto request = std::make_shared<TokenRequest>();
   {
     std::lock_guard<std::mutex> lock(mutex_);
