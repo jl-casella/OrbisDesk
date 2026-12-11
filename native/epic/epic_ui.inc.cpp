@@ -606,11 +606,20 @@ bool EpicPlay(Shell& shell, const Game& game) {
 // What an install downloads and takes, the build, the program it starts and whether it needs Epic online, asked of
 // Epic on a thread the first time a page opens (oe::FetchGameDetails) and kept for the title's life. An answer that
 // failed is asked again the next time the page opens.
+// One worker asks Epic, one game at a time, the page opened last first. A game's details mean its whole manifest (and
+// each DLC's) downloaded and parsed: a large build's is tens of MB, and several asked at once beside an install ran
+// the title's memory out (std::bad_alloc, the title gone). Pages paged past wait their turn, the oldest dropped.
 struct EpicDetailsStore {
+  struct Ask {
+    std::string id, namespace_id, app_name;
+  };
   std::mutex mutex;
   std::map<std::string, oe::GameDetails> answers;  // by catalog item ID
-  std::set<std::string> asking;
+  std::set<std::string> asking;                    // waiting or being asked
+  std::vector<Ask> waiting;                        // the newest last: the worker takes it first
+  bool worker = false;
 };
+constexpr std::size_t kEpicDetailsWaiting = 3;
 EpicDetailsStore* epic_details = new EpicDetailsStore;  // never freed: an asking thread may outlive every page
 
 // Starts asking for `game` when it has no answer yet (or, `again`, a failed one); false while there is none to show.
@@ -627,18 +636,45 @@ bool EpicDetailsFor(Shell& shell, const Game& game, bool again, oe::GameDetails*
   if (settled || (have && !again) || !epic_account || namespace_id.empty() || epic_details->asking.count(game.epic_id))
     return have;
   epic_details->asking.insert(game.epic_id);
-  const std::string id = game.epic_id, ca = shell.context.ca;
+  epic_details->waiting.push_back({game.epic_id, namespace_id, app_name});
+  if (epic_details->waiting.size() > kEpicDetailsWaiting) {  // paged past: asked again when its page opens
+    epic_details->asking.erase(epic_details->waiting.front().id);
+    epic_details->waiting.erase(epic_details->waiting.begin());
+  }
+  if (epic_details->worker) return have;
+  epic_details->worker = true;
+  const std::string ca = shell.context.ca;
   oe::Account* account = epic_account;
-  std::thread([account, id, namespace_id, app_name, ca] {
+  std::thread([account, ca] {
     static const std::atomic<bool> no_cancel{false};
-    auto answer = oe::FetchGameDetails(*account, namespace_id, id, app_name, playden::epic::ClientTransport(ca),
-                                       no_cancel, [](const std::string& line) { note("%s", line.c_str()); });
-    {
-      std::lock_guard<std::mutex> done(epic_details->mutex);
-      epic_details->answers[id] = std::move(answer);
-      epic_details->asking.erase(id);
+    for (;;) {
+      EpicDetailsStore::Ask ask;
+      {
+        std::lock_guard<std::mutex> next(epic_details->mutex);
+        if (epic_details->waiting.empty()) {
+          epic_details->worker = false;
+          return;
+        }
+        ask = std::move(epic_details->waiting.back());
+        epic_details->waiting.pop_back();
+      }
+      oe::GameDetails answer;
+      try {
+        answer = oe::FetchGameDetails(*account, ask.namespace_id, ask.id, ask.app_name, playden::epic::ClientTransport(ca),
+                                      no_cancel, [](const std::string& line) { note("%s", line.c_str()); });
+      } catch (const std::bad_alloc&) {  // the page says Epic did not answer; the title goes on
+        answer = oe::GameDetails{};
+        answer.status = oe::GameDetails::Status::kFailed;
+        answer.why = "not enough memory";
+        note("PWEPIC details result=out_of_memory");
+      }
+      {
+        std::lock_guard<std::mutex> done(epic_details->mutex);
+        epic_details->answers[ask.id] = std::move(answer);
+        epic_details->asking.erase(ask.id);
+      }
+      steam_ui_poke();
     }
-    steam_ui_poke();
   }).detach();
   return have;
 }
