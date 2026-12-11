@@ -91,6 +91,13 @@ tile de PS4 Home ponen primero el emulador, como lo haría Triángulo. Después 
 `.orbisdesk-launch-mode.txt` y sus accesos directos se reescriben. Un modo elegido a mano, Direct incluido, se queda. Un
 juego con SteamStub no pasa solo a Online, porque Online necesita el login de Valve. Un registro que necesita un Verify
 tampoco cambia. Registro: `PWSTEAM launch_mode default app=... mode=api applied=... quiet=...`.
+
+Un modo que OrbisDesk puso por su cuenta (este predeterminado, u Online desde la página de instalación con SteamStub)
+deja además `.orbisdesk-launch-mode-auto.txt` en la carpeta del juego. No es una elección: cuando una instalación o un
+Verify posterior encuentra SteamStub, la página de instalación pasa ese juego a Online, mientras que un modo elegido con
+Triángulo quita la marca y se queda. Big Picture también deja de mostrar RUNNING cuando los programas de un juego llevan
+1,5 s cerrados, aunque Jugar ya no lo estuviera esperando (el SteamStub de Stray abrió `steam://run`, que trajo Big
+Picture por encima del juego). Registro: `PWSTEAM play ended_unwatched app=... programs=... reply=...`.
 ### Elegir el ejecutable
 
 Desde el 2026-11-29 la página de un juego de Steam instalado tiene un botón EXECUTABLE que edita lo que arranca Jugar, igual que Editar en un juego no-Steam. La entrada de Steam no siempre es el programa a arrancar: la de GTA IV es el lanzador de Rockstar, `PlayGTAIV.exe`, y una copia con downgrade tiene que arrancar `GTAIV\GTAIV.exe`. La pantalla tiene tres filas: Program (el explorador abre en la carpeta del juego, que aparece primera como "Game folder"; solo se acepta un PE dentro de la carpeta del juego), Start in (se escribe; por defecto la carpeta del programa, la del juego o una dentro de ella) y Launch options (se escriben; reemplazan los argumentos de Steam). Elegir un exe que también es una entrada de Steam trae los argumentos de esa entrada. SAVE guarda la elección; USE STEAM'S vuelve a la entrada de Steam.
@@ -125,8 +132,10 @@ ColdClient no puede darle al juego el ticket firmado de Valve, salida 51), `Skyr
 
 Una instalación nueva también lee los archivos del propio juego para hacer lo que Steam hace al instalar:
 
-- SteamStub en un `.exe` de la carpeta del juego que no es una de las entradas de Steam marca el registro como SteamStub
-  (Skyrim SE: la entrada es el launcher, `SkyrimSE.exe` tiene el stub), así Online no le pone `SteamAppId`. Registro:
+- SteamStub en un `.exe` de la carpeta del juego o de sus subcarpetas que no es una de las entradas de Steam marca el
+  registro como SteamStub, así Online no le pone `SteamAppId`. Skyrim SE: la entrada es el launcher, `SkyrimSE.exe` tiene
+  el stub. Stray: la entrada `Stray.exe` arranca `Hk_project\Binaries\Win64\Stray-Win64-Shipping.exe`, que lo tiene. No
+  se leen los redistribuibles ni los instaladores de Steam, y se leen como mucho 32 ejecutables. Registro:
   `PWSTEAM install steamstub folder_exes=…`.
 - La sección "Registry" de `installscript.vdf` pasa a ser la [semilla de registro](STEAM_REGISTRY_SEEDS-es.md) del
   juego, y sus "Copy Folders" (`%INSTALLDIR%` a `%USER_MYDOCS%`) se copian a Documents del usuario de Wine sin

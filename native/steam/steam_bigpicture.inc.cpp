@@ -1027,6 +1027,36 @@ bool WaitForGame(Shell& shell) {
   return ended;
 }
 
+// A game that ended while nothing waited on it is not RUNNING any more (hardware 2026-12-11: Stray's SteamStub opened
+// steam://run, whose steam-open brought Big Picture back over the game, and Stray closed 4 s later, leaving RESUME
+// GAME on its page). The same test as WaitForGame's, held for 1.5 s so a launcher handing over to its game is not
+// taken for an end. Called by the screens' loops; true when it cleared the game.
+bool ReapEndedGame(Shell& shell) {
+  static std::chrono::steady_clock::time_point gone_since{};
+  if (!shell.running_app) {
+    gone_since = {};
+    return false;
+  }
+  unsigned value = 0;
+  const int programs = OpenPrograms();
+  const int state = LaunchReply(shell.running_token, &value);
+  const bool gone = programs < 0 ? state == 2 : programs <= shell.running_baseline;
+  const auto now = std::chrono::steady_clock::now();
+  if (!gone) {
+    gone_since = {};
+    return false;
+  }
+  if (gone_since == std::chrono::steady_clock::time_point{}) gone_since = now;
+  if (now - gone_since < std::chrono::milliseconds(1500)) return false;
+  gone_since = {};
+  note("PWSTEAM play ended_unwatched app=%u programs=%d reply=%d", shell.running_app, programs, state);
+  shell.running_app = 0;
+  ReleaseSteamHost();
+  if (shell.online_token) OnlineReply(shell.online_token, "ended");
+  shell.online_token = 0;
+  return true;
+}
+
 // What a start through Explorer came to: started, ended, how long it ran, and Explorer's last reply value (the
 // exit code once it ended).
 struct LaunchOutcome {
@@ -1177,6 +1207,8 @@ bool SetUpColdClient(const Game& game, const orbisdesk::InstalledRecord& record,
 // rewritten only when it changes.
 constexpr char kLaunchPlanDir[] = DATA_DIR "/launch";
 constexpr char kLaunchModeFile[] = ".orbisdesk-launch-mode.txt";
+// next to it when OrbisDesk put the mode in (the default, SteamStub's Online), not the user: a later default may replace it
+constexpr char kLaunchModeAutoFile[] = ".orbisdesk-launch-mode-auto.txt";
 
 struct LaunchPlan {
   bool ok = false;
@@ -1433,7 +1465,22 @@ int RecommendedLaunchMode(const orbisdesk::InstalledRecord& record) {
   return kModeDirect;
 }
 
-bool UserChoseLaunchMode(const std::string& root) { return orbisdesk::PathExists(root + "/" + kLaunchModeFile); }
+// the user chose the mode in the game's folder; one OrbisDesk put in by itself (kLaunchModeAutoFile) is not a choice
+// (hardware 2026-12-11: Stray's first install set the API emulator, and its SteamStub found later kept it as "yours")
+bool UserChoseLaunchMode(const std::string& root) {
+  return orbisdesk::PathExists(root + "/" + kLaunchModeFile) && !orbisdesk::PathExists(root + "/" + kLaunchModeAutoFile);
+}
+
+// the mode named in the game's folder, -1 without one
+int SavedLaunchMode(const std::string& root) {
+  std::string saved;
+  int error = 0;
+  if (!ReadAll(root + "/" + kLaunchModeFile, &saved, &error)) return -1;
+  while (!saved.empty() && (saved.back() == '\n' || saved.back() == '\r')) saved.pop_back();
+  for (int mode = 0; mode < kModeCount; ++mode)
+    if (saved == kModeNames[mode]) return mode;
+  return -1;
+}
 
 void NoteLaunchMode(std::uint32_t app, const std::string& root, const orbisdesk::InstalledRecord& record) {
   trace_note("PWSTEAM launch_mode app=%u mode=%s recommended=%s source=%s", app, kModeNames[CurrentLaunchMode(root)],
@@ -1468,7 +1515,7 @@ bool ShortcutThroughLauncher(std::uint32_t app, const std::string& root) {
 }
 
 bool LaunchModeMenu(const Game& game, const bp::GameView& page, const orbisdesk::InstalledRecord& record);
-bool ApplyLaunchMode(const Game& game, const orbisdesk::InstalledRecord& record, int selected);
+bool ApplyLaunchMode(const Game& game, const orbisdesk::InstalledRecord& record, int selected, bool automatic = false);
 int ApplyPendingLaunchMode(const Game& game, bool with_default = true);
 std::string LaunchModesPath(std::uint32_t app, const char* suffix);
 void AskLibraryRefresh(Shell& shell);
@@ -1888,7 +1935,10 @@ bool PlayGame(Shell& shell, const Game& game, const std::string& extra_arguments
   RemoveLegacySteamDll(root);  // another mode: the copy Online made goes
   const bool full_emulation = ReadColdClient(root).on;  // the game's launch mode
   if (record.steamstub && !full_emulation && !orbisdesk::ReadLaunchOverride(root).set) {
-    StorageMessage("PLAY\n" + game.name + "\n" WARN_LINE "STEAMSTUB DRM: DIRECT MODE CANNOT PASS THIS CHECK. PRESS "
+    // the mode in effect by name: Direct and the API emulator both stop here (hardware 2026-12-11: Stray in the
+    // emulator was told "Direct")
+    StorageMessage("PLAY\n" + game.name + "\n" WARN_LINE "STEAMSTUB DRM: " + Upper(kModeLabels[CurrentLaunchMode(root)]) +
+                   " CANNOT PASS THIS CHECK. PRESS "
                    "TRIANGLE AND CHOOSE VALVE STEAM (ONLINE).");
     return false;
   }
@@ -2243,7 +2293,7 @@ bool LaunchModeMenu(const Game& game, const bp::GameView& page, const orbisdesk:
 
 // Puts `selected` in effect for the game: Triangle's choice (LaunchModeMenu, after its confirmations) or the one the
 // overlay's STEAM tab kept while the game ran (05.84, LaunchAndWait). True when the mode changed.
-bool ApplyLaunchMode(const Game& game, const orbisdesk::InstalledRecord& record, int selected) {
+bool ApplyLaunchMode(const Game& game, const orbisdesk::InstalledRecord& record, int selected, bool automatic) {
   const std::string root = GameRoot(game.app);
   if (root.empty() || selected < 0 || selected >= kModeCount) return false;
   auto cold = ReadColdClient(root);
@@ -2291,6 +2341,8 @@ bool ApplyLaunchMode(const Game& game, const orbisdesk::InstalledRecord& record,
     // the choice, kept in the game's folder; then the plan and the shortcuts follow it. 05.87: an older choice the
     // overlay kept in <app>.next goes, so the next Play does not put it back over this one
     const bool written = WriteText(root + "/" + kLaunchModeFile, std::string(kModeNames[selected]) + "\n", 0644);
+    if (automatic) WriteText(root + "/" + kLaunchModeAutoFile, "auto\n", 0644);
+    else unlink((root + "/" + kLaunchModeAutoFile).c_str());
     if (selected != kModeOnline) RemoveLegacySteamDll(root);
     unlink(LaunchModesPath(game.app, ".next").c_str());
     RefreshLaunchPlan(game.app);
@@ -2417,9 +2469,13 @@ std::string SteamStubInstallLines(const Game& game, const std::string& root) {
     return lines + "LAUNCH MODE: VALVE STEAM (ONLINE). PLAY STARTS IT.\n";
   }
   if (chosen) {
-    note("PWSTEAM steamstub_install app=%u mode=%s chosen=1 set=0", game.app, kModeNames[current]);
-    return lines + WARN_LINE "LAUNCH MODE: " + Upper(kModeLabels[current]) + ", YOUR CHOICE, KEPT. " +
-           (current == kModeCompat ? "IT IS EXPERIMENTAL FOR STEAMSTUB GAMES" : "IT CANNOT START THIS GAME") +
+    // the mode the user named: a verification has the game's own DLLs back until the emulator goes on again after
+    // this page, so the files alone read Direct (hardware 2026-12-11, Stray in the API emulator)
+    const int saved = SavedLaunchMode(root);
+    const int shown = saved >= 0 ? saved : current;
+    note("PWSTEAM steamstub_install app=%u mode=%s chosen=1 set=0", game.app, kModeNames[shown]);
+    return lines + WARN_LINE "LAUNCH MODE: " + Upper(kModeLabels[shown]) + ", YOUR CHOICE, KEPT. " +
+           (shown == kModeCompat ? "IT IS EXPERIMENTAL FOR STEAMSTUB GAMES" : "IT CANNOT START THIS GAME") +
            ". TO CHANGE IT: " + how + "\n";
   }
   const std::string unavailable = LaunchModeUnavailable(kModeOnline, root, record);
@@ -2427,7 +2483,7 @@ std::string SteamStubInstallLines(const Game& game, const std::string& root) {
     note("PWSTEAM steamstub_install app=%u mode=%s chosen=0 set=0 online_unavailable=1", game.app, kModeNames[current]);
     return lines + WARN_LINE "VALVE STEAM (ONLINE) CANNOT BE SET: " + unavailable + ".\n";
   }
-  const bool set = ApplyLaunchMode(game, record, kModeOnline);
+  const bool set = ApplyLaunchMode(game, record, kModeOnline, true);
   note("PWSTEAM steamstub_install app=%u mode=%s chosen=0 set=%d", game.app, kModeNames[current], set);
   if (!set) return lines + WARN_LINE "THE LAUNCH MODE COULD NOT BE SET TO VALVE STEAM (ONLINE). " + how + "\n";
   lines += "LAUNCH MODE SET TO VALVE STEAM (ONLINE): PLAY STARTS IT. TRIANGLE ON THE GAME'S PAGE CHANGES IT.\n";
@@ -2452,7 +2508,7 @@ int ApplyPendingLaunchMode(const Game& game, bool with_default) {
   const bool readable = !root.empty() && orbisdesk::ReadInstallRecord(root, &record);
   if (pending < 0) {
     if (!with_default || !readable || (pending = DefaultLaunchMode(root, record)) < 0) return 0;
-    const bool applied = ApplyLaunchMode(game, record, pending);
+    const bool applied = ApplyLaunchMode(game, record, pending, true);
     note("PWSTEAM launch_mode default app=%u mode=%s applied=%d quiet=%d", game.app, kModeNames[pending], applied,
          steam_ui_quiet);
     return applied ? 1 : -1;
@@ -2638,6 +2694,7 @@ void GameScreen(Shell& shell, const Game& game) {
   trace_note("PWSTEAM bigpicture game_page open");
   for (;;) {
     if (CollectDownload(shell.installs, true)) RefreshGame(shell, game);
+    if (ReapEndedGame(shell)) RefreshGame(shell, game);
     // 05.87: a mode the overlay's STEAM tab chose for this closed game goes in now, so the page and the overlay agree
     // (not while one of its programs runs: its Steam files may be in use; the overlay applies it when it closes)
     if (!shell.running_app && orbisdesk::PathExists(LaunchModesPath(game.app, ".next"))) {
@@ -3371,6 +3428,7 @@ bool BigPictureShell(Context& context, const playden::StoredSession& session, Li
                        STEAM_UI_LEFT | STEAM_UI_RIGHT | STEAM_UI_L1 | STEAM_UI_R1 | STEAM_UI_OPTIONS;
   while (exit == kStay) {
     if (CollectDownload(installs, true)) Refresh(shell);
+    ReapEndedGame(shell);
     TakeLibraryRefresh(shell);
     if (shell.nonsteam_dirty) {
       shell.nonsteam_dirty = false;

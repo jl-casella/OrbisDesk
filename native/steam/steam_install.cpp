@@ -1107,15 +1107,27 @@ void NewInstallDefaults(const std::string& root, std::uint32_t app, const std::m
   }
 }
 
-// SteamStub on an executable in the game's folder that is not one of Steam's entries (Skyrim SE: the entry is the
-// launcher, SkyrimSE.exe has the stub, run-0247): the record says so, and so does Online's environment.
+// SteamStub on an executable in the game's folder that is not one of Steam's entries: the record says so, and so does
+// Online's environment. Skyrim SE: the entry is the launcher, SkyrimSE.exe in the root has the stub (run-0247).
+// Stray (Unreal, 2026-12-11): the entry Stray.exe starts Hk_project\Binaries\Win64\Stray-Win64-Shipping.exe, which
+// has the stub, so subfolders count too; Steam's redistributables and installers are left out.
+bool RedistributableExe(const std::string& key) {
+  for (const char* part : {"_commonredist/", "redist/", "redistributable", "directx/", "vcredist", "dotnet", "physx",
+                           "unins", "setup.exe", "crashreportclient"})
+    if (key.find(part) != std::string::npos) return true;
+  return false;
+}
 unsigned FolderSteamStub(const std::string& root, const std::map<std::string, Placement>& files,
                          const std::vector<Launch>& launches, NoteFn note) {
   unsigned found = 0, read = 0;
   for (const auto& [key, placed] : files) {
-    if (key.find('/') != std::string::npos || key.size() < 5 || key.compare(key.size() - 4, 4, ".exe")) continue;
+    if (key.size() < 5 || key.compare(key.size() - 4, 4, ".exe") || RedistributableExe(key)) continue;
     bool entry = false;
-    for (const auto& launch : launches) entry = entry || Lower(launch.executable) == key;
+    for (const auto& launch : launches) {
+      std::string exe = Lower(launch.executable);
+      std::replace(exe.begin(), exe.end(), '\\', '/');
+      entry = entry || exe == key;
+    }
     if (entry || read >= 32) continue;
     LaunchCheck check;
     ReadExecutable(root + "/" + placed.file->path, &check, 100 + read++, note);

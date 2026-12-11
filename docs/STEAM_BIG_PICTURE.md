@@ -92,6 +92,13 @@ rewritten. A mode chosen by hand, Direct included, stays. A SteamStub game is no
 because Online needs Valve's sign-in. A record that needs a Verify is not switched either. Log:
 `PWSTEAM launch_mode default app=... mode=api applied=... quiet=...`.
 
+A mode OrbisDesk put in by itself (this default, or Online from the SteamStub install page) also leaves
+`.orbisdesk-launch-mode-auto.txt` in the game's folder. It is not a choice: when a later install or Verify finds
+SteamStub, the install page switches such a game to Online, while a mode chosen with Triangle removes the marker and
+stays. Big Picture also stops showing RUNNING once a game's programs have been gone for 1.5 s, even when Play was no
+longer waiting on it (Stray's SteamStub opened `steam://run`, which brought Big Picture back over the game). Log:
+`PWSTEAM play ended_unwatched app=... programs=... reply=...`.
+
 ### Choosing the executable
 
 Since 2026-11-29 an installed Steam game's page has an EXECUTABLE button that edits what Play starts the way Edit does for a non-Steam game. Steam's entry is not always the program to start: GTA IV's is Rockstar's launcher, `PlayGTAIV.exe`, and a downgraded copy has to start `GTAIV\GTAIV.exe`. The screen has three rows: Program (the browser opens in the game's folder, listed first as "Game folder"; only a PE inside the game's folder is accepted), Start in (typed; the program's folder by default, the game's folder or one inside it), and Launch options (typed; they replace Steam's arguments). Choosing an exe that is also one of Steam's entries brings that entry's arguments. SAVE keeps the choice; USE STEAM'S goes back to Steam's entry.
@@ -123,8 +130,10 @@ relocations and restarts the title alone, taking Online's client host with it), 
 
 A new install also reads the game's own files for what Steam does at install:
 
-- SteamStub on an `.exe` in the game's folder that is not one of Steam's entries marks the record as SteamStub (Skyrim SE:
-  the entry is the launcher, `SkyrimSE.exe` has the stub), so Online does not set `SteamAppId` for it. Log:
+- SteamStub on an `.exe` in the game's folder or its subfolders that is not one of Steam's entries marks the record as
+  SteamStub, so Online does not set `SteamAppId` for it. Skyrim SE: the entry is the launcher, `SkyrimSE.exe` has the
+  stub. Stray: the entry `Stray.exe` starts `Hk_project\Binaries\Win64\Stray-Win64-Shipping.exe`, which has it.
+  Steam's redistributables and installers are not read, and at most 32 executables are. Log:
   `PWSTEAM install steamstub folder_exes=…`.
 - `installscript.vdf`'s "Registry" section becomes the game's [registry seed](STEAM_REGISTRY_SEEDS.md), and its
   "Copy Folders" (`%INSTALLDIR%` into `%USER_MYDOCS%`) are copied into the Wine user's Documents without replacing a
