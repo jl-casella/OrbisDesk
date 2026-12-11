@@ -1712,10 +1712,31 @@ install_text+=''.join(install_line('P',p) for p in CONSOLE_OWNED_FILES)
 install_text+=''.join(install_line('V',v) for v in vcrt_files)
 install_text+=''.join(install_line('D',d) for d in runtime_directories)
 install_text+=''.join(install_line('F','%s %d %s'%(e['sha256'],e['bytes'],path)) for path,e in runtime_files.items())
+# The package carries the runtime as one file, runtime.pack, holding each distinct content once (an L line: its
+# SHA-256 and offset), not as 3,800 files: the package's file system rounds every file up to a 64 KB block (about
+# 170 MB over the runtime's small files), and about 110 MB are the same bytes under a second name (Wine Mono's
+# 4.5 and gac assemblies, the VC++ fallback copies, the .nls tables, the dxvk_ DLLs). The launcher copies each
+# file out of the pack by its range and checks its SHA-256 (native/hw_install.h). user.reg stays a file of its
+# own: the launcher merges it from the package in place (hw_install_user_reg).
+PACK_IN_PLACE={'wine-prefix/user.reg'}
+for path in PACK_IN_PLACE:
+    if path not in runtime_files:raise SystemExit('runtime file the launcher reads in place is missing: '+path)
+runtime_pack=work/'runtime.pack';packed_at={};pack_bytes=0
+if not args.runtime_outside_package:
+    with runtime_pack.open('wb') as pack:
+        for path,e in runtime_files.items():
+            if path in PACK_IN_PLACE or e['sha256'] in packed_at:continue
+            body=(data/path).read_bytes()
+            if hashlib.sha256(body).hexdigest()!=e['sha256']:raise SystemExit('runtime file changed while packing: '+path)
+            packed_at[e['sha256']]=pack_bytes;pack.write(body);pack_bytes+=len(body)
+install_text+=''.join(install_line('L','%s %d'%(digest,offset)) for digest,offset in packed_at.items())
 install_text+=''.join(install_line('O',o) for o in obsolete_files)
 install_txt=work/'install.txt';install_txt.write_bytes(install_text.encode('utf-8'))
 embedded={} if args.runtime_outside_package else {
-    **{'runtime/'+path:data/path for path in runtime_files},'runtime/install.json':install_json,'runtime/install.txt':install_txt}
+    'runtime/runtime.pack':runtime_pack,**{'runtime/'+path:data/path for path in sorted(PACK_IN_PLACE)},
+    'runtime/install.json':install_json,'runtime/install.txt':install_txt}
+print(json.dumps({'runtime_pack_mb':round(pack_bytes/2**20,1),'runtime_pack_contents':len(packed_at),
+                  'runtime_files':len(runtime_files),'duplicate_mb':round((install['bytes']-pack_bytes)/2**20,1)}))
 # alpha-1: nothing of the build PC in what ships. Its checkout and home paths (compilers' __FILE__ and debug
 # strings: -ffile-prefix-map in the builders) and its user's profile, in the runtime and the ELF.
 identity_hits=[]
@@ -1765,7 +1786,8 @@ manifest['user_reg_reset']=user_reg_reset
 manifest['vcrt_fallback']={'doc':'docs/VCRUNTIME_FALLBACK.md','files':vcrt_files,'copies':VCRT_FALLBACK_DIR,
     'list':VCRT_FALLBACK_LIST,'list_sha256':runtime_files[VCRT_FALLBACK_LIST]['sha256'],
     'rule':'a prefix copy that is not a Wine builtin is kept; a missing one is restored from the copies on every start'}
-manifest['runtime_embedded']={'embedded':not args.runtime_outside_package,'install_json':'runtime/install.json','install_json_sha256':sha(install_json),'files':len(runtime_files),'bytes':install['bytes']}
+manifest['runtime_embedded']={'embedded':not args.runtime_outside_package,'install_json':'runtime/install.json','install_json_sha256':sha(install_json),'files':len(runtime_files),'bytes':install['bytes'],
+    'pack':{'path':'runtime/runtime.pack','bytes':pack_bytes,'contents':len(packed_at),'in_place':sorted(PACK_IN_PLACE)}}
 manifest['performance_diagnostics']={'enabled':args.performance_diagnostics,
     'empty_submit':'asynchronous GFX flush CS, original CPU fallback for other queues or explicit control',
     'cpu_control_file':'/data/orbisdesk/perf-empty-submit-cpu.txt',
