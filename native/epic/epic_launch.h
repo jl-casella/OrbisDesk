@@ -26,12 +26,15 @@ struct SignInFacts {
 // What Epic's launcher adds after the game's own arguments (Legendary and Playden give the same):
 // -AUTH_LOGIN=unused -AUTH_PASSWORD=<code> -AUTH_TYPE=exchangecode -epicapp=<app> -epicenv=Prod -EpicPortal
 // -epicusername=<name> -epicuserid=<account> -epiclocale=<locale> -epicsandboxid=<namespace>
+// [-epicdeploymentid=<deployment>]: Epic Online Services start only with both ids (a Unity game's EOS plugin gives up
+// with the sandbox alone: "only one of -epicsandboxid / -epicdeploymentid was given").
 std::string SignInArguments(const InstallRecord& record, const SignInFacts& facts);
 
 struct LaunchSignIn {
   enum class Status { kOk, kSignedOut, kNetwork, kRejected, kCanceled };
   Status status = Status::kNetwork;
   std::string arguments;  // kOk: SignInArguments(...); wiped on destruction
+  bool learned_deployment = false;  // the record lacked its deployment id and now has it: save the record
   LaunchSignIn() = default;
   LaunchSignIn(const LaunchSignIn&) = default;
   LaunchSignIn& operator=(const LaunchSignIn&) = default;
@@ -40,8 +43,9 @@ struct LaunchSignIn {
 const char* LaunchSignInName(LaunchSignIn::Status status);
 
 // Asks Epic for an exchange code with the account's access token and returns the sign-in arguments for `record`.
-// `log` gets PWEPIC lines without the code.
-LaunchSignIn PrepareSignIn(Account& account, const InstallRecord& record, const playden::epic::Transport& transport,
+// A record without its deployment id (installed before it was kept) gets it from Epic's manifest location, as the
+// install did. `log` gets PWEPIC lines without the code.
+LaunchSignIn PrepareSignIn(Account& account, InstallRecord& record, const playden::epic::Transport& transport,
                            const std::atomic<bool>& cancel, const std::function<void(const std::string&)>& log);
 
 }  // namespace orbisdesk::epic

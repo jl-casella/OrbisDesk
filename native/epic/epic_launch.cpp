@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "epic_launch.h"
 
+#include "epic/api.h"
 #include "epic/auth.h"
 #include "epic/client_config.h"
 #include "platform/secret.h"
@@ -36,6 +37,7 @@ std::string SignInArguments(const InstallRecord& record, const SignInFacts& fact
                     " -epicuserid=" + facts.account_id + " -epiclocale=" +
                     WindowsArgument(facts.locale.empty() ? "en" : facts.locale) +
                     " -epicsandboxid=" + WindowsArgument(record.namespace_id);
+  if (!record.deployment_id.empty()) out += " -epicdeploymentid=" + WindowsArgument(record.deployment_id);
   return out;
 }
 
@@ -52,7 +54,7 @@ const char* LaunchSignInName(LaunchSignIn::Status status) {
   return "?";
 }
 
-LaunchSignIn PrepareSignIn(Account& account, const InstallRecord& record, const playden::epic::Transport& transport,
+LaunchSignIn PrepareSignIn(Account& account, InstallRecord& record, const playden::epic::Transport& transport,
                            const std::atomic<bool>& cancel, const std::function<void(const std::string&)>& log) {
   LaunchSignIn out;
   const auto say = [&](const std::string& line) {
@@ -82,6 +84,16 @@ LaunchSignIn PrepareSignIn(Account& account, const InstallRecord& record, const 
       return out;
     }
     if (code.kind == pe::ExchangeCodeResult::Kind::kOk && !code.code.empty()) {
+      if (record.deployment_id.empty() && !record.catalog_item_id.empty()) {
+        const pe::ManifestLocationResult where = pe::FetchManifestLocation(
+            http, config, record.namespace_id, record.catalog_item_id, record.app_name, work.token, cancel);
+        if (where.status == pe::ApiStatus::kOk && !where.location.deployment_id.empty()) {
+          record.deployment_id = where.location.deployment_id;
+          out.learned_deployment = true;
+        }
+        say("PWEPIC play deployment status=" + std::to_string(static_cast<int>(where.status)) +
+            " http=" + std::to_string(where.http_status) + " found=" + (out.learned_deployment ? "1" : "0"));
+      }
       SignInFacts facts;
       facts.exchange_code = code.code;
       facts.account_id = work.account_id;

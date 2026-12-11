@@ -94,6 +94,7 @@ std::string EncodeInstallRecord(const InstallRecord& r) {
   line("title", r.title);
   line("build_version", r.build_version);
   line("manifest_sha1", r.manifest_sha1);
+  if (!r.deployment_id.empty()) line("deployment_id", r.deployment_id);
   line("launch_exe", r.launch_exe);
   line("launch_working_dir", r.launch_working_dir);
   line("launch_arguments", r.launch_arguments);
@@ -128,6 +129,7 @@ std::optional<InstallRecord> DecodeInstallRecord(const std::string& text) {
     else if (key == "title") r.title = value;
     else if (key == "build_version") r.build_version = value;
     else if (key == "manifest_sha1") r.manifest_sha1 = value;
+    else if (key == "deployment_id") r.deployment_id = value;
     else if (key == "launch_exe") r.launch_exe = value;
     else if (key == "launch_working_dir") r.launch_working_dir = value;
     else if (key == "launch_arguments") r.launch_arguments = value;
@@ -290,6 +292,7 @@ InstallOutcome RunInstall(Account& account, const InstallJob& job, const Install
   record.title = job.title;
   record.build_version = outcome.build_version;
   record.manifest_sha1 = outcome.manifest_sha1;
+  record.deployment_id = outcome.deployment_id;
   record.launch_exe = outcome.launch_exe;
   record.launch_working_dir = outcome.launch_working_dir;
   record.launch_arguments = outcome.launch_arguments;

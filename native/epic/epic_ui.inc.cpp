@@ -427,7 +427,7 @@ void EpicDelete(Shell& shell, const Game& game, const std::string& root, bool in
 bool EpicPlay(Shell& shell, const Game& game) {
   orbisdesk::GameStorage storage;
   const std::string root = EpicFindRoot(shell, game, true, &storage);
-  const auto record = root.empty() ? std::nullopt : oe::ReadInstallRecord(root);
+  auto record = root.empty() ? std::nullopt : oe::ReadInstallRecord(root);
   if (!record) {
     StorageMessage("PLAY\n" + game.name + "\nTHE GAME IS NOT ON A DRIVE THAT IS CONNECTED NOW.");
     return false;
@@ -458,6 +458,7 @@ bool EpicPlay(Shell& shell, const Game& game) {
   oe::LaunchSignIn sign_in = oe::PrepareSignIn(*epic_account, *record, playden::epic::ClientTransport(shell.context.ca),
                                                no_cancel, [](const std::string& line) { note("%s", line.c_str()); });
   const bool signed_in = sign_in.status == oe::LaunchSignIn::Status::kOk;
+  if (sign_in.learned_deployment) note("PWEPIC play record deployment saved=%d", oe::WriteInstallRecord(root, *record));
   if (signed_in) {
     entry.arguments += (entry.arguments.empty() ? "" : " ") + sign_in.arguments;
   } else {
@@ -475,8 +476,9 @@ bool EpicPlay(Shell& shell, const Game& game) {
       return false;
     }
   }
-  note("PWEPIC play start image=%s sign_in=%s can_run_offline=%d ownership_token=%d", entry.image.c_str(),
-       oe::LaunchSignInName(sign_in.status), record->can_run_offline, record->ownership_token);
+  note("PWEPIC play start image=%s sign_in=%s deployment=%d can_run_offline=%d ownership_token=%d", entry.image.c_str(),
+       oe::LaunchSignInName(sign_in.status), !record->deployment_id.empty(), record->can_run_offline,
+       record->ownership_token);
   const auto outcome = LaunchAndWait(shell, game, entry);
   playden::platform::ZeroizeSecret(entry.arguments);
   note("PWEPIC play end started=%d ended=%d seconds=%lld state=%d value=%u", outcome.started, outcome.ended,

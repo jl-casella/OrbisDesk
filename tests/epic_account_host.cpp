@@ -97,6 +97,10 @@ struct FakeEpic {
       ++kills;
       return Reply(204, "");
     }
+    if (has("/launcher/api/public/assets/v2/platform/Windows/namespace/"))  // a manifest location, with its sidecar
+      return Reply(200, "{\"elements\":[{\"hash\":\"0123456789abcdef0123456789abcdef01234567\",\"buildVersion\":\"1\","
+                        "\"manifests\":[{\"uri\":\"https://cdn.example/Builds/x/m.manifest\"}],"
+                        "\"sidecar\":{\"config\":\"{\\\"deploymentId\\\":\\\"dep0123\\\"}\"}}]}");
     if (has("/launcher/api/public/assets/Windows"))
       return Reply(200, std::string("[") +
                             "{\"appName\":\"Game1\",\"buildVersion\":\"1\",\"catalogItemId\":\"" + kGame1 +
@@ -283,6 +287,7 @@ int main(int argc, char** argv) {
       oe::InstallRecord record;
       record.app_name = "1fb35ad93dd64570a1a8b08525ea83de";
       record.namespace_id = "8549e5bffe744f67933bf4f8689030c4";
+      record.catalog_item_id = kGame1;
       std::vector<std::string> lines;
       const auto transport = [&fake](const HttpRequest& request, const std::atomic<bool>& cancel) {
         return fake(request, cancel);
@@ -292,7 +297,13 @@ int main(int argc, char** argv) {
       CHECK(sign_in.arguments == "-AUTH_LOGIN=unused -AUTH_PASSWORD=EXCHANGE-SECRET -AUTH_TYPE=exchangecode "
                                  "-epicapp=1fb35ad93dd64570a1a8b08525ea83de -epicenv=Prod -EpicPortal "
                                  "-epicusername=\"Player One\" -epicuserid=" + std::string(kAccount) +
-                                 " -epiclocale=en -epicsandboxid=8549e5bffe744f67933bf4f8689030c4");
+                                 " -epiclocale=en -epicsandboxid=8549e5bffe744f67933bf4f8689030c4"
+                                 " -epicdeploymentid=dep0123");
+      CHECK(sign_in.learned_deployment && record.deployment_id == "dep0123");
+      // a record that has its deployment id isn't asked again, and keeps it through a save
+      CHECK(!oe::PrepareSignIn(account, record, transport, go, nullptr).learned_deployment);
+      const auto again = oe::DecodeInstallRecord(oe::EncodeInstallRecord(record));
+      CHECK(again && again->deployment_id == "dep0123");
       for (const auto& line : lines) CHECK(line.find("EXCHANGE-SECRET") == std::string::npos);  // never logged
       CHECK(oe::PrepareSignIn(account, record, transport, stop, nullptr).status == oe::LaunchSignIn::Status::kCanceled);
       oe::InstallRecord empty;
