@@ -1249,8 +1249,10 @@ static int reg_sync_default(char *out,size_t *used,size_t capacity,const char *b
 static void merge_system_reg(void)
 {
     static const char live_path[]="/data/wine-prefix/system.reg",build_path[]="/data/wine-prefix/system.reg.build",
-                      temp_path[]="/data/wine-prefix/system.reg.merge",marker_path[]=HW_DIR "/system-reg-merged.txt";
-    /* Add general build keys once: Wine does not save every key back (value-less parents, device
+                      temp_path[]="/data/wine-prefix/system.reg.merge",
+                      marker_path[]=HW_DIR "/system-reg-merged-" HW_VERSION ".txt";
+    /* Add general build keys once per app version (a new package can add registry seeds; merging at each start
+     * would rewrite system.reg every launch): Wine does not save every key back (value-less parents, device
      * keys it enumerates again). The two configured URL handlers are synchronized separately. */
     int marker=open(marker_path,O_RDONLY),already_done=marker>=0;
     if(marker>=0) close(marker);

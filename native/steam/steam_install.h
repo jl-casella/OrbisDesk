@@ -120,33 +120,13 @@ FreeSpace MeasureFreeSpace(const std::string& path);
 // offset; false when they can't be read). check->pe says whether it read as a PE image.
 bool ParsePe(const std::function<bool(std::uint8_t*, std::size_t, std::uint64_t)>& read, LaunchCheck* check);
 
-// What RunInstall can start from (steam_install.cpp): the depot keys, servers, manifests and the
-// executables' chunks the precheck fetched.
-struct Prepared;
-
-// SteamStub before the download: the depot manifests, then only the chunks under each listed
-// executable's headers and section table (the first chunk, as a rule). Nothing is written to disk.
-// Detection only: nothing here removes or works around the DRM.
-struct Precheck {
-  bool ran = false;        // at least one executable was read as a PE image
-  bool steamstub = false;  // every executable read has SteamStub's .bind section (no shortcut could be made)
-  std::string arch;        // the first executable's, "" when not read
-  std::uint64_t fetched = 0;        // compressed chunk bytes fetched
-  std::vector<LaunchCheck> checks;  // one per distinct executable Steam lists (up to four)
-  std::string failure;              // why it didn't run (user-facing, hw_text's letters)
-  std::shared_ptr<Prepared> prepared;  // for RunInstall, which then fetches none of it again
-};
-Precheck PrecheckExecutables(const std::string& ca, playden::steam::CmClient& cm, const playden::StoredSession& session,
-                             const InstallPlan& plan, const std::atomic<bool>& cancel, NoteFn note);
-
 // Installs `plan` into `root` (created when missing). Runs on the caller's thread; `cancel` stops it
 // between chunks, leaving what is in place for the next run. Without a free space measurement the
 // install stops before writing, unless `unmeasured_ok` (the user said to go on); a drive that fills up
-// then stops it with its own failure (ENOSPC). `precheck`: the precheck of this plan, whose keys,
-// manifests and chunks are used instead of fetching them again (may be null).
+// then stops it with its own failure (ENOSPC). SteamStub is read from the executables once they are in place.
 InstallResult RunInstall(const std::string& ca, playden::steam::CmClient& cm, const playden::StoredSession& session,
                          const InstallPlan& plan, const std::string& root, const std::atomic<bool>& cancel,
-                         bool unmeasured_ok, InstallProgress* progress, NoteFn note, const Precheck* precheck = nullptr,
+                         bool unmeasured_ok, InstallProgress* progress, NoteFn note,
                          const std::function<bool()>& storage_available = {});
 
 // Whether `root` holds a finished install (its record).
@@ -177,6 +157,15 @@ std::string RegistrySeedState(const std::string& root);
 std::string RegistrySeedPrefixId();
 bool SetRegistrySeedState(const std::string& root, const std::string& state);
 bool InitializeRegistrySeedState(const std::string& root, bool had_completed_install);
+// installscript.vdf's "Registry" section as a registry seed, as Steam writes it at install (HKEY_LOCAL_MACHINE in the
+// 32-bit view, %INSTALLDIR% = install_dir); empty when there is nothing to write. A new install arms it.
+std::string InstallScriptRegistrySeed(const std::string& script, const std::string& install_dir, unsigned* values);
+// `over`'s keys into `base`, by section: a key there is replaced in place, a new one goes after its section's last key,
+// a new section at the end. Keys and sections match in any letter case. CRLF lines.
+std::string MergeIni(const std::string& base, const std::string& over);
+// A game listed in steam_known_games.h kKnownSettings: its settings file in the Wine user's Documents, when it is not
+// there (the game's default file, its preset, the listed lines). True when written. Install and Play call it.
+bool WriteKnownSettings(const std::string& root, std::uint32_t app, NoteFn note);
 
 // Whether a file or folder exists, by opening it read-only. Not access(): in this title's libc it fails
 // for every path, existing or not (S4 01.09 on the console walked /data/orbisdesk/steam-games/<app> up

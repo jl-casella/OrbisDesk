@@ -12,7 +12,8 @@ import contextlib,pathlib,subprocess,sys
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 SOURCE=ROOT/'.deps/wine/source'
 # issue #143: Quartz's elementary MPEG-audio splitter and l3codecx's mp3dmod fallback (docs/OBLIVION_MP3.md)
-PATCHES=(ROOT/'patches/wine/0005-quartz-mp3-without-gstreamer.patch',)
+PATCHES=(ROOT/'patches/wine/0005-quartz-mp3-without-gstreamer.patch',
+         ROOT/'patches/wine/0006-msvproc-reject-undersized-video-buffers.patch')
 
 def _git(*args,check=False):
     return subprocess.run(['git','-C',str(SOURCE),*args],stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True,check=check)

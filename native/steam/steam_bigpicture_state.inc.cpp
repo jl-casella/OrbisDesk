@@ -125,14 +125,13 @@ bool DefaultInstallStorage(orbisdesk::GameStorage* storage) {
 // of its own while the screens stay usable (Big Picture only; the text client kept its progress page). Its
 // result is shown once it ends.
 struct Download {
-  // Valve's Steam client for games in Online mode (docs/STEAM_ONLINE.md), not a game: app stays 0, and plan,
-  // precheck and storage are unused
+  // Valve's Steam client for games in Online mode (docs/STEAM_ONLINE.md), not a game: app stays 0, and plan
+  // and storage are unused
   bool steam_client = false;
   std::uint32_t app = 0;
   std::string name, root, drive;
   orbisdesk::GameStorage storage;
   orbisdesk::InstallPlan plan;
-  orbisdesk::Precheck precheck;
   bool again = false, unmeasured_ok = false, emulator = false;
   std::atomic<bool> cancel{false}, done{false};
   orbisdesk::InstallProgress progress;
@@ -175,7 +174,6 @@ std::vector<FinishedDownload> finished_downloads;
 
 struct QueuedInstallOptions {
   std::string storage_id, language;
-  bool steamstub_ok = false;
   bool unmeasured_ok = false;
 };
 
@@ -199,7 +197,7 @@ bool SaveQueuedInstalls() {
     if (found == queued_install_options.end()) continue;
     const auto& options = found->second;
     text += std::to_string(app) + "\t" + options.storage_id + "\t" + options.language + "\t" +
-            (options.steamstub_ok ? "1" : "0") + "\t" + (options.unmeasured_ok ? "1" : "0") + "\n";
+            (options.unmeasured_ok ? "1" : "0") + "\n";
   }
   const bool options_saved = WriteText(kQueuedInstallOptionsFile, text, 0600);
   if (!ids_saved || !options_saved)
@@ -236,10 +234,10 @@ void LoadQueuedInstalls() {
     }
     char* tail = nullptr;
     const unsigned long app = fields.empty() ? 0 : strtoul(fields[0].c_str(), &tail, 10);
-    if (fields.size() == 5 && tail && *tail == '\0' && app > 0 && app <= UINT32_MAX &&
+    if (fields.size() == 4 && tail && *tail == '\0' && app > 0 && app <= UINT32_MAX &&
         std::find(queued_installs.begin(), queued_installs.end(), static_cast<std::uint32_t>(app)) != queued_installs.end()) {
       queued_install_options[static_cast<std::uint32_t>(app)] =
-          {fields[1], fields[2], fields[3] == "1", fields[4] == "1"};
+          {fields[1], fields[2], fields[3] == "1"};
     }
     if (end == std::string::npos) break;
     at = end + 1;
@@ -277,7 +275,7 @@ bool DownloadingApp(std::uint32_t app) { return download && download->app == app
 
 void StartDownload(Context& context, const playden::StoredSession& session, const Game& game,
                    orbisdesk::InstallPlan plan, const std::string& root, const orbisdesk::GameStorage& storage,
-                   bool unmeasured_ok, bool again, orbisdesk::Precheck precheck, bool emulator);
+                   bool unmeasured_ok, bool again, bool emulator);
 
 // ---- the Valve Steam host, which stays between Online games (docs/STEAM_ONLINE.md) ----
 // Signed in once, it takes the next game (steam-host.next) instead of signing in again. One game at a time: in_use

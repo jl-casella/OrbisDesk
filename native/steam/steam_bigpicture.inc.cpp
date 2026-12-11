@@ -38,7 +38,7 @@ void* DownloadThread(void* download_state) {
 
 void StartDownload(Context& context, const playden::StoredSession& session, const Game& game,
                    orbisdesk::InstallPlan plan, const std::string& root, const orbisdesk::GameStorage& storage,
-                   bool unmeasured_ok, bool again, orbisdesk::Precheck precheck, bool emulator) {
+                   bool unmeasured_ok, bool again, bool emulator) {
   download = std::make_unique<Download>();
   Download* d = download.get();
   d->app = game.app;
@@ -47,7 +47,6 @@ void StartDownload(Context& context, const playden::StoredSession& session, cons
   d->storage = storage;
   d->drive = DriveShort(storage);
   d->plan = std::move(plan);
-  d->precheck = std::move(precheck);
   d->again = again;
   d->unmeasured_ok = unmeasured_ok;
   d->emulator = emulator;
@@ -56,7 +55,7 @@ void StartDownload(Context& context, const playden::StoredSession& session, cons
   d->work = [d, g, &context, &session] {
     const orbisdesk::GameStorage where = d->storage;
     d->result = orbisdesk::RunInstall(context.ca, *context.cm, session, d->plan, d->root, d->cancel, d->unmeasured_ok,
-                                      &d->progress, note, d->again ? nullptr : &d->precheck,
+                                      &d->progress, note,
                                       [where] { return orbisdesk::GameStorageAvailable(where); });
     d->page = FinishInstall(*g, d->plan, d->root, d->storage, d->result, d->emulator);
     note("PWSTEAM download end ok=%d canceled=%d", d->result.ok, d->result.canceled);
@@ -1421,8 +1420,18 @@ bool ApiEmulatorPossible(const orbisdesk::InstalledRecord& record) {
   return record.format >= 2 && !record.steam_api_paths.empty();
 }
 
-// SteamStub: explicit startup compatibility; Steam API: the emulator; else Direct
+// A game listed in steam_known_games.h: its mode (kModeNames), -1 when not listed
+int KnownLaunchMode(std::uint32_t app) {
+  if (const char* name = orbisdesk::KnownLaunchModeName(app))
+    for (int mode = 0; mode < kModeCount; ++mode)
+      if (!strcmp(name, kModeNames[mode])) return mode;
+  return -1;
+}
+
+// A listed game: its mode (steam_known_games.h). SteamStub: explicit startup compatibility; Steam API: the
+// emulator; else Direct
 int RecommendedLaunchMode(const orbisdesk::InstalledRecord& record) {
+  if (const int known = KnownLaunchMode(record.app); known >= 0) return known;
   if (HasSteamStub(record)) return kModeOnline;
   if (record.steam_api && ApiEmulatorPossible(record)) return kModeApi;
   return kModeDirect;
@@ -1721,6 +1730,7 @@ bool ServeOnlineRequest(Shell& shell) {
   orbisdesk::InstalledRecord record;
   if (!orbisdesk::ReadInstallRecord(root, &record))
     return fail(game->name + "\nTHE GAME'S INSTALL RECORD COULD NOT BE READ. VERIFY IT WITH VERIFY AND UPDATE.");
+  orbisdesk::WriteKnownSettings(root, request.app, note);  // as Play does, for a tile, shortcut or steam://run
   // a Cloud game in another mode (launch plan "state=client"): started as its Play starts it, Cloud check and sync
   // included, with a steam://run's arguments; the reply comes from WaitForGame's end
   const bool cloud_start = CurrentLaunchMode(root) != kModeOnline && CloudRouted(request.app);
@@ -1848,6 +1858,8 @@ bool PlayGame(Shell& shell, const Game& game, const std::string& extra_arguments
     StorageMessage("PLAY\n" + game.name + "\nTHE GAME'S INSTALL RECORD COULD NOT BE READ. VERIFY IT WITH VERIFY AND UPDATE.");
     return false;
   }
+  // a known game's settings file, when the game would otherwise write its own defaults (steam_known_games.h)
+  orbisdesk::WriteKnownSettings(root, game.app, note);
   // 05.84: a mode the overlay's STEAM tab kept while the game ran from its tile or shortcut, not applied yet
   ApplyPendingLaunchMode(game);
   WriteLaunchModes(game);
@@ -2379,11 +2391,59 @@ int TakePendingLaunchMode(std::uint32_t app) {
 
 // 05.85: the mode a game starts in when nobody chose one. Direct, unless the game calls the Steam API: its own
 // steam_api then finds no Steam client and the game closes by itself (Balatro after ~9 s), so the API emulator, the
-// recommended mode, goes in. Online (SteamStub games) needs Valve's sign-in and stays a choice; -1 keeps the current mode.
+// recommended mode, goes in. Online (SteamStub games) needs Valve's sign-in and stays a choice, except for a game
+// listed in steam_known_games.h: its mode goes in whatever the mode in effect, when it can apply (Online: a Windows
+// executable to start). -1 keeps the current mode.
 int DefaultLaunchMode(const std::string& root, const orbisdesk::InstalledRecord& record) {
   if (UserChoseLaunchMode(root)) return -1;
+  if (const int known = KnownLaunchMode(record.app); known >= 0)
+    return known != CurrentLaunchMode(root) && LaunchModeUnavailable(known, root, record).empty() ? known : -1;
   if (CurrentLaunchMode(root) != kModeDirect || RecommendedLaunchMode(record) != kModeApi) return -1;
   return LaunchModeUnavailable(kModeApi, root, record).empty() ? kModeApi : -1;
+}
+
+// The end of an install whose executables have SteamStub (FinishInstall, on the download's thread): the result page's
+// SteamStub lines. Nobody chose a mode: Valve Steam (Online) goes in, so Play starts the game. A mode chosen before
+// stays, with how to change it. Online that can't apply says why.
+std::string SteamStubInstallLines(const Game& game, const std::string& root) {
+  std::string lines = WARN_LINE "THIS GAME HAS STEAMSTUB DRM: DIRECT MODE CANNOT START IT. VALVE STEAM (ONLINE) STARTS IT "
+                      "WITH YOUR SIGNED-IN STEAM ACCOUNT, WHICH THE GAME STILL CHECKS.\n";
+  const std::string how = "TRIANGLE ON THE GAME'S PAGE - LAUNCH MODE - VALVE STEAM (ONLINE).";
+  orbisdesk::InstalledRecord record;
+  if (!orbisdesk::ReadInstallRecord(root, &record)) {
+    note("PWSTEAM steamstub_install app=%u record=0", game.app);
+    return lines + WARN_LINE "THE LAUNCH MODE WAS NOT CHANGED: THE INSTALL RECORD COULD NOT BE READ. " + how + "\n";
+  }
+  const int current = CurrentLaunchMode(root);
+  const bool chosen = UserChoseLaunchMode(root);
+  if (current == kModeOnline) {
+    note("PWSTEAM steamstub_install app=%u mode=online chosen=%d set=0", game.app, chosen);
+    return lines + "LAUNCH MODE: VALVE STEAM (ONLINE). PLAY STARTS IT.\n";
+  }
+  if (chosen) {
+    note("PWSTEAM steamstub_install app=%u mode=%s chosen=1 set=0", game.app, kModeNames[current]);
+    return lines + WARN_LINE "LAUNCH MODE: " + Upper(kModeLabels[current]) + ", YOUR CHOICE, KEPT. " +
+           (current == kModeCompat ? "IT IS EXPERIMENTAL FOR STEAMSTUB GAMES" : "IT CANNOT START THIS GAME") +
+           ". TO CHANGE IT: " + how + "\n";
+  }
+  const std::string unavailable = LaunchModeUnavailable(kModeOnline, root, record);
+  if (!unavailable.empty()) {
+    note("PWSTEAM steamstub_install app=%u mode=%s chosen=0 set=0 online_unavailable=1", game.app, kModeNames[current]);
+    return lines + WARN_LINE "VALVE STEAM (ONLINE) CANNOT BE SET: " + unavailable + ".\n";
+  }
+  const bool set = ApplyLaunchMode(game, record, kModeOnline);
+  note("PWSTEAM steamstub_install app=%u mode=%s chosen=0 set=%d", game.app, kModeNames[current], set);
+  if (!set) return lines + WARN_LINE "THE LAUNCH MODE COULD NOT BE SET TO VALVE STEAM (ONLINE). " + how + "\n";
+  lines += "LAUNCH MODE SET TO VALVE STEAM (ONLINE): PLAY STARTS IT. TRIANGLE ON THE GAME'S PAGE CHANGES IT.\n";
+  // Online needs Valve's Steam client on the console; Play checks it whole and offers it (OfferValveClientDownload).
+  // Here only whether its DLLs are there: InstalledValveClient hashes and may replace the host, on this thread.
+  const bool client = orbisdesk::PathExists(std::string(kValveClientFolder) + "/steamclient64.dll") &&
+                      orbisdesk::PathExists(std::string(kValveClientFolder) + "/steamclient.dll");
+  note("PWSTEAM steamstub_install app=%u valve_client=%d", game.app, client);
+  if (!client)
+    lines += WARN_LINE "VALVE'S STEAM CLIENT IS NOT ON THE CONSOLE YET: ONLINE GAMES CANNOT START WITHOUT IT. PLAY "
+                       "OFFERS TO DOWNLOAD IT ONCE (ABOUT 60 MB).\n";
+  return lines;
 }
 
 // 1 when a pending mode (or, without one and with_default, the default above) was put in effect, 0 when there was
