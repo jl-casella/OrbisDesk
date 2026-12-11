@@ -1,7 +1,7 @@
 diff --git a/dlls/winedmo/unix_demuxer.c b/dlls/winedmo/unix_demuxer.c
 --- a/dlls/winedmo/unix_demuxer.c
 +++ b/dlls/winedmo/unix_demuxer.c
-@@ -37,6 +37,11 @@
+@@ -37,6 +37,12 @@
  struct stream
  {
      AVBSFContext *filter;
@@ -10,10 +10,11 @@ diff --git a/dlls/winedmo/unix_demuxer.c b/dlls/winedmo/unix_demuxer.c
 +    AVFrame *frame;
 +    BOOL have_frame;
 +    BOOL draining;
++    BOOL size_warned;
      BOOL eos;
  };
  
-@@ -47,6 +52,7 @@
+@@ -47,6 +53,7 @@
  
      AVPacket *last_packet; /* last read packet */
      struct stream *last_stream; /* last read packet stream */
@@ -21,7 +22,7 @@ diff --git a/dlls/winedmo/unix_demuxer.c b/dlls/winedmo/unix_demuxer.c
  };
  
  static struct demuxer *get_demuxer( struct winedmo_demuxer demuxer )
-@@ -103,32 +109,68 @@
+@@ -103,32 +110,68 @@
      return format ? STATUS_SUCCESS : STATUS_NOT_SUPPORTED;
  }
  
@@ -103,7 +104,7 @@ diff --git a/dlls/winedmo/unix_demuxer.c b/dlls/winedmo/unix_demuxer.c
      }
  
      return STATUS_SUCCESS;
-@@ -211,8 +253,14 @@
+@@ -211,8 +254,14 @@
      return STATUS_SUCCESS;
  
  failed:
@@ -120,7 +121,7 @@ diff --git a/dlls/winedmo/unix_demuxer.c b/dlls/winedmo/unix_demuxer.c
      free( demuxer->streams );
      if (demuxer->ctx)
      {
-@@ -232,7 +280,12 @@
+@@ -232,7 +281,12 @@
      TRACE( "demuxer %p\n", demuxer );
  
      for (i = 0; i < demuxer->ctx->nb_streams; i++)
@@ -133,7 +134,7 @@ diff --git a/dlls/winedmo/unix_demuxer.c b/dlls/winedmo/unix_demuxer.c
      free( demuxer->streams );
      params->context = demuxer->ctx->pb->opaque;
      avio_context_free( &demuxer->ctx->pb );
-@@ -290,28 +343,19 @@
+@@ -290,28 +344,19 @@
      return STATUS_UNSUCCESSFUL;
  }
  
@@ -148,12 +149,12 @@ diff --git a/dlls/winedmo/unix_demuxer.c b/dlls/winedmo/unix_demuxer.c
 -    AVStream *stream;
 -    AVPacket *packet;
 -    NTSTATUS status;
-+    AVStream *stream = demuxer->ctx->streams[packet->stream_index];
- 
+-
 -    TRACE( "demuxer %p, capacity %#x\n", demuxer, capacity );
 -
 -    if ((status = demuxer_filter_packet( demuxer, &packet ))) return status;
--
++    AVStream *stream = demuxer->ctx->streams[packet->stream_index];
+ 
 -    params->sample.size = packet->size;
 -    if ((capacity < packet->size))
 +    sample->size = packet->size;
@@ -167,7 +168,7 @@ diff --git a/dlls/winedmo/unix_demuxer.c b/dlls/winedmo/unix_demuxer.c
      sample->pts = get_stream_time( stream, packet->pts );
      sample->dts = get_stream_time( stream, packet->dts );
      sample->duration = get_stream_time( stream, packet->duration );
-@@ -320,10 +364,123 @@
+@@ -320,10 +365,164 @@
      params->stream = packet->stream_index;
      av_packet_free( &packet );
      demuxer->last_packet = NULL;
@@ -180,15 +181,22 @@ diff --git a/dlls/winedmo/unix_demuxer.c b/dlls/winedmo/unix_demuxer.c
 +    struct sample *sample = &params->sample;
 +    struct stream *stream = demuxer->streams + stream_index;
 +    AVStream *avstream = demuxer->ctx->streams[stream_index];
-+    int size, ret;
++    AVFrame *frame = stream->frame;
++    int width = stream->output_params->width, height = stream->output_params->height;
++    int size, plane;
++    int64_t pts;
++    UINT8 *dst;
 +
-+    if (stream->frame->format != AV_PIX_FMT_YUV420P)
++    if (frame->format != AV_PIX_FMT_YUV420P && frame->format != AV_PIX_FMT_YUVJ420P)
 +    {
-+        ERR( "Unsupported WMV decoder pixel format %s\n", av_get_pix_fmt_name( stream->frame->format ) );
++        ERR( "Unsupported WMV decoder pixel format %s\n", av_get_pix_fmt_name( frame->format ) );
 +        return STATUS_NOT_SUPPORTED;
 +    }
 +
-+    size = av_image_get_buffer_size( AV_PIX_FMT_YUV420P, stream->frame->width, stream->frame->height, 1 );
++    /* Media Foundation was given the stream's header size as the I420 frame size. Copy every frame
++     * at that size, cropping or padding with black when the decoder reports another one, so the
++     * sample layout always matches the advertised media type. */
++    size = av_image_get_buffer_size( AV_PIX_FMT_YUV420P, width, height, 1 );
 +    if (size < 0) return STATUS_UNSUCCESSFUL;
 +    sample->size = size;
 +    if (capacity < size)
@@ -196,14 +204,38 @@ diff --git a/dlls/winedmo/unix_demuxer.c b/dlls/winedmo/unix_demuxer.c
 +        stream->have_frame = TRUE;
 +        return STATUS_BUFFER_TOO_SMALL;
 +    }
- 
-+    ret = av_image_copy_to_buffer( (UINT8 *)(UINT_PTR)sample->data, capacity,
-+            (const UINT8 * const *)stream->frame->data, stream->frame->linesize,
-+            AV_PIX_FMT_YUV420P, stream->frame->width, stream->frame->height, 1 );
-+    if (ret < 0) return STATUS_UNSUCCESSFUL;
++    if ((frame->width != width || frame->height != height) && !stream->size_warned)
++    {
++        ERR( "WMV decoder stream %u decoded %dx%d, advertised %dx%d; cropping/padding\n",
++                stream_index, frame->width, frame->height, width, height );
++        stream->size_warned = TRUE;
++    }
 +
-+    sample->size = ret;
-+    sample->pts = get_stream_time( avstream, stream->frame->pts );
++    dst = (UINT8 *)(UINT_PTR)sample->data;
++    for (plane = 0; plane < 3; plane++)
++    {
++        int plane_width = plane ? (width + 1) / 2 : width, plane_height = plane ? (height + 1) / 2 : height;
++        int src_width = plane ? (frame->width + 1) / 2 : frame->width;
++        int src_height = plane ? (frame->height + 1) / 2 : frame->height;
++        int copy_width = min( plane_width, src_width ), copy_height = min( plane_height, src_height ), y;
+ 
++        for (y = 0; y < plane_height; y++)
++        {
++            UINT8 *row = dst + (size_t)y * plane_width;
++            if (y < copy_height)
++            {
++                memcpy( row, frame->data[plane] + (ptrdiff_t)y * frame->linesize[plane], copy_width );
++                if (copy_width < plane_width) memset( row + copy_width, plane ? 128 : 16, plane_width - copy_width );
++            }
++            else memset( row, plane ? 128 : 16, plane_width );
++        }
++        dst += (size_t)plane_width * plane_height;
++    }
++
++    /* A frame without its own timestamp takes the decoder's best estimate, never an unrelated packet time. */
++    pts = frame->pts != AV_NOPTS_VALUE ? frame->pts : frame->best_effort_timestamp;
++    sample->size = size;
++    sample->pts = get_stream_time( avstream, pts );
 +    sample->dts = sample->pts;
 +    sample->duration = get_stream_time( avstream, stream->frame->duration );
 +    if (stream->frame->flags & AV_FRAME_FLAG_KEY) sample->flags |= SAMPLE_FLAG_SYNC_POINT;
@@ -219,7 +251,7 @@ diff --git a/dlls/winedmo/unix_demuxer.c b/dlls/winedmo/unix_demuxer.c
 +    struct demuxer *demuxer = get_demuxer( params->demuxer );
 +    UINT capacity = params->sample.size, i;
 +    AVPacket *packet;
-+    NTSTATUS status;
++    NTSTATUS status = STATUS_SUCCESS;
 +    int ret;
 +
 +    TRACE( "demuxer %p, capacity %#x\n", demuxer, capacity );
@@ -241,26 +273,36 @@ diff --git a/dlls/winedmo/unix_demuxer.c b/dlls/winedmo/unix_demuxer.c
 +            return STATUS_UNSUCCESSFUL;
 +        }
 +
-+        if (demuxer->input_eof)
-+            return STATUS_END_OF_FILE;
-+
-+        if ((status = demuxer_filter_packet( demuxer, &packet )) == STATUS_END_OF_FILE)
-+        {
++        if (!demuxer->input_eof &&
++                (status = demuxer_filter_packet( demuxer, &packet )) == STATUS_END_OF_FILE)
 +            demuxer->input_eof = TRUE;
++
++        if (demuxer->input_eof)
++        {
++            BOOL pending = FALSE;
++
++            /* Drain every decoder. A decoder that still holds output answers EAGAIN: its frames are
++             * read above first and the drain is sent again, so the last frames are not lost. */
 +            for (i = 0; i < demuxer->ctx->nb_streams; i++)
 +            {
 +                struct stream *stream = demuxer->streams + i;
 +                if (!stream->decoder || stream->draining) continue;
 +                ret = avcodec_send_packet( stream->decoder, NULL );
-+                if (ret == AVERROR(EAGAIN)) continue;
++                if (ret == AVERROR(EAGAIN))
++                {
++                    pending = TRUE;
++                    continue;
++                }
 +                if (ret < 0 && ret != AVERROR_EOF)
 +                {
 +                    ERR( "WMV decoder stream %u flush failed, error %s\n", i, debugstr_averr( ret ) );
 +                    return STATUS_UNSUCCESSFUL;
 +                }
 +                stream->draining = TRUE;
++                pending = TRUE;
 +            }
-+            continue;
++            if (pending) continue;
++            return STATUS_END_OF_FILE;
 +        }
 +        if (status) return status;
 +
@@ -291,7 +333,7 @@ diff --git a/dlls/winedmo/unix_demuxer.c b/dlls/winedmo/unix_demuxer.c
  NTSTATUS demuxer_seek( void *arg )
  {
      struct demuxer_seek_params *params = arg;
-@@ -342,10 +499,15 @@
+@@ -342,10 +541,15 @@
      for (i = 0; i < demuxer->ctx->nb_streams; i++)
      {
          av_bsf_flush( demuxer->streams[i].filter );
@@ -307,7 +349,7 @@ diff --git a/dlls/winedmo/unix_demuxer.c b/dlls/winedmo/unix_demuxer.c
  
      return STATUS_SUCCESS;
  }
-@@ -387,7 +549,8 @@
+@@ -387,7 +591,8 @@
      struct demuxer_stream_type_params *params = arg;
      struct demuxer *demuxer = get_demuxer( params->demuxer );
      AVStream *stream = demuxer->ctx->streams[params->stream];

@@ -100,7 +100,12 @@ int pw_wmv_decode(struct pw_wmv *decoder, const unsigned char *data, unsigned in
 
 int pw_wmv_receive(struct pw_wmv *decoder, AVFrame *frame)
 {
-    return avcodec_receive_frame(decoder->context, frame);
+    int ret = avcodec_receive_frame(decoder->context, frame);
+
+    /* After a drain the codec refuses packets until it is flushed. The drained frames have all been
+     * read here, so reset it for the next stream segment (a seek or a new play of the same video). */
+    if (ret == AVERROR_EOF) avcodec_flush_buffers(decoder->context);
+    return ret;
 }
 
 int pw_wmv_drain(struct pw_wmv *decoder)

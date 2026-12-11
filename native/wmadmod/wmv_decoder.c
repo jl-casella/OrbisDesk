@@ -34,8 +34,10 @@ struct wmv_decoder
     struct pw_wmv *decoder;
     AVFrame *frame;
     BOOL have_frame;
+    BOOL size_warned;
     LONGLONG input_time;
     LONGLONG input_duration;
+    LONGLONG next_time;
 };
 
 static const GUID *const input_types[] =
@@ -63,6 +65,51 @@ static void reset_decoder(struct wmv_decoder *decoder)
     decoder->decoder = NULL;
     av_frame_unref(decoder->frame);
     decoder->have_frame = FALSE;
+    decoder->next_time = AV_NOPTS_VALUE;
+}
+
+static HRESULT get_frame_size(IMFMediaType *type, UINT32 *width, UINT32 *height)
+{
+    UINT64 frame_size;
+    HRESULT hr;
+
+    if (FAILED(hr = IMFMediaType_GetUINT64(type, &MF_MT_FRAME_SIZE, &frame_size))) return hr;
+    *width = frame_size >> 32;
+    *height = (UINT32)frame_size;
+    return *width && *height ? S_OK : MF_E_INVALIDMEDIATYPE;
+}
+
+static DWORD i420_size(UINT32 width, UINT32 height)
+{
+    int size = av_image_get_buffer_size(AV_PIX_FMT_YUV420P, width, height, 1);
+    return size < 0 ? 0 : size;
+}
+
+/* Copy a decoded frame into an I420 buffer of the output type's size: a frame of another size is
+ * cropped or padded with black, so the buffer layout always matches the type the reader was given. */
+static void copy_i420(const AVFrame *frame, BYTE *dst, UINT32 width, UINT32 height)
+{
+    int plane;
+
+    for (plane = 0; plane < 3; plane++)
+    {
+        UINT32 plane_width = plane ? (width + 1) / 2 : width, plane_height = plane ? (height + 1) / 2 : height;
+        UINT32 src_width = plane ? (frame->width + 1) / 2 : frame->width;
+        UINT32 src_height = plane ? (frame->height + 1) / 2 : frame->height;
+        UINT32 copy_width = min(plane_width, src_width), copy_height = min(plane_height, src_height), y;
+
+        for (y = 0; y < plane_height; y++)
+        {
+            BYTE *row = dst + (size_t)y * plane_width;
+            if (y < copy_height)
+            {
+                memcpy(row, frame->data[plane] + (ptrdiff_t)y * frame->linesize[plane], copy_width);
+                if (copy_width < plane_width) memset(row + copy_width, plane ? 128 : 16, plane_width - copy_width);
+            }
+            else memset(row, plane ? 128 : 16, plane_width);
+        }
+        dst += (size_t)plane_width * plane_height;
+    }
 }
 
 static HRESULT open_decoder(struct wmv_decoder *decoder)
@@ -175,13 +222,14 @@ static HRESULT WINAPI transform_GetInputStreamInfo(IMFTransform *iface, DWORD id
 static HRESULT WINAPI transform_GetOutputStreamInfo(IMFTransform *iface, DWORD id, MFT_OUTPUT_STREAM_INFO *info)
 {
     struct wmv_decoder *decoder = impl_from_IMFTransform(iface);
-    UINT64 frame_size;
+    UINT32 width, height;
     if (id) return MF_E_INVALIDSTREAMNUMBER;
     if (!decoder->input_type || !decoder->output_type) return MF_E_TRANSFORM_TYPE_NOT_SET;
-    if (FAILED(IMFMediaType_GetUINT64(decoder->output_type, &MF_MT_FRAME_SIZE, &frame_size)))
+    if (FAILED(get_frame_size(decoder->output_type, &width, &height)))
         return MF_E_INVALIDMEDIATYPE;
     memset(info, 0, sizeof(*info));
-    info->cbSize = (DWORD)(((frame_size >> 32) * (frame_size & 0xffffffff) * 3) / 2);
+    /* the chroma planes round up for odd sizes */
+    info->cbSize = i420_size(width, height);
     info->cbAlignment = 1;
     return S_OK;
 }
@@ -195,18 +243,38 @@ static HRESULT WINAPI transform_GetInputAvailableType(IMFTransform *iface, DWORD
 
 static HRESULT WINAPI transform_GetOutputAvailableType(IMFTransform *iface, DWORD id, DWORD index, IMFMediaType **type)
 {
+    static const GUID *const output_types[] = {&MFVideoFormat_IYUV, &MFVideoFormat_I420};
     struct wmv_decoder *decoder = impl_from_IMFTransform(iface);
+    UINT32 width, height;
+    UINT64 value;
     HRESULT hr;
     if (id) return MF_E_INVALIDSTREAMNUMBER;
     if (!decoder->input_type) return MF_E_TRANSFORM_TYPE_NOT_SET;
-    if (index) return MF_E_NO_MORE_TYPES;
+    if (index >= ARRAY_SIZE(output_types)) return MF_E_NO_MORE_TYPES;
+    if (FAILED(hr = get_frame_size(decoder->input_type, &width, &height))) return hr;
     if (FAILED(hr = MFCreateMediaType(type))) return hr;
-    if (FAILED(hr = IMFMediaType_CopyAllItems(decoder->input_type, (IMFAttributes *)*type)) ||
-            FAILED(hr = IMFMediaType_SetGUID(*type, &MF_MT_SUBTYPE, &MFVideoFormat_IYUV)))
-    {
-        IMFMediaType_Release(*type);
-        *type = NULL;
-    }
+    /* An uncompressed type of its own: the input's codec data, bitrate and sample size describe the
+     * compressed stream, not these frames. */
+    if (FAILED(hr = IMFMediaType_SetGUID(*type, &MF_MT_MAJOR_TYPE, &MFMediaType_Video)) ||
+            FAILED(hr = IMFMediaType_SetGUID(*type, &MF_MT_SUBTYPE, output_types[index])) ||
+            FAILED(hr = IMFMediaType_SetUINT64(*type, &MF_MT_FRAME_SIZE, ((UINT64)width << 32) | height)) ||
+            FAILED(hr = IMFMediaType_SetUINT32(*type, &MF_MT_DEFAULT_STRIDE, width)) ||
+            FAILED(hr = IMFMediaType_SetUINT32(*type, &MF_MT_SAMPLE_SIZE, i420_size(width, height))) ||
+            FAILED(hr = IMFMediaType_SetUINT32(*type, &MF_MT_FIXED_SIZE_SAMPLES, 1)) ||
+            FAILED(hr = IMFMediaType_SetUINT32(*type, &MF_MT_ALL_SAMPLES_INDEPENDENT, 1)) ||
+            FAILED(hr = IMFMediaType_SetUINT32(*type, &MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive)))
+        goto failed;
+    if (SUCCEEDED(IMFMediaType_GetUINT64(decoder->input_type, &MF_MT_FRAME_RATE, &value)) &&
+            FAILED(hr = IMFMediaType_SetUINT64(*type, &MF_MT_FRAME_RATE, value)))
+        goto failed;
+    if (SUCCEEDED(IMFMediaType_GetUINT64(decoder->input_type, &MF_MT_PIXEL_ASPECT_RATIO, &value)) &&
+            FAILED(hr = IMFMediaType_SetUINT64(*type, &MF_MT_PIXEL_ASPECT_RATIO, value)))
+        goto failed;
+    return S_OK;
+
+failed:
+    IMFMediaType_Release(*type);
+    *type = NULL;
     return hr;
 }
 
@@ -247,6 +315,7 @@ static HRESULT WINAPI transform_SetInputType(IMFTransform *iface, DWORD id, IMFM
 static HRESULT WINAPI transform_SetOutputType(IMFTransform *iface, DWORD id, IMFMediaType *type, DWORD flags)
 {
     struct wmv_decoder *decoder = impl_from_IMFTransform(iface);
+    UINT32 width, height, input_width, input_height;
     GUID major, subtype;
     HRESULT hr;
     if (id) return MF_E_INVALIDSTREAMNUMBER;
@@ -260,17 +329,26 @@ static HRESULT WINAPI transform_SetOutputType(IMFTransform *iface, DWORD id, IMF
     }
     if (!decoder->input_type) return MF_E_TRANSFORM_TYPE_NOT_SET;
     if (FAILED(hr = IMFMediaType_GetGUID(type, &MF_MT_MAJOR_TYPE, &major)) ||
-            FAILED(hr = IMFMediaType_GetGUID(type, &MF_MT_SUBTYPE, &subtype)))
+            FAILED(hr = IMFMediaType_GetGUID(type, &MF_MT_SUBTYPE, &subtype)) ||
+            FAILED(get_frame_size(type, &width, &height)) ||
+            FAILED(get_frame_size(decoder->input_type, &input_width, &input_height)))
         return MF_E_INVALIDMEDIATYPE;
     if (!IsEqualGUID(&major, &MFMediaType_Video) ||
-            (!IsEqualGUID(&subtype, &MFVideoFormat_IYUV) && !IsEqualGUID(&subtype, &MFVideoFormat_I420)))
+            (!IsEqualGUID(&subtype, &MFVideoFormat_IYUV) && !IsEqualGUID(&subtype, &MFVideoFormat_I420)) ||
+            width != input_width || height != input_height)
         return MF_E_INVALIDMEDIATYPE;
     if (flags & MFT_SET_TYPE_TEST_ONLY) return S_OK;
     reset_decoder(decoder);
     if (decoder->output_type) IMFMediaType_Release(decoder->output_type);
     decoder->output_type = type;
     IMFMediaType_AddRef(type);
-    return open_decoder(decoder);
+    if (FAILED(hr = open_decoder(decoder)))
+    {
+        /* a type the decoder cannot open is not kept as the current one */
+        IMFMediaType_Release(decoder->output_type);
+        decoder->output_type = NULL;
+    }
+    return hr;
 }
 
 static HRESULT WINAPI transform_GetInputCurrentType(IMFTransform *iface, DWORD id, IMFMediaType **type)
@@ -322,6 +400,7 @@ static HRESULT WINAPI transform_ProcessMessage(IMFTransform *iface, MFT_MESSAGE_
         pw_wmv_flush(decoder->decoder);
         av_frame_unref(decoder->frame);
         decoder->have_frame = FALSE;
+        decoder->next_time = AV_NOPTS_VALUE;
     }
     else if (message == MFT_MESSAGE_COMMAND_DRAIN || message == MFT_MESSAGE_NOTIFY_END_OF_STREAM)
         pw_wmv_drain(decoder->decoder);
@@ -394,10 +473,11 @@ static HRESULT WINAPI transform_ProcessOutput(IMFTransform *iface, DWORD flags, 
     struct wmv_decoder *decoder = impl_from_IMFTransform(iface);
     IMFMediaBuffer *buffer;
     BYTE *data;
-    DWORD capacity;
-    int size, ret;
+    DWORD capacity, size;
+    UINT32 width, height;
+    int ret;
     HRESULT hr;
-    LONGLONG time;
+    LONGLONG time, duration;
 
     if (count != 1) return E_INVALIDARG;
     if (!decoder->decoder) return MF_E_TRANSFORM_TYPE_NOT_SET;
@@ -419,21 +499,39 @@ static HRESULT WINAPI transform_ProcessOutput(IMFTransform *iface, DWORD flags, 
         ERR("PWWMV unsupported output pixel format %s\n", av_get_pix_fmt_name(decoder->frame->format));
         return MF_E_INVALIDMEDIATYPE;
     }
+    if (FAILED(get_frame_size(decoder->output_type, &width, &height))) return MF_E_INVALIDMEDIATYPE;
+    if ((decoder->frame->width != width || decoder->frame->height != height) && !decoder->size_warned)
+    {
+        ERR("PWWMV decoded %dx%d, output type %ux%u; cropping/padding\n",
+                decoder->frame->width, decoder->frame->height, width, height);
+        decoder->size_warned = TRUE;
+    }
+    size = i420_size(width, height);
     if (FAILED(hr = IMFSample_ConvertToContiguousBuffer(samples->pSample, &buffer))) return hr;
     if (SUCCEEDED(hr = IMFMediaBuffer_Lock(buffer, &data, &capacity, NULL)))
     {
-        size = av_image_copy_to_buffer(data, capacity, (const uint8_t * const *)decoder->frame->data,
-                decoder->frame->linesize, decoder->frame->format, decoder->frame->width,
-                decoder->frame->height, 1);
-        IMFMediaBuffer_Unlock(buffer);
-        if (size < 0)
-            hr = size == AVERROR(EINVAL) ? MF_E_INVALIDMEDIATYPE : MF_E_BUFFERTOOSMALL;
+        if (!size || capacity < size)
+        {
+            IMFMediaBuffer_Unlock(buffer);
+            hr = MF_E_BUFFERTOOSMALL;
+        }
         else
         {
+            copy_i420(decoder->frame, data, width, height);
+            IMFMediaBuffer_Unlock(buffer);
             IMFMediaBuffer_SetCurrentLength(buffer, size);
-            time = decoder->frame->pts != AV_NOPTS_VALUE ? decoder->frame->pts : decoder->input_time;
-            if (time != AV_NOPTS_VALUE) IMFSample_SetSampleTime(samples->pSample, time);
-            if (decoder->input_duration > 0) IMFSample_SetSampleDuration(samples->pSample, decoder->input_duration);
+            /* A frame without its own timestamp follows the previous one; the latest input time
+             * belongs to a later packet when the codec delays frames. */
+            time = decoder->frame->pts;
+            if (time == AV_NOPTS_VALUE) time = decoder->frame->best_effort_timestamp;
+            if (time == AV_NOPTS_VALUE) time = decoder->next_time;
+            duration = decoder->frame->duration > 0 ? decoder->frame->duration : decoder->input_duration;
+            if (time != AV_NOPTS_VALUE)
+            {
+                IMFSample_SetSampleTime(samples->pSample, time);
+                decoder->next_time = duration > 0 ? time + duration : AV_NOPTS_VALUE;
+            }
+            if (duration > 0) IMFSample_SetSampleDuration(samples->pSample, duration);
             decoder->have_frame = FALSE;
             av_frame_unref(decoder->frame);
         }
@@ -462,6 +560,7 @@ static HRESULT create_decoder(IUnknown **out)
     decoder->IMFTransform_iface.lpVtbl = &transform_vtbl;
     decoder->refcount = 1;
     decoder->input_time = AV_NOPTS_VALUE;
+    decoder->next_time = AV_NOPTS_VALUE;
     if (!(decoder->frame = av_frame_alloc()))
     {
         free(decoder);
