@@ -423,6 +423,7 @@ void EpicDelete(Shell& shell, const Game& game, const std::string& root, bool in
 // An Epic game's page: install it, follow or stop its download, go on with a stopped one, or uninstall it.
 void EpicGameScreen(Shell& shell, const Game& game) {
   int focus = 0;
+  std::vector<std::string> shown;  // the buttons last drawn: when they change, focus goes back to the first
   for (;;) {
     RefreshGame(shell, game);
     const auto& info = shell.info[game.app];
@@ -447,7 +448,8 @@ void EpicGameScreen(Shell& shell, const Game& game) {
                   "folder on the drive you choose.";
       actions = {"INSTALL", "BACK"};
     }
-    if (focus >= static_cast<int>(actions.size())) focus = 0;
+    if (actions != shown || focus >= static_cast<int>(actions.size())) focus = 0;
+    shown = actions;
     page.buttons = actions;
     page.focus = focus;
     page.hints = {{bp::kCross, "", actions[static_cast<std::size_t>(focus)]}, {bp::kNoButton, bp::kLeftRight, "CHOOSE"},
