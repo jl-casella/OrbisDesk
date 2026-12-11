@@ -38,7 +38,7 @@ void* DownloadThread(void* download_state) {
 
 void StartDownload(Context& context, const playden::StoredSession& session, const Game& game,
                    orbisdesk::InstallPlan plan, const std::string& root, const orbisdesk::GameStorage& storage,
-                   bool unmeasured_ok, bool again, orbisdesk::Precheck precheck, bool emulator) {
+                   bool unmeasured_ok, bool again, bool emulator) {
   download = std::make_unique<Download>();
   Download* d = download.get();
   d->app = game.app;
@@ -47,7 +47,6 @@ void StartDownload(Context& context, const playden::StoredSession& session, cons
   d->storage = storage;
   d->drive = DriveShort(storage);
   d->plan = std::move(plan);
-  d->precheck = std::move(precheck);
   d->again = again;
   d->unmeasured_ok = unmeasured_ok;
   d->emulator = emulator;
@@ -56,7 +55,7 @@ void StartDownload(Context& context, const playden::StoredSession& session, cons
   d->work = [d, g, &context, &session] {
     const orbisdesk::GameStorage where = d->storage;
     d->result = orbisdesk::RunInstall(context.ca, *context.cm, session, d->plan, d->root, d->cancel, d->unmeasured_ok,
-                                      &d->progress, note, d->again ? nullptr : &d->precheck,
+                                      &d->progress, note,
                                       [where] { return orbisdesk::GameStorageAvailable(where); });
     d->page = FinishInstall(*g, d->plan, d->root, d->storage, d->result, d->emulator);
     note("PWSTEAM download end ok=%d canceled=%d", d->result.ok, d->result.canceled);

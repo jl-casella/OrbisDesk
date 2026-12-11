@@ -965,30 +965,6 @@ void InstallGame(Context& context, const playden::StoredSession& session, const 
   }
   if(!orbisdesk::GameStorageAvailable(storage))return;
   const bool again = orbisdesk::Installed(root);
-  // SteamStub before the download, for a new or resumed install (W293 brought Alice: Madness Returns and
-  // BioShock down whole before their .bind showed): the manifests and the executables' first chunks
-  // only. An installed game's record already says it. Detection only, nothing works around the DRM.
-  orbisdesk::Precheck precheck;
-  bool steamstub_anyway = false;
-  if (!again) {
-    steam_ui_show(("INSTALL\n" + game.name + "\nCHECKING THE GAME EXECUTABLE FOR STEAMSTUB DRM...").c_str(), nullptr);
-    const std::atomic<bool> no_cancel{false};
-    precheck = orbisdesk::PrecheckExecutables(context.ca, *context.cm, session, plan, no_cancel, note);
-    if (precheck.steamstub) {
-      steam_ui_show(("STEAMSTUB DRM\n" + game.name + "\n" WARN_LINE
-                     "DIRECT MODE CANNOT START THIS GAME. VALVE STEAM (ONLINE) IS THE INTENDED MODE: IT USES YOUR "
-                     "SIGNED-IN STEAM ACCOUNT FOR THE DRM CHECK. AFTER INSTALL, CHOOSE IT IN LAUNCH MODE.\nONLY THE "
-                     "START OF THE EXECUTABLE WAS DOWNLOADED TO CHECK IT: " +
-                     Size(precheck.fetched) + ".\nTHE FULL INSTALL WOULD TAKE " + Size(plan.install_bytes) + "." PAGE_FOOTER
-                     "O: DO NOT INSTALL     OPTIONS: INSTALL FOR STEAM ONLINE")
-                        .c_str(),
-                    nullptr);
-      const unsigned answer = steam_ui_wait(STEAM_UI_CIRCLE | STEAM_UI_OPTIONS);
-      note("PWSTEAM precheck answer=%s", answer == STEAM_UI_OPTIONS ? "install_anyway" : "back");
-      if (answer != STEAM_UI_OPTIONS) return;
-      steamstub_anyway = true;
-    }
-  }
   const auto space = orbisdesk::MeasureFreeSpace(root);
   note("PWSTEAM plan space ok=%d free=%llu", space.ok, static_cast<unsigned long long>(space.bytes));
   // each attempt of the measurement on a line of its own (a getfsstat list can be long)
@@ -1003,11 +979,6 @@ void InstallGame(Context& context, const playden::StoredSession& session, const 
                      (plan.download_bytes ? "UP TO " + Size(plan.download_bytes) : std::string("NOT GIVEN BY STEAM")) +
                      "\nFREE ON SELECTED STORAGE: " +
                      (space.ok ? Size(space.bytes) : std::string("COULD NOT BE MEASURED")) + "\nFOLDER: " + root + "\n";
-  if (steamstub_anyway)
-    page += WARN_LINE "STEAMSTUB: DIRECT MODE CANNOT START THIS GAME. AFTER INSTALL, CHOOSE VALVE STEAM (ONLINE) IN "
-            "LAUNCH MODE.\n";
-  else if (!again && !precheck.ran)
-    page += WARN_LINE "THE EXECUTABLE COULD NOT BE CHECKED FOR STEAMSTUB BEFORE THE DOWNLOAD: " + precheck.failure + "\n";
   if (!space.ok)
     page += WARN_LINE "CHECK THE FREE SPACE IN SETTINGS - STORAGE. IF THE CONSOLE FILLS UP THE INSTALL STOPS "
             "WITH A MESSAGE AND WHAT WAS DOWNLOADED STAYS.\n";
@@ -1056,7 +1027,7 @@ void InstallGame(Context& context, const playden::StoredSession& session, const 
     note("PWSTEAM install language_file write=0 errno=%d", errno);
   if (background_installs) {
     // Big Picture: the download runs on while the screens stay usable (Downloads shows it)
-    StartDownload(context, session, game, plan, root, storage, unmeasured_ok, again, std::move(precheck), emulator);
+    StartDownload(context, session, game, plan, root, storage, unmeasured_ok, again, emulator);
     return;
   }
   std::atomic<bool> cancel{false}, done{false};
@@ -1064,7 +1035,7 @@ void InstallGame(Context& context, const playden::StoredSession& session, const 
   orbisdesk::InstallResult result;
   std::thread runner([&] {
     result = orbisdesk::RunInstall(context.ca, *context.cm, session, plan, root, cancel, unmeasured_ok, &progress, note,
-                                   again ? nullptr : &precheck,[storage]{return orbisdesk::GameStorageAvailable(storage);});
+                                   [storage]{return orbisdesk::GameStorageAvailable(storage);});
     done = true;
   });
   steam_ui_take();

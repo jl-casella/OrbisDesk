@@ -202,6 +202,16 @@ El usuario cerró sesión sin querer al tocar triángulo, y pidió una confirmac
 
 ## SteamStub antes de la descarga
 
+**Quitado el 2026-12-11 (PR 295).** Después de elegir dónde instalar, ahora aparece directamente la página de
+instalación (tamaño instalado, descarga, espacio libre, carpeta): no hay paso "CHECKING THE GAME EXECUTABLE FOR
+STEAMSTUB DRM..." ni página "STEAMSTUB DRM" antes de la descarga. SteamStub se lee cuando los archivos ya están en su
+lugar, de los ejecutables que lista Steam y de cada `.exe` de la carpeta del juego
+([juegos conocidos de Big Picture](STEAM_BIG_PICTURE-es.md#juegos-conocidos)): la entrada de Skyrim SE es su
+launcher, y el stub está en `SkyrimSE.exe`, que la revisión antes de la descarga nunca leía. Valve Steam (Online) es el
+modo para esos juegos, así que ya no hacía falta frenar la instalación antes. La página "INSTALLED" sigue llevando la
+línea ámbar de SteamStub que dice que se elija Online. La instalación ya no registra `PWSTEAM precheck ...`,
+`install from_precheck=1` ni `install prefetched=`. Lo que sigue es el diseño del 2026-11-08, guardado como historia.
+
 En W293, Alice: Madness Returns (8,9 GB) y BioShock se bajaron enteros antes de que la revisión posterior a la instalación encontrara la sección `.bind` de SteamStub. Después el usuario tuvo que desinstalarlos. Ahora una instalación nueva o retomada revisa primero (2026-11-08):
 
 - **Qué se baja:** las llaves y los manifests de los depots, como los baja la instalación, y después sólo los chunks que tienen los encabezados y la tabla de secciones de cada ejecutable listado. Por lo general es el primer chunk, hasta 1 MB por ejecutable. Se revisan como mucho cuatro ejecutables distintos de las entradas de lanzamiento de Steam. No se escribe nada en el disco.

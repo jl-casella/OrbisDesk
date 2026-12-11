@@ -202,6 +202,16 @@ The user signed out by mistake with a stray triangle press, and asked for a conf
 
 ## SteamStub before the download
 
+**Removed on 2026-12-11 (PR 295).** After choosing where to install, the install page (installed size, download, free
+space, folder) now comes up directly: there is no "CHECKING THE GAME EXECUTABLE FOR STEAMSTUB DRM..." step and no
+"STEAMSTUB DRM" page before the download. SteamStub is read once the files are in place, from Steam's listed
+executables and every `.exe` in the game's folder ([Big Picture's known games](STEAM_BIG_PICTURE.md#known-games)):
+Skyrim SE's entry is its launcher, and the stub is on `SkyrimSE.exe`, which the check before the download never read.
+Valve Steam (Online) is the mode for those games, so stopping the install before it was no longer needed. The
+"INSTALLED" page still carries the amber SteamStub line that says to choose Online. The install no longer logs
+`PWSTEAM precheck ...`, `install from_precheck=1` or `install prefetched=`. What follows is the 2026-11-08 design, kept
+as history.
+
 W293 brought Alice: Madness Returns (8.9 GB) and BioShock down whole before the post-install check found SteamStub's `.bind` section. The user then had to uninstall them. A new or resumed install now checks first (2026-11-08):
 
 - **What is fetched:** the depot keys and manifests, as the install fetches them, then only the chunks under each listed executable's headers and section table. That is the first chunk as a rule, up to 1 MB per executable. At most four distinct executables from Steam's launch entries are checked. Nothing is written to disk.

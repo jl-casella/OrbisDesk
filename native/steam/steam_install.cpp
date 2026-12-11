@@ -205,19 +205,12 @@ void ReadExecutable(const std::string& path, LaunchCheck* check, std::size_t ent
 
 }  // namespace
 
-// What the precheck fetched, for RunInstall to start from: the depot keys, the content servers, the
-// manifests, and the executables' chunks (decrypted, written in place once the files are sized).
+// What RunInstall starts from: the depot keys, the content servers and the manifests
 struct Prepared {
   std::uint32_t app = 0;
   std::vector<std::uint32_t> depot_ids;  // plan.depots' ids, to tell the plan it was made for
   std::vector<steam::ContentServer> servers;
   std::vector<Depot> depots;
-  struct Chunk {
-    std::string path;  // as in the manifest
-    std::uint64_t offset = 0;
-    std::vector<std::uint8_t> plain;
-  };
-  std::vector<Chunk> chunks;
 };
 
 namespace {
@@ -280,26 +273,6 @@ bool PrepareDepots(const std::string& ca, steam::CmClient& cm, const playden::St
   return true;
 }
 
-// Bytes [offset, offset + size) of `file`, copied out of its chunks: `chunk(c)` gives chunk c's
-// plain bytes (fetching it), null when it can't. Only the chunks under those bytes are asked for.
-bool ReadFromChunks(const steam::ManifestFile& file,
-                    const std::function<const std::vector<std::uint8_t>*(std::size_t)>& chunk, std::uint8_t* data,
-                    std::size_t size, std::uint64_t offset) {
-  if (offset + size > file.size) return false;
-  std::uint64_t covered = 0;
-  for (std::size_t c = 0; c < file.chunks.size(); ++c) {
-    const auto& entry = file.chunks[c];
-    const std::uint64_t begin = entry.offset, end = entry.offset + entry.original_size;
-    if (end <= offset || begin >= offset + size) continue;
-    const auto* plain = chunk(c);
-    if (!plain || plain->size() != entry.original_size) return false;
-    const std::uint64_t from = std::max(begin, offset), to = std::min(end, offset + size);
-    memcpy(data + (from - offset), plain->data() + (from - begin), static_cast<std::size_t>(to - from));
-    covered += to - from;
-  }
-  return covered == size;  // a gap in the chunks (ValidateDepotManifest refuses them) is not read as zeros
-}
-
 // The merge: by lowercase path, a later depot's entry replacing an earlier one's. Directories go to
 // `folders`, symbolic links are counted.
 std::map<std::string, Placement> MergeDepots(const std::vector<Depot>& depots, std::vector<std::string>* folders,
@@ -321,95 +294,6 @@ std::map<std::string, Placement> MergeDepots(const std::vector<Depot>& depots, s
 }
 
 }  // namespace
-
-Precheck PrecheckExecutables(const std::string& ca, steam::CmClient& cm, const playden::StoredSession& session,
-                             const InstallPlan& plan, const std::atomic<bool>& cancel, NoteFn note) {
-  Precheck result;
-  const auto started = NowMs();
-  // the distinct executables Steam lists, in order (the default first); a few at most
-  std::vector<std::string> executables;
-  for (const auto& launch : plan.launches) {
-    const auto key = Lower(launch.executable);
-    if (std::find(executables.begin(), executables.end(), key) == executables.end() && executables.size() < 4)
-      executables.push_back(key);
-  }
-  if (executables.empty()) {
-    note("PWSTEAM precheck app=%u exe=0 steamstub=0 none_listed=1", plan.app);
-    result.failure = "STEAM LISTS NO WINDOWS EXECUTABLE.";
-    return result;
-  }
-  auto prepared = std::make_shared<Prepared>();
-  const char* step = "";
-  std::string failure;
-  if (!PrepareDepots(ca, cm, session, plan, cancel, note, prepared.get(), &step, &failure)) {
-    note("PWSTEAM precheck app=%u stop step=%s canceled=%d", plan.app, step, cancel.load());
-    result.failure = failure;
-    return result;
-  }
-  const auto files = MergeDepots(prepared->depots, nullptr, nullptr);
-  steam::CdnClient client(ca);
-  std::uint64_t fetched = 0;
-  std::size_t pe_count = 0, stub_count = 0, fetch_failures = 0;
-  for (std::size_t e = 0; e < executables.size(); ++e) {
-    LaunchCheck check;
-    const auto found = files.find(executables[e]);
-    if (found == files.end()) {
-      note("PWSTEAM precheck entry=%zu missing_from_depots=1", e);
-      result.checks.push_back(check);
-      continue;
-    }
-    check.present = true;
-    const auto& file = *found->second.file;
-    const auto& depot = prepared->depots[found->second.depot];
-    std::map<std::size_t, std::size_t> cached;  // chunk index -> prepared->chunks index
-    std::size_t chunks_fetched = 0;
-    // a read of the executable's bytes, from its chunks: only the chunks under the bytes asked for are
-    // fetched (the headers and the section table sit in the first one)
-    auto fetch = [&](std::size_t c) -> const std::vector<std::uint8_t>* {
-      if (const auto have = cached.find(c); have != cached.end()) return &prepared->chunks[have->second].plain;
-      const auto& chunk = file.chunks[c];
-      std::vector<std::uint8_t> encrypted, plain;
-      bool ok = false;
-      for (int attempt = 0; !ok && attempt < 3 && !cancel.load(); ++attempt) {
-        const auto& server = prepared->servers[static_cast<std::size_t>(attempt) % prepared->servers.size()];
-        encrypted.clear();
-        plain.clear();
-        ok = client.Chunk(server, depot.manifest.depot_id, Hex(chunk.sha), chunk.compressed_size + 4096, cancel,
-                          &encrypted) == steam::CdnError::kNone &&
-             steam::ProcessDepotChunk(encrypted, depot.key, chunk.original_size, chunk.crc, chunk.sha, &plain) ==
-                 steam::ChunkError::kNone;
-      }
-      if (!ok) {
-        if (fetch_failures++ < 4) note("PWSTEAM precheck chunk failed %s", client.last_failure().c_str());
-        return nullptr;
-      }
-      fetched += encrypted.size();
-      ++chunks_fetched;
-      prepared->chunks.push_back({file.path, chunk.offset, std::move(plain)});
-      cached.emplace(c, prepared->chunks.size() - 1);
-      return &prepared->chunks.back().plain;
-    };
-    auto read = [&](std::uint8_t* data, std::size_t size, std::uint64_t offset) {
-      return ReadFromChunks(file, fetch, data, size, offset);
-    };
-    ParsePe(read, &check);
-    if (check.pe) ++pe_count;
-    if (check.steamstub) ++stub_count;
-    note("PWSTEAM precheck entry=%zu pe=%d arch=%s steamstub=%d chunks=%zu", e, check.pe, check.arch.c_str(), check.steamstub,
-         chunks_fetched);
-    result.checks.push_back(check);
-  }
-  result.ran = pe_count > 0;
-  // as the shortcut is made: SteamStub only when no executable Steam lists can be run without it
-  result.steamstub = result.ran && stub_count == pe_count;
-  result.fetched = fetched;
-  if (!result.checks.empty()) result.arch = result.checks.front().arch;
-  if (!result.ran) result.failure = cancel.load() ? "CANCELED." : "THE EXECUTABLE COULD NOT BE READ FROM STEAM.";
-  note("PWSTEAM precheck app=%u exe=%zu pe=%zu steamstub=%d fetched=%llu ms=%llu", plan.app, executables.size(), pe_count,
-       result.steamstub, static_cast<unsigned long long>(fetched), static_cast<unsigned long long>(NowMs() - started));
-  result.prepared = std::move(prepared);
-  return result;
-}
 
 #ifndef STEAM_HOST
 namespace {
@@ -1244,7 +1128,7 @@ unsigned FolderSteamStub(const std::string& root, const std::map<std::string, Pl
 
 InstallResult RunInstall(const std::string& ca, steam::CmClient& cm, const playden::StoredSession& session,
                          const InstallPlan& plan, const std::string& root, const std::atomic<bool>& cancel,
-                         bool unmeasured_ok, InstallProgress* progress, NoteFn note, const Precheck* precheck,
+                         bool unmeasured_ok, InstallProgress* progress, NoteFn note,
                          const std::function<bool()>& storage_available) {
   InstallResult result;
   const auto started = NowMs();
@@ -1256,18 +1140,13 @@ InstallResult RunInstall(const std::string& ca, steam::CmClient& cm, const playd
     return result;
   };
 
-  // depot keys, servers and manifests: the precheck's, when it fetched them for this plan
-  std::shared_ptr<const Prepared> prepared;
-  if (precheck && precheck->prepared && precheck->prepared->app == plan.app && precheck->prepared->depot_ids == DepotIds(plan)) {
-    prepared = precheck->prepared;
-    note("PWSTEAM install from_precheck=1 servers=%zu depots=%zu chunks=%zu", prepared->servers.size(), prepared->depots.size(),
-         prepared->chunks.size());
-  } else {
-    auto own = std::make_shared<Prepared>();
+  // depot keys, servers and manifests. SteamStub is not checked before the download any more (PR 295): the install
+  // reads the executables once they are in place (FolderSteamStub)
+  auto prepared = std::make_shared<Prepared>();
+  {
     const char* step = "";
     std::string failure;
-    if (!PrepareDepots(ca, cm, session, plan, cancel, note, own.get(), &step, &failure)) return fail(step, failure);
-    prepared = std::move(own);
+    if (!PrepareDepots(ca, cm, session, plan, cancel, note, prepared.get(), &step, &failure)) return fail(step, failure);
   }
   const std::vector<steam::ContentServer>& servers = prepared->servers;
   const std::vector<Depot>& depots = prepared->depots;
@@ -1347,19 +1226,6 @@ InstallResult RunInstall(const std::string& ca, steam::CmClient& cm, const playd
     close(fd);
     if (!sized) return fail("size", "COULD NOT SIZE A GAME FILE.");
   }
-  // the precheck's chunks of the executables go in place: the workers find them there (their SHA-1
-  // matches) and fetch them no more
-  std::size_t prefetched = 0;
-  for (const auto& chunk : prepared->chunks) {
-    if(storage_available&&!storage_available())return fail("storage","STORAGE DRIVE DISCONNECTED OR CHANGED.");
-    const auto found = files.find(Lower(chunk.path));
-    if (found == files.end() || chunk.offset + chunk.plain.size() > found->second.file->size) continue;
-    const int fd = open((root + "/" + found->second.file->path).c_str(), O_RDWR);
-    if (fd < 0) continue;
-    if (WriteAt(fd, chunk.plain, chunk.offset)) ++prefetched;
-    close(fd);
-  }
-  if (!prepared->chunks.empty()) note("PWSTEAM install prefetched=%zu of=%zu", prefetched, prepared->chunks.size());
 
   // the chunks, by four workers; a file is checked by whoever places its last chunk
   struct Task {
