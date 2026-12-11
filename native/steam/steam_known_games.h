@@ -37,22 +37,24 @@ inline constexpr KnownExecutable kKnownExecutables[] = {
     {489830, "SkyrimSE.exe"},
 };
 
-// A settings file a new install writes in the Wine user's Documents when it is not there yet, from a preset the game
-// ships in its folder, with lines put first in one of its sections: what the game's own launcher would write. It goes
-// in before installscript.vdf's Copy Folders, which never replaces a file.
+// A settings file written in the Wine user's Documents when it is not there, at install and before each Play (the
+// game itself writes one with its own defaults the first time it starts without it): what the game's launcher would
+// write. The game's default file, then a preset it ships, then `lines`, each key replacing the one before it
+// (steam_install.cpp WriteKnownSettings). It goes in before installscript.vdf's Copy Folders, which never replaces a
+// file.
 struct KnownSettings {
   std::uint32_t app;
-  const char* preset;   // game-relative
-  const char* target;   // below Documents, '/' separators
-  const char* section;  // where `lines` go ("[Display]"); added at the end when the preset has none
-  const char* lines;    // "key=value\n" lines
+  const char* base;    // game-relative: the game's default settings file
+  const char* preset;  // game-relative: a quality preset the game ships, on top
+  const char* target;  // below Documents, '/' separators
+  const char* lines;   // INI text on top of both: "[Section]\nkey=value\n"
 };
 inline constexpr KnownSettings kKnownSettings[] = {
     // Skyrim SE: its launcher's Low preset at 1280x720, borderless full screen, as its launcher wrote it on the console
-    // (run-0237); the game ran with it, with sound, in run-0248. The game's own SkyrimPrefs.ini (Copy Folders) is 1920x1080,
-    // windowed, high shadows.
-    {489830, "Low.ini", "My Games/Skyrim Special Edition/SkyrimPrefs.ini", "[Display]",
-     "bFull Screen=1\nbBorderless=1\niSize W=1280\niSize H=720\n"},
+    // (run-0237); the game ran with it, with sound, in run-0248. Started without the launcher, the game writes its own
+    // SkyrimPrefs.ini: 1920x1080, windowed (06.10, run-0253).
+    {489830, "Skyrim/SkyrimPrefs.ini", "Low.ini", "My Games/Skyrim Special Edition/SkyrimPrefs.ini",
+     "[Display]\nbFull Screen=1\nbBorderless=1\niSize W=1280\niSize H=720\n"},
 };
 
 inline const KnownSettings* KnownSettingsFor(std::uint32_t app) {

@@ -109,14 +109,16 @@ Steam AppID, each entry with the console run that showed it is needed. A choice 
 - **Executable.** A new install writes it as the game's chosen executable (`.orbisdesk-launch-exe.txt`) when nobody chose
   one and the file is in the game's folder. EXECUTABLE shows it as the choice, and USE STEAM'S goes back to Steam's entry
   for good. Log: `PWSTEAM install known_executable app=… present=… written=…`.
-- **Settings file.** A new install writes it below the Wine user's Documents when it is not there, from a preset the game
-  ships, with a few lines put first in one section: what the game's own launcher would write. Log:
-  `PWSTEAM install known_settings app=… present=… read=… written=…`.
+- **Settings file.** Written below the Wine user's Documents when it is not there, at install and before each Play (Big
+  Picture, a tile, a shortcut or `steam://run`): the game's own default file, then a quality preset it ships, then a few
+  listed lines, each key replacing the one before it. That is what the game's own launcher writes; a game started without
+  its launcher writes its own defaults instead (Skyrim SE: 1920x1080, windowed, 06.10). A file already there is never
+  changed. Log: `PWSTEAM known_settings app=… base=… preset=… written=…`.
 
 Today the lists have one game, The Elder Scrolls V: Skyrim Special Edition (489830): Online (ColdClient's steamclient
 cannot give the game Valve's signed ticket, exit 51), `SkyrimSE.exe` (Steam's entry, `SkyrimSELauncher.exe`, has no
-relocations and restarts the title alone, taking Online's client host with it), and `Low.ini` at 1280x720, borderless
-full screen, as `My Games/Skyrim Special Edition/SkyrimPrefs.ini`.
+relocations and restarts the title alone, taking Online's client host with it), and `Skyrim/SkyrimPrefs.ini` with
+`Low.ini` at 1280x720, borderless full screen, as `My Games/Skyrim Special Edition/SkyrimPrefs.ini`.
 
 A new install also reads the game's own files for what Steam does at install:
 
@@ -128,8 +130,8 @@ A new install also reads the game's own files for what Steam does at install:
   file. Logs: `PWSTEAM install installscript registry values=… seed=… armed=…`,
   `PWSTEAM install installscript copy_folders=… copied=… kept=… failed=…`.
 
-These run once, on an install into a folder without an earlier install record; an update or a Verify does not change
-them.
+These, and the executable, run once, on an install into a folder without an earlier install record; an update or a
+Verify does not change them.
 
 ## Switching modes
 

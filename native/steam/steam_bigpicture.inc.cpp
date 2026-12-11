@@ -1727,6 +1727,7 @@ bool ServeOnlineRequest(Shell& shell) {
   orbisdesk::InstalledRecord record;
   if (!orbisdesk::ReadInstallRecord(root, &record))
     return fail(game->name + "\nTHE GAME'S INSTALL RECORD COULD NOT BE READ. VERIFY IT WITH VERIFY AND UPDATE.");
+  orbisdesk::WriteKnownSettings(root, request.app, note);  // as Play does, for a tile, shortcut or steam://run
   // a Cloud game in another mode (launch plan "state=client"): started as its Play starts it, Cloud check and sync
   // included, with a steam://run's arguments; the reply comes from WaitForGame's end
   const bool cloud_start = CurrentLaunchMode(root) != kModeOnline && CloudRouted(request.app);
@@ -1854,6 +1855,8 @@ bool PlayGame(Shell& shell, const Game& game, const std::string& extra_arguments
     StorageMessage("PLAY\n" + game.name + "\nTHE GAME'S INSTALL RECORD COULD NOT BE READ. VERIFY IT WITH VERIFY AND UPDATE.");
     return false;
   }
+  // a known game's settings file, when the game would otherwise write its own defaults (steam_known_games.h)
+  orbisdesk::WriteKnownSettings(root, game.app, note);
   // 05.84: a mode the overlay's STEAM tab kept while the game ran from its tile or shortcut, not applied yet
   ApplyPendingLaunchMode(game);
   WriteLaunchModes(game);

@@ -1063,6 +1063,118 @@ void CopyInstallScriptFolders(const std::string& script, const std::string& root
   }
 }
 
+// a file in the game's folder by its game-relative path, any letter case (depot paths keep the publisher's)
+std::string GameFile(const std::string& root, const std::string& relative) {
+  std::string path = root;
+  std::size_t at = 0;
+  while (at <= relative.size()) {
+    const auto slash = relative.find('/', at);
+    const std::string part = relative.substr(at, slash == std::string::npos ? std::string::npos : slash - at);
+    at = slash == std::string::npos ? relative.size() + 1 : slash + 1;
+    if (part.empty() || part == "." || part == "..") return {};
+    if (PathExists(path + "/" + part)) {
+      path += "/" + part;
+      continue;
+    }
+    DIR* listing = opendir(path.c_str());
+    if (!listing) return {};
+    std::string found;
+    while (dirent* entry = readdir(listing))
+      if (Lower(entry->d_name) == Lower(part)) found = entry->d_name;
+    closedir(listing);
+    if (found.empty()) return {};
+    path += "/" + found;
+  }
+  return path;
+}
+
+}  // namespace
+
+std::string MergeIni(const std::string& base, const std::string& over) {
+  struct Line {
+    std::string text, section, key;  // key: lower case, "" for a header, comment or blank line
+    bool header = false;
+  };
+  const auto split = [](const std::string& text) {
+    std::vector<Line> lines;
+    std::string section;
+    std::size_t at = 0;
+    while (at < text.size()) {
+      auto end = text.find('\n', at);
+      std::string line = text.substr(at, end == std::string::npos ? std::string::npos : end - at);
+      at = end == std::string::npos ? text.size() : end + 1;
+      if (!line.empty() && line.back() == '\r') line.pop_back();
+      std::size_t first = line.find_first_not_of(" \t");
+      Line parsed{line, {}, {}, false};
+      if (first != std::string::npos && line[first] == '[') {
+        const auto close = line.find(']', first);
+        section = Lower(line.substr(first + 1, close == std::string::npos ? std::string::npos : close - first - 1));
+        parsed.section = section;
+        parsed.header = true;
+      } else if (first != std::string::npos && line[first] != ';' && line[first] != '#' &&
+                 line.find('=') != std::string::npos) {
+        std::string key = line.substr(first, line.find('=') - first);
+        while (!key.empty() && (key.back() == ' ' || key.back() == '\t')) key.pop_back();
+        parsed.section = section;
+        parsed.key = Lower(key);
+      } else {
+        parsed.section = section;
+      }
+      lines.push_back(std::move(parsed));
+    }
+    return lines;
+  };
+  std::vector<Line> result = split(base);
+  std::string header_text;
+  for (const auto& line : split(over)) {
+    if (line.key.empty()) {
+      if (line.header) header_text = line.text;
+      continue;
+    }
+    bool replaced = false;
+    std::size_t last_in_section = std::string::npos, header = std::string::npos;
+    for (std::size_t i = 0; i < result.size(); ++i) {
+      if (result[i].section != line.section) continue;
+      if (result[i].header && header == std::string::npos) header = i;
+      if (!result[i].key.empty()) last_in_section = i;
+      if (result[i].key == line.key) {
+        result[i].text = line.text;
+        replaced = true;
+      }
+    }
+    if (replaced) continue;
+    if (last_in_section != std::string::npos) {
+      result.insert(result.begin() + static_cast<std::ptrdiff_t>(last_in_section) + 1, line);
+    } else if (header != std::string::npos) {
+      result.insert(result.begin() + static_cast<std::ptrdiff_t>(header) + 1, line);
+    } else {
+      result.push_back(Line{header_text, line.section, {}, true});
+      result.push_back(line);
+    }
+  }
+  std::string text;
+  for (const auto& line : result) text += line.text + "\r\n";
+  return text;
+}
+
+bool WriteKnownSettings(const std::string& root, std::uint32_t app, NoteFn note) {
+  const KnownSettings* known = KnownSettingsFor(app);
+  if (!known) return false;
+  const std::string target = std::string(kInstallPrefix) + "/drive_c/users/orbis/Documents/" + known->target;
+  if (PathExists(target)) return false;
+  std::string base, preset;
+  const std::string base_path = GameFile(root, known->base), preset_path = GameFile(root, known->preset);
+  const bool read_base = !base_path.empty() && ReadSmall(base_path, &base),
+             read_preset = !preset_path.empty() && ReadSmall(preset_path, &preset);
+  // without the game's own default file the preset alone is not the launcher's whole file: leave it to the game
+  const bool written = read_base && read_preset && MakeParents(target) &&
+                       WriteSmall(target, MergeIni(MergeIni(base, preset), known->lines));
+  note("PWSTEAM known_settings app=%u base=%d preset=%d written=%d", app, read_base, read_preset, written);
+  return written;
+}
+
+namespace {
+
 // A new install's defaults the game's Steam data gives or OrbisDesk knows (steam_known_games.h). Never over a
 // choice already there: a seed the user put in the folder, an executable chosen with EXECUTABLE.
 void NewInstallDefaults(const std::string& root, std::uint32_t app, const std::map<std::string, Placement>& files,
@@ -1093,29 +1205,7 @@ void NewInstallDefaults(const std::string& root, std::uint32_t app, const std::m
   }
   // the settings file OrbisDesk knows works (its launcher's preset), then installscript.vdf's Copy Folders
   const std::string documents = std::string(kInstallPrefix) + "/drive_c/users/orbis/Documents";
-  if (const KnownSettings* known = KnownSettingsFor(app)) {
-    const std::string target = documents + "/" + known->target;
-    std::string preset;
-    const bool exists = PathExists(target),
-               read = !exists && files.count(Lower(known->preset)) &&
-                      ReadSmall(root + "/" + files.at(Lower(known->preset)).file->path, &preset);
-    bool written = false;
-    if (read) {
-      const std::string lines = known->lines;
-      const auto header = Lower(preset).find(Lower(known->section));
-      if (header == std::string::npos) {
-        preset += std::string(preset.empty() || preset.back() == '\n' ? "" : "\r\n") + known->section + "\r\n";
-        preset += lines;
-      } else {
-        auto after = preset.find('\n', header);
-        after = after == std::string::npos ? preset.size() : after + 1;
-        if (after == preset.size() && preset.back() != '\n') preset += "\r\n", after = preset.size();
-        preset.insert(after, lines);
-      }
-      written = MakeParents(target) && WriteSmall(target, preset);
-    }
-    note("PWSTEAM install known_settings app=%u present=%d read=%d written=%d", app, exists, read, written);
-  }
+  WriteKnownSettings(root, app, note);
   if (!script.empty() || (files.count("installscript.vdf") &&
                           ReadSmall(root + "/" + files.at("installscript.vdf").file->path, &script))) {
     unsigned folders = 0, copied = 0, kept = 0, failed = 0;

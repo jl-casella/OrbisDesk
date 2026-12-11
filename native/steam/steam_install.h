@@ -180,6 +180,12 @@ bool InitializeRegistrySeedState(const std::string& root, bool had_completed_ins
 // installscript.vdf's "Registry" section as a registry seed, as Steam writes it at install (HKEY_LOCAL_MACHINE in the
 // 32-bit view, %INSTALLDIR% = install_dir); empty when there is nothing to write. A new install arms it.
 std::string InstallScriptRegistrySeed(const std::string& script, const std::string& install_dir, unsigned* values);
+// `over`'s keys into `base`, by section: a key there is replaced in place, a new one goes after its section's last key,
+// a new section at the end. Keys and sections match in any letter case. CRLF lines.
+std::string MergeIni(const std::string& base, const std::string& over);
+// A game listed in steam_known_games.h kKnownSettings: its settings file in the Wine user's Documents, when it is not
+// there (the game's default file, its preset, the listed lines). True when written. Install and Play call it.
+bool WriteKnownSettings(const std::string& root, std::uint32_t app, NoteFn note);
 
 // Whether a file or folder exists, by opening it read-only. Not access(): in this title's libc it fails
 // for every path, existing or not (S4 01.09 on the console walked /data/orbisdesk/steam-games/<app> up

@@ -109,14 +109,18 @@ del usuario siempre les gana.
 - **Ejecutable.** Una instalación nueva lo escribe como el ejecutable elegido del juego (`.orbisdesk-launch-exe.txt`)
   cuando nadie eligió uno y el archivo está en la carpeta del juego. EXECUTABLE lo muestra como la elección, y USE
   STEAM'S vuelve a la entrada de Steam para siempre. Registro: `PWSTEAM install known_executable app=… present=… written=…`.
-- **Archivo de configuración.** Una instalación nueva lo escribe bajo Documents del usuario de Wine cuando no está, a
-  partir de un preset que trae el juego, con unas líneas puestas primero en una sección: lo que escribiría el propio
-  launcher del juego. Registro: `PWSTEAM install known_settings app=… present=… read=… written=…`.
+- **Archivo de configuración.** Se escribe bajo Documents del usuario de Wine cuando no está, al instalar y antes de
+  cada Jugar (Big Picture, una tile, un acceso directo o `steam://run`): el archivo por defecto del propio juego, después
+  un preset de calidad que trae, después unas líneas de la lista, cada clave reemplazando a la anterior. Es lo que
+  escribe el propio launcher del juego; un juego arrancado sin su launcher escribe sus propios valores por defecto
+  (Skyrim SE: 1920x1080, en ventana, 06.10). Un archivo que ya está nunca se cambia. Registro:
+  `PWSTEAM known_settings app=… base=… preset=… written=…`.
 
 Hoy las listas tienen un juego, The Elder Scrolls V: Skyrim Special Edition (489830): Online (el steamclient de
 ColdClient no puede darle al juego el ticket firmado de Valve, salida 51), `SkyrimSE.exe` (la entrada de Steam,
 `SkyrimSELauncher.exe`, no tiene relocaciones y reinicia el título solo, llevándose el host del cliente de Online), y
-`Low.ini` a 1280x720, pantalla completa sin bordes, como `My Games/Skyrim Special Edition/SkyrimPrefs.ini`.
+`Skyrim/SkyrimPrefs.ini` con `Low.ini` a 1280x720, pantalla completa sin bordes, como
+`My Games/Skyrim Special Edition/SkyrimPrefs.ini`.
 
 Una instalación nueva también lee los archivos del propio juego para hacer lo que Steam hace al instalar:
 
@@ -128,8 +132,8 @@ Una instalación nueva también lee los archivos del propio juego para hacer lo 
   reemplazar ningún archivo. Registros: `PWSTEAM install installscript registry values=… seed=… armed=…`,
   `PWSTEAM install installscript copy_folders=… copied=… kept=… failed=…`.
 
-Esto corre una vez, en una instalación en una carpeta sin un registro de instalación anterior; una actualización o un
-Verify no lo cambian.
+Esto, y el ejecutable, corren una vez, en una instalación en una carpeta sin un registro de instalación anterior; una
+actualización o un Verify no lo cambian.
 
 ## Cambio de modo
 

@@ -222,5 +222,25 @@ int main(int argc,char**argv){
     assert(InstallScriptRegistrySeed("\"InstallScript\" { \"Registry\" { ",".",&values).empty()&&!values);
     pass("installscript.vdf Registry as a registry seed");
   }
+  {
+    // a known game's settings file (Skyrim SE): the game's default, its preset, the listed lines; only when missing
+    assert(MergeIni("[A]\r\nx=1\r\n; c\r\n[B]\r\ny=2\r\n","[b]\nY=3\nz=4\n[C]\nw=5\n")==
+           "[A]\r\nx=1\r\n; c\r\n[B]\r\nY=3\r\nz=4\r\n[C]\r\nw=5\r\n");
+    const std::string work=home+"/known",root=work+"/489830";
+    fs::create_directories(work);const auto cwd=fs::current_path();fs::current_path(work);
+    put(root+"/Skyrim/SkyrimPrefs.ini","[Display]\r\nbFull Screen=0\r\niSize W=1920\r\nfShadowDistance=8000.0000\r\n[Controls]\r\nfMouse=1\r\n");
+    put(root+"/LOW.INI","[Display]\nfShadowDistance=3000\n");
+    const std::string target=work+"/wine-prefix/drive_c/users/orbis/Documents/My Games/Skyrim Special Edition/SkyrimPrefs.ini";
+    assert(!WriteKnownSettings(root,70,note)&&!fs::exists(target));  // not a listed game
+    assert(WriteKnownSettings(root,489830,note));
+    const std::string prefs=get(target);
+    assert(prefs.find("bFull Screen=1\r\n")!=std::string::npos&&prefs.find("bFull Screen=0")==std::string::npos);
+    assert(prefs.find("iSize W=1280\r\n")!=std::string::npos&&prefs.find("iSize H=720\r\n")!=std::string::npos);
+    assert(prefs.find("fShadowDistance=3000\r\n")!=std::string::npos&&prefs.find("[Controls]\r\nfMouse=1\r\n")!=std::string::npos);
+    put(target,"mine");assert(!WriteKnownSettings(root,489830,note)&&get(target)=="mine");  // never over the user's file
+    fs::remove(target);fs::remove(root+"/LOW.INI");assert(!WriteKnownSettings(root,489830,note)&&!fs::exists(target));
+    fs::current_path(cwd);
+    pass("known settings file: default, preset and lines merged, only when missing");
+  }
   StorageTestHook({});fs::current_path("/");fs::remove_all(home);std::cout<<"Storage cases passed: "<<cases<<std::endl;
 }
