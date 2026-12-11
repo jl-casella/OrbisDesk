@@ -2934,7 +2934,8 @@ void DrawTab(Shell& shell) {
       for (const auto& game : shell.library.games) {
         const auto& info = Info(shell, game);
         if (!info.paused || DownloadingApp(game.app)) continue;
-        view.paused.push_back({CoverFor(shell, game), game.name, "PAUSED", "CROSS RESUMES WHERE IT STOPPED"});
+        // Square resumes the selected paused game; while a download runs, Square pauses that one instead
+        view.paused.push_back({CoverFor(shell, game), game.name, "PAUSED", download ? "" : "SQUARE RESUMES IT"});
         ++paused;
       }
       for (const auto& f : finished_downloads) view.finished.push_back({bp::Cover{}, f.name, f.detail, ""});
