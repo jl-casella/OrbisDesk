@@ -801,16 +801,17 @@ bool ShortcutThroughLauncher(std::uint32_t app, const std::string& root);
 
 // What came of an install, as its result page says it (without the footer): the shortcuts S5 makes, the
 // emulator turned back on. Runs where the install ran (Big Picture's download thread, or the page's own).
+std::string SteamStubInstallLines(const Game& game, const std::string& root);  // steam_bigpicture.inc.cpp
+
 std::string FinishInstall(const Game& game, const orbisdesk::InstallPlan& plan, const std::string& root,
                           const orbisdesk::GameStorage& storage, const orbisdesk::InstallResult& result, bool emulator) {
   std::string page;
   if (result.ok) {
     if(!orbisdesk::RememberGameStorage(game.app,storage,true))note("PWSTEAM storage installed location_save=0");
-    page = "INSTALLED\n" + game.name + "\n";
-    // SteamStub first, with the supported Valve Steam Online path made explicit.
-    if (result.steamstub)
-      page += WARN_LINE "STEAMSTUB DRM: DIRECT MODE CANNOT START THIS GAME. CHOOSE VALVE STEAM (ONLINE) IN LAUNCH MODE, "
-              "THEN PLAY. THE GAME STILL CHECKS YOUR STEAM ACCOUNT.\n";
+    // SteamStub, found in the installed executables (the check before the download is gone, PR 295): its own page,
+    // and Valve Steam (Online) as the game's mode when nobody chose one, before the shortcuts below follow the mode
+    page = std::string(result.steamstub ? "INSTALLED - STEAMSTUB DRM\n" : "INSTALLED\n") + game.name + "\n";
+    if (result.steamstub) page += SteamStubInstallLines(game, root);
     page += "FILES: " + std::to_string(result.verified) + " VERIFIED - " + Size(result.bytes) + "\n";
     if (orbisdesk::RegistrySeedState(root) == "pending")
       page += "TITLE REGISTRY SEED: IT WILL BE APPLIED ON THIS GAME'S FIRST START.\n";

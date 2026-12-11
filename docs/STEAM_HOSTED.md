@@ -207,8 +207,22 @@ space, folder) now comes up directly: there is no "CHECKING THE GAME EXECUTABLE 
 "STEAMSTUB DRM" page before the download. SteamStub is read once the files are in place, from Steam's listed
 executables and every `.exe` in the game's folder ([Big Picture's known games](STEAM_BIG_PICTURE.md#known-games)):
 Skyrim SE's entry is its launcher, and the stub is on `SkyrimSE.exe`, which the check before the download never read.
-Valve Steam (Online) is the mode for those games, so stopping the install before it was no longer needed. The
-"INSTALLED" page still carries the amber SteamStub line that says to choose Online. The install no longer logs
+Valve Steam (Online) is the mode for those games, so stopping the install before it was no longer needed.
+
+When the install finds SteamStub, its result page is "INSTALLED - STEAMSTUB DRM", with an amber line saying Direct mode
+cannot start the game and Online starts it with the signed-in account. Then:
+
+- **Nobody chose a mode:** Valve Steam (Online) is set as the game's mode ("LAUNCH MODE SET TO VALVE STEAM (ONLINE)"),
+  so Play starts it without going into Launch mode, and the shortcuts follow it. If Valve's Steam client is not on the
+  console yet, an amber line says Play offers to download it once (about 60 MB).
+- **A mode chosen before** (Direct, the API emulator, ColdClient) stays, with an amber line saying it cannot start the
+  game (ColdClient with SteamStub compatibility: experimental) and how to switch: Triangle on the game's page, Launch
+  mode, Valve Steam (Online).
+- **Online that can't apply** (no Windows executable to start) or an install record that can't be read: an amber line
+  says so and the mode is left as it is.
+
+Log: `PWSTEAM steamstub_install app=… mode=… chosen=0|1 set=0|1`, `online_unavailable=1`, `valve_client=0|1`. The
+install no longer logs
 `PWSTEAM precheck ...`, `install from_precheck=1` or `install prefetched=`. What follows is the 2026-11-08 design, kept
 as history.
 

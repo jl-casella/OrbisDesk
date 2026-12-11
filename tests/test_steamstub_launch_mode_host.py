@@ -96,6 +96,15 @@ extern "C" int steam_ui_show(const char*,const char*){return 0;}
 static bool RefreshLaunchPlan(uint32_t){++refreshed;return true;}
 static bool CloudRouted(uint32_t){return false;}  // steam_bigpicture_state.inc.cpp: no Steam Cloud game here
 static void RemoveLegacySteamDll(const std::string&){}  // the Online steam.dll copy (ProvideLegacySteamDll) has its own check
+#define WARN_LINE "\x03"  // steam_client.cpp
+static std::string valve_folder;  // steam_bigpicture.inc.cpp kValveClientFolder
+#define kValveClientFolder valve_folder.c_str()
+static std::string Upper(std::string s){for(auto& c:s)c=static_cast<char>(toupper(static_cast<unsigned char>(c)));return s;}
+namespace orbisdesk {
+static InstalledRecord installed_record;  // what the install just wrote (SteamStubInstallLines reads it)
+static bool record_readable=true;
+static bool ReadInstallRecord(const std::string&,InstalledRecord* r){if(!record_readable)return false;*r=installed_record;return true;}
+}
 ''' + part('struct ColdClientState {','// a second launcher') + part('bool ColdClientFilesReady(',"// The loader's ini")
 code += part("// The loader's ini",'// ---- each installed game')
 code += part('struct LaunchPlan {','bool RefreshLaunchPlan(')
@@ -213,6 +222,29 @@ int main(int argc,char** argv){
   if(!UserChoseLaunchMode(fresh))assert(DefaultLaunchMode(fresh,skyrim)==kModeOnline);
   assert(ApplyLaunchMode(game,skyrim,kModeOnline)&&CurrentLaunchMode(fresh)==kModeOnline&&DefaultLaunchMode(fresh,skyrim)==-1);
   orbisdesk::InstalledRecord other=skyrim;other.app=12345;assert(RecommendedLaunchMode(other)==kModeApi);
+  game_root=kept;}
+ {/* PR 295: SteamStub found by the install. Nobody chose a mode: Online goes in; a mode chosen before stays */
+  const auto has=[](const std::string& s,const char* x){return s.find(x)!=std::string::npos;};
+  std::string fresh=std::string(argv[1])+"/stub";fs::create_directories(fresh);std::string kept=game_root;game_root=fresh;
+  valve_folder=std::string(argv[1])+"/valve";
+  orbisdesk::installed_record=orbisdesk::InstalledRecord{};orbisdesk::emulated=false;
+  std::string page=SteamStubInstallLines(game,fresh);
+  assert(has(page,"STEAMSTUB DRM")&&has(page,"LAUNCH MODE SET TO VALVE STEAM (ONLINE)")&&CurrentLaunchMode(fresh)==kModeOnline);
+  assert(has(page,"VALVE'S STEAM CLIENT IS NOT ON THE CONSOLE YET"));
+  page=SteamStubInstallLines(game,fresh);  /* a verify later: Online stays, nothing set again */
+  assert(has(page,"LAUNCH MODE: VALVE STEAM (ONLINE). PLAY STARTS IT.")&&!has(page,"SET TO"));
+  /* chosen by hand before: kept, with how to change it */
+  assert(ApplyLaunchMode(game,orbisdesk::installed_record,kModeDirect)&&UserChoseLaunchMode(fresh));
+  page=SteamStubInstallLines(game,fresh);
+  assert(has(page,"YOUR CHOICE, KEPT")&&has(page,"CANNOT START THIS GAME")&&CurrentLaunchMode(fresh)==kModeDirect);
+  fs::remove(fresh+"/"+kLaunchModeFile);fs::create_directories(valve_folder);  /* client there: no client line */
+  std::ofstream(valve_folder+"/steamclient64.dll")<<"x";std::ofstream(valve_folder+"/steamclient.dll")<<"x";
+  page=SteamStubInstallLines(game,fresh);
+  assert(has(page,"SET TO VALVE STEAM (ONLINE)")&&!has(page,"NOT ON THE CONSOLE"));
+  fs::remove(fresh+"/"+kLaunchModeFile);orbisdesk::record_readable=false;  /* no record: nothing changed */
+  page=SteamStubInstallLines(game,fresh);
+  assert(has(page,"WAS NOT CHANGED")&&CurrentLaunchMode(fresh)==kModeDirect);
+  orbisdesk::record_readable=true;
   game_root=kept;}
  assert(!fs::exists(std::string(argv[1])+"/two/game.exe"+PW_STEAMSTUB_SUFFIX));
  puts("PASS actual launch modes: old ColdClient unchanged, Online Steam mode and its online launch plan, protected DLL restore failure, opt-in, Play and plan, disable, failures/rollback, missing payload, EXE unchanged");

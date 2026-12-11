@@ -2398,6 +2398,50 @@ int DefaultLaunchMode(const std::string& root, const orbisdesk::InstalledRecord&
   return LaunchModeUnavailable(kModeApi, root, record).empty() ? kModeApi : -1;
 }
 
+// The end of an install whose executables have SteamStub (FinishInstall, on the download's thread): the result page's
+// SteamStub lines. Nobody chose a mode: Valve Steam (Online) goes in, so Play starts the game. A mode chosen before
+// stays, with how to change it. Online that can't apply says why.
+std::string SteamStubInstallLines(const Game& game, const std::string& root) {
+  std::string lines = WARN_LINE "THIS GAME HAS STEAMSTUB DRM: DIRECT MODE CANNOT START IT. VALVE STEAM (ONLINE) STARTS IT "
+                      "WITH YOUR SIGNED-IN STEAM ACCOUNT, WHICH THE GAME STILL CHECKS.\n";
+  const std::string how = "TRIANGLE ON THE GAME'S PAGE - LAUNCH MODE - VALVE STEAM (ONLINE).";
+  orbisdesk::InstalledRecord record;
+  if (!orbisdesk::ReadInstallRecord(root, &record)) {
+    note("PWSTEAM steamstub_install app=%u record=0", game.app);
+    return lines + WARN_LINE "THE LAUNCH MODE WAS NOT CHANGED: THE INSTALL RECORD COULD NOT BE READ. " + how + "\n";
+  }
+  const int current = CurrentLaunchMode(root);
+  const bool chosen = UserChoseLaunchMode(root);
+  if (current == kModeOnline) {
+    note("PWSTEAM steamstub_install app=%u mode=online chosen=%d set=0", game.app, chosen);
+    return lines + "LAUNCH MODE: VALVE STEAM (ONLINE). PLAY STARTS IT.\n";
+  }
+  if (chosen) {
+    note("PWSTEAM steamstub_install app=%u mode=%s chosen=1 set=0", game.app, kModeNames[current]);
+    return lines + WARN_LINE "LAUNCH MODE: " + Upper(kModeLabels[current]) + ", YOUR CHOICE, KEPT. " +
+           (current == kModeCompat ? "IT IS EXPERIMENTAL FOR STEAMSTUB GAMES" : "IT CANNOT START THIS GAME") +
+           ". TO CHANGE IT: " + how + "\n";
+  }
+  const std::string unavailable = LaunchModeUnavailable(kModeOnline, root, record);
+  if (!unavailable.empty()) {
+    note("PWSTEAM steamstub_install app=%u mode=%s chosen=0 set=0 online_unavailable=1", game.app, kModeNames[current]);
+    return lines + WARN_LINE "VALVE STEAM (ONLINE) CANNOT BE SET: " + unavailable + ".\n";
+  }
+  const bool set = ApplyLaunchMode(game, record, kModeOnline);
+  note("PWSTEAM steamstub_install app=%u mode=%s chosen=0 set=%d", game.app, kModeNames[current], set);
+  if (!set) return lines + WARN_LINE "THE LAUNCH MODE COULD NOT BE SET TO VALVE STEAM (ONLINE). " + how + "\n";
+  lines += "LAUNCH MODE SET TO VALVE STEAM (ONLINE): PLAY STARTS IT. TRIANGLE ON THE GAME'S PAGE CHANGES IT.\n";
+  // Online needs Valve's Steam client on the console; Play checks it whole and offers it (OfferValveClientDownload).
+  // Here only whether its DLLs are there: InstalledValveClient hashes and may replace the host, on this thread.
+  const bool client = orbisdesk::PathExists(std::string(kValveClientFolder) + "/steamclient64.dll") &&
+                      orbisdesk::PathExists(std::string(kValveClientFolder) + "/steamclient.dll");
+  note("PWSTEAM steamstub_install app=%u valve_client=%d", game.app, client);
+  if (!client)
+    lines += WARN_LINE "VALVE'S STEAM CLIENT IS NOT ON THE CONSOLE YET: ONLINE GAMES CANNOT START WITHOUT IT. PLAY "
+                       "OFFERS TO DOWNLOAD IT ONCE (ABOUT 60 MB).\n";
+  return lines;
+}
+
 // 1 when a pending mode (or, without one and with_default, the default above) was put in effect, 0 when there was
 // none (or it is the one in effect), -1 when it failed
 int ApplyPendingLaunchMode(const Game& game, bool with_default) {

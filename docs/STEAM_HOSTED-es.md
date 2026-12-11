@@ -208,8 +208,22 @@ STEAMSTUB DRM..." ni página "STEAMSTUB DRM" antes de la descarga. SteamStub se 
 lugar, de los ejecutables que lista Steam y de cada `.exe` de la carpeta del juego
 ([juegos conocidos de Big Picture](STEAM_BIG_PICTURE-es.md#juegos-conocidos)): la entrada de Skyrim SE es su
 launcher, y el stub está en `SkyrimSE.exe`, que la revisión antes de la descarga nunca leía. Valve Steam (Online) es el
-modo para esos juegos, así que ya no hacía falta frenar la instalación antes. La página "INSTALLED" sigue llevando la
-línea ámbar de SteamStub que dice que se elija Online. La instalación ya no registra `PWSTEAM precheck ...`,
+modo para esos juegos, así que ya no hacía falta frenar la instalación antes.
+
+Cuando la instalación encuentra SteamStub, su página de resultado es "INSTALLED - STEAMSTUB DRM", con una línea ámbar que
+dice que el modo Direct no puede arrancar el juego y que Online lo arranca con la cuenta con sesión iniciada. Después:
+
+- **Nadie eligió un modo:** Valve Steam (Online) queda como modo del juego ("LAUNCH MODE SET TO VALVE STEAM (ONLINE)"),
+  así Jugar lo arranca sin entrar a Launch mode, y los accesos directos lo siguen. Si el cliente de Steam de Valve
+  todavía no está en la consola, una línea ámbar dice que Jugar ofrece bajarlo una vez (unos 60 MB).
+- **Un modo elegido antes** (Direct, el emulador de la API, ColdClient) se queda, con una línea ámbar que dice que no
+  puede arrancar el juego (ColdClient con compatibilidad SteamStub: experimental) y cómo cambiarlo: Triángulo en la
+  página del juego, Launch mode, Valve Steam (Online).
+- **Online que no puede aplicarse** (sin ejecutable de Windows para arrancar) o un registro de instalación que no se
+  puede leer: una línea ámbar lo dice y el modo queda como está.
+
+Registro: `PWSTEAM steamstub_install app=… mode=… chosen=0|1 set=0|1`, `online_unavailable=1`, `valve_client=0|1`. La
+instalación ya no registra `PWSTEAM precheck ...`,
 `install from_precheck=1` ni `install prefetched=`. Lo que sigue es el diseño del 2026-11-08, guardado como historia.
 
 En W293, Alice: Madness Returns (8,9 GB) y BioShock se bajaron enteros antes de que la revisión posterior a la instalación encontrara la sección `.bind` de SteamStub. Después el usuario tuvo que desinstalarlos. Ahora una instalación nueva o retomada revisa primero (2026-11-08):
