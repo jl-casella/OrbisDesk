@@ -31,6 +31,7 @@
 #include <mutex>
 #include <optional>
 #include <set>
+#include <thread>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -1977,8 +1978,13 @@ EpicInstaller::Outcome EpicInstaller::Run(const Target& target, const std::atomi
         break;
       }
 
-      std::sort(work_items.begin(), work_items.end(), [](const ChunkWorkItem& a, const ChunkWorkItem& b) {
-        return a.first_file_index < b.first_file_index;
+      // By the first file each chunk is for, then by its part in that file: a file's first slice is fetched before
+      // its others. (Ordered by file alone, std::sort was free to put a file's first part after the rest of its
+      // parts, and every later slice of the file waited in memory for it: a game with 1 GB files ran the console
+      // out of memory.)
+      std::stable_sort(work_items.begin(), work_items.end(), [](const ChunkWorkItem& a, const ChunkWorkItem& b) {
+        if (a.first_file_index != b.first_file_index) return a.first_file_index < b.first_file_index;
+        return a.part_index < b.part_index;
       });
 
       // A file's later slices wait in memory until its first slice is written: on the PS4 drive a slice written
@@ -1994,6 +2000,11 @@ EpicInstaller::Outcome EpicInstaller::Run(const Target& target, const std::atomi
           if (use.part_index == 0) head_written[use.file_index] = false;
       std::unordered_map<std::size_t, std::vector<HeldSlice>> held;
       std::uint64_t held_bytes = 0;
+      // A worker takes no new chunk while more than kHeldLimitBytes wait and another worker is busy (one of them is
+      // fetching the first slice the held ones wait for): a slow or retried first slice can't let the others run a
+      // big file's slices into memory. With no other worker busy it goes on, so the job can't wait for itself.
+      constexpr std::uint64_t kHeldLimitBytes = 32ull << 20;
+      int busy_workers = 0;
 
       std::atomic<std::size_t> next_job{0};
       std::atomic<bool> stop_workers{false};
@@ -2019,6 +2030,28 @@ EpicInstaller::Outcome EpicInstaller::Run(const Target& target, const std::atomi
         }
         std::atomic<bool> worker_cancel{false};
         for (;;) {
+          if (cancel.load()) {
+            record_error(Error::kCanceled);
+            return;
+          }
+          if (stop_workers.load()) return;
+          {
+            std::unique_lock<std::mutex> lock(state_mu);
+            while (held_bytes > kHeldLimitBytes && busy_workers > 0 && !cancel.load() && !stop_workers.load()) {
+              lock.unlock();
+              std::this_thread::sleep_for(std::chrono::milliseconds(20));
+              lock.lock();
+            }
+            ++busy_workers;
+          }
+          struct BusyMark {
+            std::mutex& mu;
+            int& busy;
+            ~BusyMark() {
+              std::lock_guard<std::mutex> lock(mu);
+              --busy;
+            }
+          } busy_mark{state_mu, busy_workers};
           if (cancel.load()) {
             record_error(Error::kCanceled);
             return;
