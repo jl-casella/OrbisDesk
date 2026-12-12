@@ -812,6 +812,17 @@ for proof in ('out/explorer-hw/manifest.json','out/wfm/manifest.json'):
 for target in (data/'wine/lib/wine/x86_64-windows/explorer.exe',prefix/'drive_c/windows/explorer.exe',
                prefix/'drive_c/windows/system32/explorer.exe'):
     copy_verified(ROOT/'out/explorer-hw'/explorer['path'],target,explorer['sha256'])
+# Issue #289: the hardware shell32 Run dialog resolves a command line into its executable and
+# arguments; the generated overlay changes only dialogs.c from the pinned Wine build.
+shell32_build=json.loads((ROOT/'out/shell32-hw/manifest.json').read_text())
+if shell32_build.get('builder_sha256')!=sha(ROOT/'tools/build-shell32-hw.py'):
+    raise SystemExit('shell32 differs from its builder')
+if shell32_build.get('wine_commit')!=wine_commit:
+    raise SystemExit('shell32 was built from a different Wine revision')
+shell32=shell32_build['shell32']
+for target in (data/'wine/lib/wine/x86_64-windows/shell32.dll',
+               prefix/'drive_c/windows/system32/shell32.dll'):
+    copy_verified(ROOT/'out/shell32-hw'/shell32['path'],target,shell32['sha256'])
 # W058: WFM, the Winlator File Manager (tools/build-wfm.py), in system32 (alpha-1: without libcdio.dll).
 wfm_files=json.loads((ROOT/'out/wfm/manifest.json').read_text())['files']
 if 'libcdio.dll' in wfm_files:raise SystemExit('out/wfm still has libcdio.dll: rerun tools/build-wfm.py (alpha-1 licences)')
@@ -875,7 +886,7 @@ for name,e in guest32['modules'].items():
 # W303: every unpatched module this builder takes from the host tree (here and below), made first: a cleaned
 # host tree (one rebuild with -ffile-prefix-map) only has what the closure and the stagers built
 HOST_TREE_MODULES=[f'dlls/{stem}/x86_64-windows/{stem}.dll' for stem in
-                   ('winevulkan','vulkan-1','winhttp','jsproxy','avrt','dxgi','d3dcompiler_47','dwmapi','wined3d')]
+                   ('winevulkan','vulkan-1','winhttp','jsproxy','avrt','dxgi','d3dcompiler_47','dwmapi','wined3d','shell32')]
 HOST_TREE_MODULES+=[f'dlls/{stem}/i386-windows/{stem}.dll' for stem in ('d3dcompiler_47','dwmapi')]
 require_host_targets(HOST_TREE_MODULES)
 vulkan_files={}
@@ -1777,6 +1788,8 @@ manifest['performance_diagnostics']={'enabled':args.performance_diagnostics,
 manifest['source_hashes']['native/wine_vk_runtime.c']=sha(ROOT/'native/wine_vk_runtime.c')
 for source in ('platform/ps4/pw_overlay_profiles.h','native/hw_overlay_profiles.inc.c','native/hw_overlay_profiles_draw.inc.c','native/hw_pad_remap.h'):
     manifest['source_hashes'][source]=sha(ROOT/source)
+manifest['shell32_build']=shell32_build
+manifest['source_hashes']['tools/build-shell32-hw.py']=sha(ROOT/'tools/build-shell32-hw.py')
 manifest['overlay_profiles']={'selector':True,'offline_editing':True,'history_entries':128,
     'saved_preference_slots':64,'internal_executables_filtered':True,'file_browser':False,
     'renderer_application':'next executable start','runtime_settings':'apply only for current runtime owner',
