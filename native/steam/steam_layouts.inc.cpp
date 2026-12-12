@@ -21,6 +21,9 @@ constexpr std::uint32_t kMatchingControllerBindings = 15;  // k_PFI_MatchingFile
 constexpr int kLayoutCandidates = 5;
 constexpr int kLayoutRetryDays = 3;
 constexpr std::uint32_t kLayoutQueryMs = 8000;
+// All of one fetch, query and downloads: Play waits for it before the game starts; R1 runs on its own thread
+constexpr std::uint32_t kLayoutPlayBudgetMs = 15000;
+constexpr std::uint32_t kLayoutOverlayBudgetMs = 45000;
 
 struct LayoutFile {
   std::uint64_t id = 0;
@@ -166,9 +169,16 @@ std::uint32_t UserLayoutApp(const std::string& exe_windows) {
 std::mutex layout_fetch_lock;
 
 // The query, the files' details and the downloads, with the caller's clients: true when a layout was saved.
-// Bounded by kLayoutQueryMs for the query and the HTTP client's own timeout per request.
+// Bounded by kLayoutQueryMs for the query, and by `budget_ms` for all of it: each HTTP request gets at most what is
+// left (and at most its usual 10 s), and no request starts with less than a second left.
 bool LayoutFetch(steam::CmClient& cm, steam::HttpClient& http, const playden::StoredSession& session, std::uint32_t app,
-                 const std::string& name, int* found) {
+                 const std::string& name, int* found, std::uint32_t budget_ms) {
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(budget_ms);
+  const auto left_ms = [&]() -> std::uint32_t {
+    const auto left =
+        std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now()).count();
+    return left >= 1000 ? static_cast<std::uint32_t>(std::min<long long>(left, 10'000)) : 0;
+  };
   const std::string path = LayoutPath(name, ".vdf");
   const auto body = LayoutQuery(app);
   std::vector<std::uint8_t> reply;
@@ -184,9 +194,11 @@ bool LayoutFetch(steam::CmClient& cm, steam::HttpClient& http, const playden::St
        steam::CmErrorName(error), eresult, reply.size(), total, files.size());
   if (found) *found = error == steam::CmError::kNone ? static_cast<int>(total) : -1;
   files.erase(std::remove_if(files.begin(), files.end(), [](const LayoutFile& f) { return !f.id; }), files.end());
-  if (!files.empty() && std::any_of(files.begin(), files.end(), [](const LayoutFile& f) { return f.url.empty(); })) {
+  if (!files.empty() && left_ms() &&
+      std::any_of(files.begin(), files.end(), [](const LayoutFile& f) { return f.url.empty(); })) {
     const std::string form = LayoutDetailsForm(files);
     steam::HttpRequest request;
+    request.timeout_ms = left_ms();
     request.method = steam::HttpMethod::kPost;
     request.url = "https://api.steampowered.com/ISteamRemoteStorage/GetPublishedFileDetails/v1/";
     request.headers = {{"Content-Type", "application/x-www-form-urlencoded"}};
@@ -206,7 +218,12 @@ bool LayoutFetch(steam::CmClient& cm, steam::HttpClient& http, const playden::St
            static_cast<unsigned long long>(file.size), !file.url.empty());
       continue;
     }
+    if (!left_ms()) {
+      note("PWSTEAM layout out_of_time app=%u rank=%zu budget_ms=%u", app, i + 1, budget_ms);
+      break;
+    }
     steam::HttpRequest request;
+    request.timeout_ms = left_ms();
     request.url = file.url;
     request.max_response_bytes = SIP_MAX_BYTES;
     request.allow_plain_http = true;  // older Workshop URLs are http://; the converter bounds what it reads
@@ -253,7 +270,8 @@ void FetchSteamLayout(Shell& shell, std::uint32_t app, const std::string& exe_wi
   }
   Splash("LOOKING FOR A CONTROLLER LAYOUT");
   const auto started = std::chrono::steady_clock::now();
-  const bool saved = LayoutFetch(*shell.context.cm, *shell.context.http, shell.session, app, name, nullptr);
+  const bool saved =
+      LayoutFetch(*shell.context.cm, *shell.context.http, shell.session, app, name, nullptr, kLayoutPlayBudgetMs);
   if (saved) unlink(marker.c_str());
   else WriteText(marker, std::to_string(time(nullptr)) + "\n", 0644);
   note("PWSTEAM layout end app=%u exe=%s saved=%d ms=%lld", app, name.c_str(), saved, LayoutMs(started));
@@ -316,7 +334,7 @@ int OverlayLayoutFetch(const std::string& exe_windows, char* message, std::size_
   {
     steam::CmClient cm(hooks, steam::MakeDeviceIdentity(seed));
     steam::ZeroizeSecret(seed);
-    saved = LayoutFetch(cm, http, session, app, name, &found);
+    saved = LayoutFetch(cm, http, session, app, name, &found, kLayoutOverlayBudgetMs);
   }
   steam::ZeroizeSecret(session.refresh_token);
   steam::ZeroizeSecret(session.access_token);

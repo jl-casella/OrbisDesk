@@ -1652,10 +1652,6 @@ extern "C" const char* pw_hw_steam_open(void) {
   return StartClientThread() ? "opened" : "error thread";
 }
 
-// 05.84: a launch mode the overlay's STEAM tab kept for a Steam game started from its tile or shortcut
-// (native/hw_overlay.c when the game closes, native/wine_hardware.c's tile claim before it starts): applied here, as
-// Triangle on its page would, while the client stays closed (claimed meanwhile, its pages only logged). With the client
-// open it waits for the game's next Play there. 1 applied, 0 nothing to do (or the client is open), -1 failed.
 // Issue 278: KEY MAPPING's R1 and STEAM APP (native/hw_overlay.c, weak there), steam_layouts.inc.cpp
 extern "C" int pw_steam_layout_fetch(const char* exe_windows, char* message, size_t size) {
   if (!exe_windows || !message || !size) return -1;
@@ -1665,6 +1661,10 @@ extern "C" unsigned pw_steam_layout_app(const char* exe_windows, unsigned set) {
   return exe_windows ? OverlayLayoutApp(exe_windows, set & 0x7fffffffu) : 0;
 }
 
+// 05.84: a launch mode the overlay's STEAM tab kept for a Steam game started from its tile or shortcut
+// (native/hw_overlay.c when the game closes, native/wine_hardware.c's tile claim before it starts): applied here, as
+// Triangle on its page would, while the client stays closed (claimed meanwhile, its pages only logged). With the client
+// open it waits for the game's next Play there. 1 applied, 0 nothing to do (or the client is open), -1 failed.
 extern "C" int pw_hw_steam_apply_pending(unsigned long app) {
   if (!app || app >= 0x80000000ul) return 0;
   Game game;

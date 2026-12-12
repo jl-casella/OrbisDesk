@@ -635,8 +635,8 @@ static int poll_controller(unsigned reads,uint32_t *previous,int *moved)
     /* issue 278 (Oblivion, which reads the pad as a DirectInput joystick too): a stick whose directions send keys, or
      * the profile's mouse look, reads centred for the game, or the game would move by its own stick handling as well
      * as by the keys. Not in game mode (XInput), where the stick keys are released and the game has the stick. */
-    pw_pad_hide_sticks(&game,!game_mode && profile_active && !profile_stick_mouse &&
-                                 (profile_sticks&(STICK_UP|STICK_DOWN|STICK_LEFT|STICK_RIGHT)),
+    pw_pad_hide_sticks(&game,!game_mode && profile_active &&
+                                 (profile_stick_mouse || (profile_sticks&(STICK_UP|STICK_DOWN|STICK_LEFT|STICK_RIGHT))),
                        rstick_mouse || (!game_mode && profile_active &&
                                         (profile_sticks&(RSTICK_UP|RSTICK_DOWN|RSTICK_LEFT|RSTICK_RIGHT))));
     /* W178: the state xinput reads; a new packet number whenever an input changed */
