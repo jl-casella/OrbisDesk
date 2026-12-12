@@ -1327,7 +1327,7 @@ InstallResult RunInstall(const std::string& ca, steam::CmClient& cm, const playd
       close(probe);
     }
     note("PWSTEAM install timing socket rcvbuf=%d set_4m_rc=%d errno=%d rcvbuf_after=%d workers=%d", before, set_rc,
-         set_errno, after, kWorkers);
+         set_errno, after, std::clamp(workers_wanted, 1, kMaxDownloadWorkers));
   }
   auto timing_line = [&](const char* when) {
     const std::uint64_t wall_ms = (MonoUs() - timing_start) / 1000;
