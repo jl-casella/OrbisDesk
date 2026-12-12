@@ -156,9 +156,9 @@ class EpicInstaller {
       int link_fetches = 0;
       int redone_files = 0;
       int parallel = 0;
-      // Slices held until their file's first slice was on the drive, and the most bytes held at once
-      std::uint64_t held_slices = 0;
-      std::uint64_t held_peak_bytes = 0;
+      // Gaps before a slice filled with zeros (a slice past its file's end), and the bytes filled
+      std::uint64_t gap_fills = 0;
+      std::uint64_t gap_fill_bytes = 0;
     } stats;
   };
 
