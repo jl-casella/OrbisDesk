@@ -37,10 +37,16 @@ struct LanguageSelection {
   std::string language;                // the language installed, from ManifestLanguages
   std::vector<std::string> tags;       // the install tags selected, sorted; empty: the untagged base only
   std::string launch_exe;              // the program to start, as the manifest spells it
+  // The top folders that hold only other languages' files (path keys, "fallout new vegas german"): a DLC's files in
+  // them are left out too, as its manifest tags none (Fallout: New Vegas: each DLC in all five language folders).
+  std::vector<std::string> other_folders;
 };
 
 // The files `requested` installs: that language when the build carries it, else English, else its first language
 // (as Steam's ResolveContentLanguage falls back). An empty request selects every file.
 LanguageSelection SelectLanguage(const Manifest& manifest, std::string_view requested);
+
+// Whether `path` (a manifest path) lies in one of the selection's other_folders.
+bool InOtherLanguageFolder(const LanguageSelection& selection, std::string_view path);
 
 }  // namespace playden::epic
