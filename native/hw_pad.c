@@ -31,8 +31,6 @@
 #include <orbis/libkernel.h>
 #include <orbis/Pad.h>
 #include "hw_pad_remap.h"
-#include "hw_winpath.h"
-#include <sys/stat.h>
 #include <orbis/_types/keyboard.h>
 #include <orbis/Sysmodule.h>
 #define PW_XINPUT_PROFILE_BYTES 1024
@@ -109,7 +107,7 @@ static struct PwWineInput queue[QUEUE];
 /* The wheel has its own log budget per source: in W038 key and click events used up the
  * 48 lines before any scroll (W040), and in W040 the mouse used up the 16 before the stick (W041). */
 static unsigned head,count,logged,mouse_wheel_logged,pad_wheel_logged;
-static int pad=-1,mouse=-1,keyboard=-1,input_user=-1,pad_user=-1;
+static int pad=-1,mouse=-1,keyboard=-1,input_user=-1;
 static int width=800,height=600;
 static volatile int cursor_x,cursor_y,cursor_valid;
 static double fx,fy;
@@ -251,74 +249,6 @@ int pw_wine_pad(struct PwXinputPad *state)
 {
     return pad_state(state,1);
 }
-/* Issue 283: up to three more pads, one for each other signed-in PS4 user, as XInput controllers 1-3 in the order the
- * users were first seen. Game controllers only: the pointer, overlay, key profiles and KEY MAPPING stay pad 1's. Swap
- * sticks and swap buttons apply to them too. A user keeps their slot for the session (the title has no scePadClose):
- * signing out or turning the pad off reads as disconnected, and the same user comes back in the same slot. */
-enum {EXTRA_PADS=3,USER_SCAN_READS=62};
-static struct {int handle,user;OrbisPadData last;uint32_t packet;int connected;} extra[EXTRA_PADS];
-static int extra_count;
-static void scan_users(void)
-{
-    OrbisUserServiceLoginUserIdList list;memset(&list,0,sizeof(list));
-    if(sceUserServiceGetLoginUserIdList(&list)) return;
-    for(int u=0;u<ORBIS_USER_SERVICE_MAX_LOGIN_USERS;u++) {
-        int user=list.userId[u],known=user==pad_user;
-        if(user==-1 || user==0) continue;
-        for(int i=0;i<extra_count && !known;i++) known=extra[i].user==user;
-        if(known) continue;
-        if(extra_count==EXTRA_PADS) {
-            static int full_logged;
-            if(!full_logged++) fprintf(stderr,"PWPAD extra_full user=%d\n",user);
-            continue;
-        }
-        int handle=scePadOpen(user,0,0,NULL);
-        fprintf(stderr,"PWPAD extra_open slot=%d user=%d handle=0x%08x\n",extra_count+1,user,(unsigned)handle);
-        if(handle<0) continue;
-        pthread_mutex_lock(&pad_state_lock);
-        extra[extra_count].handle=handle;extra[extra_count].user=user;++extra_count;
-        pthread_mutex_unlock(&pad_state_lock);
-    }
-}
-static void poll_extra(unsigned input)
-{
-    for(int i=0;i<extra_count;i++) {
-        OrbisPadData data;memset(&data,0,sizeof(data));
-        if(scePadReadState(extra[i].handle,&data)) data.connected=0;
-        pw_pad_remap(&data,input);
-        pthread_mutex_lock(&pad_state_lock);
-        OrbisPadData *last=&extra[i].last;
-        if(last->buttons!=data.buttons || last->connected!=data.connected ||
-           memcmp(&last->leftStick,&data.leftStick,sizeof(data.leftStick)) ||
-           memcmp(&last->rightStick,&data.rightStick,sizeof(data.rightStick)) ||
-           memcmp(&last->analogButtons,&data.analogButtons,sizeof(data.analogButtons))) ++extra[i].packet;
-        *last=data;
-        pthread_mutex_unlock(&pad_state_lock);
-        if(!!data.connected!=extra[i].connected) {
-            extra[i].connected=!!data.connected;
-            fprintf(stderr,"PWPAD extra slot=%d user=%d connected=%d\n",i+1,extra[i].user,extra[i].connected);
-        }
-    }
-}
-/* xinput's controller INDEX (tools/build-xinput-hw.py): 0 is pad 1 (pw_wine_pad), 1-3 the extra pads */
-int pw_wine_pad_index(unsigned index,struct PwXinputPad *state)
-{
-    if(!index) return pad_state(state,1);
-    memset(state,0,sizeof(*state));
-    if(index>EXTRA_PADS) return 0;
-    pthread_mutex_lock(&pad_state_lock);
-    int ok=(int)index<=extra_count && extra[index-1].last.connected;
-    OrbisPadData data=extra[index-1].last;uint32_t packet=extra[index-1].packet;
-    pthread_mutex_unlock(&pad_state_lock);
-    if(!ok) return 0;
-    state->packet=packet;state->connected=1;
-    for(unsigned i=0;i<sizeof(xinput_map)/sizeof(xinput_map[0]);i++)
-        if(data.buttons&xinput_map[i].orbis) state->buttons|=xinput_map[i].xinput;
-    state->left_trigger=data.analogButtons.l2;state->right_trigger=data.analogButtons.r2;
-    state->thumb_lx=thumb(data.leftStick.x,0);state->thumb_ly=thumb(data.leftStick.y,1);
-    state->thumb_rx=thumb(data.rightStick.x,0);state->thumb_ry=thumb(data.rightStick.y,1);
-    return 1;
-}
 /* HID stack (tools/build-hidstack-hw.py): winebus's pad bus reads the state every 8 ms whether or
  * not a game listens, so its reads do not count for game mode; a game that pairs the HID gamepad
  * with XInput (Unity, SDL) turns game mode on through pw_wine_pad. */
@@ -333,15 +263,6 @@ void pw_wine_set_rumble(uint32_t left,uint32_t right)
     static int logged;
     int rc=pad>=0?scePadSetVibration(pad,&vibe):-1;
     if(rc && logged<4) {++logged;fprintf(stderr,"PWPAD rumble_failed rc=0x%08x handle=%d\n",(unsigned)rc,pad);}
-}
-void pw_wine_set_rumble_index(unsigned index,uint32_t left,uint32_t right)
-{
-    if(!index) {pw_wine_set_rumble(left,right);return;}
-    pthread_mutex_lock(&pad_state_lock);
-    int handle=index<=EXTRA_PADS && (int)index<=extra_count?extra[index-1].handle:-1;
-    pthread_mutex_unlock(&pad_state_lock);
-    OrbisPadVibeParam vibe={(uint8_t)(left>>8),(uint8_t)(right>>8)};
-    if(handle>=0) scePadSetVibration(handle,&vibe);
 }
 
 /* W181: key profiles. SuperMarioKart (Blitz3D) reads only the keyboard: it enumerates joysticks once
@@ -359,7 +280,7 @@ enum {STICK_UP=1,STICK_DOWN=2,STICK_LEFT=4,STICK_RIGHT=8,RSTICK_UP=16,RSTICK_DOW
 static struct {uint32_t button,stick,vk;} profile_keys[PROFILE_KEYS];
 static unsigned profile_count;
 static int profile_active,profile_stick_mouse,profile_touchpad;
-static uint32_t stick_keys_down,profile_buttons,profile_sticks;
+static uint32_t stick_keys_down,profile_buttons;
 /* W182: sources holding each key. In W181 two sources on one key (cross and the stick up, both
  * VK_UP in SMK's profile) sent their own up: letting go of one released the key while the other
  * still held it, and the kart stopped accelerating. A key goes down with its first source and up
@@ -410,43 +331,12 @@ static uint32_t profile_vk(const char *name)
     if((name[0]=='f' || name[0]=='F') && atoi(name+1)>=1 && atoi(name+1)<=12) return 0x6f+(uint32_t)atoi(name+1);
     return 0;
 }
-/* Issue 278: a pad map kept with the game, <name>.padmap.ini beside its EXE (FalloutNV.padmap.ini for FalloutNV.exe),
- * becomes the program's map when it has none yet: copied into C:\orbis\padmaps\<exe>.ini at its start, where KEY
- * MAPPING shows and edits it. A map already there (made on KEY MAPPING, or copied before) is never replaced. */
-static void padmap_from_folder(const char *exe)
-{
-    enum {PADMAP_FILE_MAX=8192};
-    static const char dir[]="/data/wine-prefix/drive_c/orbis/padmaps";
-    char folder[400],stem[96],from[520],to[256],temporary[272],text[PADMAP_FILE_MAX];
-    const char *base=exe;
-    struct stat info;
-    for(const char *at=exe;at && *at;at++) if(*at=='\\' || *at=='/') base=at+1;
-    if(!exe || base==exe || !base[0] || !hw_windows_program_folder(exe,folder,sizeof(folder),stem,sizeof(stem))) return;
-    if(snprintf(to,sizeof(to),"%s/%s.ini",dir,base)>=(int)sizeof(to) || !stat(to,&info)) return;
-    if(snprintf(from,sizeof(from),"%s/%s.padmap.ini",folder,stem)>=(int)sizeof(from)) return;
-    FILE *in=fopen(from,"r");
-    if(!in) return;
-    size_t got=fread(text,1,sizeof(text),in);
-    int too_big=got==sizeof(text);
-    fclose(in);
-    if(too_big) {fprintf(stderr,"PWPAD padmap_from_folder program=%s: %s.padmap.ini is over %d bytes, not taken\n",base,stem,PADMAP_FILE_MAX);return;}
-    mkdir(dir,0777);
-    snprintf(temporary,sizeof(temporary),"%s.tmp",to);
-    FILE *out=fopen(temporary,"w");
-    int ok=out && fwrite(text,1,got,out)==got;
-    if(out && fclose(out)) ok=0;
-    if(ok && rename(temporary,to)) ok=0;
-    if(!ok) unlink(temporary);
-    fprintf(stderr,"PWPAD padmap_from_folder program=%s file=%s.padmap.ini bytes=%zu copied=%d errno=%d\n",base,stem,got,ok,
-            ok?0:errno);
-}
 /* the launcher (native/wine_hardware.c) names the program it runs, by its Windows path, before
  * the input thread starts */
 void pw_hw_pad_profile(const char *exe)
 {
     const char *base=exe;
     for(const char *at=exe;at && *at;at++) if(*at=='\\' || *at=='/') base=at+1;
-    if(base!=exe) padmap_from_folder(exe);  /* issue 278 */
     char file[256],line[160];
     snprintf(file,sizeof(file),"/data/wine-prefix/drive_c/orbis/padmaps/%s.ini",base?base:"");
     FILE *ini=fopen(file,"r");
@@ -489,8 +379,8 @@ void pw_hw_pad_profile(const char *exe)
     }
     profile_active=profile_count>0 || stick_set;
     /* 05.23: the buttons that send keys, which games then read released */
-    profile_buttons=0;profile_sticks=0;
-    for(unsigned i=0;i<profile_count;i++) profile_buttons|=profile_keys[i].button,profile_sticks|=profile_keys[i].stick;
+    profile_buttons=0;
+    for(unsigned i=0;i<profile_count;i++) profile_buttons|=profile_keys[i].button;
     if(profile_active || rstick_mouse) snprintf(profile_name,sizeof(profile_name),"%s",base);
     fprintf(stderr,"PWPAD profile=%s keys=%u stick=%s rstick=%s speed=%d deadzone=%d\n",base,profile_count,
             profile_stick_mouse?"mouse":"keys",rstick_mouse?"mouse":"-",rstick_speed,rstick_deadzone);
@@ -616,7 +506,6 @@ void pw_wine_pad_profile(const char *exe,int load)
     const char *base=exe;
     for(const char *at=exe;at && *at;at++) if(*at=='\\' || *at=='/') base=at+1;
     if(load && base!=exe) {extern void pw_hw_overlay_program_path(const char *path);pw_hw_overlay_program_path(exe);}
-    if(load && base!=exe) padmap_from_folder(exe);  /* issue 278: before the profile request below reads padmaps */
     pw_hw_overlay_program(base,load);
     /* issue 284: the freeze report's program (the name only) */
     if(base && *base && load) snprintf(guest_program,sizeof(guest_program),"%s",base);
@@ -632,7 +521,7 @@ static void profile_reset(uint32_t *previous)
     for(unsigned i=0;i<sizeof(pad_map)/sizeof(pad_map[0]);i++)
         if(*previous&pad_map[i].button) push(pad_map[i].type,pad_map[i].code,0,"pad");
     *previous=0;
-    stick_keys_down=0;profile_buttons=0;profile_sticks=0;profile_count=0;profile_active=0;profile_stick_mouse=0;profile_touchpad=0;profile_name[0]=0;
+    stick_keys_down=0;profile_buttons=0;profile_count=0;profile_active=0;profile_stick_mouse=0;profile_touchpad=0;profile_name[0]=0;
     rstick_mouse=0;rstick_speed=RSTICK_SPEED;rstick_deadzone=DEADZONE;rstick_fx=rstick_fy=0;  /* W248 */
 }
 static void profile_apply_request(uint32_t *previous)
@@ -705,13 +594,6 @@ static int poll_controller(unsigned reads,uint32_t *previous,int *moved)
     pw_pad_game_view(&game,input);
     /* 05.23: a button the key profile maps sends its key, in game mode too (below), and games no longer see it */
     pw_pad_hide_buttons(&game,profile_buttons);
-    /* issue 278 (Oblivion, which reads the pad as a DirectInput joystick too): a stick whose directions send keys, or
-     * the profile's mouse look, reads centred for the game, or the game would move by its own stick handling as well
-     * as by the keys. Not in game mode (XInput), where the stick keys are released and the game has the stick. */
-    pw_pad_hide_sticks(&game,!game_mode && profile_active && !profile_stick_mouse &&
-                                 (profile_sticks&(STICK_UP|STICK_DOWN|STICK_LEFT|STICK_RIGHT)),
-                       rstick_mouse || (!game_mode && profile_active &&
-                                        (profile_sticks&(RSTICK_UP|RSTICK_DOWN|RSTICK_LEFT|RSTICK_RIGHT))));
     /* W178: the state xinput reads; a new packet number whenever an input changed */
     pthread_mutex_lock(&pad_state_lock);
     if(pad_last.buttons!=game.buttons || pad_last.connected!=game.connected ||
@@ -1003,9 +885,6 @@ static void *poll_input(void *unused)
         if(profile_request_kind) profile_apply_request(&pad_buttons);  /* W213: guest profiles */
         take_pointer();  /* 04.26: the stick and touchpad move from where the cursor is */
         if(pad>=0) changed|=poll_controller(reads,&pad_buttons,&moved);
-        /* issue 283: the other signed-in users' pads, looked for about once a second */
-        if(reads%USER_SCAN_READS==1) scan_users();
-        if(extra_count) {extern unsigned pw_hw_overlay_input_options(void);poll_extra(pw_hw_overlay_input_options());}
         if(mouse>=0) changed|=poll_mouse(&mouse_buttons,&moved);
         if(keyboard>=0) changed|=poll_keyboard(held,&held_count,&mods);
         if(moved) {flush_moves();pw_hw_cursor_moved();}  /* 04.26: relative motion, not the position */
@@ -1018,6 +897,7 @@ static void *poll_input(void *unused)
 /* Phase 10: the pad is opened once, by the launcher's boot choice (native/wine_hardware.c reads it
  * before Wine starts; the title has no scePadClose to give a handle back) or by start() */
 static pthread_once_t pad_once=PTHREAD_ONCE_INIT;
+static int pad_user=-1;
 static void open_pad(void)
 {
     int rc_service=sceUserServiceInitialize(NULL);

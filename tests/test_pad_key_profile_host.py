@@ -39,9 +39,6 @@ with tempfile.TemporaryDirectory() as tmp:
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
-#include <sys/stat.h>
-#include <unistd.h>
-#include "'''+str(root / 'native/hw_winpath.h')+'''"
 enum {VK_BACK=0x08,VK_TAB=0x09,VK_RETURN=0x0d,VK_SHIFT=0x10,VK_CONTROL=0x11,VK_MENU=0x12,
       VK_ESCAPE=0x1b,VK_SPACE=0x20,VK_LEFT=0x25,VK_UP=0x26,VK_RIGHT=0x27,VK_DOWN=0x28};
 enum {STICK_UP=1,STICK_DOWN=2,STICK_LEFT=4,STICK_RIGHT=8,RSTICK_UP=16,RSTICK_DOWN=32,RSTICK_LEFT=64,RSTICK_RIGHT=128,
@@ -49,11 +46,11 @@ enum {STICK_UP=1,STICK_DOWN=2,STICK_LEFT=4,STICK_RIGHT=8,RSTICK_UP=16,RSTICK_DOW
 enum {PROFILE_MOUSE_LEFT=0x100,PROFILE_MOUSE_RIGHT,PROFILE_MOUSE_MIDDLE,PROFILE_WHEEL_UP,PROFILE_WHEEL_DOWN,PROFILE_TARGETS};
 struct {uint32_t button,stick,vk;} profile_keys[PROFILE_KEYS];
 unsigned profile_count;
-uint32_t profile_buttons,profile_sticks;
+uint32_t profile_buttons;
 int profile_active,profile_stick_mouse,profile_touchpad,rstick_mouse,rstick_speed=900,rstick_deadzone=24;
 char profile_name[96];
 '''+''.join(f"#define {name} (1u<<{i})\n" for i,name in enumerate(pad_buttons))+declaration('static const struct {const char *name;uint32_t button,stick;} profile_sources[]=')+r'''
-'''+function('profile_vk')+function('padmap_from_folder').replace('"/data/wine-prefix/drive_c/orbis/padmaps"',f'"{c_directory}"')+function('pw_hw_pad_profile').replace('"/data/wine-prefix/drive_c/orbis/padmaps/%s.ini"',f'"{c_directory}/%s.ini"')+r'''
+'''+function('profile_vk')+function('pw_hw_pad_profile').replace('"/data/wine-prefix/drive_c/orbis/padmaps/%s.ini"',f'"{c_directory}/%s.ini"')+r'''
 static void reset_profile(void) {
  memset(profile_keys,0,sizeof(profile_keys));profile_count=0;profile_active=0;profile_stick_mouse=0;
  profile_touchpad=0;rstick_mouse=0;rstick_speed=900;rstick_deadzone=24;profile_name[0]=0;
