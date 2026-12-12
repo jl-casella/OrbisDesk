@@ -318,6 +318,20 @@ void EpicGameInfo(Shell& shell, const Game& game, GameInfo* info) {
   if (const auto record = oe::ReadInstallRecord(root)) info->bytes = record->install_bytes;
 }
 
+// Chunks an Epic download fetches at once: Settings > Download connections, kept with Steam's settings
+// (download-workers.txt, written by the Steam client's Settings tab). Without it, or with a value it doesn't offer,
+// the installer's default.
+int EpicDownloadWorkers() {
+  static const int kChoices[] = {2, 4, 6, 8, 12, 16};
+  std::string text;
+  int error = 0;
+  if (!ReadAll(std::string(DATA_DIR) + "/download-workers.txt", &text, &error)) return oe::InstallHooks{}.parallel;
+  const int value = std::atoi(text.c_str());
+  for (const int choice : kChoices)
+    if (choice == value) return value;
+  return oe::InstallHooks{}.parallel;
+}
+
 // Installs (or resumes) the game into `root` in the background, under Downloads; one download at a time (the caller
 // checked none runs).
 void StartEpicInstall(Shell& shell, const Game& game, const orbisdesk::GameStorage& storage, const std::string& root) {
@@ -342,6 +356,7 @@ void StartEpicInstall(Shell& shell, const Game& game, const orbisdesk::GameStora
       return free.ok ? free.bytes : std::numeric_limits<std::uint64_t>::max();  // unmeasured: no check, as Steam's
     };
     hooks.log = [](const std::string& line) { note("%s", line.c_str()); };
+    hooks.parallel = EpicDownloadWorkers();
     d->progress.phase = 0;
     const auto outcome = oe::RunInstall(*epic_account, job, hooks, d->cancel, [d](std::uint64_t done, std::uint64_t total) {
       d->progress.total_bytes = total;
