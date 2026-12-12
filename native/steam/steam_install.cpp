@@ -16,6 +16,7 @@
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
+#include <sys/socket.h>
 
 #include <algorithm>
 #include <array>
@@ -59,6 +60,12 @@ std::uint64_t NowMs() {
   timespec now{};
   clock_gettime(CLOCK_REALTIME, &now);
   return static_cast<std::uint64_t>(now.tv_sec) * 1000 + static_cast<std::uint64_t>(now.tv_nsec) / 1'000'000;
+}
+
+std::uint64_t MonoUs() {
+  timespec now{};
+  clock_gettime(CLOCK_MONOTONIC, &now);
+  return static_cast<std::uint64_t>(now.tv_sec) * 1000000 + static_cast<std::uint64_t>(now.tv_nsec) / 1000;
 }
 
 std::string Hex(const std::array<std::uint8_t, 20>& bytes) {
@@ -1297,6 +1304,58 @@ InstallResult RunInstall(const std::string& ca, steam::CmClient& cm, const playd
     return end == file.size;
   };
   std::atomic<std::uint32_t> files_rehashed{0};
+  // Download timing (diagnostic): time each step takes, summed over the workers, and the CDN's own request
+  // times, logged every 30 s and at the end, to find what holds the download speed down.
+  struct StepTimes {
+    std::atomic<std::uint64_t> net_us{0}, proc_us{0}, write_us{0}, reuse_us{0}, verify_us{0};
+    std::atomic<std::uint64_t> requests{0}, new_connections{0}, connect_ms{0}, tls_ms{0}, first_byte_ms{0}, total_ms{0},
+        bytes{0}, chunks{0};
+  } times;
+  const std::uint64_t timing_start = MonoUs();
+  std::atomic<std::uint64_t> timing_last{timing_start};
+  {
+    // the kernel's receive buffer for a new TCP socket, and whether a bigger one is accepted
+    const int probe = socket(AF_INET, SOCK_STREAM, 0);
+    int before = -1, after = -1, set_rc = -1, set_errno = 0;
+    socklen_t length = sizeof(before);
+    if (probe >= 0) {
+      getsockopt(probe, SOL_SOCKET, SO_RCVBUF, &before, &length);
+      const int want = 4 << 20;
+      set_rc = setsockopt(probe, SOL_SOCKET, SO_RCVBUF, &want, sizeof(want));
+      if (set_rc) set_errno = errno;
+      length = sizeof(after);
+      getsockopt(probe, SOL_SOCKET, SO_RCVBUF, &after, &length);
+      close(probe);
+    }
+    note("PWSTEAM install timing socket rcvbuf=%d set_4m_rc=%d errno=%d rcvbuf_after=%d workers=%d", before, set_rc,
+         set_errno, after, kWorkers);
+  }
+  auto timing_line = [&](const char* when) {
+    const std::uint64_t wall_ms = (MonoUs() - timing_start) / 1000;
+    const std::uint64_t requests = times.requests.load();
+    const std::uint64_t bytes = times.bytes.load();
+    const std::uint64_t total_ms = times.total_ms.load(), first_ms = times.first_byte_ms.load();
+    note("PWSTEAM install timing %s wall_ms=%llu chunks=%llu net_ms=%llu proc_ms=%llu write_ms=%llu reuse_ms=%llu "
+         "verify_ms=%llu req=%llu new_conn=%llu avg_connect_ms=%llu avg_tls_ms=%llu avg_first_byte_ms=%llu "
+         "avg_total_ms=%llu avg_kib=%llu body_kib_s_per_conn=%llu kib_s=%llu",
+         when, (unsigned long long)wall_ms, (unsigned long long)times.chunks.load(),
+         (unsigned long long)(times.net_us.load() / 1000), (unsigned long long)(times.proc_us.load() / 1000),
+         (unsigned long long)(times.write_us.load() / 1000), (unsigned long long)(times.reuse_us.load() / 1000),
+         (unsigned long long)(times.verify_us.load() / 1000), (unsigned long long)requests,
+         (unsigned long long)times.new_connections.load(),
+         (unsigned long long)(requests ? times.connect_ms.load() / requests : 0),
+         (unsigned long long)(requests ? times.tls_ms.load() / requests : 0),
+         (unsigned long long)(requests ? first_ms / requests : 0),
+         (unsigned long long)(requests ? total_ms / requests : 0),
+         (unsigned long long)(requests ? bytes / requests / 1024 : 0),
+         (unsigned long long)(total_ms > first_ms ? bytes * 1000 / 1024 / (total_ms - first_ms) : 0),
+         (unsigned long long)(wall_ms ? bytes * 1000 / 1024 / wall_ms : 0));
+  };
+  auto timing_tick = [&] {
+    const std::uint64_t now = MonoUs();
+    std::uint64_t last = timing_last.load();
+    if (now - last >= 30000000 && timing_last.compare_exchange_strong(last, now)) timing_line("progress");
+  };
   auto check_file = [&](const steam::ManifestFile& file, bool bad, bool wrote) {
     std::array<std::uint8_t, 20> digest{};
     const bool zero_sha = std::all_of(file.sha_content.begin(), file.sha_content.end(), [](std::uint8_t b) { return !b; });
@@ -1321,7 +1380,15 @@ InstallResult RunInstall(const std::string& ca, steam::CmClient& cm, const playd
   auto worker = [&](int id) {
     steam::CdnClient client(ca);
     std::vector<std::uint8_t> present_bytes, encrypted, plain;
+    steam::CdnStats seen{};
+    std::uint64_t mark = 0;
+    const auto lap = [&mark](std::atomic<std::uint64_t>& into) {
+      const std::uint64_t now = MonoUs();
+      into += now - mark;
+      mark = now;
+    };
     for (;;) {
+      timing_tick();
       if (cancel.load() || full.load()) return;
       if(storage_available&&!storage_available()){storage_lost=true;full=true;return;}
       const std::size_t at = next++;
@@ -1330,6 +1397,7 @@ InstallResult RunInstall(const std::string& ca, steam::CmClient& cm, const playd
       const auto& chunk = task.file->chunks[task.chunk];
       const std::string path = root + "/" + task.file->path;
       bool ok = false;
+      mark = MonoUs();
       const int fd = open(path.c_str(), O_RDWR);
       if (fd >= 0) {
         present_bytes.resize(chunk.original_size);
@@ -1339,24 +1407,40 @@ InstallResult RunInstall(const std::string& ca, steam::CmClient& cm, const playd
           reused += chunk.original_size;
           progress->reused_bytes += chunk.original_size;
         }
+        lap(times.reuse_us);
         const std::uint32_t depot_id = depots[task.depot].manifest.depot_id;
         for (int attempt = 0; !ok && attempt < 3 && !cancel.load(); ++attempt) {
           const auto& server = servers[(static_cast<std::size_t>(id) + static_cast<std::size_t>(attempt)) % servers.size()];
           encrypted.clear();
           plain.clear();
-          if (client.Chunk(server, depot_id, Hex(chunk.sha), chunk.compressed_size + 4096, cancel, &encrypted) !=
-              steam::CdnError::kNone)
-            continue;
-          if (steam::ProcessDepotChunk(encrypted, depots[task.depot].key, chunk.original_size, chunk.crc, chunk.sha,
-                                       &plain) != steam::ChunkError::kNone)
-            continue;
-          if (!WriteAt(fd, plain, chunk.offset)) {
+          const auto got = client.Chunk(server, depot_id, Hex(chunk.sha), chunk.compressed_size + 4096, cancel, &encrypted);
+          lap(times.net_us);
+          {
+            const auto& now = client.stats();
+            times.requests += now.requests - seen.requests;
+            times.new_connections += now.new_connections - seen.new_connections;
+            times.connect_ms += now.connect_ms - seen.connect_ms;
+            times.tls_ms += now.tls_ms - seen.tls_ms;
+            times.first_byte_ms += now.first_byte_ms - seen.first_byte_ms;
+            times.total_ms += now.total_ms - seen.total_ms;
+            times.bytes += now.bytes - seen.bytes;
+            seen = now;
+          }
+          if (got != steam::CdnError::kNone) continue;
+          const auto processed = steam::ProcessDepotChunk(encrypted, depots[task.depot].key, chunk.original_size,
+                                                          chunk.crc, chunk.sha, &plain);
+          lap(times.proc_us);
+          if (processed != steam::ChunkError::kNone) continue;
+          const bool written = WriteAt(fd, plain, chunk.offset);
+          lap(times.write_us);
+          if (!written) {
             const int error = errno;
             if (error == ENOSPC && !full.exchange(true)) note("PWSTEAM install write errno=%d drive_full=1", error);
             else if (error != ENOSPC && chunk_failures < 8) note("PWSTEAM install write errno=%d", error);
             break;
           }
           ok = true;
+          ++times.chunks;
           state[task.index]->wrote = true;
           fetched += encrypted.size();
           progress->fetched_bytes += encrypted.size();
@@ -1369,14 +1453,18 @@ InstallResult RunInstall(const std::string& ca, steam::CmClient& cm, const playd
         if (chunk_failures++ < 8) note("PWSTEAM install chunk failed worker=%d %s", id, client.last_failure().c_str());
       }
       progress->done_bytes += chunk.original_size;
-      if (--state[task.index]->left == 0)
+      if (--state[task.index]->left == 0) {
+        mark = MonoUs();
         check_file(*task.file, state[task.index]->bad.load(), state[task.index]->wrote.load());
+        lap(times.verify_us);
+      }
     }
   };
   for (const auto* file : zero_chunk_files) check_file(*file, false, false);
   std::vector<std::thread> workers;
   for (int i = 0; i < kWorkers; ++i) workers.emplace_back(worker, i);
   for (auto& thread : workers) thread.join();
+  timing_line("end");
   result.verified = verified;
   result.failed = failed;
   result.fetched = fetched;
