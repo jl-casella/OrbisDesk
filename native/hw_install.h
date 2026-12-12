@@ -459,6 +459,67 @@ static void hw_install_screen(int percent,const char *state)
     draw_screen(percent,state,NULL);
     pthread_mutex_unlock(&screen_lock);
 }
+/* ---- free space of HW_INSTALL_DATA ----
+ * The SDK's statvfs can return 0 without filling its struct in this title's sandbox: what it left was the stack's,
+ * 15 EB free on one start and 0 on the next (06.32's first start refused to install, "FREE 376 MB MORE", with the
+ * drive far from full). On the console the installer measures as the Steam client does (native/steam/steam_install.cpp
+ * MeasureFreeSpace): statfs by path (FreeBSD syscall 396), then getfsstat (395) and the mount that holds the folder,
+ * each record checked before it is believed. fstatfs is left out: the sandbox answers it with EPERM. 1: measured;
+ * 0: unknown, and `how` says what was read. */
+#if defined(__FreeBSD__)||defined(__ORBIS__)
+#define HW_STATFS_BYTES 0x1d8   /* FreeBSD struct statfs, STATFS_VERSION 0x20030518 */
+static long hw_install_syscall(long number,long a1,long a2,long a3,int *error)
+{
+    long ret;unsigned char failed;
+    register long r10 __asm__("r10")=a3;
+    __asm__ volatile("syscall\n\tsetc %1":"=a"(ret),"=q"(failed):"a"(0L),"D"(number),"S"(a1),"d"(a2),"r"(r10)
+                     :"rcx","r8","r9","r11","memory","cc");
+    *error=failed?(int)ret:0;
+    return failed?-1:ret;
+}
+/* one struct statfs: f_bsize at 0x10, f_blocks 0x20, f_bfree 0x28, f_bavail 0x30 (signed), f_mntonname 0x180 */
+static int hw_install_statfs_read(const uint8_t *fs,uint64_t *free_bytes,char on[89])
+{
+    uint32_t version;uint64_t bsize,blocks,bfree;int64_t bavail;
+    memcpy(&version,fs,4);memcpy(&bsize,fs+0x10,8);memcpy(&blocks,fs+0x20,8);memcpy(&bfree,fs+0x28,8);memcpy(&bavail,fs+0x30,8);
+    memcpy(on,fs+0x180,88);on[88]=0;
+    if(version!=0x20030518||bsize<512||bsize>(1u<<20)||(bsize&(bsize-1))||!blocks||bfree>blocks||blocks>UINT64_MAX/bsize)return 0;
+    *free_bytes=bavail>0&&(uint64_t)bavail<=blocks?(uint64_t)bavail*bsize:0;
+    return 1;
+}
+#endif
+static int hw_install_free_space(uint64_t *free_bytes,char *how,size_t how_size)
+{
+#if defined(__FreeBSD__)||defined(__ORBIS__)
+    _Alignas(8) uint8_t fs[HW_STATFS_BYTES+64];char on[89];int error=0;
+    memset(fs,0,sizeof(fs));
+    long rc=hw_install_syscall(396,(long)HW_INSTALL_DATA,(long)fs,0,&error);
+    if(!rc&&hw_install_statfs_read(fs,free_bytes,on)){snprintf(how,how_size,"statfs");return 1;}
+    const long statfs_rc=rc;const int statfs_errno=error;
+    enum {MOUNTS=64};
+    uint8_t *list=calloc(MOUNTS,HW_STATFS_BYTES);
+    if(!list){snprintf(how,how_size,"statfs rc=%ld errno=%d getfsstat no_memory",statfs_rc,statfs_errno);return 0;}
+    long count=hw_install_syscall(395,(long)list,(long)MOUNTS*HW_STATFS_BYTES,2 /* MNT_NOWAIT */,&error);
+    size_t best=0;uint64_t chosen=0;
+    for(long i=0;i<count&&i<MOUNTS;i++){
+        uint64_t bytes;size_t n;
+        if(!hw_install_statfs_read(list+i*HW_STATFS_BYTES,&bytes,on)||!(n=strlen(on)))continue;
+        const int holds=!strncmp(HW_INSTALL_DATA,on,n)&&(HW_INSTALL_DATA[n]==0||HW_INSTALL_DATA[n]=='/'||!strcmp(on,"/"));
+        if(holds&&n>best){best=n;chosen=bytes;}
+    }
+    free(list);
+    if(best){*free_bytes=chosen;snprintf(how,how_size,"getfsstat");return 1;}
+    snprintf(how,how_size,"statfs rc=%ld errno=%d getfsstat rc=%ld errno=%d",statfs_rc,statfs_errno,count,count<0?error:0);
+    return 0;
+#else
+    struct statvfs vfs;memset(&vfs,0,sizeof(vfs));
+    const int rc=statvfs(HW_INSTALL_DATA,&vfs);
+    if(!rc&&vfs.f_frsize&&vfs.f_blocks&&vfs.f_bavail<=vfs.f_blocks){
+        *free_bytes=(uint64_t)vfs.f_bavail*vfs.f_frsize;snprintf(how,how_size,"statvfs");return 1;}
+    snprintf(how,how_size,"statvfs rc=%d errno=%d",rc,rc?errno:0);
+    return 0;
+#endif
+}
 /* 0: /data matches the package (or the package has no runtime); -1: failed, detail says why */
 static int hw_install_runtime(char *detail,size_t detail_size)
 {
@@ -499,25 +560,18 @@ static int hw_install_runtime(char *detail,size_t detail_size)
             same=!strcmp(previous.file[j].path,f->path)&&!strcmp(previous.file[j].sha,f->sha)&&previous.file[j].bytes==f->bytes;
         if(same){f->action=HW_SKIP;trusted++;}else{f->action=HW_HASH;hash_bytes+=f->bytes;to_hash++;}
     }
-    /* The SDK's statvfs can return 0 without filling the struct in this title's sandbox (the Steam client measures
-     * with fstatfs, statfs and getfsstat for that reason, native/steam/steam_install.cpp MeasureFreeSpace): what it
-     * left was the stack's, 15 EB free on one start and 0 on the next (06.32's first start refused to install, "FREE
-     * 376 MB MORE", with the drive far from full). Zeroed first, and a reading that can't be a drive (no block size,
-     * no blocks, more free than the drive holds) is unknown, as a failed call is: the install goes ahead, and a drive
-     * that really is full stops the copy with NOT ENOUGH SPACE (ENOSPC) as before. */
-    struct statvfs vfs;memset(&vfs,0,sizeof(vfs));
-    errno=0;
-    const int vfs_rc=statvfs(HW_INSTALL_DATA,&vfs);
-    const int vfs_plausible=!vfs_rc&&vfs.f_frsize&&vfs.f_blocks&&vfs.f_bavail<=vfs.f_blocks;
-    if(vfs_plausible){
-        uint64_t free_bytes=(uint64_t)vfs.f_bavail*vfs.f_frsize,needed=copy_bytes+hash_bytes+(256ull<<20);
-        note(HW_BUILD " PWINSTALL space free_mb=%llu needed_mb=%llu\n",(unsigned long long)(free_bytes>>20),(unsigned long long)(needed>>20));
+    /* A drive that can't be measured doesn't stop the install: one that really is full stops the copy with NOT ENOUGH
+     * SPACE (ENOSPC) as before. */
+    uint64_t free_bytes=0;char space_how[128];
+    if(hw_install_free_space(&free_bytes,space_how,sizeof(space_how))){
+        const uint64_t needed=copy_bytes+hash_bytes+(256ull<<20);
+        note(HW_BUILD " PWINSTALL space free_mb=%llu needed_mb=%llu by=%s\n",(unsigned long long)(free_bytes>>20),
+             (unsigned long long)(needed>>20),space_how);
         if(free_bytes<needed){
             snprintf(detail,detail_size,"NOT ENOUGH SPACE: FREE %llu MB MORE",(unsigned long long)((needed-free_bytes+(1<<20)-1)>>20));
             hw_install_free(&list);hw_install_free(&previous);free(text);return -1;
         }
-    } else note(HW_BUILD " PWINSTALL space unknown rc=%d errno=%d frsize=%llu blocks=%llu bavail=%llu\n",vfs_rc,vfs_rc?errno:0,
-                (unsigned long long)vfs.f_frsize,(unsigned long long)vfs.f_blocks,(unsigned long long)vfs.f_bavail);
+    } else note(HW_BUILD " PWINSTALL space unknown %s\n",space_how);
     note(HW_BUILD " PWINSTALL plan copy=%u copy_mb=%llu hash=%u hash_mb=%llu trusted=%u kept=%u\n",to_copy,
          (unsigned long long)(copy_bytes>>20),to_hash,(unsigned long long)(hash_bytes>>20),trusted,kept);
     int failed=0;
