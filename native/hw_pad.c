@@ -257,7 +257,7 @@ int pw_wine_pad(struct PwXinputPad *state)
  * signing out or turning the pad off reads as disconnected, and the same user comes back in the same slot. */
 enum {EXTRA_PADS=3,USER_SCAN_READS=62};
 static struct {int handle,user;OrbisPadData last;uint32_t packet;int connected;} extra[EXTRA_PADS];
-static int extra_count;
+static int extra_count,extra_taken;  /* extra_taken: the overlay or Big Picture has pad 1 (poll_controller) */
 static void scan_users(void)
 {
     OrbisUserServiceLoginUserIdList list;memset(&list,0,sizeof(list));
@@ -273,8 +273,16 @@ static void scan_users(void)
             continue;
         }
         int handle=scePadOpen(user,0,0,NULL);
-        fprintf(stderr,"PWPAD extra_open slot=%d user=%d handle=0x%08x\n",extra_count+1,user,(unsigned)handle);
-        if(handle<0) continue;
+        /* a refused open is tried again at the next scan (about once a second), logged once per user */
+        static int refused[ORBIS_USER_SERVICE_MAX_LOGIN_USERS],refused_count;
+        int logged_before=0;
+        for(int i=0;i<refused_count;i++) logged_before|=refused[i]==user;
+        if(handle>=0 || !logged_before)
+            fprintf(stderr,"PWPAD extra_open slot=%d user=%d handle=0x%08x\n",extra_count+1,user,(unsigned)handle);
+        if(handle<0) {
+            if(!logged_before && refused_count<ORBIS_USER_SERVICE_MAX_LOGIN_USERS) refused[refused_count++]=user;
+            continue;
+        }
         pthread_mutex_lock(&pad_state_lock);
         extra[extra_count].handle=handle;extra[extra_count].user=user;++extra_count;
         pthread_mutex_unlock(&pad_state_lock);
@@ -285,6 +293,11 @@ static void poll_extra(unsigned input)
     for(int i=0;i<extra_count;i++) {
         OrbisPadData data;memset(&data,0,sizeof(data));
         if(scePadReadState(extra[i].handle,&data)) data.connected=0;
+        /* while the overlay or Big Picture has pad 1 the game is behind it: the other pads read neutral too, as pad 1 does */
+        if(extra_taken) {
+            data.buttons=0;data.leftStick.x=data.leftStick.y=data.rightStick.x=data.rightStick.y=128;
+            data.analogButtons.l2=data.analogButtons.r2=0;
+        }
         pw_pad_remap(&data,input);
         pthread_mutex_lock(&pad_state_lock);
         OrbisPadData *last=&extra[i].last;
@@ -696,8 +709,9 @@ static int poll_controller(unsigned reads,uint32_t *previous,int *moved)
     }
     /* W236: while the overlay has the pad (L3+R3), programs and the emulation read it neutral: connected,
      * nothing pressed, sticks centred, no finger. What they held is released below, as on any release. */
+    extra_taken=0;
     if(pw_hw_overlay_pad(&data) || pw_hw_steam_pad(&data)) {
-        hang_taken=1;
+        hang_taken=1;extra_taken=1;
         data.buttons=0;data.leftStick.x=data.leftStick.y=data.rightStick.x=data.rightStick.y=128;
         data.analogButtons.l2=data.analogButtons.r2=0;data.touch.fingers=0;
     }
