@@ -283,6 +283,9 @@ namespace {
 void DrawFrame(Painter& p, const Frame& frame) {
   p.Background();
   p.TopBar(frame.tab, frame.power_focus, frame.download_name, frame.download_permille, frame.clock, frame.brand);
+  // The center-right slot stays clear of the five tabs and the account/clock area. During a game
+  // download its progress owns this space; the update remains available in Settings.
+  if (!frame.update_banner.empty() && frame.download_permille < 0) p.Chip(1130, 82, frame.update_banner, true);
 }
 
 void More(Painter& p, float x, float y) {
