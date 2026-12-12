@@ -566,7 +566,7 @@ void DrawDownloads(Painter& p, const DownloadsView& view) {
   p.Text(96, 166, 38, kInk, "DOWNLOADS");
   p.Text(98, 216, 16, kDim, view.subtitle);
   p.Wrap(98, 282, 360, 17, 25, kDim,
-         "One download at a time. The desktop and a running game keep working while Steam downloads.", 5);
+         "Add games to the queue. Steam downloads them one at a time while the desktop and a running game keep working.", 5);
   p.Panel(510, 180, 1304, 740);
   int row = 0;
   float y = 222;
@@ -608,10 +608,11 @@ void DrawDownloads(Painter& p, const DownloadsView& view) {
     }
     y += 14;
   };
+  section("QUEUED GAMES - SQUARE REMOVES", view.queued);
   section("PAUSED", view.paused);
   section("FINISHED THIS SESSION", view.finished);
-  p.HintBar({{kNoButton, kUpDown, "CHOOSE"}, {kCross, "", "OPEN GAME"},
-             {kSquare, "", view.active ? "PAUSE" : "RESUME"}, {kNoButton, "L1 / R1", "SECTIONS"},
+  p.HintBar({{kNoButton, kUpDown, "CHOOSE"}, {kCross, "", "OPEN / START NEXT"},
+             {kSquare, "", view.active ? "PAUSE / REMOVE" : "REMOVE"}, {kNoButton, "L1 / R1", "SECTIONS"},
              {kNoButton, "OPTIONS", "POWER"}});
 }
 
