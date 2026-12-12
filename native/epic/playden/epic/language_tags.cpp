@@ -169,7 +169,31 @@ LanguageSelection SelectLanguage(const Manifest& manifest, std::string_view requ
     AddTags(*prereq, &out.tags);
 
   std::sort(out.tags.begin(), out.tags.end());
+
+  // A top folder every file of which is tagged and left out is another language's.
+  std::vector<std::pair<std::string, bool>> folders;  // top folder, holds a file the selection keeps (or an untagged one)
+  for (const auto& file : manifest.files) {
+    const auto key = PathKey(file.filename);
+    const auto slash = key.find('/');
+    if (slash == std::string::npos || slash == 0) continue;
+    const std::string top = key.substr(0, slash);
+    const bool kept = file.install_tags.empty() || Selected(file, out.tags);
+    auto it = std::find_if(folders.begin(), folders.end(), [&](const auto& f) { return f.first == top; });
+    if (it == folders.end()) folders.emplace_back(top, kept);
+    else it->second = it->second || kept;
+  }
+  for (const auto& [top, kept] : folders)
+    if (!kept) out.other_folders.push_back(top);
+  std::sort(out.other_folders.begin(), out.other_folders.end());
   return out;
+}
+
+bool InOtherLanguageFolder(const LanguageSelection& selection, std::string_view path) {
+  if (selection.other_folders.empty()) return false;
+  const auto key = PathKey(path);
+  const auto slash = key.find('/');
+  if (slash == std::string::npos) return false;
+  return std::binary_search(selection.other_folders.begin(), selection.other_folders.end(), key.substr(0, slash));
 }
 
 }  // namespace playden::epic
