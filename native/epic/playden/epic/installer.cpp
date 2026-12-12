@@ -631,34 +631,33 @@ class TargetFilePool {
       // starts on a 64 KB boundary: the bytes already in the file before the slice, back to the boundary, are read
       // and written again with it, and a gap past the file's end is filled with zeros the same way. A write that
       // ends inside a block the file already holds more of takes the rest of that block along too. The file never
-      // has a hole, and its slices are written one at a time, so its end can't move during a write.
+      // has a hole.
+      //
+      // Each write first claims the 64 KB blocks it reads and writes, and waits only for a write that claimed one of
+      // them: slices in different parts of a big file are written at once. A write that reaches past the file's end
+      // claims everything from its first block on, so writes that grow the file go one at a time and nothing reads
+      // or writes the blocks past the end while one does.
+      Claim claim;
       const std::uint64_t lock_from = NowUs();
-      std::lock_guard<std::mutex> file_lock(file_mu_[file_index % kFileLocks]);
+      ok = ClaimBlocks(file_index, fd, file_offset, size, &claim, &write_err);
       lock_wait_us_.fetch_add(NowUs() - lock_from);
-      const off_t end_now = ::lseek(fd, 0, SEEK_END);
-      if (end_now < 0) {
-        ok = false;
-        write_err = errno;
-      } else {
-        std::uint64_t end = static_cast<std::uint64_t>(end_now);
+      if (ok) {
+        std::uint64_t end = claim.end;
         // A long gap first: whole 1 MB runs of zeros up to the block the slice starts in.
         const std::uint64_t slice_block = file_offset & ~(kWriteAlign - 1);
-        if (end < slice_block) {
-          const std::uint64_t gap_from = NowUs();
-          gap_fills_.fetch_add(1);
-          gap_fill_bytes_.fetch_add(slice_block - end);
-          std::uint64_t at = end & ~(kWriteAlign - 1);
-          while (ok && at < slice_block) {
-            const std::uint64_t n = std::min<std::uint64_t>(kGapRun, slice_block - at);
-            ok = WriteAligned(fd, at, n, end, nullptr, 0, 0, &write_err);
-            at += n;
-            if (ok) end = std::max(end, at);
-          }
-          gap_fill_us_.fetch_add(NowUs() - gap_from);
-        } else if (end < file_offset) {
+        if (end < file_offset) {
           gap_fills_.fetch_add(1);
           gap_fill_bytes_.fetch_add(file_offset - end);
         }
+        const std::uint64_t gap_from = NowUs();
+        std::uint64_t at = end & ~(kWriteAlign - 1);
+        while (ok && end < slice_block) {
+          const std::uint64_t n = std::min<std::uint64_t>(kGapRun, slice_block - at);
+          ok = WriteAligned(fd, at, n, end, nullptr, 0, 0, &write_err);
+          at += n;
+          if (ok) end = std::max(end, at);
+        }
+        gap_fill_us_.fetch_add(NowUs() - gap_from);
         if (ok) {
           const std::uint64_t from = std::min(file_offset, end) & ~(kWriteAlign - 1);
           std::uint64_t to = file_offset + size;
@@ -667,7 +666,9 @@ class TargetFilePool {
           ok = WriteAligned(fd, from, to - from, end, data, file_offset, size, &write_err);
           pwrite_us_.fetch_add(NowUs() - write_from);
           if (from < file_offset) realigned_bytes_.fetch_add(file_offset - from);
+          if (ok) end = std::max(end, to);
         }
+        ReleaseBlocks(file_index, claim, ok ? end : claim.end);
       }
     }
     {
@@ -731,6 +732,10 @@ class TargetFilePool {
   void ResetPrepared(std::size_t file_index, bool keep) {
     int fd = -1;
     {
+      {
+        std::lock_guard<std::mutex> claims(claims_mu_);
+        files_.erase(file_index);
+      }
       std::lock_guard<std::mutex> lock(mu_);
       prepared_[file_index] = keep;
       const auto it = open_fds_.find(file_index);
@@ -762,12 +767,68 @@ class TargetFilePool {
   std::uint64_t pwrite_us() const { return pwrite_us_.load(); }
 
  private:
-  static constexpr std::size_t kFileLocks = 64;
-  std::mutex file_mu_[kFileLocks];
   std::atomic<std::uint64_t> gap_fills_{0};
   std::atomic<std::uint64_t> gap_fill_bytes_{0};
   std::atomic<std::uint64_t> realigned_bytes_{0}, lock_wait_us_{0}, gap_fill_us_{0}, pwrite_us_{0};
   static constexpr std::uint64_t kWriteAlign = 64 * 1024;
+  // A write's claim on a file's blocks: [from, to), `to` past every block (kAll) for a write that grows the file, and
+  // the file's end when it was made.
+  static constexpr std::uint64_t kAll = ~std::uint64_t{0};
+  struct Claim {
+    std::uint64_t from = 0, to = 0, end = 0;
+  };
+  struct FileClaims {
+    std::uint64_t end = 0;  // the file's end: its size once every write that grew it is done
+    std::vector<std::pair<std::uint64_t, std::uint64_t>> claimed;
+  };
+  std::mutex claims_mu_;
+  std::condition_variable claims_cv_;
+  std::unordered_map<std::size_t, FileClaims> files_;
+
+  // Waits until the blocks the slice reads and writes are free, then claims them (see WriteSlice).
+  bool ClaimBlocks(std::size_t file_index, int fd, std::uint64_t file_offset, std::size_t size, Claim* claim,
+                   int* out_errno) {
+    std::unique_lock<std::mutex> lock(claims_mu_);
+    auto found = files_.find(file_index);
+    if (found == files_.end()) {
+      // The first write since the file was opened (or truncated): its size on the drive is its end.
+      const off_t end_now = ::lseek(fd, 0, SEEK_END);
+      if (end_now < 0) {
+        *out_errno = errno;
+        return false;
+      }
+      found = files_.emplace(file_index, FileClaims{static_cast<std::uint64_t>(end_now), {}}).first;
+    }
+    FileClaims& file = found->second;
+    for (;;) {
+      const std::uint64_t end = file.end;
+      const std::uint64_t from = std::min(file_offset, end) & ~(kWriteAlign - 1);
+      std::uint64_t to = file_offset + size;
+      if (to > end) to = kAll;
+      else to = std::min(end, (to + kWriteAlign - 1) & ~(kWriteAlign - 1));
+      // A claim ending inside the end's block overlaps the block a growing write starts in.
+      bool busy = false;
+      for (const auto& [f, t] : file.claimed)
+        if (f < to && from < t) busy = true;
+      if (!busy) {
+        file.claimed.emplace_back(from, to);
+        *claim = Claim{from, to, end};
+        return true;
+      }
+      claims_cv_.wait(lock);
+    }
+  }
+
+  void ReleaseBlocks(std::size_t file_index, const Claim& claim, std::uint64_t new_end) {
+    {
+      std::lock_guard<std::mutex> lock(claims_mu_);
+      auto& file = files_[file_index];
+      const auto it = std::find(file.claimed.begin(), file.claimed.end(), std::make_pair(claim.from, claim.to));
+      if (it != file.claimed.end()) file.claimed.erase(it);
+      if (claim.to == kAll) file.end = std::max(file.end, new_end);
+    }
+    claims_cv_.notify_all();
+  }
   static constexpr std::uint64_t kGapRun = 1024 * 1024;
   // Writes [from, from + length) in one pwrite: the file's own bytes below `end`, zeros past it, and `data` over
   // [data_at, data_at + data_size) when given.
