@@ -288,6 +288,16 @@ bool SymlinkTarget(const std::string& path,std::string* target) {
   return false;
 #endif
 }
+#ifndef STEAM_HOST
+// PS4: the client may create common/<installdir> itself; an empty one is not an install of its own
+bool EmptyDirectory(const std::string& path) {
+  if(!Directory(path))return false;
+  auto d=opendir(path.c_str());if(!d)return false;
+  bool empty=true;
+  while(auto e=readdir(d)){std::string n=e->d_name;if(n!="."&&n!=".."){empty=false;break;}}
+  closedir(d);return empty;
+}
+#endif
 bool RemoveSteamManifest(const std::string& path,std::uint32_t app) {
   errno=0;std::string text;if(!Read(path,&text))return errno==ENOENT;
   const auto marker=VdfLine(1,"appid",std::to_string(app));
@@ -366,8 +376,14 @@ bool RegisterValveSteamGame(const std::string& root,const std::string& client_ro
       replace_link=true;
     }
   }else{
-    if(note&&pw_trace_on())note("PWSTEAM registration alias=not-link errno=%d",errno);
-    if(errno!=ENOENT)return fail("STEAM COMMON FOLDER EXISTS AND IS NOT AN ORBISDESK LINK");
+    const int alias_errno=errno;
+    if(note&&pw_trace_on())note("PWSTEAM registration alias=not-link errno=%d",alias_errno);
+#ifdef STEAM_HOST
+    if(alias_errno!=ENOENT)return fail("STEAM COMMON FOLDER EXISTS AND IS NOT AN ORBISDESK LINK");
+#else
+    if(alias_errno!=ENOENT&&!EmptyDirectory(alias))return fail("STEAM COMMON FOLDER EXISTS AND IS NOT EMPTY");
+    alias_exists=alias_errno!=ENOENT;
+#endif
   }
   const std::string manifest=storage.library+"/steamapps/appmanifest_"+std::to_string(record.app)+".acf";
   std::string prior_manifest;
@@ -424,7 +440,16 @@ bool UnregisterValveSteamGame(const InstalledRecord& record,const std::string& r
       if(!Allowed(target,record.app)||(PathExists(target)&&(!ReadInstallRecord(target,&old)||old.app!=record.app)))return false;
     }
     if(unlink(alias.c_str()))return false;
-  }else if(errno!=ENOENT)return false;
+  }else if(errno!=ENOENT){
+#ifdef STEAM_HOST
+    return false;
+#else
+    // PS4: no link to remove; an empty folder the client made goes, anything else stays (never deleted from here)
+    const bool kept=!EmptyDirectory(alias)||pw_steam_rmdir(alias.c_str())!=0;
+    const std::string manifest=storage.library+"/steamapps/appmanifest_"+std::to_string(record.app)+".acf";
+    return RemoveSteamManifest(manifest,record.app)&&!kept;
+#endif
+  }
   const std::string manifest=storage.library+"/steamapps/appmanifest_"+std::to_string(record.app)+".acf";
   return RemoveSteamManifest(manifest,record.app);
 }

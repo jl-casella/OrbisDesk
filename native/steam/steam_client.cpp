@@ -809,10 +809,12 @@ std::string FinishInstall(const Game& game, const orbisdesk::InstallPlan& plan, 
   std::string page;
   if (result.ok) {
     if(!orbisdesk::RememberGameStorage(game.app,storage,true))note("PWSTEAM storage installed location_save=0");
+    // Valve's library list only when its client is downloaded (Online mode); Play in Online registers again
     std::string registration_error;
-    const bool valve_registered=orbisdesk::RegisterValveSteamGame(
+    const bool valve_client=orbisdesk::PathExists(std::string(kValveClientFolder)+"/steamapps");
+    const bool valve_registered=!valve_client||orbisdesk::RegisterValveSteamGame(
         root,kValveClientFolder,orbisdesk::StorageWindowsPath(kValveClientFolder,""),&registration_error,note);
-    note("PWSTEAM install valve_registration app=%u ok=%d reason=%s",game.app,valve_registered,
+    note("PWSTEAM install valve_registration app=%u client=%d ok=%d reason=%s",game.app,valve_client,valve_registered,
          valve_registered?"none":registration_error.c_str());
     // SteamStub, found in the installed executables (the check before the download is gone, PR 295): its own page,
     // and Valve Steam (Online) as the game's mode when nobody chose one, before the shortcuts below follow the mode
@@ -1158,7 +1160,8 @@ bool UninstallGame(const Game& game, const orbisdesk::InstalledRecord& record) {
   orbisdesk::ShortcutRemoval links;
   bool valve_library_removed=true;
   if (removed.ok) {
-    valve_library_removed=orbisdesk::UnregisterValveSteamGame(record,root,kValveClientFolder);
+    if(orbisdesk::PathExists(std::string(kValveClientFolder)+"/steamapps"))
+      valve_library_removed=orbisdesk::UnregisterValveSteamGame(record,root,kValveClientFolder);
     links = orbisdesk::RemoveGameShortcuts(game.app, game.name);
     orbisdesk::ForgetGameStorage(game.app);
   }
