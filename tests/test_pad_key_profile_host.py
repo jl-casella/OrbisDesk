@@ -49,7 +49,7 @@ enum {STICK_UP=1,STICK_DOWN=2,STICK_LEFT=4,STICK_RIGHT=8,RSTICK_UP=16,RSTICK_DOW
 enum {PROFILE_MOUSE_LEFT=0x100,PROFILE_MOUSE_RIGHT,PROFILE_MOUSE_MIDDLE,PROFILE_WHEEL_UP,PROFILE_WHEEL_DOWN,PROFILE_TARGETS};
 struct {uint32_t button,stick,vk;} profile_keys[PROFILE_KEYS];
 unsigned profile_count;
-uint32_t profile_buttons,profile_sticks;
+uint32_t profile_buttons,profile_sticks,profile_sticks_named;
 int profile_active,profile_stick_mouse,profile_touchpad,rstick_mouse,rstick_speed=900,rstick_deadzone=24;
 char profile_name[96];
 '''+''.join(f"#define {name} (1u<<{i})\n" for i,name in enumerate(pad_buttons))+declaration('static const struct {const char *name;uint32_t button,stick;} profile_sources[]=')+r'''
@@ -69,6 +69,8 @@ int main(void) {
  const uint32_t wasd[]={'W','S','A','D'};
  for(unsigned i=0;i<4;i++) assert(profile_keys[i+1].stick==directions[i] && profile_keys[i+1].vk==wasd[i]);
  assert(profile_active && !profile_stick_mouse && !strcmp(profile_name,"sample.exe"));
+ /* 06.21: the WASD defaults are not named directions, which game mode (XInput) leaves to the game */
+ assert(profile_sticks==(STICK_UP|STICK_DOWN|STICK_LEFT|STICK_RIGHT) && !profile_sticks_named);
 
  reset_profile();write_profile("cross = space\nstick_up = up\nstick_left = q\n");
  pw_hw_pad_profile("sample.exe");
@@ -76,6 +78,7 @@ int main(void) {
  assert(profile_keys[2].stick==STICK_LEFT && profile_keys[2].vk=='Q');
  assert(profile_keys[3].stick==STICK_DOWN && profile_keys[3].vk=='S');
  assert(profile_keys[4].stick==STICK_RIGHT && profile_keys[4].vk=='D');
+ assert(profile_sticks_named==(STICK_UP|STICK_LEFT));
 
  reset_profile();write_profile("cross = space\nstick = mouse\n");
  pw_hw_pad_profile("sample.exe");
@@ -89,7 +92,7 @@ int main(void) {
  reset_profile();write_profile("rstick = mouse\n");
  pw_hw_pad_profile("sample.exe");
  assert(!profile_buttons && !profile_active && rstick_mouse);
- puts("PASS: production profile loader assigns WASD defaults, honors explicit directions, preserves stick=mouse and lists mapped buttons");
+ puts("PASS: production profile loader assigns WASD defaults, honors explicit directions, preserves stick=mouse and lists mapped buttons and named stick directions");
  return 0;
 }
 '''.replace('PROFILE_PATH',str(directory / 'sample.exe.ini'))
