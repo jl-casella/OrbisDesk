@@ -89,6 +89,7 @@ static BOOL RunDlg_ResolveCommand(const WCHAR *command, WCHAR *image, DWORD imag
     /* Preserve a command that is itself a file, including a path containing spaces. */
     if (RunDlg_IsFile(start))
     {
+        if ((DWORD)lstrlenW(start) >= image_size) return FALSE;
         lstrcpynW(image, start, image_size);
         return TRUE;
     }
