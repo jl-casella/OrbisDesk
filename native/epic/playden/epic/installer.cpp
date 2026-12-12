@@ -608,7 +608,31 @@ class TargetFilePool {
       ++pins_[file_index];
     }
     int write_err = 0;
-    const bool ok = WriteAllPwrite(fd, data, size, file_offset, &write_err);
+    bool ok = true;
+    {
+      // A slice past the file's end first fills the gap up to it with zeros: the file never has a hole. On the PS4
+      // drive a slice written into a 64 KB block that has a hole before it came back damaged once the hole was
+      // written (the rest of the block, up to its end, read back as other bytes; Fallout: New Vegas, five files).
+      // A later slice then writes over zeros already on the drive. The file's slices are written one at a time, so
+      // its end can't move between the check and the write.
+      std::lock_guard<std::mutex> file_lock(file_mu_[file_index % kFileLocks]);
+      const off_t end = ::lseek(fd, 0, SEEK_END);
+      if (end < 0) {
+        ok = false;
+        write_err = errno;
+      } else if (static_cast<std::uint64_t>(end) < file_offset) {
+        static const std::vector<std::uint8_t> zeros(1u << 20, 0);
+        std::uint64_t at = static_cast<std::uint64_t>(end);
+        while (ok && at < file_offset) {
+          const std::size_t n = static_cast<std::size_t>(std::min<std::uint64_t>(zeros.size(), file_offset - at));
+          ok = WriteAllPwrite(fd, zeros.data(), n, at, &write_err);
+          at += n;
+        }
+        gap_fills_.fetch_add(1);
+        gap_fill_bytes_.fetch_add(file_offset - static_cast<std::uint64_t>(end));
+      }
+      if (ok) ok = WriteAllPwrite(fd, data, size, file_offset, &write_err);
+    }
     {
       std::lock_guard<std::mutex> lock(mu_);
       const auto it = pins_.find(file_index);
@@ -693,7 +717,14 @@ class TargetFilePool {
     for (const auto& [_, fd] : fds) (void)::close(fd);
   }
 
+  std::uint64_t gap_fills() const { return gap_fills_.load(); }
+  std::uint64_t gap_fill_bytes() const { return gap_fill_bytes_.load(); }
+
  private:
+  static constexpr std::size_t kFileLocks = 64;
+  std::mutex file_mu_[kFileLocks];
+  std::atomic<std::uint64_t> gap_fills_{0};
+  std::atomic<std::uint64_t> gap_fill_bytes_{0};
   int AcquireLocked(std::size_t file_index, Error* out_err) {
     const auto found = open_fds_.find(file_index);
     if (found != open_fds_.end()) {
@@ -1932,10 +1963,12 @@ EpicInstaller::Outcome EpicInstaller::Run(const Target& target, const std::atomi
 
       for (std::size_t fi = 0; fi < entries.size(); ++fi) {
         if (entries[fi].directory || verified[fi]) continue;
-        // A file's first slice goes on the drive before any other (the PS4 drive can lose a later slice written
-        // before it): a file kept without its first slice is written again from the start.
+        // A file kept with a part missing before a kept one may have a hole there (an earlier build wrote slices
+        // past the file's end), and the PS4 drive can damage a slice written into a hole: it is written again from
+        // the start. Kept parts that run unbroken from the first are kept.
         if (const auto partial = resume.kept.find(fi);
-            partial != resume.kept.end() && !partial->second.empty() && !partial->second[0]) {
+            partial != resume.kept.end() && !partial->second.empty() &&
+            !std::is_sorted(partial->second.begin(), partial->second.end(), std::greater<bool>())) {
           if (!AppendDroppedFileJournal(journal_fp, journal_fd, fi)) {
             out.error = WriteErrorFromErrno(errno);
             return;
@@ -1978,33 +2011,13 @@ EpicInstaller::Outcome EpicInstaller::Run(const Target& target, const std::atomi
         break;
       }
 
-      // By the first file each chunk is for, then by its part in that file: a file's first slice is fetched before
-      // its others. (Ordered by file alone, std::sort was free to put a file's first part after the rest of its
-      // parts, and every later slice of the file waited in memory for it: a game with 1 GB files ran the console
-      // out of memory.)
+      // By the first file each chunk is for, then by its part in that file: a file's slices mostly land in order,
+      // and few gaps need filling (TargetFilePool::WriteSlice).
       std::stable_sort(work_items.begin(), work_items.end(), [](const ChunkWorkItem& a, const ChunkWorkItem& b) {
         if (a.first_file_index != b.first_file_index) return a.first_file_index < b.first_file_index;
         return a.part_index < b.part_index;
       });
 
-      // A file's later slices wait in memory until its first slice is written: on the PS4 drive a slice written
-      // before the file's first one can come back damaged. Only the first slice is ordered; the rest land as they
-      // come. head_written is true for a file whose first slice isn't in this pass (kept, or no slices at all).
-      struct HeldSlice {
-        ChunkSliceUse use;
-        std::vector<std::uint8_t> bytes;
-      };
-      std::vector<bool> head_written(entries.size(), true);
-      for (const auto& item : work_items)
-        for (const auto& use : item.uses)
-          if (use.part_index == 0) head_written[use.file_index] = false;
-      std::unordered_map<std::size_t, std::vector<HeldSlice>> held;
-      std::uint64_t held_bytes = 0;
-      // A worker takes no new chunk while more than kHeldLimitBytes wait and another worker is busy (one of them is
-      // fetching the first slice the held ones wait for): a slow or retried first slice can't let the others run a
-      // big file's slices into memory. With no other worker busy it goes on, so the job can't wait for itself.
-      constexpr std::uint64_t kHeldLimitBytes = 32ull << 20;
-      int busy_workers = 0;
 
       std::atomic<std::size_t> next_job{0};
       std::atomic<bool> stop_workers{false};
@@ -2030,28 +2043,6 @@ EpicInstaller::Outcome EpicInstaller::Run(const Target& target, const std::atomi
         }
         std::atomic<bool> worker_cancel{false};
         for (;;) {
-          if (cancel.load()) {
-            record_error(Error::kCanceled);
-            return;
-          }
-          if (stop_workers.load()) return;
-          {
-            std::unique_lock<std::mutex> lock(state_mu);
-            while (held_bytes > kHeldLimitBytes && busy_workers > 0 && !cancel.load() && !stop_workers.load()) {
-              lock.unlock();
-              std::this_thread::sleep_for(std::chrono::milliseconds(20));
-              lock.lock();
-            }
-            ++busy_workers;
-          }
-          struct BusyMark {
-            std::mutex& mu;
-            int& busy;
-            ~BusyMark() {
-              std::lock_guard<std::mutex> lock(mu);
-              --busy;
-            }
-          } busy_mark{state_mu, busy_workers};
           if (cancel.load()) {
             record_error(Error::kCanceled);
             return;
@@ -2158,9 +2149,6 @@ EpicInstaller::Outcome EpicInstaller::Run(const Target& target, const std::atomi
             }
             return true;
           };
-          const auto drop_held = [](std::vector<HeldSlice>& slices) {
-            for (auto& h : slices) platform::ZeroizeSecret(h.bytes);
-          };
           for (const auto& use : job.uses) {
             if (use.slice_offset > fetched.plain.size() || use.slice_size > fetched.plain.size() - use.slice_offset) {
               log("epic %s step=download result=slice_outside chunk=%s plain=%zu offset=%u size=%u", job_kind,
@@ -2170,42 +2158,10 @@ EpicInstaller::Outcome EpicInstaller::Run(const Target& target, const std::atomi
               return;
             }
             const std::uint8_t* data = fetched.plain.data() + use.slice_offset;
-            if (use.part_index != 0) {
-              std::lock_guard<std::mutex> lock(state_mu);
-              if (!head_written[use.file_index]) {
-                held[use.file_index].push_back(HeldSlice{use, std::vector<std::uint8_t>(data, data + use.slice_size)});
-                held_bytes += use.slice_size;
-                ++out.stats.held_slices;
-                out.stats.held_peak_bytes = std::max(out.stats.held_peak_bytes, held_bytes);
-                continue;
-              }
-            }
             if (!write_slice(use, data, static_cast<std::uint32_t>(fetched.plain.size()))) {
               platform::ZeroizeSecret(fetched.plain);
               return;
             }
-            if (use.part_index != 0) continue;
-            // The first slice is on the drive: the slices that waited for it go now, and later ones go straight in.
-            std::vector<HeldSlice> waiting;
-            {
-              std::lock_guard<std::mutex> lock(state_mu);
-              head_written[use.file_index] = true;
-              const auto it = held.find(use.file_index);
-              if (it != held.end()) {
-                waiting = std::move(it->second);
-                held.erase(it);
-                for (const auto& h : waiting) held_bytes -= h.bytes.size();
-              }
-            }
-            for (auto& h : waiting) {
-              // A held slice is a copy of its own: its chunk-sized SHA-1 shortcut doesn't apply
-              if (!write_slice(h.use, h.bytes.data(), 0)) {
-                drop_held(waiting);
-                platform::ZeroizeSecret(fetched.plain);
-                return;
-              }
-            }
-            drop_held(waiting);
           }
           platform::ZeroizeSecret(fetched.plain);
 
@@ -2274,16 +2230,12 @@ EpicInstaller::Outcome EpicInstaller::Run(const Target& target, const std::atomi
         return;
       }
       for (pthread_t th : threads) pthread_join(th, nullptr);
+      out.stats.gap_fills = file_pool.gap_fills();
+      out.stats.gap_fill_bytes = file_pool.gap_fill_bytes();
       file_pool.CloseAll();
 
       if (pass_error != Error::kNone) {
         out.error = cancel.load() && pass_error != Error::kNoSpace ? Error::kCanceled : pass_error;
-        return;
-      }
-      // Every file's first slice was in the pass, so nothing waits once it ends; a slice still held was never written
-      if (!held.empty()) {
-        log("epic %s step=download result=held_unwritten files=%zu", job_kind, held.size());
-        out.error = Error::kCorrupt;
         return;
       }
       if (corrupt_files.empty()) {
@@ -2312,11 +2264,11 @@ EpicInstaller::Outcome EpicInstaller::Run(const Target& target, const std::atomi
     // Written in full: an update that waits for the game to close holds all it staged, which free space already counts.
     if (progress) progress(Progress{out.download_bytes, out.download_bytes, held_when_done});
     out.error = Error::kNone;
-    log("epic %s step=download result=ok files=%zu corrupt_retries=%d stalls=%d links=%d redone=%d held=%llu "
-        "held_peak=%llu",
+    log("epic %s step=download result=ok files=%zu corrupt_retries=%d stalls=%d links=%d redone=%d gap_fills=%llu "
+        "gap_fill_bytes=%llu",
         job_kind, out.files, out.stats.corrupt_retries, out.stats.stalls, out.stats.link_fetches,
-        out.stats.redone_files, static_cast<unsigned long long>(out.stats.held_slices),
-        static_cast<unsigned long long>(out.stats.held_peak_bytes));
+        out.stats.redone_files, static_cast<unsigned long long>(out.stats.gap_fills),
+        static_cast<unsigned long long>(out.stats.gap_fill_bytes));
     if (const auto end_heap = heap_bytes()) {
       sample_heap();
       log("epic %s step=download heap=%zu peak=%zu", job_kind, *end_heap, peak_heap.load());
