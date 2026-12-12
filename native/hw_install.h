@@ -2,7 +2,10 @@
 /* alpha-1: the first-run installer. OrbisDesk.pkg carries the runtime as /app0/runtime (wine/, wine-prefix/,
  * wine-home/, console32.exe) and its list, /app0/runtime/install.txt (tools/build-wine-hardware.py). On the
  * first start of each build the launcher brings /data up to that list with the rules tools/upload-hardware.py
- * applies over FTP, before Wine starts:
+ * applies over FTP, before Wine starts. The package keeps each distinct file content once, in one file,
+ * /app0/runtime/runtime.pack (an L line gives each content's offset there): the package's file system rounds every
+ * file up to a 64 KB block, and many runtime files are small or the same bytes under two names. A file without an
+ * L line (the registry files, which their merges read from the package in place) is /app0/runtime/<path> as before:
  *   - a file is copied when it is missing or differs (size, then SHA-256); a copy goes to <path>.pwinstall,
  *     is checked against the list's SHA-256 while it is written, then renamed over the old file;
  *   - user.reg is merged, never copied: the console keeps its blocks under the console-owned keys
@@ -35,6 +38,7 @@
 #define HW_INSTALL_DATA "/data"   /* tests/vcrt_fallback_host_check.c points both at temporary folders */
 #endif
 #define HW_INSTALL_LIST HW_INSTALL_ROOT "/install.txt"
+#define HW_INSTALL_PACK HW_INSTALL_ROOT "/runtime.pack"
 #define HW_INSTALL_RECORD HW_INSTALL_DATA "/orbisdesk/runtime-installed.txt"
 #define HW_INSTALL_LEDGER HW_INSTALL_DATA "/orbisdesk/user-reg-delivered.json"
 #define HW_INSTALL_USER_REG "wine-prefix/user.reg"
@@ -94,23 +98,37 @@ static void hw_sha_hex(hw_sha256 *s,char out[65])
 /* ---- the list ---- */
 enum {HW_INSTALL_MAX_ROOTS=16};
 struct hw_install_file {const char *sha,*path;uint64_t bytes;int action;};
+struct hw_install_packed {const char *sha;uint64_t offset;};   /* where a content is in runtime.pack */
 struct hw_install_list {
     char *text;size_t size;const char *build,*host;uint64_t total;
     const char *writable[HW_INSTALL_MAX_ROOTS],*owned[HW_INSTALL_MAX_ROOTS],*reset[HW_INSTALL_MAX_ROOTS],*kept[HW_INSTALL_MAX_ROOTS];
-    unsigned writables,owneds,resets,keeps,dirs,files,obsoletes,vcrts;
-    const char **dir,**obsolete,**vcrt;struct hw_install_file *file;
+    unsigned writables,owneds,resets,keeps,dirs,files,obsoletes,vcrts,packs;
+    const char **dir,**obsolete,**vcrt;struct hw_install_file *file;struct hw_install_packed *packed;  /* packed: by sha */
 };
-static void hw_install_free(struct hw_install_list *l){free(l->text);free(l->dir);free(l->obsolete);free(l->vcrt);free(l->file);memset(l,0,sizeof(*l));}
+static void hw_install_free(struct hw_install_list *l)
+{free(l->text);free(l->dir);free(l->obsolete);free(l->vcrt);free(l->file);free(l->packed);memset(l,0,sizeof(*l));}
+static int hw_install_packed_order(const void *a,const void *b)
+{return strcmp(((const struct hw_install_packed *)a)->sha,((const struct hw_install_packed *)b)->sha);}
+/* the offset in runtime.pack of the content with this sha; 0 and no offset: the file is shipped by its own path */
+static int hw_install_packed_at(const struct hw_install_list *l,const char *sha,uint64_t *offset)
+{
+    struct hw_install_packed key={sha,0};
+    const struct hw_install_packed *hit=l->packs?bsearch(&key,l->packed,l->packs,sizeof(*l->packed),hw_install_packed_order):NULL;
+    if(hit)*offset=hit->offset;
+    return hit!=NULL;
+}
 /* "ORBISDESK-INSTALL 1" then one record per line: B build, H host profile, T total bytes, W writable root,
  * K console-owned key, R reset key, P console-owned file, V Visual C++ runtime file, D directory,
- * F sha256 bytes path, O obsolete path (paths last: spaces) */
+ * F sha256 bytes path, L sha256 offset (that content's place in runtime.pack), O obsolete path (paths last: spaces).
+ * An install record an earlier build wrote has no L lines; a build before L lines refuses this one's record as a
+ * previous install (it then hashes what it finds), never as its own list. */
 static int hw_install_parse(struct hw_install_list *l,char *text,size_t size)
 {
     memset(l,0,sizeof(*l));l->text=text;l->size=size;
     unsigned lines=0;for(size_t i=0;i<size;i++)if(text[i]=='\n')lines++;
     l->dir=calloc(lines+1,sizeof(*l->dir));l->obsolete=calloc(lines+1,sizeof(*l->obsolete));l->file=calloc(lines+1,sizeof(*l->file));
-    l->vcrt=calloc(lines+1,sizeof(*l->vcrt));
-    if(!l->dir||!l->obsolete||!l->file||!l->vcrt)return -1;
+    l->vcrt=calloc(lines+1,sizeof(*l->vcrt));l->packed=calloc(lines+1,sizeof(*l->packed));
+    if(!l->dir||!l->obsolete||!l->file||!l->vcrt||!l->packed)return -1;
     if(size<20||memcmp(text,"ORBISDESK-INSTALL 1\n",20))return -1;
     for(char *line=text+20;line<text+size&&*line;){
         char *end=memchr(line,'\n',(size_t)(text+size-line));
@@ -137,10 +155,19 @@ static int hw_install_parse(struct hw_install_list *l,char *text,size_t size)
             if(*size_end!=' ')return -1;
             l->file[l->files++]=(struct hw_install_file){value,size_end+1,bytes,0};
             break;}
+        case 'L':{
+            char *offset_end;
+            if(strlen(value)<66||value[64]!=' ')return -1;
+            line[2+64]=0;
+            uint64_t offset=strtoull(value+65,&offset_end,10);
+            if(*offset_end||offset_end==value+65)return -1;
+            l->packed[l->packs++]=(struct hw_install_packed){value,offset};
+            break;}
         default:return -1;
         }
         line=end+1;
     }
+    if(l->packs)qsort(l->packed,l->packs,sizeof(*l->packed),hw_install_packed_order);
     return l->build&&l->files?0:-1;
 }
 
@@ -203,20 +230,24 @@ static int hw_install_hash(const char *path,char out[65])
 static int hw_install_is_prx(const char *path){size_t n=strlen(path);return n>4&&!strcmp(path+n-4,".prx");}
 static mode_t hw_install_mode(const struct hw_install_list *l,const char *path)
 {return hw_install_writable(l,path)?0666:hw_install_is_prx(path)?0755:0644;}
-/* write data (a buffer) or the file at source to target through <target>.pwinstall, checking sha */
-static int hw_install_write(const char *source,const void *data,size_t size,const char *target,const char *sha,mode_t mode)
+/* write data (a buffer) or the file at source to target through <target>.pwinstall, checking sha; from source,
+ * `length` bytes at `offset` (a file in runtime.pack), or with length -1 the whole file */
+static int hw_install_write_range(const char *source,uint64_t offset,int64_t length,const void *data,size_t size,
+                                  const char *target,const char *sha,mode_t mode)
 {
     static uint8_t buffer[1<<20];
     char temp[PATH_MAX];
     if(snprintf(temp,sizeof(temp),"%s.pwinstall",target)>=(int)sizeof(temp)){errno=ENAMETOOLONG;return -1;}
     int in=source?open(source,O_RDONLY):-1;
     if(source&&in<0)return -1;
+    if(source&&offset&&lseek(in,(off_t)offset,SEEK_SET)!=(off_t)offset){int e=errno;close(in);errno=e;return -1;}
+    uint64_t left=length<0?UINT64_MAX:(uint64_t)length;
     int out=open(temp,O_CREAT|O_TRUNC|O_WRONLY,mode);
     if(out<0){int e=errno;if(in>=0)close(in);errno=e;return -1;}
     hw_sha256 s;hw_sha_init(&s);int failed=0;
     for(size_t done=0;!failed;){
         const uint8_t *chunk;ssize_t n;
-        if(source){n=read(in,buffer,sizeof(buffer));chunk=buffer;}
+        if(source){n=left?read(in,buffer,left<sizeof(buffer)?(size_t)left:sizeof(buffer)):0;chunk=buffer;if(n>0)left-=(uint64_t)n;}
         else{n=(ssize_t)(size-done>sizeof(buffer)?sizeof(buffer):size-done);chunk=(const uint8_t *)data+done;}
         if(n<0){failed=1;break;}
         if(!n)break;
@@ -225,6 +256,7 @@ static int hw_install_write(const char *source,const void *data,size_t size,cons
     }
     int e=errno;
     if(in>=0)close(in);
+    if(!failed&&length>=0&&left)failed=1,e=EILSEQ;   /* the pack ended before the file did: a damaged package */
     if(!failed&&fsync(out))failed=1,e=errno;
     if(close(out)&&!failed)failed=1,e=errno;
     if(!failed&&sha){char got[65];hw_sha_hex(&s,got);if(strcmp(got,sha))failed=1,e=EILSEQ;}
@@ -233,6 +265,8 @@ static int hw_install_write(const char *source,const void *data,size_t size,cons
     chmod(target,mode);
     return 0;
 }
+static int hw_install_write(const char *source,const void *data,size_t size,const char *target,const char *sha,mode_t mode)
+{return hw_install_write_range(source,0,-1,data,size,target,sha,mode);}
 
 /* ---- user.reg (tools/upload-hardware.py merge_user_reg) ---- */
 struct hw_reg_block {const char *key;size_t key_len;const char *start;size_t len;};
@@ -535,7 +569,7 @@ static int hw_install_runtime(char *detail,size_t detail_size)
         note(HW_BUILD " PWINSTALL failed list_unreadable\n");return -1;
     }
     if(record&&hw_install_parse(&previous,record,record_size))hw_install_free(&previous),record=NULL;
-    note(HW_BUILD " PWINSTALL begin build=%s files=%u bytes=%llu previous=%s\n",list.build,list.files,
+    note(HW_BUILD " PWINSTALL begin build=%s files=%u packed=%u bytes=%llu previous=%s\n",list.build,list.files,list.packs,
          (unsigned long long)list.total,previous.build?previous.build:"none");
     hw_install_screen(0,"INSTALLING ORBISDESK");
     uint64_t start=sceKernelGetProcessTime();
@@ -596,7 +630,10 @@ static int hw_install_runtime(char *detail,size_t detail_size)
             f->action=HW_COPY;
         }
         {char *slash=strrchr(target,'/');if(slash){*slash=0;hw_install_mkdirs(target,hw_install_writable(&list,f->path)?0777:0755);*slash='/';}}
-        if(hw_install_write(source,NULL,0,target,f->sha,hw_install_mode(&list,f->path))){
+        uint64_t packed_at=0;
+        const int packed=hw_install_packed_at(&list,f->sha,&packed_at);
+        if(packed)snprintf(source,sizeof(source),"%s",HW_INSTALL_PACK);
+        if(hw_install_write_range(source,packed_at,packed?(int64_t)f->bytes:-1,NULL,0,target,f->sha,hw_install_mode(&list,f->path))){
             int e=errno;failed=1;
             if(e==ENOSPC)snprintf(detail,detail_size,"NOT ENOUGH SPACE");
             else if(e==EILSEQ)snprintf(detail,detail_size,"PACKAGE FILE DAMAGED - REINSTALL");
