@@ -62,6 +62,8 @@ static int hang_read_kernel(unsigned char *buffer,size_t *length)
 {
     int mib[3]={1 /* CTL_KERN */,14 /* KERN_PROC */,0 /* KERN_PROC_ALL: a record per thread on the PS4 */};
     *length=HANG_BUFFER;
+    /* ENOMEM: more threads than the buffer holds; the kernel filled it and *length says how much, so the records
+     * read are still used (the app's threads may be among them) and the report says the list is partial */
     return sysctl(mib,3,buffer,length,NULL,0)?errno:0;
 }
 static void hang_write(int fd,const char *text)
@@ -77,7 +79,8 @@ static void hang_report(const char *reason,uint64_t stalled_us,unsigned char *be
     int now_rc=hang_read_kernel(now,&now_length);
     int pid=getpid();
     /* the layout is found once, from this thread's record (it named itself HANG_NAME) */
-    if(!layout->size && !now_rc) {
+    const int now_ok=!now_rc || (now_rc==ENOMEM && now_length>0);
+    if(!layout->size && now_ok) {
         hang_calibrate(layout,now,now_length,pid,pthread_getthreadid_np(),HANG_NAME);
         note(HW_BUILD " PWHANG layout size=%d pid=%d tid=%d name=%d stat=%d runtime=%d ok=%d\n",layout->size,layout->pid,
              layout->tid,layout->tdname,layout->stat,layout->runtime,layout->ok);
@@ -93,14 +96,15 @@ static void hang_report(const char *reason,uint64_t stalled_us,unsigned char *be
              hang_input_us?(now_us-hang_input_us)/1e6:-1.0);
     if(fd>=0) hang_write(fd,line);
     int threads=0;
-    if(now_rc || !layout->size) {
+    if(!now_ok || !layout->size) {
         snprintf(text,HANG_TEXT,"kernel records: read=%d size=%d (no thread list)\n",now_rc,
                  now_rc?0:hang_record_size(now,now_length));
     } else {
         struct hang_role roles[]={{hang_flip_tid,"screen"},{hang_input_tid,"input"},{pthread_getthreadid_np(),"report"}};
-        int n=snprintf(text,HANG_TEXT,"threads of pid %d (layout %s; cpu_ms over 1 s):\n",pid,
-                       layout->ok?"checked":"UNCHECKED");
-        threads=hang_threads(text+n,HANG_TEXT-(size_t)n,layout,now,now_length,before_rc?NULL:before,before_length,pid,
+        int n=snprintf(text,HANG_TEXT,"threads of pid %d (layout %s; cpu_ms over 1 s)%s:\n",pid,
+                       layout->ok?"checked":"UNCHECKED",now_rc?" PARTIAL: more threads than the buffer holds":"");
+        const int before_ok=!before_rc || (before_rc==ENOMEM && before_length>0);
+        threads=hang_threads(text+n,HANG_TEXT-(size_t)n,layout,now,now_length,before_ok?before:NULL,before_length,pid,
                              roles,(int)(sizeof(roles)/sizeof(roles[0])));
     }
     if(fd>=0) {hang_write(fd,text);sceKernelClose(fd);}

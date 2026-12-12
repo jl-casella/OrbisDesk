@@ -509,6 +509,7 @@ void pw_wine_pad_profile(const char *exe,int load)
     pw_hw_overlay_program(base,load);
     /* issue 284: the freeze report's program (the name only) */
     if(base && *base && load) snprintf(guest_program,sizeof(guest_program),"%s",base);
+    else if(base && *base && !strcmp(guest_program,base)) guest_program[0]=0;  /* it ended: the desktop's freeze */
     pthread_mutex_lock(&profile_request_lock);
     snprintf(profile_request,sizeof(profile_request),"%s",base?base:"");
     profile_request_kind=load?1:2;
@@ -563,8 +564,11 @@ static int poll_controller(unsigned reads,uint32_t *previous,int *moved)
     /* a failing read is recorded now and then; the input path itself is proven (W035-W037) */
     if(rc && reads%625==1) fprintf(stderr,"PWBOOT pad_read_failed n=%u rc=0x%08x\n",reads,(unsigned)rc);
     if(rc) return 0;
-    /* issue 284: the freeze watch counts the pad's own changes as input, whoever takes them (Big Picture and the
-     * overlay take the pad before the events below, so those alone missed a press there; 06.08 run-0294) */
+    /* issue 284: the freeze watch counts the pad's own changes as input when what takes them redraws: Big Picture and
+     * the overlay (they take the pad before the events below, so those alone missed a press there; 06.08 run-0294)
+     * and a game (XInput, game mode: games present all the time). On the desktop a press that changes nothing (an
+     * unmapped button) is no reason for a flip, so there only the events the loop sends count (poll_input). */
+    int hang_raw=0,hang_taken=0;
     {
         static uint32_t raw_buttons;static int raw_x,raw_y,raw_rx,raw_ry;
         /* a resting stick jitters a few units around 128: only a tilt past twice the dead zone counts */
@@ -572,14 +576,14 @@ static int poll_controller(unsigned reads,uint32_t *previous,int *moved)
         int x=HANG_TILT(data.leftStick.x),y=HANG_TILT(data.leftStick.y),rx=HANG_TILT(data.rightStick.x),ry=HANG_TILT(data.rightStick.y);
 #undef HANG_TILT
         if(data.buttons!=raw_buttons || x!=raw_x || y!=raw_y || rx!=raw_rx || ry!=raw_ry) {
-            extern void pw_hw_hang_input(int changed);
-            if(reads>1) pw_hw_hang_input(1);
+            hang_raw=reads>1;
             raw_buttons=data.buttons;raw_x=x;raw_y=y;raw_rx=rx;raw_ry=ry;
         }
     }
     /* W236: while the overlay has the pad (L3+R3), programs and the emulation read it neutral: connected,
      * nothing pressed, sticks centred, no finger. What they held is released below, as on any release. */
     if(pw_hw_overlay_pad(&data) || pw_hw_steam_pad(&data)) {
+        hang_taken=1;
         data.buttons=0;data.leftStick.x=data.leftStick.y=data.rightStick.x=data.rightStick.y=128;
         data.analogButtons.l2=data.analogButtons.r2=0;data.touch.fingers=0;
     }
@@ -616,6 +620,7 @@ static int poll_controller(unsigned reads,uint32_t *previous,int *moved)
             if(profile_keys[i].stick&stick_keys_down && profile_key(profile_keys[i].vk,0)) changed=1;
         if(gaming) stick_keys_down=0;
     }
+    if(hang_raw && (hang_taken || game_mode)) {extern void pw_hw_hang_input(int changed);pw_hw_hang_input(1);}
     int dx=(int)data.leftStick.x-128,dy=(int)data.leftStick.y-128;
     /* quadratic response: fine aim near the centre, fast at full tilt */
     if(!game_mode && !mouse_off && !(profile_active && !profile_stick_mouse) && (abs(dx)>DEADZONE || abs(dy)>DEADZONE))
