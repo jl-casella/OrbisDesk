@@ -58,6 +58,7 @@
 #include "steam/backend/cm_client.h"
 #include "steam/backend/family_groups.h"
 #include "steam/backend/http_client.h"
+#include "steam/backend/json.h"
 #include "steam/backend/library_client.h"
 #include "steam/backend/native_network.h"
 #include "steam/backend/ws_client.h"

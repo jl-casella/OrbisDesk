@@ -297,6 +297,7 @@ bp::Cover CoverFor(Shell& shell, const Game& game) {
 }
 
 bp::Frame FrameFor(Shell& shell, int tab) {
+  (void)shell;
   bp::Frame frame;
   frame.tab = tab;
   frame.clock = Clock();
