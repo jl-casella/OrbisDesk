@@ -126,27 +126,32 @@ pw_headless_srgb(VkFormat format)
 
 #define PW_HEADLESS_FORMATS 16
 
-static uint32_t
-pw_headless_formats(VkIcdSurfaceBase *icd_surface, struct wsi_device *wsi_device, VkSurfaceFormatKHR *all)
+/* Returns Mesa's own result when it is not VK_SUCCESS (an error, or VK_INCOMPLETE if Mesa ever
+ * lists more formats than base[] holds); the callers then return Mesa's answer unchanged. */
+static VkResult
+pw_headless_formats(VkIcdSurfaceBase *icd_surface, struct wsi_device *wsi_device,
+                    VkSurfaceFormatKHR *all, uint32_t *total)
 {
    VkSurfaceFormatKHR base[PW_HEADLESS_FORMATS / 2];
-   uint32_t count = PW_HEADLESS_FORMATS / 2, total = 0, i, j;
+   uint32_t count = PW_HEADLESS_FORMATS / 2, i, j;
+   VkResult result = wsi_headless_surface_get_formats_mesa(icd_surface, wsi_device, &count, base);
 
-   if (wsi_headless_surface_get_formats_mesa(icd_surface, wsi_device, &count, base) < 0)
-      return 0;
+   *total = 0;
+   if (result != VK_SUCCESS)
+      return result;
    for (i = 0; i < count; i++)
-      all[total++] = base[i];
+      all[(*total)++] = base[i];
    for (i = 0; i < count; i++) {
       VkFormat srgb = pw_headless_srgb(base[i].format);
       bool listed = srgb == VK_FORMAT_UNDEFINED;
-      for (j = 0; j < total && !listed; j++)
+      for (j = 0; j < *total && !listed; j++)
          listed = all[j].format == srgb;
       if (!listed) {
-         all[total] = base[i];
-         all[total++].format = srgb;
+         all[*total] = base[i];
+         all[(*total)++].format = srgb;
       }
    }
-   return total;
+   return VK_SUCCESS;
 }
 
 static VkResult
@@ -156,8 +161,14 @@ wsi_headless_surface_get_formats(VkIcdSurfaceBase *icd_surface,
                                  VkSurfaceFormatKHR *pSurfaceFormats)
 {
    VkSurfaceFormatKHR all[PW_HEADLESS_FORMATS];
-   uint32_t total = pw_headless_formats(icd_surface, wsi_device, all), i;
+   uint32_t total, i;
+   VkResult result = pw_headless_formats(icd_surface, wsi_device, all, &total);
    VK_OUTARRAY_MAKE_TYPED(VkSurfaceFormatKHR, out, pSurfaceFormats, pSurfaceFormatCount);
+
+   if (result < 0)
+      return result;
+   if (result != VK_SUCCESS)
+      return wsi_headless_surface_get_formats_mesa(icd_surface, wsi_device, pSurfaceFormatCount, pSurfaceFormats);
 
    for (i = 0; i < total; i++) {
       vk_outarray_append_typed(VkSurfaceFormatKHR, &out, f)
@@ -174,8 +185,15 @@ wsi_headless_surface_get_formats2(VkIcdSurfaceBase *icd_surface,
                                   VkSurfaceFormat2KHR *pSurfaceFormats)
 {
    VkSurfaceFormatKHR all[PW_HEADLESS_FORMATS];
-   uint32_t total = pw_headless_formats(icd_surface, wsi_device, all), i;
+   uint32_t total, i;
+   VkResult result = pw_headless_formats(icd_surface, wsi_device, all, &total);
    VK_OUTARRAY_MAKE_TYPED(VkSurfaceFormat2KHR, out, pSurfaceFormats, pSurfaceFormatCount);
+
+   if (result < 0)
+      return result;
+   if (result != VK_SUCCESS)
+      return wsi_headless_surface_get_formats2_mesa(icd_surface, wsi_device, info_next,
+                                                    pSurfaceFormatCount, pSurfaceFormats);
 
    for (i = 0; i < total; i++) {
       vk_outarray_append_typed(VkSurfaceFormat2KHR, &out, f) {
