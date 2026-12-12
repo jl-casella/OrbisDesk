@@ -762,6 +762,7 @@ struct ChunkWorkItem {
   std::uint32_t part_index = 0;
   std::vector<ChunkSliceUse> uses;
   std::size_t first_file_index = 0;
+  bool has_head = false;  // a slice of it is some file's first slice
 };
 
 ChunkFetchSpec FetchSpecFor(const PlanEntry& entry, const PlanPart& part) {
@@ -1955,12 +1956,14 @@ EpicInstaller::Outcome EpicInstaller::Run(const Target& target, const std::atomi
             item.entry_index = static_cast<std::uint32_t>(fi);
             item.part_index = static_cast<std::uint32_t>(pi);
             item.first_file_index = fi;
+            item.has_head = pi == 0;
             item.uses.push_back(ChunkSliceUse{fi, static_cast<std::uint32_t>(pi), p.file_offset, p.slice_offset, p.slice_size});
             work_by_guid.emplace(p.chunk_guid, work_items.size());
             work_items.push_back(std::move(item));
             need_download_bytes += p.compressed_size;
           } else {
             work_items[it->second].uses.push_back(ChunkSliceUse{fi, static_cast<std::uint32_t>(pi), p.file_offset, p.slice_offset, p.slice_size});
+            if (pi == 0) work_items[it->second].has_head = true;
           }
         }
       }
@@ -1978,11 +1981,14 @@ EpicInstaller::Outcome EpicInstaller::Run(const Target& target, const std::atomi
         break;
       }
 
-      // By the first file each chunk is for, then by its part in that file: a file's first slice is fetched before
-      // its others. (Ordered by file alone, std::sort was free to put a file's first part after the rest of its
-      // parts, and every later slice of the file waited in memory for it: a game with 1 GB files ran the console
-      // out of memory.)
+      // Every chunk holding some file's first slice comes first, then the rest; each group by the first file the
+      // chunk is for, then by its part in that file. A later slice that arrives before its file's first waits in
+      // memory, so the first slices go before all others: one chunk can be for several files (Epic stores the same
+      // bytes once), and a chunk fetched for an early file can hold a slice of a file far down the list. Ordered by
+      // file alone (and std::sort free to put a file's first part after its others), Fallout: New Vegas's later
+      // slices filled the console's memory.
       std::stable_sort(work_items.begin(), work_items.end(), [](const ChunkWorkItem& a, const ChunkWorkItem& b) {
+        if (a.has_head != b.has_head) return a.has_head;
         if (a.first_file_index != b.first_file_index) return a.first_file_index < b.first_file_index;
         return a.part_index < b.part_index;
       });

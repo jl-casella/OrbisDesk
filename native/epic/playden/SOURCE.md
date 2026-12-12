@@ -22,8 +22,8 @@ One OrbisDesk change: the installer writes each file's first slice before its ot
 download loop; `installer.h`, two counters in `Stats`). On the PS4's drive a slice written before its file's first slice
 can come back damaged. Steam's chunks start at 1 MiB steps inside a file, Epic's slices don't. A later slice waits in
 memory until its file's first slice is written, and a resume writes again a file it kept without its first slice.
-So that little waits: the chunks are fetched in file order and, within a file, in part order, and a worker takes no
-new chunk while more than 32 MB wait and another worker is busy. Keep this change when updating from Playden.
+So that little waits: the chunks holding a file's first slice are fetched before all others (each group in file order,
+then part order), and a worker takes no new chunk while more than 32 MB wait and another worker is busy. Keep this change when updating from Playden.
 
 The installer includes two Playden headers that aren't copied here. `native/epic/shim` has OrbisDesk stand-ins for them:
 `epic/session.h` holds only `AccessToken` (the installer gets its tokens through a callback; Playden's own session
