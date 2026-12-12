@@ -19,12 +19,13 @@ two things from its HTTP client that it didn't have yet, an `HttpMethod::kDelete
 `native/steam/patches/0012-http-delete-and-connect-timeout.patch` adds both. The installer also needs
 `IsEpicValue` from `library/store.h`, which `native/steam/patches/0013-library-is-epic-value.patch` adds.
 
-One OrbisDesk change: the installer writes each file's first slice before its other slices (`installer.cpp`, the
-download loop; `installer.h`, two counters in `Stats`). On the PS4's drive a slice written before its file's first slice
-can come back damaged. Steam's chunks start at 1 MiB steps inside a file, Epic's slices don't. A later slice waits in
-memory until its file's first slice is written, and a resume writes again a file it kept without its first slice.
-So that little waits: the chunks holding a file's first slice are fetched before all others (each group in file order,
-then part order), and a worker takes no new chunk while more than 32 MB wait and another worker is busy. Keep this change when updating from Playden.
+One OrbisDesk change: a file never has a hole (`installer.cpp`, `TargetFilePool::WriteSlice` and the download loop;
+`installer.h`, two counters in `Stats`). On the PS4's drive a slice written into a 64 KB block with a hole before it
+comes back damaged once the hole is written: the rest of the block reads back as other bytes. Steam's chunks start at
+1 MiB steps inside a file, so their holes are whole blocks; Epic's slices start anywhere. A slice past its file's end
+first fills the gap with zeros, and a later slice writes over them. The chunks go in file order, then part order, so
+few gaps need filling. A resume writes again, from the start, a file whose kept parts don't run unbroken from its
+first. Keep this change when updating from Playden.
 
 The installer includes two Playden headers that aren't copied here. `native/epic/shim` has OrbisDesk stand-ins for them:
 `epic/session.h` holds only `AccessToken` (the installer gets its tokens through a callback; Playden's own session
