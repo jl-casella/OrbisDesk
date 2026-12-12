@@ -55,6 +55,7 @@
 #include "steam/backend/cm_client.h"
 #include "steam/backend/family_groups.h"
 #include "steam/backend/http_client.h"
+#include "steam/backend/json.h"
 #include "steam/backend/library_client.h"
 #include "steam/backend/native_network.h"
 #include "steam/backend/ws_client.h"
@@ -1649,6 +1650,15 @@ extern "C" const char* pw_hw_steam_open(void) {
     return "busy";
   }
   return StartClientThread() ? "opened" : "error thread";
+}
+
+// Issue 278: KEY MAPPING's R1 and STEAM APP (native/hw_overlay.c, weak there), steam_layouts.inc.cpp
+extern "C" int pw_steam_layout_fetch(const char* exe_windows, char* message, size_t size) {
+  if (!exe_windows || !message || !size) return -1;
+  return OverlayLayoutFetch(exe_windows, message, size);
+}
+extern "C" unsigned pw_steam_layout_app(const char* exe_windows, unsigned set) {
+  return exe_windows ? OverlayLayoutApp(exe_windows, set & 0x7fffffffu) : 0;
 }
 
 // 05.84: a launch mode the overlay's STEAM tab kept for a Steam game started from its tile or shortcut
