@@ -280,8 +280,8 @@ InstallOutcome RunInstall(Account& account, const InstallJob& job, const Install
       std::to_string(outcome.files) + " install_bytes=" + std::to_string(outcome.install_bytes) +
       " download_bytes=" + std::to_string(outcome.download_bytes) + " dlc=" + std::to_string(outcome.dlc.size()) +
       " corrupt_retries=" + std::to_string(outcome.stats.corrupt_retries) +
-      " stalls=" + std::to_string(outcome.stats.stalls) + " held_slices=" + std::to_string(outcome.stats.held_slices) +
-      " held_peak_kb=" + std::to_string(outcome.stats.held_peak_bytes >> 10));
+      " stalls=" + std::to_string(outcome.stats.stalls) + " gap_fills=" + std::to_string(outcome.stats.gap_fills) +
+      " gap_fill_kb=" + std::to_string(outcome.stats.gap_fill_bytes >> 10));
   if (result.error != Error::kNone) return result;
 
   InstallRecord& record = result.record;
