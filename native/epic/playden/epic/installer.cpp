@@ -1594,7 +1594,15 @@ EpicInstaller::Outcome EpicInstaller::Run(const Target& target, const std::atomi
         for (std::size_t i = 0; i < dlc_ids.size(); ++i) {
           Manifest dlc_manifest;
           if (!load_manifest(sources[i + 1]->location, &dlc_manifest)) return;
-          if (!builder.Add(dlc_manifest, SelectManifestFileIndices(dlc_manifest, tags), dlc_ids[i].catalog_item_id)) {
+          // A DLC's files in another language's own folder are left out with that language (epic/language_tags.h).
+          auto dlc_files = SelectManifestFileIndices(dlc_manifest, tags);
+          if (selection.by_language)
+            dlc_files.erase(std::remove_if(dlc_files.begin(), dlc_files.end(),
+                                           [&](std::size_t index) {
+                                             return InOtherLanguageFolder(selection, dlc_manifest.files[index].filename);
+                                           }),
+                            dlc_files.end());
+          if (!builder.Add(dlc_manifest, dlc_files, dlc_ids[i].catalog_item_id)) {
             out.error = Error::kProtocol;
             log("epic %s step=plan result=dlc_unplaceable", job_kind);
             return;
