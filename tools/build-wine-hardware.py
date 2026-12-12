@@ -1716,9 +1716,10 @@ install_text+=''.join(install_line('F','%s %d %s'%(e['sha256'],e['bytes'],path))
 # SHA-256 and offset), not as 3,800 files: the package's file system rounds every file up to a 64 KB block (about
 # 170 MB over the runtime's small files), and about 110 MB are the same bytes under a second name (Wine Mono's
 # 4.5 and gac assemblies, the VC++ fallback copies, the .nls tables, the dxvk_ DLLs). The launcher copies each
-# file out of the pack by its range and checks its SHA-256 (native/hw_install.h). user.reg stays a file of its
-# own: the launcher merges it from the package in place (hw_install_user_reg).
-PACK_IN_PLACE={'wine-prefix/user.reg'}
+# file out of the pack by its range and checks its SHA-256 (native/hw_install.h). The registry files stay files
+# of their own: the launcher merges each one from the package in place (hw_install_user_reg, and the system.reg
+# merge that keeps installed programs' keys, hw_install_system_reg), never through the copy.
+PACK_IN_PLACE={'wine-prefix/user.reg','wine-prefix/system.reg'}
 for path in PACK_IN_PLACE:
     if path not in runtime_files:raise SystemExit('runtime file the launcher reads in place is missing: '+path)
 runtime_pack=work/'runtime.pack';packed_at={};pack_bytes=0

@@ -5,7 +5,7 @@
  * applies over FTP, before Wine starts. The package keeps each distinct file content once, in one file,
  * /app0/runtime/runtime.pack (an L line gives each content's offset there): the package's file system rounds every
  * file up to a 64 KB block, and many runtime files are small or the same bytes under two names. A file without an
- * L line (user.reg, which the merge below reads in place) is /app0/runtime/<path> as before:
+ * L line (the registry files, which their merges read from the package in place) is /app0/runtime/<path> as before:
  *   - a file is copied when it is missing or differs (size, then SHA-256); a copy goes to <path>.pwinstall,
  *     is checked against the list's SHA-256 while it is written, then renamed over the old file;
  *   - user.reg is merged, never copied: the console keeps its blocks under the console-owned keys
