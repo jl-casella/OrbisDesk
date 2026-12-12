@@ -613,14 +613,22 @@ class TargetFilePool {
       // A slice past the file's end first fills the gap up to it with zeros: the file never has a hole. On the PS4
       // drive a slice written into a 64 KB block that has a hole before it came back damaged once the hole was
       // written (the rest of the block, up to its end, read back as other bytes; Fallout: New Vegas, five files).
-      // A later slice then writes over zeros already on the drive. The file's slices are written one at a time, so
-      // its end can't move between the check and the write.
-      std::lock_guard<std::mutex> file_lock(file_mu_[file_index % kFileLocks]);
+      // A later slice then writes over zeros already on the drive. Slices that reach past the end are written one at
+      // a time, so the end can't move between the check and the write. A slice that lies wholly below the end only
+      // writes over bytes already on the drive (zeros never go below the end), so it is written after the file's
+      // lock is let go and doesn't wait for the other slices of a big file.
+      const std::uint64_t lock_from = NowUs();
+      std::unique_lock<std::mutex> file_lock(file_mu_[file_index % kFileLocks]);
+      lock_wait_us_.fetch_add(NowUs() - lock_from);
       const off_t end = ::lseek(fd, 0, SEEK_END);
       if (end < 0) {
         ok = false;
         write_err = errno;
+      } else if (file_offset + size <= static_cast<std::uint64_t>(end)) {
+        file_lock.unlock();
+        in_place_writes_.fetch_add(1);
       } else if (static_cast<std::uint64_t>(end) < file_offset) {
+        const std::uint64_t gap_from = NowUs();
         static const std::vector<std::uint8_t> zeros(1u << 20, 0);
         std::uint64_t at = static_cast<std::uint64_t>(end);
         while (ok && at < file_offset) {
@@ -630,8 +638,11 @@ class TargetFilePool {
         }
         gap_fills_.fetch_add(1);
         gap_fill_bytes_.fetch_add(file_offset - static_cast<std::uint64_t>(end));
+        gap_fill_us_.fetch_add(NowUs() - gap_from);
       }
+      const std::uint64_t write_from = NowUs();
       if (ok) ok = WriteAllPwrite(fd, data, size, file_offset, &write_err);
+      pwrite_us_.fetch_add(NowUs() - write_from);
     }
     {
       std::lock_guard<std::mutex> lock(mu_);
@@ -719,12 +730,21 @@ class TargetFilePool {
 
   std::uint64_t gap_fills() const { return gap_fills_.load(); }
   std::uint64_t gap_fill_bytes() const { return gap_fill_bytes_.load(); }
+  std::uint64_t in_place_writes() const { return in_place_writes_.load(); }
+  std::uint64_t lock_wait_us() const { return lock_wait_us_.load(); }
+  std::uint64_t gap_fill_us() const { return gap_fill_us_.load(); }
+  std::uint64_t pwrite_us() const { return pwrite_us_.load(); }
 
  private:
   static constexpr std::size_t kFileLocks = 64;
   std::mutex file_mu_[kFileLocks];
   std::atomic<std::uint64_t> gap_fills_{0};
   std::atomic<std::uint64_t> gap_fill_bytes_{0};
+  std::atomic<std::uint64_t> in_place_writes_{0}, lock_wait_us_{0}, gap_fill_us_{0}, pwrite_us_{0};
+  static std::uint64_t NowUs() {
+    return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(
+                                          std::chrono::steady_clock::now().time_since_epoch()).count());
+  }
   int AcquireLocked(std::size_t file_index, Error* out_err) {
     const auto found = open_fds_.find(file_index);
     if (found != open_fds_.end()) {
@@ -2054,7 +2074,8 @@ EpicInstaller::Outcome EpicInstaller::Run(const Target& target, const std::atomi
         const std::uint64_t fetch_us = dl_times.fetch_us.load(), net_us = dl_times.net_us.load();
         log("epic %s step=timing %s workers=%d wall_ms=%llu chunks=%llu net_ms=%llu decode_ms=%llu write_ms=%llu "
             "finish_ms=%llu req=%llu new_conn=%llu avg_connect_ms=%llu avg_tls_ms=%llu avg_first_byte_ms=%llu "
-            "avg_total_ms=%llu avg_kib=%llu body_kib_s_per_conn=%llu kib_s=%llu",
+            "avg_total_ms=%llu avg_kib=%llu body_kib_s_per_conn=%llu kib_s=%llu lock_wait_ms=%llu gap_fill_ms=%llu "
+            "pwrite_ms=%llu gap_fills=%llu gap_fill_mib=%llu in_place=%llu",
             job_kind, when, worker_count, (unsigned long long)wall_ms, (unsigned long long)dl_times.chunks.load(),
             (unsigned long long)(net_us / 1000), (unsigned long long)(fetch_us > net_us ? (fetch_us - net_us) / 1000 : 0),
             (unsigned long long)(dl_times.write_us.load() / 1000), (unsigned long long)(dl_times.finish_us.load() / 1000),
@@ -2065,7 +2086,10 @@ EpicInstaller::Outcome EpicInstaller::Run(const Target& target, const std::atomi
             (unsigned long long)(requests ? total_ms / requests : 0),
             (unsigned long long)(requests ? bytes / requests / 1024 : 0),
             (unsigned long long)(total_ms > first_ms ? bytes * 1000 / 1024 / (total_ms - first_ms) : 0),
-            (unsigned long long)(wall_ms ? bytes * 1000 / 1024 / wall_ms : 0));
+            (unsigned long long)(wall_ms ? bytes * 1000 / 1024 / wall_ms : 0),
+            (unsigned long long)(file_pool.lock_wait_us() / 1000), (unsigned long long)(file_pool.gap_fill_us() / 1000),
+            (unsigned long long)(file_pool.pwrite_us() / 1000), (unsigned long long)file_pool.gap_fills(),
+            (unsigned long long)(file_pool.gap_fill_bytes() >> 20), (unsigned long long)file_pool.in_place_writes());
       };
       const auto timing_tick = [&] {
         const std::uint64_t now = mono_us();
