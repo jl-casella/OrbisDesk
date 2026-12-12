@@ -353,6 +353,9 @@ void StartEpicInstall(Shell& shell, const Game& game, const orbisdesk::GameStora
   job.catalog_item_id = game.epic_id;
   job.title = game.name;
   job.root = root;
+  // Settings > Steam language picks the language for Epic too: a build whose install tags name its languages gets
+  // only that language's files (epic/language_tags.h); one with other tags, or none, installs every file as before.
+  job.language = SteamLanguage();
   const std::string ca = shell.context.ca;
   d->work = [d, job, ca] {
     oe::InstallHooks hooks;
@@ -1004,7 +1007,7 @@ bp::GameView EpicGameView(Shell& shell, const Game& game, bool asking_again, std
                                                                            "installer"
                                                                          : checking},
                 {"INSTALL SIZE", sized ? Size(details.install_bytes) : have && details.installer_only ? "Not known" : checking},
-                {"INSTALL TO", to}};
+                {"INSTALL TO", to}, {"LANGUAGE", LanguageName(SteamLanguage()) + "  \xc2\xb7  SETTINGS CHANGES IT"}};
   if (have && details.status == oe::GameDetails::Status::kOk) {
     view.facts.push_back({"VERSION", details.build_version});
     view.facts.push_back({"STARTS", details.launch_exe});
