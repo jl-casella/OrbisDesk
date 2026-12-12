@@ -257,8 +257,8 @@ void DrawCover(Painter& p, const Cover& cover, float x, float y, float w, float 
     p.Text(chip_x + 8, y + 12, 14, kInk, cover.drive);
     chip_x += bw + 6;
   }
-  if (cover.non_steam) {
-    const std::string text = "NON-STEAM";
+  if (cover.non_steam || cover.epic) {
+    const std::string text = cover.epic ? "EPIC" : "LOCAL";
     const float size = w > 150 ? 12 : 11, bw = p.Width(size, text) + 14;
     if (chip_x + bw < x + w - 30) {
       sd_round(c, chip_x, y + 8, bw, 26, 6, 0xd1050708);
@@ -341,7 +341,7 @@ void DrawLibrary(Painter& p, const LibraryView& view) {
   if (count) snprintf(range, sizeof(range), "GAMES %d\xe2\x80\x93%d OF %d", first + 1, std::min(first + 12, count), count);
   else snprintf(range, sizeof(range), "NO GAMES");
   p.Text(548, 300, 19, kDim, range);
-  p.TextRight(1776, 302, 17, kDim, "SORT  " + view.sort);
+  p.TextRight(1776, 302, 17, kDim, (view.store.empty() ? "" : "STORE  " + view.store + "     ") + "SORT  " + view.sort);
   const int cells = count + (view.add_tile ? 1 : 0);
   if (!count && !view.add_tile) p.Wrap(548, 360, 1200, 22, 32, kDim, view.empty, 3);
   for (int i = first; i < cells && i < first + 12; ++i) {
@@ -374,7 +374,7 @@ void DrawLibrary(Painter& p, const LibraryView& view) {
     p.HintBar({{kCross, "", "ADD A GAME"}, {kNoButton, kLeftRight, "VIEWS"}, {kNoButton, "L1 / R1", "SECTIONS"},
                {kNoButton, "OPTIONS", "POWER"}});
   else if (view.views_focus)  // 05.84: Triangle asks Steam for the library again
-    p.HintBar({{kCross, "", "SHOW"}, {kTriangle, "", "REFRESH LIBRARY"}, {kNoButton, kLeftRight, "VIEWS"},
+    p.HintBar({{kCross, "", "SHOW"}, {kSquare, "", "STORE"}, {kTriangle, "", "REFRESH LIBRARY"}, {kNoButton, kLeftRight, "VIEWS"},
                {kNoButton, "L1 / R1", "SECTIONS"}, {kNoButton, "OPTIONS", "POWER"}});
   else
     p.HintBar({{kCross, "", "DETAILS"}, {kSquare, "", "FAVORITE"}, {kTriangle, "", "SORT"},
@@ -666,18 +666,37 @@ void DrawStorage(Painter& p, const StorageView& view) {
              {kNoButton, "OPTIONS", "POWER"}});
 }
 
+// the setting rows Settings shows at once, above the selected row's explanation
+constexpr int kSettingRowsShown = 7;
+
 void DrawSettings(Painter& p, const SettingsView& view) {
   DrawFrame(p, view.frame);
   p.Text(96, 166, 38, kInk, "SETTINGS");
   p.TextFit(98, 216, 16, kDim, view.subtitle, 400);
   p.Panel(510, 180, 1304, 740);
   p.Text(590, 222, 24, kAccent, "ORBISDESK & STEAM");
+  // a window of kSettingRowsShown rows around the selected one; the explanation stays below it
+  const int count = static_cast<int>(view.rows.size());
+  const int shown = std::min(count, kSettingRowsShown);
+  const int first = std::max(0, std::min(view.selected - shown / 2, count - shown));
   float y = 268;
-  for (std::size_t i = 0; i < view.rows.size(); ++i, y += 68) {
-    const auto& row = view.rows[i];
-    const bool sel = static_cast<int>(i) == view.selected;
+  for (int i = first; i < first + shown; ++i, y += 68) {
+    const auto& row = view.rows[static_cast<std::size_t>(i)];
+    const bool sel = i == view.selected;
     const std::string value = sel && row.choice ? "<  " + row.value + "  >" : row.value;
     p.Row(590, y, 1144, 58, row.label, value, sel ? 1 : 0, row.dim_value ? kDim : kAccent);
+  }
+  if (count > shown) {
+    // the scroll bar beside the rows, and which way the rest is
+    const float track = shown * 68.0f - 10, thumb = std::max(40.0f, track * shown / count);
+    const float at = 268 + (track - thumb) * first / (count - shown);
+    sd_round(p.canvas(), 1758, 268, 6, track, 3, 0x1fffffff);
+    sd_round(p.canvas(), 1758, at, 6, thumb, 3, kAccent);
+    if (first > 0) {
+      sd_icon(p.canvas(), SD_ICON_UP, 1640, 224, 20, kDim);
+      p.Text(1664, 224, 16, kDim, "MORE");
+    }
+    if (first + shown < count) More(p, 1640, y - 4);
   }
   y += 24;
   float used = 0;
