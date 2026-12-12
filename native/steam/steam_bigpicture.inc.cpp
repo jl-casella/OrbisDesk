@@ -3086,7 +3086,7 @@ void DrawTab(Shell& shell) {
         for (const auto& drive : shell.drives)
           if (drive.id == id) location = Upper(DriveShort(drive));
       }
-      std::vector<int> kinds;  // 0 startup, 1 location, 2 language, 3 switch, 4 account, 5 non-Steam, 6 shortcuts
+      std::vector<int> kinds;  // 0 startup, 1 location, 2 language, 3 switch, 4 account, 5 non-Steam, 6 shortcuts, 7 Steam Online, 8 install, 9 eject
       if (InOrbisDesk()) {
         view.rows.push_back({"Start OrbisDesk in", StartupBigPicture() ? "STEAM BIG PICTURE" : "DESKTOP", true, false});
         kinds.push_back(0);
@@ -3100,6 +3100,14 @@ void DrawTab(Shell& shell) {
         kinds.push_back(3);
         view.rows.push_back({"Add a non-Steam game", "CROSS", false, true});
         kinds.push_back(5);
+        // 2026-12-05 (docs/DISC_IMAGES.md): Add/Remove Programs' Install... and Eject Disc Image, here
+        view.rows.push_back({"Install a program or disc image", "CROSS", false, true});
+        kinds.push_back(8);
+        std::string disc;
+        if (DiscMounted(&disc)) {
+          view.rows.push_back({"Eject disc image", disc.empty() ? "DRIVE M:" : "M: " + Upper(disc), false, true});
+          kinds.push_back(9);
+        }
         view.rows.push_back({"Create shortcuts", "CROSS", false, true});
         kinds.push_back(6);
         bool host_active = false, host_in_use = false;
@@ -3149,6 +3157,16 @@ void DrawTab(Shell& shell) {
           view.lead = "Make the Desktop and Start menu shortcuts of every installed Steam game again.";
           view.detail = "For OrbisDesk installed again over kept games: one step for all of them, instead of Verify on "
                         "each. SteamStub games' shortcuts start them as Play does.";
+          break;
+        case 8:
+          view.lead = "Run a game's installer, or mount a disc image, as Add/Remove Programs' Install... does.";
+          view.detail = "An installer (.exe, .msi) runs; a disc image (.iso, .cue/.bin, .img) becomes drive M:, read "
+                        "where it is, and its setup is offered. "
+                        "When it ends, the games it made shortcuts for join the library by themselves.";
+          break;
+        case 9:
+          view.lead = "Take the disc image out of drive M:.";
+          view.detail = "The image file itself is kept.";
           break;
         case 7:
           view.lead = "Valve's Steam client stays signed in between Online games, so the next one starts at once.";
@@ -3308,7 +3326,12 @@ ShellExit TabButton(Shell& shell, unsigned button) {
       if (InOrbisDesk()) kinds.push_back(0);
       kinds.push_back(1);
       kinds.push_back(2);
-      if (InOrbisDesk()) kinds.push_back(3), kinds.push_back(5), kinds.push_back(6), kinds.push_back(7);
+      if (InOrbisDesk()) {
+        kinds.push_back(3), kinds.push_back(5), kinds.push_back(8);  // the rows as drawn above
+        std::string disc;
+        if (DiscMounted(&disc)) kinds.push_back(9);
+        kinds.push_back(6), kinds.push_back(7);
+      }
       kinds.push_back(4);
       const int n = static_cast<int>(kinds.size());
       int& row = shell.set_row;
@@ -3365,6 +3388,10 @@ ShellExit TabButton(Shell& shell, unsigned button) {
         }
       } else if (kind == 5 && button == STEAM_UI_CROSS) {
         AddNonSteam(shell);
+      } else if (kind == 8 && button == STEAM_UI_CROSS) {
+        InstallProgram(shell);
+      } else if (kind == 9 && button == STEAM_UI_CROSS) {
+        EjectDiscImage(shell);
       } else if (kind == 6 && button == STEAM_UI_CROSS) {
         CreateAllShortcuts(shell);
       } else if (kind == 7 && button == STEAM_UI_CROSS) {
@@ -3457,6 +3484,8 @@ bool BigPictureShell(Context& context, const playden::StoredSession& session, Li
        library.games.size(), shell.favorites.size());
   Refresh(shell);
   StartCovers(shell);
+  // games installed from the desktop since the client was last open join the library (AddInstalledGames)
+  if (InOrbisDesk()) AddInstalledGames(shell);
   // Big Picture's own start: the client in front of a desktop without a shell
   if (shell.big_picture) shell.tab = bp::kHome;
   ShellExit exit = kStay;
