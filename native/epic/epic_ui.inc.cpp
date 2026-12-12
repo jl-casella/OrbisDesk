@@ -735,7 +735,7 @@ bp::GameView EpicGameView(Shell& shell, const Game& game, bool asking_again, std
                                                                            "installer"
                                                                          : checking},
                 {"INSTALL SIZE", sized ? Size(details.install_bytes) : have && details.installer_only ? "Not known" : checking},
-                {"INSTALL TO", to}};
+                {"INSTALL TO", to}, {"LANGUAGE", LanguageName(SteamLanguage()) + "  \xc2\xb7  SETTINGS CHANGES IT"}};
   if (have && details.status == oe::GameDetails::Status::kOk) {
     view.facts.push_back({"VERSION", details.build_version});
     view.facts.push_back({"STARTS", details.launch_exe});
