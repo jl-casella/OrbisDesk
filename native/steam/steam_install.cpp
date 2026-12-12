@@ -52,7 +52,9 @@ namespace {
 constexpr char kRecord[] = ".orbisdesk-install.json";
 constexpr char kSeedFile[] = "registry.seed";
 constexpr char kSeedStateFile[] = "registry.seed.state";
-constexpr int kWorkers = 4;
+// Chunks fetched at once. Each worker waits a whole round trip for a chunk before its bytes come, and the CDNs are
+// 50-250 ms away from some consoles: more requests in flight keep the line busy meanwhile.
+constexpr int kWorkers = 8;
 constexpr std::uint64_t kSpaceMargin = 512ull << 20;  // left free on the drive after an install
 
 std::uint64_t NowMs() {
