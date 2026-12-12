@@ -2032,17 +2032,79 @@ EpicInstaller::Outcome EpicInstaller::Run(const Target& target, const std::atomi
         stop_workers.store(true);
       };
 
+      // Download timing (OrbisDesk diagnostic): time each step takes, summed over the workers, and the CDN's own
+      // request times, logged every 30 s and at the end, to find what holds the download speed down.
+      struct StepTimes {
+        std::atomic<std::uint64_t> net_us{0}, fetch_us{0}, write_us{0}, finish_us{0};
+        std::atomic<std::uint64_t> requests{0}, new_connections{0}, connect_ms{0}, tls_ms{0}, first_byte_ms{0},
+            total_ms{0}, bytes{0}, chunks{0};
+      };
+      StepTimes dl_times;
+      using SteadyClock = std::chrono::steady_clock;
+      const auto mono_us = [] {
+        return static_cast<std::uint64_t>(
+            std::chrono::duration_cast<std::chrono::microseconds>(SteadyClock::now().time_since_epoch()).count());
+      };
+      const std::uint64_t timing_start = mono_us();
+      std::atomic<std::uint64_t> timing_last{timing_start};
+      const auto timing_line = [&](const char* when) {
+        const std::uint64_t wall_ms = (mono_us() - timing_start) / 1000;
+        const std::uint64_t requests = dl_times.requests.load(), bytes = dl_times.bytes.load();
+        const std::uint64_t total_ms = dl_times.total_ms.load(), first_ms = dl_times.first_byte_ms.load();
+        const std::uint64_t fetch_us = dl_times.fetch_us.load(), net_us = dl_times.net_us.load();
+        log("epic %s step=timing %s workers=%d wall_ms=%llu chunks=%llu net_ms=%llu decode_ms=%llu write_ms=%llu "
+            "finish_ms=%llu req=%llu new_conn=%llu avg_connect_ms=%llu avg_tls_ms=%llu avg_first_byte_ms=%llu "
+            "avg_total_ms=%llu avg_kib=%llu body_kib_s_per_conn=%llu kib_s=%llu",
+            job_kind, when, worker_count, (unsigned long long)wall_ms, (unsigned long long)dl_times.chunks.load(),
+            (unsigned long long)(net_us / 1000), (unsigned long long)(fetch_us > net_us ? (fetch_us - net_us) / 1000 : 0),
+            (unsigned long long)(dl_times.write_us.load() / 1000), (unsigned long long)(dl_times.finish_us.load() / 1000),
+            (unsigned long long)requests, (unsigned long long)dl_times.new_connections.load(),
+            (unsigned long long)(requests ? dl_times.connect_ms.load() / requests : 0),
+            (unsigned long long)(requests ? dl_times.tls_ms.load() / requests : 0),
+            (unsigned long long)(requests ? first_ms / requests : 0),
+            (unsigned long long)(requests ? total_ms / requests : 0),
+            (unsigned long long)(requests ? bytes / requests / 1024 : 0),
+            (unsigned long long)(total_ms > first_ms ? bytes * 1000 / 1024 / (total_ms - first_ms) : 0),
+            (unsigned long long)(wall_ms ? bytes * 1000 / 1024 / wall_ms : 0));
+      };
+      const auto timing_tick = [&] {
+        const std::uint64_t now = mono_us();
+        std::uint64_t last = timing_last.load();
+        if (now - last >= 30000000 && timing_last.compare_exchange_strong(last, now)) timing_line("progress");
+      };
+
       struct WorkerCtx {
         const std::function<void()>* fn = nullptr;
       };
       const std::function<void()> worker_body = [&] {
-        Transport worker_transport = hooks_.make_transport();
-        if (!worker_transport) {
+        Transport raw_transport = hooks_.make_transport();
+        if (!raw_transport) {
           record_error(Error::kNetwork);
           return;
         }
+        Transport worker_transport = [&dl_times, &mono_us, raw_transport](const steam::HttpRequest& request,
+                                                                          const std::atomic<bool>& stop) {
+          const std::uint64_t t0 = mono_us();
+          steam::HttpResponse response = raw_transport(request, stop);
+          dl_times.net_us += mono_us() - t0;
+          ++dl_times.requests;
+          dl_times.new_connections += response.timing.new_connections;
+          dl_times.connect_ms += response.timing.connect_ms;
+          dl_times.tls_ms += response.timing.tls_ms;
+          dl_times.first_byte_ms += response.timing.first_byte_ms;
+          dl_times.total_ms += response.timing.total_ms;
+          dl_times.bytes += std::max<std::uint64_t>(response.timing.body_bytes, response.body.size());
+          return response;
+        };
+        std::uint64_t mark = 0;
+        const auto lap = [&mark, &mono_us](std::atomic<std::uint64_t>& into) {
+          const std::uint64_t now = mono_us();
+          into += now - mark;
+          mark = now;
+        };
         std::atomic<bool> worker_cancel{false};
         for (;;) {
+          timing_tick();
           if (cancel.load()) {
             record_error(Error::kCanceled);
             return;
@@ -2066,7 +2128,9 @@ EpicInstaller::Outcome EpicInstaller::Run(const Target& target, const std::atomi
               secrets_snap = active[source].secrets;
               gen_snap = active[source].gen;
             }
+            mark = mono_us();
             fetched = FetchAndDecodeChunk(worker_transport, urls_snap, spec, secrets_snap, pause_fn, cancel);
+            lap(dl_times.fetch_us);
             for (auto& u : urls_snap) platform::ZeroizeSecret(u);
             for (auto& kv : secrets_snap) platform::ZeroizeSecret(kv.second);
 
@@ -2149,6 +2213,8 @@ EpicInstaller::Outcome EpicInstaller::Run(const Target& target, const std::atomi
             }
             return true;
           };
+          ++dl_times.chunks;
+          mark = mono_us();
           for (const auto& use : job.uses) {
             if (use.slice_offset > fetched.plain.size() || use.slice_size > fetched.plain.size() - use.slice_offset) {
               log("epic %s step=download result=slice_outside chunk=%s plain=%zu offset=%u size=%u", job_kind,
@@ -2164,6 +2230,7 @@ EpicInstaller::Outcome EpicInstaller::Run(const Target& target, const std::atomi
             }
           }
           platform::ZeroizeSecret(fetched.plain);
+          lap(dl_times.write_us);
 
           // Verify whole-file SHA-1 + fsync + commit journal for any file whose final slice just landed.
           for (const std::size_t fi : finished_now) {
@@ -2195,6 +2262,7 @@ EpicInstaller::Outcome EpicInstaller::Run(const Target& target, const std::atomi
             }
           }
 
+          lap(dl_times.finish_us);
           std::uint64_t report_done = 0;
           {
             std::lock_guard<std::mutex> lock(state_mu);
@@ -2230,6 +2298,7 @@ EpicInstaller::Outcome EpicInstaller::Run(const Target& target, const std::atomi
         return;
       }
       for (pthread_t th : threads) pthread_join(th, nullptr);
+      timing_line("end");
       out.stats.gap_fills = file_pool.gap_fills();
       out.stats.gap_fill_bytes = file_pool.gap_fill_bytes();
       file_pool.CloseAll();
