@@ -589,6 +589,21 @@ bool WriteAllPwrite(int fd, const std::uint8_t* data, std::size_t size, std::uin
   return true;
 }
 
+bool ReadAllPread(int fd, std::uint8_t* data, std::size_t size, std::uint64_t offset, int* out_errno) {
+  std::size_t done = 0;
+  while (done < size) {
+    const ssize_t n = ::pread(fd, data + done, size - done, static_cast<off_t>(offset + done));
+    if (n < 0 && errno == EINTR) continue;
+    if (n <= 0) {
+      *out_errno = n < 0 ? errno : EIO;
+      return false;
+    }
+    done += static_cast<std::size_t>(n);
+  }
+  *out_errno = 0;
+  return true;
+}
+
 // Thread-safe bounded pool of open target file descriptors so PS5 open-fd budgets stay small.
 class TargetFilePool {
  public:
@@ -610,39 +625,50 @@ class TargetFilePool {
     int write_err = 0;
     bool ok = true;
     {
-      // A slice past the file's end first fills the gap up to it with zeros: the file never has a hole. On the PS4
-      // drive a slice written into a 64 KB block that has a hole before it came back damaged once the hole was
-      // written (the rest of the block, up to its end, read back as other bytes; Fallout: New Vegas, five files).
-      // A later slice then writes over zeros already on the drive. Slices that reach past the end are written one at
-      // a time, so the end can't move between the check and the write. A slice that lies wholly below the end only
-      // writes over bytes already on the drive (zeros never go below the end), so it is written after the file's
-      // lock is let go and doesn't wait for the other slices of a big file.
+      // The PS4 drive loses the part of a write that starts inside a block: from where the write starts to the
+      // block's end, the file later reads back as whatever the drive held there before (bytes of a deleted file;
+      // Fallout: New Vegas, the same file in each language folder, ending on a 32 KB boundary). So every write here
+      // starts on a 64 KB boundary: the bytes already in the file before the slice, back to the boundary, are read
+      // and written again with it, and a gap past the file's end is filled with zeros the same way. A write that
+      // ends inside a block the file already holds more of takes the rest of that block along too. The file never
+      // has a hole, and its slices are written one at a time, so its end can't move during a write.
       const std::uint64_t lock_from = NowUs();
-      std::unique_lock<std::mutex> file_lock(file_mu_[file_index % kFileLocks]);
+      std::lock_guard<std::mutex> file_lock(file_mu_[file_index % kFileLocks]);
       lock_wait_us_.fetch_add(NowUs() - lock_from);
-      const off_t end = ::lseek(fd, 0, SEEK_END);
-      if (end < 0) {
+      const off_t end_now = ::lseek(fd, 0, SEEK_END);
+      if (end_now < 0) {
         ok = false;
         write_err = errno;
-      } else if (file_offset + size <= static_cast<std::uint64_t>(end)) {
-        file_lock.unlock();
-        in_place_writes_.fetch_add(1);
-      } else if (static_cast<std::uint64_t>(end) < file_offset) {
-        const std::uint64_t gap_from = NowUs();
-        static const std::vector<std::uint8_t> zeros(1u << 20, 0);
-        std::uint64_t at = static_cast<std::uint64_t>(end);
-        while (ok && at < file_offset) {
-          const std::size_t n = static_cast<std::size_t>(std::min<std::uint64_t>(zeros.size(), file_offset - at));
-          ok = WriteAllPwrite(fd, zeros.data(), n, at, &write_err);
-          at += n;
+      } else {
+        std::uint64_t end = static_cast<std::uint64_t>(end_now);
+        // A long gap first: whole 1 MB runs of zeros up to the block the slice starts in.
+        const std::uint64_t slice_block = file_offset & ~(kWriteAlign - 1);
+        if (end < slice_block) {
+          const std::uint64_t gap_from = NowUs();
+          gap_fills_.fetch_add(1);
+          gap_fill_bytes_.fetch_add(slice_block - end);
+          std::uint64_t at = end & ~(kWriteAlign - 1);
+          while (ok && at < slice_block) {
+            const std::uint64_t n = std::min<std::uint64_t>(kGapRun, slice_block - at);
+            ok = WriteAligned(fd, at, n, end, nullptr, 0, 0, &write_err);
+            at += n;
+            if (ok) end = std::max(end, at);
+          }
+          gap_fill_us_.fetch_add(NowUs() - gap_from);
+        } else if (end < file_offset) {
+          gap_fills_.fetch_add(1);
+          gap_fill_bytes_.fetch_add(file_offset - end);
         }
-        gap_fills_.fetch_add(1);
-        gap_fill_bytes_.fetch_add(file_offset - static_cast<std::uint64_t>(end));
-        gap_fill_us_.fetch_add(NowUs() - gap_from);
+        if (ok) {
+          const std::uint64_t from = std::min(file_offset, end) & ~(kWriteAlign - 1);
+          std::uint64_t to = file_offset + size;
+          if (to < end) to = std::min(end, (to + kWriteAlign - 1) & ~(kWriteAlign - 1));
+          const std::uint64_t write_from = NowUs();
+          ok = WriteAligned(fd, from, to - from, end, data, file_offset, size, &write_err);
+          pwrite_us_.fetch_add(NowUs() - write_from);
+          if (from < file_offset) realigned_bytes_.fetch_add(file_offset - from);
+        }
       }
-      const std::uint64_t write_from = NowUs();
-      if (ok) ok = WriteAllPwrite(fd, data, size, file_offset, &write_err);
-      pwrite_us_.fetch_add(NowUs() - write_from);
     }
     {
       std::lock_guard<std::mutex> lock(mu_);
@@ -730,7 +756,7 @@ class TargetFilePool {
 
   std::uint64_t gap_fills() const { return gap_fills_.load(); }
   std::uint64_t gap_fill_bytes() const { return gap_fill_bytes_.load(); }
-  std::uint64_t in_place_writes() const { return in_place_writes_.load(); }
+  std::uint64_t realigned_bytes() const { return realigned_bytes_.load(); }
   std::uint64_t lock_wait_us() const { return lock_wait_us_.load(); }
   std::uint64_t gap_fill_us() const { return gap_fill_us_.load(); }
   std::uint64_t pwrite_us() const { return pwrite_us_.load(); }
@@ -740,7 +766,19 @@ class TargetFilePool {
   std::mutex file_mu_[kFileLocks];
   std::atomic<std::uint64_t> gap_fills_{0};
   std::atomic<std::uint64_t> gap_fill_bytes_{0};
-  std::atomic<std::uint64_t> in_place_writes_{0}, lock_wait_us_{0}, gap_fill_us_{0}, pwrite_us_{0};
+  std::atomic<std::uint64_t> realigned_bytes_{0}, lock_wait_us_{0}, gap_fill_us_{0}, pwrite_us_{0};
+  static constexpr std::uint64_t kWriteAlign = 64 * 1024;
+  static constexpr std::uint64_t kGapRun = 1024 * 1024;
+  // Writes [from, from + length) in one pwrite: the file's own bytes below `end`, zeros past it, and `data` over
+  // [data_at, data_at + data_size) when given.
+  static bool WriteAligned(int fd, std::uint64_t from, std::uint64_t length, std::uint64_t end, const std::uint8_t* data,
+                           std::uint64_t data_at, std::size_t data_size, int* out_errno) {
+    std::vector<std::uint8_t> block(static_cast<std::size_t>(length), 0);
+    const std::uint64_t have = end > from ? std::min(end, from + length) - from : 0;
+    if (have && !ReadAllPread(fd, block.data(), static_cast<std::size_t>(have), from, out_errno)) return false;
+    if (data) std::memcpy(block.data() + (data_at - from), data, data_size);
+    return WriteAllPwrite(fd, block.data(), block.size(), from, out_errno);
+  }
   static std::uint64_t NowUs() {
     return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(
                                           std::chrono::steady_clock::now().time_since_epoch()).count());
@@ -775,7 +813,7 @@ class TargetFilePool {
       return -1;
     }
     const mode_t mode = ModeForTargetFile(entry);
-    const int flags = O_WRONLY | O_CREAT | O_NOFOLLOW | O_CLOEXEC | (prepared_[file_index] ? 0 : O_TRUNC);
+    const int flags = O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC | (prepared_[file_index] ? 0 : O_TRUNC);
     const int fd = ::open(full.c_str(), flags, mode);
     if (fd < 0) {
       *out_err = WriteErrorFromErrno(errno);
@@ -2075,7 +2113,7 @@ EpicInstaller::Outcome EpicInstaller::Run(const Target& target, const std::atomi
         log("epic %s step=timing %s workers=%d wall_ms=%llu chunks=%llu net_ms=%llu decode_ms=%llu write_ms=%llu "
             "finish_ms=%llu req=%llu new_conn=%llu avg_connect_ms=%llu avg_tls_ms=%llu avg_first_byte_ms=%llu "
             "avg_total_ms=%llu avg_kib=%llu body_kib_s_per_conn=%llu kib_s=%llu lock_wait_ms=%llu gap_fill_ms=%llu "
-            "pwrite_ms=%llu gap_fills=%llu gap_fill_mib=%llu in_place=%llu",
+            "pwrite_ms=%llu gap_fills=%llu gap_fill_mib=%llu realigned_mib=%llu",
             job_kind, when, worker_count, (unsigned long long)wall_ms, (unsigned long long)dl_times.chunks.load(),
             (unsigned long long)(net_us / 1000), (unsigned long long)(fetch_us > net_us ? (fetch_us - net_us) / 1000 : 0),
             (unsigned long long)(dl_times.write_us.load() / 1000), (unsigned long long)(dl_times.finish_us.load() / 1000),
@@ -2089,7 +2127,7 @@ EpicInstaller::Outcome EpicInstaller::Run(const Target& target, const std::atomi
             (unsigned long long)(wall_ms ? bytes * 1000 / 1024 / wall_ms : 0),
             (unsigned long long)(file_pool.lock_wait_us() / 1000), (unsigned long long)(file_pool.gap_fill_us() / 1000),
             (unsigned long long)(file_pool.pwrite_us() / 1000), (unsigned long long)file_pool.gap_fills(),
-            (unsigned long long)(file_pool.gap_fill_bytes() >> 20), (unsigned long long)file_pool.in_place_writes());
+            (unsigned long long)(file_pool.gap_fill_bytes() >> 20), (unsigned long long)(file_pool.realigned_bytes() >> 20));
       };
       const auto timing_tick = [&] {
         const std::uint64_t now = mono_us();
