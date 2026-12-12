@@ -589,6 +589,21 @@ bool WriteAllPwrite(int fd, const std::uint8_t* data, std::size_t size, std::uin
   return true;
 }
 
+bool ReadAllPread(int fd, std::uint8_t* data, std::size_t size, std::uint64_t offset, int* out_errno) {
+  std::size_t done = 0;
+  while (done < size) {
+    const ssize_t n = ::pread(fd, data + done, size - done, static_cast<off_t>(offset + done));
+    if (n < 0 && errno == EINTR) continue;
+    if (n <= 0) {
+      *out_errno = n < 0 ? errno : EIO;
+      return false;
+    }
+    done += static_cast<std::size_t>(n);
+  }
+  *out_errno = 0;
+  return true;
+}
+
 // Thread-safe bounded pool of open target file descriptors so PS5 open-fd budgets stay small.
 class TargetFilePool {
  public:
@@ -610,28 +625,40 @@ class TargetFilePool {
     int write_err = 0;
     bool ok = true;
     {
-      // A slice past the file's end first fills the gap up to it with zeros: the file never has a hole. On the PS4
-      // drive a slice written into a 64 KB block that has a hole before it came back damaged once the hole was
-      // written (the rest of the block, up to its end, read back as other bytes; Fallout: New Vegas, five files).
-      // A later slice then writes over zeros already on the drive. The file's slices are written one at a time, so
-      // its end can't move between the check and the write.
+      // The PS4 drive loses the part of a write that starts inside a block: from where the write starts to the
+      // block's end, the file later reads back as whatever the drive held there before (bytes of a deleted file;
+      // Fallout: New Vegas, the same file in each language folder, ending on a 32 KB boundary). So every write here
+      // starts on a 64 KB boundary: the bytes already in the file before the slice, back to the boundary, are read
+      // and written again with it, and a gap past the file's end is filled with zeros the same way. A write that
+      // ends inside a block the file already holds more of takes the rest of that block along too. The file never
+      // has a hole, and its slices are written one at a time, so its end can't move during a write.
       std::lock_guard<std::mutex> file_lock(file_mu_[file_index % kFileLocks]);
-      const off_t end = ::lseek(fd, 0, SEEK_END);
-      if (end < 0) {
+      const off_t end_now = ::lseek(fd, 0, SEEK_END);
+      if (end_now < 0) {
         ok = false;
         write_err = errno;
-      } else if (static_cast<std::uint64_t>(end) < file_offset) {
-        static const std::vector<std::uint8_t> zeros(1u << 20, 0);
-        std::uint64_t at = static_cast<std::uint64_t>(end);
-        while (ok && at < file_offset) {
-          const std::size_t n = static_cast<std::size_t>(std::min<std::uint64_t>(zeros.size(), file_offset - at));
-          ok = WriteAllPwrite(fd, zeros.data(), n, at, &write_err);
-          at += n;
+      } else {
+        std::uint64_t end = static_cast<std::uint64_t>(end_now);
+        // A long gap first: whole 1 MB runs of zeros up to the block the slice starts in.
+        const std::uint64_t slice_block = file_offset & ~(kWriteAlign - 1);
+        if (end < file_offset) {
+          gap_fills_.fetch_add(1);
+          gap_fill_bytes_.fetch_add(file_offset - end);
         }
-        gap_fills_.fetch_add(1);
-        gap_fill_bytes_.fetch_add(file_offset - static_cast<std::uint64_t>(end));
+        std::uint64_t at = end & ~(kWriteAlign - 1);
+        while (ok && end < slice_block) {
+          const std::uint64_t n = std::min<std::uint64_t>(kGapRun, slice_block - at);
+          ok = WriteAligned(fd, at, n, end, nullptr, 0, 0, &write_err);
+          at += n;
+          if (ok) end = std::max(end, at);
+        }
+        if (ok) {
+          const std::uint64_t from = std::min(file_offset, end) & ~(kWriteAlign - 1);
+          std::uint64_t to = file_offset + size;
+          if (to < end) to = std::min(end, (to + kWriteAlign - 1) & ~(kWriteAlign - 1));
+          ok = WriteAligned(fd, from, to - from, end, data, file_offset, size, &write_err);
+        }
       }
-      if (ok) ok = WriteAllPwrite(fd, data, size, file_offset, &write_err);
     }
     {
       std::lock_guard<std::mutex> lock(mu_);
@@ -725,6 +752,18 @@ class TargetFilePool {
   std::mutex file_mu_[kFileLocks];
   std::atomic<std::uint64_t> gap_fills_{0};
   std::atomic<std::uint64_t> gap_fill_bytes_{0};
+  static constexpr std::uint64_t kWriteAlign = 64 * 1024;
+  static constexpr std::uint64_t kGapRun = 1024 * 1024;
+  // Writes [from, from + length) in one pwrite: the file's own bytes below `end`, zeros past it, and `data` over
+  // [data_at, data_at + data_size) when given.
+  static bool WriteAligned(int fd, std::uint64_t from, std::uint64_t length, std::uint64_t end, const std::uint8_t* data,
+                           std::uint64_t data_at, std::size_t data_size, int* out_errno) {
+    std::vector<std::uint8_t> block(static_cast<std::size_t>(length), 0);
+    const std::uint64_t have = end > from ? std::min(end, from + length) - from : 0;
+    if (have && !ReadAllPread(fd, block.data(), static_cast<std::size_t>(have), from, out_errno)) return false;
+    if (data) std::memcpy(block.data() + (data_at - from), data, data_size);
+    return WriteAllPwrite(fd, block.data(), block.size(), from, out_errno);
+  }
   int AcquireLocked(std::size_t file_index, Error* out_err) {
     const auto found = open_fds_.find(file_index);
     if (found != open_fds_.end()) {
@@ -755,7 +794,7 @@ class TargetFilePool {
       return -1;
     }
     const mode_t mode = ModeForTargetFile(entry);
-    const int flags = O_WRONLY | O_CREAT | O_NOFOLLOW | O_CLOEXEC | (prepared_[file_index] ? 0 : O_TRUNC);
+    const int flags = O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC | (prepared_[file_index] ? 0 : O_TRUNC);
     const int fd = ::open(full.c_str(), flags, mode);
     if (fd < 0) {
       *out_err = WriteErrorFromErrno(errno);
