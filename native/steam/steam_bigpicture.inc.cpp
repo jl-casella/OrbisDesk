@@ -261,7 +261,6 @@ bp::Cover CoverFor(Shell& shell, const Game& game) {
 }
 
 bp::Frame FrameFor(Shell& shell, int tab) {
-  (void)shell;
   bp::Frame frame;
   frame.tab = tab;
   frame.clock = Clock();
@@ -269,7 +268,57 @@ bp::Frame FrameFor(Shell& shell, int tab) {
     frame.download_name = download->name;
     frame.download_permille = download->Permille();
   }
+  if (InOrbisDesk()) {
+    const auto update = ReleaseUpdateStatus();
+    if (update.phase == ReleaseUpdatePhase::kAvailable) frame.update_banner = "UPDATE " + update.version;
+  }
   return frame;
+}
+
+std::string ReleaseUpdateValue(const ReleaseUpdateSnapshot& update) {
+  switch (update.phase) {
+    case ReleaseUpdatePhase::kIdle: return "CHECK";
+    case ReleaseUpdatePhase::kChecking: return "CHECKING...";
+    case ReleaseUpdatePhase::kUpToDate: return "UP TO DATE";
+    case ReleaseUpdatePhase::kNoRelease: return "NO RELEASE";
+    case ReleaseUpdatePhase::kAvailable: return update.version + " AVAILABLE";
+    case ReleaseUpdatePhase::kDownloading:
+      return update.size ? std::to_string(update.done * 100 / update.size) + "%" : "DOWNLOADING...";
+    case ReleaseUpdatePhase::kDownloaded: return "DOWNLOADED";
+    case ReleaseUpdatePhase::kFailed: return "RETRY CHECK";
+  }
+  return "CHECK";
+}
+
+void DescribeReleaseUpdate(const ReleaseUpdateSnapshot& update, bp::SettingsView* view) {
+  view->lead = "Check for the latest published OrbisDesk release. Drafts and CI artifacts are ignored.";
+  switch (update.phase) {
+    case ReleaseUpdatePhase::kIdle:
+      view->detail = "Press X to check GitHub. An available package is downloaded only after you choose it.";
+      break;
+    case ReleaseUpdatePhase::kChecking:
+      view->detail = "Checking GitHub for the latest published OrbisDesk release...";
+      break;
+    case ReleaseUpdatePhase::kUpToDate:
+      view->detail = "OrbisDesk " + update.version + " is up to date. Press X to check again.";
+      break;
+    case ReleaseUpdatePhase::kNoRelease:
+      view->detail = "There is no published OrbisDesk release with an installable package.";
+      break;
+    case ReleaseUpdatePhase::kAvailable:
+      view->detail = "Version " + update.version + " is available (" + Size(update.size) + "). Press X to download it to /data/pkg.";
+      break;
+    case ReleaseUpdatePhase::kDownloading:
+      view->detail = "Downloading " + update.version + ": " + Size(update.done) + " of " + Size(update.size) +
+                     " to /data/pkg. The package is SHA-256 verified; it will not install itself.";
+      break;
+    case ReleaseUpdatePhase::kDownloaded:
+      view->detail = "Package downloaded and SHA-256 verified. Install it with GoldHEN Package Installer: " + update.path;
+      break;
+    case ReleaseUpdatePhase::kFailed:
+      view->detail = update.error + " Press X to check again.";
+      break;
+  }
 }
 
 std::vector<const Game*> Sorted(Shell& shell, std::vector<const Game*> games) {
@@ -3086,7 +3135,7 @@ void DrawTab(Shell& shell) {
         for (const auto& drive : shell.drives)
           if (drive.id == id) location = Upper(DriveShort(drive));
       }
-      std::vector<int> kinds;  // 0 startup, 1 location, 2 language, 3 switch, 4 account, 5 non-Steam, 6 shortcuts, 7 Steam Online, 8 install, 9 eject
+      std::vector<int> kinds;  // 0 startup, 1 location, 2 language, 3 switch, 4 account, 5 non-Steam, 6 shortcuts, 7 Steam Online, 8 install, 9 eject, 10 release updates
       if (InOrbisDesk()) {
         view.rows.push_back({"Start OrbisDesk in", StartupBigPicture() ? "STEAM BIG PICTURE" : "DESKTOP", true, false});
         kinds.push_back(0);
@@ -3118,6 +3167,10 @@ void DrawTab(Shell& shell) {
         view.rows.push_back({"Steam Online", host_in_use ? "IN USE" : host_active ? "SIGNED IN \xc2\xb7 CROSS STOPS IT" : "NOT RUNNING",
                              false, !host_active});
         kinds.push_back(7);
+        const auto update = ReleaseUpdateStatus();
+        view.rows.push_back({"OrbisDesk updates", ReleaseUpdateValue(update), false,
+                             update.phase == ReleaseUpdatePhase::kChecking || update.phase == ReleaseUpdatePhase::kDownloading});
+        kinds.push_back(10);
       }
       view.rows.push_back({"Steam account", shell.session.account_name.empty() ? "SIGN OUT" : shell.session.account_name, false, false});
       kinds.push_back(4);
@@ -3172,6 +3225,9 @@ void DrawTab(Shell& shell) {
           view.lead = "Valve's Steam client stays signed in between Online games, so the next one starts at once.";
           view.detail = "It stops after 15 minutes without an Online game, when you sign out and when OrbisDesk closes. "
                         "Cross stops it now; the next Online game signs in again.";
+          break;
+        case 10:
+          DescribeReleaseUpdate(ReleaseUpdateStatus(), &view);
           break;
         default:
           view.lead = "Signing out deletes the saved Steam session from this console.";
@@ -3330,7 +3386,7 @@ ShellExit TabButton(Shell& shell, unsigned button) {
         kinds.push_back(3), kinds.push_back(5), kinds.push_back(8);  // the rows as drawn above
         std::string disc;
         if (DiscMounted(&disc)) kinds.push_back(9);
-        kinds.push_back(6), kinds.push_back(7);
+        kinds.push_back(6), kinds.push_back(7), kinds.push_back(10);
       }
       kinds.push_back(4);
       const int n = static_cast<int>(kinds.size());
@@ -3400,6 +3456,18 @@ ShellExit TabButton(Shell& shell, unsigned button) {
         } else {
           Splash("STOPPING STEAM ONLINE");
           StopSteamHostNow("settings");
+        }
+      } else if (kind == 10 && button == STEAM_UI_CROSS) {
+        const auto update = ReleaseUpdateStatus();
+        if (update.phase == ReleaseUpdatePhase::kAvailable) {
+          const std::string prompt = "DOWNLOAD ORBISDESK " + update.version + "?\n\n" + Size(update.size) +
+                                     " WILL BE SAVED TO /DATA/PKG. THE PACKAGE IS SHA-256 VERIFIED. IT WILL NOT BE INSTALLED AUTOMATICALLY.";
+          if (Confirm("ORBISDESK UPDATE", "DOWNLOAD PUBLISHED RELEASE", prompt, "DOWNLOAD", "CANCEL", false))
+            StartReleaseUpdateJob(shell.context.ca, true);
+        } else if (update.phase == ReleaseUpdatePhase::kDownloaded) {
+          StorageMessage("ORBISDESK UPDATE\nPACKAGE VERIFIED AT:\n" + update.path + "\nINSTALL IT WITH GOLDHEN PACKAGE INSTALLER.");
+        } else if (update.phase != ReleaseUpdatePhase::kChecking && update.phase != ReleaseUpdatePhase::kDownloading) {
+          StartReleaseUpdateJob(shell.context.ca, false);
         }
       } else if (kind == 4 && button == STEAM_UI_CROSS) {
         if (DownloadRunning()) StorageMessage("SIGN OUT\nPAUSE THE DOWNLOAD FIRST.");
