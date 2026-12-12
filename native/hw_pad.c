@@ -282,7 +282,7 @@ enum {STICK_UP=1,STICK_DOWN=2,STICK_LEFT=4,STICK_RIGHT=8,RSTICK_UP=16,RSTICK_DOW
 static struct {uint32_t button,stick,vk;} profile_keys[PROFILE_KEYS];
 static unsigned profile_count;
 static int profile_active,profile_stick_mouse,profile_touchpad;
-static uint32_t stick_keys_down,profile_buttons,profile_sticks;
+static uint32_t stick_keys_down,profile_buttons,profile_sticks,profile_sticks_named;
 /* W182: sources holding each key. In W181 two sources on one key (cross and the stick up, both
  * VK_UP in SMK's profile) sent their own up: letting go of one released the key while the other
  * still held it, and the kart stopped accelerating. A key goes down with its first source and up
@@ -401,6 +401,9 @@ void pw_hw_pad_profile(const char *exe)
         if(profile_sources[i].button==ORBIS_PAD_BUTTON_TOUCH_PAD) profile_touchpad=1;
     }
     fclose(ini);
+    /* 06.21: the stick directions the profile's own lines name, which go on in game mode (the WASD below don't) */
+    profile_sticks_named=0;
+    for(unsigned i=0;i<profile_count;i++) profile_sticks_named|=profile_keys[i].stick;
     /* the stick sends WASD unless the profile names other keys for it or keeps it as pointer */
     static const struct {uint32_t stick,vk;} stick_defaults[]={
         {STICK_UP,'W'},{STICK_DOWN,'S'},{STICK_LEFT,'A'},{STICK_RIGHT,'D'}};
@@ -556,7 +559,7 @@ static void profile_reset(uint32_t *previous)
     for(unsigned i=0;i<sizeof(pad_map)/sizeof(pad_map[0]);i++)
         if(*previous&pad_map[i].button) push(pad_map[i].type,pad_map[i].code,0,"pad");
     *previous=0;
-    stick_keys_down=0;profile_buttons=0;profile_sticks=0;profile_count=0;profile_active=0;profile_stick_mouse=0;profile_touchpad=0;profile_name[0]=0;
+    stick_keys_down=0;profile_buttons=0;profile_sticks=0;profile_sticks_named=0;profile_count=0;profile_active=0;profile_stick_mouse=0;profile_touchpad=0;profile_name[0]=0;
     rstick_mouse=0;rstick_speed=RSTICK_SPEED;rstick_deadzone=DEADZONE;rstick_fx=rstick_fy=0;  /* W248 */
 }
 static void profile_apply_request(uint32_t *previous)
@@ -634,11 +637,13 @@ static int poll_controller(unsigned reads,uint32_t *previous,int *moved)
     pw_pad_hide_buttons(&game,profile_buttons);
     /* issue 278 (Oblivion, which reads the pad as a DirectInput joystick too): a stick whose directions send keys, or
      * the profile's mouse look, reads centred for the game, or the game would move by its own stick handling as well
-     * as by the keys. Not in game mode (XInput), where the stick keys are released and the game has the stick. */
-    pw_pad_hide_sticks(&game,!game_mode && profile_active &&
-                                 (profile_stick_mouse || (profile_sticks&(STICK_UP|STICK_DOWN|STICK_LEFT|STICK_RIGHT))),
-                       rstick_mouse || (!game_mode && profile_active &&
-                                        (profile_sticks&(RSTICK_UP|RSTICK_DOWN|RSTICK_LEFT|RSTICK_RIGHT))));
+     * as by the keys. In game mode (XInput) only the directions the profile's lines name send keys (below), so only
+     * those hide the stick: the default WASD and "stick = mouse" leave it to the game there, as before. */
+    uint32_t stick_mapped=game_mode?profile_sticks_named:profile_sticks;
+    pw_pad_hide_sticks(&game,profile_active &&
+                                 ((!game_mode && profile_stick_mouse) || (stick_mapped&(STICK_UP|STICK_DOWN|STICK_LEFT|STICK_RIGHT))),
+                       rstick_mouse || (profile_active &&
+                                        (stick_mapped&(RSTICK_UP|RSTICK_DOWN|RSTICK_LEFT|RSTICK_RIGHT))));
     /* W178: the state xinput reads; a new packet number whenever an input changed */
     pthread_mutex_lock(&pad_state_lock);
     if(pad_last.buttons!=game.buttons || pad_last.connected!=game.connected ||
@@ -656,10 +661,9 @@ static int poll_controller(unsigned reads,uint32_t *previous,int *moved)
         for(unsigned i=0;gaming && i<sizeof(pad_map)/sizeof(pad_map[0]);i++)
             if(*previous&pad_map[i].button) {push(pad_map[i].type,pad_map[i].code,0,"pad");changed=1;}
         if(gaming && (*previous&ORBIS_PAD_BUTTON_TOUCH_PAD)) {push(3,touch_press_code,0,"touchpad");changed=1;}
-        /* W181: and the profile's stick keys. 05.23: its button keys go on in game mode (below), so they stay held */
-        for(unsigned i=0;gaming && i<profile_count;i++)
-            if(profile_keys[i].stick&stick_keys_down && profile_key(profile_keys[i].vk,0)) changed=1;
-        if(gaming) stick_keys_down=0;
+        /* the profile's button keys (05.23) and the stick keys its lines name go on in game mode (below), so they
+         * stay held; the default WASD is released there (W181), below, and the game has the stick. Hardware 06.19:
+         * Prince of Persia, which polls XInput, lost the WASD its Steam layout names for the left stick */
     }
     if(hang_raw && (hang_taken || game_mode)) {extern void pw_hw_hang_input(int changed);pw_hw_hang_input(1);}
     int dx=(int)data.leftStick.x-128,dy=(int)data.leftStick.y-128;
@@ -667,13 +671,14 @@ static int poll_controller(unsigned reads,uint32_t *previous,int *moved)
     if(!game_mode && !mouse_off && !(profile_active && !profile_stick_mouse) && (abs(dx)>DEADZONE || abs(dy)>DEADZONE))
         if(move_by(abs(dx)>DEADZONE?(double)dx*abs(dx)/1400.0:0,abs(dy)>DEADZONE?(double)dy*abs(dy)/1400.0:0)) *moved=1;
     /* W181: a profile's stick keys, on each change of direction. 04.36: and the right stick's (rstick_*), unless it
-     * is mouse look; the left stick's unless "stick = mouse" */
-    if(profile_active && !game_mode) {
+     * is mouse look; the left stick's unless "stick = mouse". 06.21: in game mode, the directions the lines name */
+    if(profile_active) {
         int rx=(int)data.rightStick.x-128,rdy=(int)data.rightStick.y-128;
         uint32_t stick=profile_stick_mouse?0:(dy<-STICK_THRESHOLD?STICK_UP:0)|(dy>STICK_THRESHOLD?STICK_DOWN:0)|
                        (dx<-STICK_THRESHOLD?STICK_LEFT:0)|(dx>STICK_THRESHOLD?STICK_RIGHT:0);
         if(!rs_mouse) stick|=(rdy<-STICK_THRESHOLD?RSTICK_UP:0)|(rdy>STICK_THRESHOLD?RSTICK_DOWN:0)|
                                  (rx<-STICK_THRESHOLD?RSTICK_LEFT:0)|(rx>STICK_THRESHOLD?RSTICK_RIGHT:0);
+        if(game_mode) stick&=profile_sticks_named;  /* the default WASD is released, and the game has the stick */
         for(unsigned i=0;i<profile_count;i++) {
             uint32_t now=stick&profile_keys[i].stick,before=stick_keys_down&profile_keys[i].stick;
             if(profile_keys[i].stick && now!=before && profile_key(profile_keys[i].vk,now!=0)) changed=1;
