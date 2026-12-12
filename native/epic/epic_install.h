@@ -74,7 +74,7 @@ struct InstallHooks {
   std::function<std::uint64_t(const std::string& path)> free_bytes;  // default: statvfs
   std::function<void(const std::string&)> log;                       // lines start with PWEPIC, no secrets
   std::function<std::int64_t()> unix_seconds;                        // default: time()
-  int parallel = 4;
+  int parallel = 8;  // chunks fetched at once: each waits a round trip for its first byte, and the CDN may be far
 };
 
 // Installs (or resumes) `job` for the signed-in `account`. Blocks until it ends; `cancel` stops it and keeps what was
