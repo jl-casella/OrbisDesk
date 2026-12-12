@@ -499,15 +499,25 @@ static int hw_install_runtime(char *detail,size_t detail_size)
             same=!strcmp(previous.file[j].path,f->path)&&!strcmp(previous.file[j].sha,f->sha)&&previous.file[j].bytes==f->bytes;
         if(same){f->action=HW_SKIP;trusted++;}else{f->action=HW_HASH;hash_bytes+=f->bytes;to_hash++;}
     }
-    struct statvfs vfs;
-    if(!statvfs(HW_INSTALL_DATA,&vfs)){
+    /* The SDK's statvfs can return 0 without filling the struct in this title's sandbox (the Steam client measures
+     * with fstatfs, statfs and getfsstat for that reason, native/steam/steam_install.cpp MeasureFreeSpace): what it
+     * left was the stack's, 15 EB free on one start and 0 on the next (06.32's first start refused to install, "FREE
+     * 376 MB MORE", with the drive far from full). Zeroed first, and a reading that can't be a drive (no block size,
+     * no blocks, more free than the drive holds) is unknown, as a failed call is: the install goes ahead, and a drive
+     * that really is full stops the copy with NOT ENOUGH SPACE (ENOSPC) as before. */
+    struct statvfs vfs;memset(&vfs,0,sizeof(vfs));
+    errno=0;
+    const int vfs_rc=statvfs(HW_INSTALL_DATA,&vfs);
+    const int vfs_plausible=!vfs_rc&&vfs.f_frsize&&vfs.f_blocks&&vfs.f_bavail<=vfs.f_blocks;
+    if(vfs_plausible){
         uint64_t free_bytes=(uint64_t)vfs.f_bavail*vfs.f_frsize,needed=copy_bytes+hash_bytes+(256ull<<20);
         note(HW_BUILD " PWINSTALL space free_mb=%llu needed_mb=%llu\n",(unsigned long long)(free_bytes>>20),(unsigned long long)(needed>>20));
         if(free_bytes<needed){
             snprintf(detail,detail_size,"NOT ENOUGH SPACE: FREE %llu MB MORE",(unsigned long long)((needed-free_bytes+(1<<20)-1)>>20));
             hw_install_free(&list);hw_install_free(&previous);free(text);return -1;
         }
-    } else note(HW_BUILD " PWINSTALL space unknown errno=%d\n",errno);
+    } else note(HW_BUILD " PWINSTALL space unknown rc=%d errno=%d frsize=%llu blocks=%llu bavail=%llu\n",vfs_rc,vfs_rc?errno:0,
+                (unsigned long long)vfs.f_frsize,(unsigned long long)vfs.f_blocks,(unsigned long long)vfs.f_bavail);
     note(HW_BUILD " PWINSTALL plan copy=%u copy_mb=%llu hash=%u hash_mb=%llu trusted=%u kept=%u\n",to_copy,
          (unsigned long long)(copy_bytes>>20),to_hash,(unsigned long long)(hash_bytes>>20),trusted,kept);
     int failed=0;
