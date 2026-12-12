@@ -451,6 +451,7 @@ void StartEpicUpdate(Shell& shell, const Game& game, const orbisdesk::GameStorag
       return free.ok ? free.bytes : std::numeric_limits<std::uint64_t>::max();
     };
     hooks.log = [](const std::string& line) { note("%s", line.c_str()); };
+    hooks.parallel = EpicDownloadWorkers();
     d->progress.phase = 0;
     const auto outcome = oe::RunUpdate(
         *epic_account, root, title, hooks, d->cancel,
