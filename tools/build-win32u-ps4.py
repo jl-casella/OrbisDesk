@@ -3703,6 +3703,50 @@ revise('dlls/win32u/ps5drv.c','''                if (image.left <= window->clien
                     image.right >= window->client.right && image.bottom >= window->client.bottom)
                     SetRectEmpty( &image );  /* it fills its window: no bars */''',
        'A window kept at the desktop size under a larger mode has its image as the view (home tiles, 05.30).')
+# 06.28 (run-0314, NFSMW from its tile with its settings reset: FirstTime=1, g_RacingResolution=0): the game set
+# 640x480, smaller than the desktop. Without explorer Wine emulates it as it does 1280x960 (05.30): the monitor rect
+# takes the mode, the window covers the screen, and its client is already Wine's pillarbox, (160,0)-(1120,720). W248
+# finds the window (it covers the 640x480 monitor rect) and makes the mode the view; the image fills its client, so
+# the block above took it as "no bars" and drew the (160,0)-(1120,720) layer inside a 640x480 view, scaled twice:
+# shifted right, cut at the right and bottom, and ESTIRAR could not help. From explorer (PLAY, Big Picture) the
+# window is at the mode, D.6 takes it, and this block is skipped. A client that Wine centred inside the screen with
+# bars around it (the same margin on both sides) while a mode other than the desktop's is set is that emulated mode,
+# whichever rule found the window, smaller or larger: its image is the view, as for desktop_full. A window's own
+# frame (a caption, a border) is not centred, so a framed window keeps its client as before.
+revise('dlls/win32u/ps5drv.c','''                const struct ps5_window *window = &windows[full];
+
+                image = window->vk_rect;
+''','''                const struct ps5_window *window = &windows[full];
+                extern UINT pw_mode_set_width, pw_mode_set_height;
+                BOOL scaled_mode;
+
+                image = window->vk_rect;
+                /* 06.28: a client Wine centred inside the screen under a mode other than the desktop's */
+                scaled_mode = pw_mode_set_width && pw_mode_set_height &&
+                    (pw_mode_set_width != screen_width || pw_mode_set_height != screen_height) &&
+                    window->client.left >= 0 && window->client.top >= 0 &&
+                    window->client.left + window->client.right == (INT)screen_width &&
+                    window->client.top + window->client.bottom == (INT)screen_height &&
+                    (window->client.left > 0 || window->client.top > 0);
+''','A client Wine centred inside the screen under another mode has its image as the view (home tiles, 06.28).')
+revise('dlls/win32u/ps5drv.c','''                if (!desktop_full &&  /* 05.30: Wine's scaled mode puts the bars outside the client */
+                    image.left <= window->client.left && image.top <= window->client.top &&''','''                if (scaled_mode)
+                {
+                    static HWND scaled_logged;
+
+                    if (scaled_logged != window->hwnd)
+                    {
+                        scaled_logged = window->hwnd;
+                        fprintf( stderr, "PWSINK fullscreen scaled_mode hwnd=%p mode=%ux%u image=%ux%u client=%d,%d-%d,%d "
+                                 "at=%d,%d-%d,%d\\n", window->hwnd, pw_mode_set_width, pw_mode_set_height,
+                                 window->vk_width, window->vk_height, (int)window->client.left,
+                                 (int)window->client.top, (int)window->client.right, (int)window->client.bottom,
+                                 (int)image.left, (int)image.top, (int)image.right, (int)image.bottom );
+                    }
+                }
+                if (!desktop_full && !scaled_mode &&  /* 05.30: Wine's scaled mode puts the bars outside the client */
+                    image.left <= window->client.left && image.top <= window->client.top &&''',
+       'A client Wine centred inside the screen under another mode has its image as the view (home tiles, 06.28).')
 # 04.19 (SeaMonkey on OpenGL through Zink: a blue area over its title bar, run-0219 has no line that places it): the
 # first frame of each swapchain in a window logs where its image goes, and the next two stacks are listed.
 revise('dlls/win32u/ps5drv.c','''        window->vk_rect = fit_image( child || IsRectEmpty( &window->client ) ? client : &window->client, width, height );
