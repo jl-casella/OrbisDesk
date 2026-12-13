@@ -1,0 +1,113 @@
+diff --git a/src/steam/backend/cloud_sync.cpp b/src/steam/backend/cloud_sync.cpp
+index 029c1aa..60cebe4 100644
+--- a/src/steam/backend/cloud_sync.cpp
++++ b/src/steam/backend/cloud_sync.cpp
+@@ -741,6 +741,7 @@ CloudOutcome CloudSync::Apply(const StoredSession& session, const GameSaveLocati
+ 
+   std::string failure;
+   std::string detail;  // for the log: which file and what failed (never a URL path or header: they carry tokens)
++  std::string uploaded_names;  // OrbisDesk: the files an upload sent, for the log
+   std::optional<RemoteFileList> final_list;
+   const auto result = hooks_.session(session, kSessionDeadlineMs, cancel,
+                                      [&](const CmClient::ServiceCall& call, std::uint64_t steam_id) {
+@@ -766,8 +767,10 @@ CloudOutcome CloudSync::Apply(const StoredSession& session, const GameSaveLocati
+     }
+ 
+     // One Cloud file's current content, checked against what the check saw.
++    bool fetch_damaged = false;  // the last fetch failed only because the content did not match what Steam lists
+     const auto fetch = [&](const Decision& decision) -> std::optional<std::vector<std::uint8_t>> {
+       PLAYDEN_CLOUD_TRACE("download");
++      fetch_damaged = false;
+       reply.clear();
+       const auto named = "file=" + decision.remote_name;
+       int eresult = 0;
+@@ -823,9 +826,20 @@ CloudOutcome CloudSync::Apply(const StoredSession& session, const GameSaveLocati
+         data = std::move(unpacked);
+       }
+       if (data.size() != decision.remote_fact.size || Sha1(data) != decision.remote_fact.sha1) {
+-        failure = "A downloaded Cloud save was damaged.";
++        // OrbisDesk: both hashes for the log, and the bytes kept, so the copy can be examined and replaced.
++        const auto got = Sha1(data);
++        const auto kept = backup_root + "/cloud-damaged/" + (decision.local.root == SaveRoot::kGame ? "game/" : "prefix/") +
++                          decision.local.path;
++        const bool saved = WriteFileAtomic(kept, data);
++        backed_up = backed_up || saved;
++        failure = "The Steam Cloud copy of a save is damaged.";
+         detail = named + " content size=" + std::to_string(data.size()) + " listed_size=" +
+-                 std::to_string(decision.remote_fact.size) + " sha1_match=0";
++                 std::to_string(decision.remote_fact.size) + " sha1_match=0 listed_sha1=" +
++                 Hex(decision.remote_fact.sha1.data(), decision.remote_fact.sha1.size()) + " content_sha1=" +
++                 Hex(got.data(), got.size()) + " zipped=" + std::to_string(ticket->file_size != ticket->raw_file_size) +
++                 " kept=" + std::to_string(saved);
++        fetch_damaged = true;
++        outcome.damaged_cloud.push_back(decision.remote_name);
+         return std::nullopt;
+       }
+       return data;
+@@ -833,6 +847,16 @@ CloudOutcome CloudSync::Apply(const StoredSession& session, const GameSaveLocati
+ 
+     for (const auto& decision : downloads) {
+       const auto fetched = fetch(decision);
++      if (!fetched && fetch_damaged && plan.replace_damaged_cloud) {
++        // OrbisDesk: the player chose this console's copy over the damaged Cloud one
++        if (!decision.local_fact.present) continue;  // nothing here to replace it with: both stay as they are
++        if (plan.requires_account_confirmation && !confirm_account) return CmError::kRejected;
++        Decision replace = decision;
++        replace.action = Action::kUpload;
++        uploads.push_back(replace);
++        total += decision.local_fact.size;
++        continue;
++      }
+       if (!fetched) return CmError::kProtocol;
+       const auto& data = *fetched;
+       const auto target = Absolute(location, decision.local);
+@@ -871,6 +895,7 @@ CloudOutcome CloudSync::Apply(const StoredSession& session, const GameSaveLocati
+           if (!decision.remote_fact.present) continue;
+           PLAYDEN_CLOUD_TRACE("backup-cloud");
+           const auto fetched = fetch(decision);
++          if (!fetched && fetch_damaged && plan.replace_damaged_cloud) continue;  // OrbisDesk: kept under cloud-damaged/
+           if (!fetched) return CmError::kProtocol;
+           backed_up = true;
+           if (!WriteFileAtomic(backup_root + "/cloud/" + (decision.local.root == SaveRoot::kGame ? "game/" : "prefix/") +
+@@ -962,6 +987,7 @@ CloudOutcome CloudSync::Apply(const StoredSession& session, const GameSaveLocati
+           return abort_batch("A Cloud save could not be uploaded. Try again.", CmError::kNetwork);
+         }
+         ++outcome.uploaded;
++        uploaded_names += (uploaded_names.empty() ? "" : ",") + decision.remote_name;  // OrbisDesk: for the log
+         count_bytes(decision.local_fact.size);
+       }
+       for (const auto& decision : remote_deletes) {
+@@ -1030,6 +1056,8 @@ CloudOutcome CloudSync::Apply(const StoredSession& session, const GameSaveLocati
+     WriteIndex(location, plan.account_key, final_list->change_number, index.rules, ScanLocal(location, paths, known));
+   }
+   outcome.ok = true;
++  outcome.damaged_cloud.clear();  // replaced, or left as they were by the player's choice
++  if (!uploaded_names.empty()) outcome.detail = "uploaded=" + uploaded_names;  // OrbisDesk
+   const std::size_t moved = outcome.downloaded + outcome.uploaded + outcome.removed_local + outcome.removed_remote;
+   outcome.message = moved == 0 ? "Saves are up to date"
+                     : outcome.downloaded > 0 && outcome.uploaded > 0
+diff --git a/src/steam/backend/cloud_sync.h b/src/steam/backend/cloud_sync.h
+index 9b0b3bd..b54755f 100644
+--- a/src/steam/backend/cloud_sync.h
++++ b/src/steam/backend/cloud_sync.h
+@@ -76,6 +76,10 @@ struct CloudPlan {
+   std::uint64_t local_bytes = 0, remote_bytes = 0, local_latest = 0, remote_latest = 0;
+   // This console would replace Cloud saves before it ever uploaded any for this game: asked first.
+   bool first_overwrite = false;
++  // OrbisDesk: set by the caller when the player chose to replace Cloud files that failed their check
++  // (CloudOutcome::damaged_cloud) with this console's copies. A damaged file that would have been downloaded is
++  // uploaded instead when this console has it; its Cloud bytes are kept under cloud-damaged/ either way.
++  bool replace_damaged_cloud = false;
+ };
+ 
+ enum class Resolution { kAutomatic, kUseLocal, kUseCloud };
+@@ -91,6 +95,9 @@ struct CloudOutcome {
+   bool ok = false;
+   std::string message;  // short, user-facing
+   std::string detail;   // for the log only: the file and what failed
++  // OrbisDesk: Cloud files whose content did not match the size and SHA-1 Steam lists for them. Their bytes are kept
++  // under the backup folder's cloud-damaged/; Apply again with CloudPlan::replace_damaged_cloud to replace them.
++  std::vector<std::string> damaged_cloud;
+   std::size_t downloaded = 0, uploaded = 0, removed_local = 0, removed_remote = 0;
+   // Both sides once the transfers are done (when ok).
+   std::size_t local_files = 0, remote_files = 0;
