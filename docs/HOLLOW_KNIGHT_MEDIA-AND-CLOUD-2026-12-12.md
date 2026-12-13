@@ -243,3 +243,24 @@ opening cutscene plays. If it reaches Dirtmouth, test a Stag ride separately.
 Keep the cloud-sync choice off. Track any RADV/DXVK allocation failure as a
 separate issue; run 0374 shows that graphics memory exhaustion can still crash
 the title even after the media errors are addressed.
+
+## Result: the opening video plays (06.56, run 0377, 2026-12-13)
+
+With the media work above, run 0375 still showed a black video: Unity's
+player log had 906 `Got null handle from IDXGIResource::GetSharedHandle`
+lines and DXVK reported `VK_KHR_EXTERNAL_MEMORY_WIN32 not supported`. Unity
+decodes video on a second D3D11 device created with
+`D3D11_CREATE_DEVICE_VIDEO_SUPPORT` and opens each frame on the main device
+through a shared handle; the PS4's RADV has no `VK_KHR_external_memory_win32`,
+so no handle can be given.
+
+`patches/dxvk/d3d11-video-device-without-sharing.patch` refuses that device
+when shared resources are unavailable, as Wine merge request 11398 proposes
+for Wine bug 50277. Unity then decodes on the CPU. `tools/stage-dxvk.py`
+rebuilds the x64 `d3d11.dll` with the patch.
+
+Run 0377 (06.56, PLAY WITHOUT SYNC) logged the refusal once, no null handles,
+no shared-resource errors and no `0xc00d36c8`; Unity opened the cinematic,
+and the intro video played on the console. Unity warns that the video's colour
+primaries are unknown, which can shift colours slightly. A Stag ride has
+not been tested.
