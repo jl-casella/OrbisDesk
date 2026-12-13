@@ -1,0 +1,361 @@
+diff --git a/dlls/winedmo/unix_demuxer.c b/dlls/winedmo/unix_demuxer.c
+--- a/dlls/winedmo/unix_demuxer.c
++++ b/dlls/winedmo/unix_demuxer.c
+@@ -37,6 +37,12 @@
+ struct stream
+ {
+     AVBSFContext *filter;
++    AVCodecContext *decoder;
++    AVCodecParameters *output_params;
++    AVFrame *frame;
++    BOOL have_frame;
++    BOOL draining;
++    BOOL size_warned;
+     BOOL eos;
+ };
+ 
+@@ -47,6 +53,7 @@
+ 
+     AVPacket *last_packet; /* last read packet */
+     struct stream *last_stream; /* last read packet stream */
++    BOOL input_eof;
+ };
+ 
+ static struct demuxer *get_demuxer( struct winedmo_demuxer demuxer )
+@@ -103,32 +110,68 @@
+     return format ? STATUS_SUCCESS : STATUS_NOT_SUPPORTED;
+ }
+ 
++static BOOL is_wmv_codec( enum AVCodecID codec_id )
++{
++    return codec_id == AV_CODEC_ID_WMV1 || codec_id == AV_CODEC_ID_WMV2 ||
++            codec_id == AV_CODEC_ID_WMV3 || codec_id == AV_CODEC_ID_VC1;
++}
++
+ static NTSTATUS demuxer_create_streams( struct demuxer *demuxer )
+ {
+     UINT i;
+ 
+     for (i = 0; i < demuxer->ctx->nb_streams; i++)
+     {
+-        AVCodecParameters *par = demuxer->ctx->streams[i]->codecpar;
++        AVStream *avstream = demuxer->ctx->streams[i];
++        AVCodecParameters *par = avstream->codecpar;
+         struct stream *stream = demuxer->streams + i;
+         const AVBitStreamFilter *filter;
+ 
+-        if (par->codec_id == AV_CODEC_ID_H264)
++        if (par->codec_id == AV_CODEC_ID_H264 &&
++                (filter = av_bsf_get_by_name( "h264_mp4toannexb" )))
++        {
++            if (av_bsf_alloc( filter, &stream->filter ) < 0) return STATUS_UNSUCCESSFUL;
++            if (avcodec_parameters_copy( stream->filter->par_in, par ) < 0 ||
++                    av_bsf_init( stream->filter ) < 0)
++                return STATUS_UNSUCCESSFUL;
++        }
++        else
++        {
++            if (av_bsf_get_null_filter( &stream->filter ) < 0) return STATUS_UNSUCCESSFUL;
++            if (avcodec_parameters_copy( stream->filter->par_in, par ) < 0 ||
++                    avcodec_parameters_copy( stream->filter->par_out, par ) < 0)
++                return STATUS_UNSUCCESSFUL;
++        }
++
++        /* The Wine WMV decoder MFT depends on GStreamer, which is not present in this runtime.
++         * Decode WMV video here and expose ordinary I420 frames to Media Foundation. */
++        if (par->codec_type == AVMEDIA_TYPE_VIDEO && is_wmv_codec( par->codec_id ))
+         {
+-            if (!(filter = av_bsf_get_by_name( "h264_mp4toannexb" )))
+-                ERR( "Failed to find H264 bitstream filter\n" );
+-            else
++            const AVCodec *codec = avcodec_find_decoder( par->codec_id );
++            AVCodecParameters *output;
++
++            if (!codec) return STATUS_NOT_SUPPORTED;
++            if (!(stream->decoder = avcodec_alloc_context3( codec ))) return STATUS_NO_MEMORY;
++            if (avcodec_parameters_to_context( stream->decoder, par ) < 0) return STATUS_UNSUCCESSFUL;
++            stream->decoder->pkt_timebase = avstream->time_base;
++            stream->decoder->thread_count = 1;
++            if (avcodec_open2( stream->decoder, codec, NULL ) < 0) return STATUS_UNSUCCESSFUL;
++            if (!(stream->frame = av_frame_alloc())) return STATUS_NO_MEMORY;
++            if (!(output = avcodec_parameters_alloc())) return STATUS_NO_MEMORY;
++            if (avcodec_parameters_copy( output, par ) < 0)
+             {
+-                if (av_bsf_alloc( filter, &stream->filter ) < 0) return STATUS_UNSUCCESSFUL;
+-                avcodec_parameters_copy( stream->filter->par_in, par );
+-                av_bsf_init( stream->filter );
+-                continue;
++                avcodec_parameters_free( &output );
++                return STATUS_UNSUCCESSFUL;
+             }
++            av_freep( &output->extradata );
++            output->extradata_size = 0;
++            output->codec_id = AV_CODEC_ID_RAWVIDEO;
++            output->codec_tag = 0;
++            output->format = AV_PIX_FMT_YUV420P;
++            stream->output_params = output;
++            TRACE( "WMV decoder enabled stream %u codec %s %ux%u => I420\n", i,
++                    avcodec_get_name( par->codec_id ), par->width, par->height );
+         }
+-
+-        av_bsf_get_null_filter( &stream->filter );
+-        avcodec_parameters_copy( stream->filter->par_in, demuxer->ctx->streams[i]->codecpar );
+-        avcodec_parameters_copy( stream->filter->par_out, demuxer->ctx->streams[i]->codecpar );
+     }
+ 
+     return STATUS_SUCCESS;
+@@ -211,8 +254,14 @@
+     return STATUS_SUCCESS;
+ 
+ failed:
+-    for (i = 0; demuxer->streams && i < demuxer->ctx->nb_streams; i++)
+-        av_bsf_free( &demuxer->streams[i].filter );
++    if (demuxer->streams && demuxer->ctx)
++        for (i = 0; i < demuxer->ctx->nb_streams; i++)
++        {
++            av_bsf_free( &demuxer->streams[i].filter );
++            avcodec_free_context( &demuxer->streams[i].decoder );
++            avcodec_parameters_free( &demuxer->streams[i].output_params );
++            av_frame_free( &demuxer->streams[i].frame );
++        }
+     free( demuxer->streams );
+     if (demuxer->ctx)
+     {
+@@ -232,7 +281,12 @@
+     TRACE( "demuxer %p\n", demuxer );
+ 
+     for (i = 0; i < demuxer->ctx->nb_streams; i++)
++    {
+         av_bsf_free( &demuxer->streams[i].filter );
++        avcodec_free_context( &demuxer->streams[i].decoder );
++        avcodec_parameters_free( &demuxer->streams[i].output_params );
++        av_frame_free( &demuxer->streams[i].frame );
++    }
+     free( demuxer->streams );
+     params->context = demuxer->ctx->pb->opaque;
+     avio_context_free( &demuxer->ctx->pb );
+@@ -290,28 +344,19 @@
+     return STATUS_UNSUCCESSFUL;
+ }
+ 
+-NTSTATUS demuxer_read( void *arg )
++static NTSTATUS demuxer_copy_packet( struct demuxer *demuxer, struct demuxer_read_params *params,
++        AVPacket *packet, UINT capacity )
+ {
+-    struct demuxer_read_params *params = arg;
+-    struct demuxer *demuxer = get_demuxer( params->demuxer );
+     struct sample *sample = &params->sample;
+-    UINT capacity = params->sample.size;
+-    AVStream *stream;
+-    AVPacket *packet;
+-    NTSTATUS status;
+-
+-    TRACE( "demuxer %p, capacity %#x\n", demuxer, capacity );
+-
+-    if ((status = demuxer_filter_packet( demuxer, &packet ))) return status;
++    AVStream *stream = demuxer->ctx->streams[packet->stream_index];
+ 
+-    params->sample.size = packet->size;
+-    if ((capacity < packet->size))
++    sample->size = packet->size;
++    if (capacity < packet->size)
+     {
+         demuxer->last_packet = packet;
+         return STATUS_BUFFER_TOO_SMALL;
+     }
+ 
+-    stream = demuxer->ctx->streams[packet->stream_index];
+     sample->pts = get_stream_time( stream, packet->pts );
+     sample->dts = get_stream_time( stream, packet->dts );
+     sample->duration = get_stream_time( stream, packet->duration );
+@@ -320,10 +365,164 @@
+     params->stream = packet->stream_index;
+     av_packet_free( &packet );
+     demuxer->last_packet = NULL;
++    return STATUS_SUCCESS;
++}
++
++static NTSTATUS demuxer_copy_frame( struct demuxer *demuxer, struct demuxer_read_params *params,
++        UINT stream_index, UINT capacity )
++{
++    struct sample *sample = &params->sample;
++    struct stream *stream = demuxer->streams + stream_index;
++    AVStream *avstream = demuxer->ctx->streams[stream_index];
++    AVFrame *frame = stream->frame;
++    int width = stream->output_params->width, height = stream->output_params->height;
++    int size, plane;
++    int64_t pts;
++    UINT8 *dst;
++
++    if (frame->format != AV_PIX_FMT_YUV420P && frame->format != AV_PIX_FMT_YUVJ420P)
++    {
++        ERR( "Unsupported WMV decoder pixel format %s\n", av_get_pix_fmt_name( frame->format ) );
++        return STATUS_NOT_SUPPORTED;
++    }
++
++    /* Media Foundation was given the stream's header size as the I420 frame size. Copy every frame
++     * at that size, cropping or padding with black when the decoder reports another one, so the
++     * sample layout always matches the advertised media type. */
++    size = av_image_get_buffer_size( AV_PIX_FMT_YUV420P, width, height, 1 );
++    if (size < 0) return STATUS_UNSUCCESSFUL;
++    sample->size = size;
++    if (capacity < size)
++    {
++        stream->have_frame = TRUE;
++        return STATUS_BUFFER_TOO_SMALL;
++    }
++    if ((frame->width != width || frame->height != height) && !stream->size_warned)
++    {
++        ERR( "WMV decoder stream %u decoded %dx%d, advertised %dx%d; cropping/padding\n",
++                stream_index, frame->width, frame->height, width, height );
++        stream->size_warned = TRUE;
++    }
++
++    dst = (UINT8 *)(UINT_PTR)sample->data;
++    for (plane = 0; plane < 3; plane++)
++    {
++        int plane_width = plane ? (width + 1) / 2 : width, plane_height = plane ? (height + 1) / 2 : height;
++        int src_width = plane ? (frame->width + 1) / 2 : frame->width;
++        int src_height = plane ? (frame->height + 1) / 2 : frame->height;
++        int copy_width = min( plane_width, src_width ), copy_height = min( plane_height, src_height ), y;
+ 
++        for (y = 0; y < plane_height; y++)
++        {
++            UINT8 *row = dst + (size_t)y * plane_width;
++            if (y < copy_height)
++            {
++                memcpy( row, frame->data[plane] + (ptrdiff_t)y * frame->linesize[plane], copy_width );
++                if (copy_width < plane_width) memset( row + copy_width, plane ? 128 : 16, plane_width - copy_width );
++            }
++            else memset( row, plane ? 128 : 16, plane_width );
++        }
++        dst += (size_t)plane_width * plane_height;
++    }
++
++    /* A frame without its own timestamp takes the decoder's best estimate, never an unrelated packet time. */
++    pts = frame->pts != AV_NOPTS_VALUE ? frame->pts : frame->best_effort_timestamp;
++    sample->size = size;
++    sample->pts = get_stream_time( avstream, pts );
++    sample->dts = sample->pts;
++    sample->duration = get_stream_time( avstream, stream->frame->duration );
++    if (stream->frame->flags & AV_FRAME_FLAG_KEY) sample->flags |= SAMPLE_FLAG_SYNC_POINT;
++    params->stream = stream_index;
++    stream->have_frame = FALSE;
++    av_frame_unref( stream->frame );
+     return STATUS_SUCCESS;
+ }
+ 
++NTSTATUS demuxer_read( void *arg )
++{
++    struct demuxer_read_params *params = arg;
++    struct demuxer *demuxer = get_demuxer( params->demuxer );
++    UINT capacity = params->sample.size, i;
++    AVPacket *packet;
++    NTSTATUS status = STATUS_SUCCESS;
++    int ret;
++
++    TRACE( "demuxer %p, capacity %#x\n", demuxer, capacity );
++
++    for (;;)
++    {
++        for (i = 0; i < demuxer->ctx->nb_streams; i++)
++        {
++            struct stream *stream = demuxer->streams + i;
++
++            if (!stream->decoder) continue;
++            if (stream->have_frame)
++                return demuxer_copy_frame( demuxer, params, i, capacity );
++
++            ret = avcodec_receive_frame( stream->decoder, stream->frame );
++            if (!ret) return demuxer_copy_frame( demuxer, params, i, capacity );
++            if (ret == AVERROR_EOF || ret == AVERROR(EAGAIN)) continue;
++            ERR( "WMV decoder stream %u failed, error %s\n", i, debugstr_averr( ret ) );
++            return STATUS_UNSUCCESSFUL;
++        }
++
++        if (!demuxer->input_eof &&
++                (status = demuxer_filter_packet( demuxer, &packet )) == STATUS_END_OF_FILE)
++            demuxer->input_eof = TRUE;
++
++        if (demuxer->input_eof)
++        {
++            BOOL pending = FALSE;
++
++            /* Drain every decoder. A decoder that still holds output answers EAGAIN: its frames are
++             * read above first and the drain is sent again, so the last frames are not lost. */
++            for (i = 0; i < demuxer->ctx->nb_streams; i++)
++            {
++                struct stream *stream = demuxer->streams + i;
++                if (!stream->decoder || stream->draining) continue;
++                ret = avcodec_send_packet( stream->decoder, NULL );
++                if (ret == AVERROR(EAGAIN))
++                {
++                    pending = TRUE;
++                    continue;
++                }
++                if (ret < 0 && ret != AVERROR_EOF)
++                {
++                    ERR( "WMV decoder stream %u flush failed, error %s\n", i, debugstr_averr( ret ) );
++                    return STATUS_UNSUCCESSFUL;
++                }
++                stream->draining = TRUE;
++                pending = TRUE;
++            }
++            if (pending) continue;
++            return STATUS_END_OF_FILE;
++        }
++        if (status) return status;
++
++        if (demuxer->streams[packet->stream_index].decoder)
++        {
++            struct stream *stream = demuxer->streams + packet->stream_index;
++            ret = avcodec_send_packet( stream->decoder, packet );
++            if (ret == AVERROR(EAGAIN))
++            {
++                demuxer->last_packet = packet;
++                continue;
++            }
++            av_packet_free( &packet );
++            demuxer->last_packet = NULL;
++            if (ret < 0)
++            {
++                ERR( "WMV decoder stream %u rejected packet, error %s\n",
++                        (UINT)(stream - demuxer->streams), debugstr_averr( ret ) );
++                return STATUS_UNSUCCESSFUL;
++            }
++            continue;
++        }
++
++        return demuxer_copy_packet( demuxer, params, packet, capacity );
++    }
++}
++
+ NTSTATUS demuxer_seek( void *arg )
+ {
+     struct demuxer_seek_params *params = arg;
+@@ -342,10 +541,15 @@
+     for (i = 0; i < demuxer->ctx->nb_streams; i++)
+     {
+         av_bsf_flush( demuxer->streams[i].filter );
++        if (demuxer->streams[i].decoder) avcodec_flush_buffers( demuxer->streams[i].decoder );
++        if (demuxer->streams[i].frame) av_frame_unref( demuxer->streams[i].frame );
++        demuxer->streams[i].have_frame = FALSE;
++        demuxer->streams[i].draining = FALSE;
+         demuxer->streams[i].eos = FALSE;
+     }
+     av_packet_free( &demuxer->last_packet );
+     demuxer->last_stream = NULL;
++    demuxer->input_eof = FALSE;
+ 
+     return STATUS_SUCCESS;
+ }
+@@ -387,7 +591,8 @@
+     struct demuxer_stream_type_params *params = arg;
+     struct demuxer *demuxer = get_demuxer( params->demuxer );
+     AVStream *stream = demuxer->ctx->streams[params->stream];
+-    AVCodecParameters *par = demuxer->streams[params->stream].filter->par_out;
++    struct stream *entry = demuxer->streams + params->stream;
++    AVCodecParameters *par = entry->output_params ? entry->output_params : entry->filter->par_out;
+     AVRational sar = stream->sample_aspect_ratio;
+ 
+     TRACE( "demuxer %p, stream %u, stream %p, index %u\n", demuxer, params->stream, stream, stream->index );

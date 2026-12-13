@@ -976,7 +976,7 @@ static BOOL ps4_guest_launch( const WCHAR *app_name, const WCHAR *cmd_line, DWOR
 {
     struct ps4_guest *guest, *parent;
     IMAGE_NT_HEADERS *nt;
-    WCHAR flag[4];
+    WCHAR flag[4], cpl_control[MAX_PATH], cpl_command[MAX_PATH * 2 + 1024];  /* Issue #289's .cpl redirect */
     HANDLE thread, copy;
     DWORD tid;
     WORD subsystem;
@@ -1340,6 +1340,49 @@ revise('kernelbase','process','''    info->hThread = info->hProcess = 0;
         n += len > 0 ? len - 1 : 0; text[n++] = '\\n';
         len = WideCharToMultiByte( CP_UTF8, 0, dir, -1, text + n, sizeof(text) - n - 2, NULL, NULL );
         n += len > 0 ? len - 1 : 0; text[n++] = '\\n';
+
+        /* 06.29 (hardware, 06.27 runs 0312-0313: Prince of Persia's launcher from its tile sat on "shell" while the
+         * title's windows were on "Default", so it got no key and could not find the game's window): the caller's
+         * desktop, "WinSta0\\\\name", beside the job, for the new process's startup information
+         * (native/pop_wine_child.c job_read_desktop). Written before the request the watcher acts on; with none
+         * the new process takes "shell", as before. user32 is the title's own, already loaded. */
+        {
+            HMODULE user32 = GetModuleHandleW( L"user32.dll" );
+            HANDLE (WINAPI *get_thread_desktop)( DWORD ) =
+                user32 ? (void *)GetProcAddress( user32, "GetThreadDesktop" ) : NULL;
+            HANDLE (WINAPI *get_station)( void ) = user32 ? (void *)GetProcAddress( user32, "GetProcessWindowStation" ) : NULL;
+            BOOL (WINAPI *get_info)( HANDLE, int, void *, DWORD, DWORD * ) =
+                user32 ? (void *)GetProcAddress( user32, "GetUserObjectInformationW" ) : NULL;
+            WCHAR station[32], desk[32], path[96], line[72];
+            char utf8[80];
+            HANDLE out, hdesk = get_thread_desktop ? get_thread_desktop( GetCurrentThreadId() ) : 0;
+            HANDLE hsta = get_station ? get_station() : 0;
+            DWORD size, put = 0;
+            int bytes;
+
+            if (get_info && hdesk && hsta && get_info( hsta, 2 /* UOI_NAME */, station, sizeof(station), &size ) &&
+                get_info( hdesk, 2 /* UOI_NAME */, desk, sizeof(desk), &size ) && station[0] && desk[0])
+            {
+                lstrcpyW( line, station ); lstrcatW( line, L"\\\\" ); lstrcatW( line, desk );
+                lstrcpyW( path, L"Z:\\\\orbisdesk\\\\process-p014\\\\desktop-" );
+                {
+                    WCHAR digits[12]; int d = 0, s = lstrlenW( path ); DWORD v = token;
+                    do { digits[d++] = '0' + v % 10; v /= 10; } while (v);
+                    while (d) path[s++] = digits[--d];
+                    path[s] = 0;
+                }
+                bytes = WideCharToMultiByte( CP_UTF8, 0, line, -1, utf8, sizeof(utf8), NULL, NULL );
+                out = bytes > 1 ? CreateFileW( path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL )
+                                : INVALID_HANDLE_VALUE;
+                if (out != INVALID_HANDLE_VALUE)
+                {
+                    WriteFile( out, utf8, bytes - 1, &put, NULL );
+                    CloseHandle( out );
+                }
+                ERR( "PWSEP separate_desktop %s token=%lu written=%lu\\n", debugstr_w(line), token, put );
+            }
+            else ERR( "PWSEP separate_desktop unknown token=%lu\\n", token );
+        }
 
         file = CreateFileW( request_name, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL );
         if (file == INVALID_HANDLE_VALUE)
@@ -4757,6 +4800,54 @@ revise('kernelbase','process','''    if (!GetEnvironmentVariableW( L"WINE_PS4_GU
         return FALSE;''','''    if (!GetEnvironmentVariableW( L"WINE_PS4_GUESTS", flag, ARRAY_SIZE(flag) )) return FALSE;
     ps4_overlay_closer_start();  /* W236: also when this is a PE32 for the 32-bit world */
     if (!(subsystem = ps4_guest_image( app_name ))) return FALSE;''','Start the overlay closer with the first program (W236).')
+
+# Issue #289: a .cpl is a DLL-style applet, not an executable. The guest CreateProcess path
+# runs it through control.exe and quotes the resolved applet path as the command-line argument;
+# whatever followed the applet in the original command line follows it here. The buffers are
+# ps4_guest_launch's own (declared with its locals): it reads app_name and cmd_line until it returns.
+revise('kernelbase','process','''    if (!GetEnvironmentVariableW( L"WINE_PS4_GUESTS", flag, ARRAY_SIZE(flag) )) return FALSE;
+    ps4_overlay_closer_start();  /* W236: also when this is a PE32 for the 32-bit world */
+    if (!(subsystem = ps4_guest_image( app_name ))) return FALSE;''',r'''    if (!GetEnvironmentVariableW( L"WINE_PS4_GUESTS", flag, ARRAY_SIZE(flag) )) return FALSE;
+    ps4_overlay_closer_start();  /* W236: also when this is a PE32 for the 32-bit world */
+    {
+        const WCHAR *ext = wcsrchr( app_name, '.' ), *args = cmd_line;
+        WCHAR target[MAX_PATH], system_dir[MAX_PATH];
+        DWORD system_len, target_len;
+
+        if (ext && !wcsicmp( ext, L".cpl" ))
+        {
+            system_len = GetSystemDirectoryW( system_dir, ARRAY_SIZE(system_dir) );
+            target_len = GetFullPathNameW( app_name, ARRAY_SIZE(target), target, NULL );
+            if (!system_len || system_len >= ARRAY_SIZE(system_dir) || !target_len || target_len >= ARRAY_SIZE(target))
+            {
+                ERR( "PWGUEST cpl redirect path failed app=%s system=%lu target=%lu error=%lu\n",
+                     debugstr_w(app_name), system_len, target_len, GetLastError() );
+                return FALSE;
+            }
+            /* the original command line's first token is the applet; the rest are its arguments */
+            if (args)
+            {
+                while (*args == ' ' || *args == '\t') args++;
+                if (*args == '"') { args = wcschr( args + 1, '"' ); args = args ? args + 1 : L""; }
+                else while (*args && *args != ' ' && *args != '\t') args++;
+                while (*args == ' ' || *args == '\t') args++;
+            }
+            else args = L"";
+            if (swprintf( cpl_control, ARRAY_SIZE(cpl_control), L"%s\\control.exe", system_dir ) < 0 ||
+                swprintf( cpl_command, ARRAY_SIZE(cpl_command), L"\"%s\" \"%s\"%s%s", cpl_control, target,
+                          *args ? L" " : L"", args ) < 0)
+            {
+                ERR( "PWGUEST cpl redirect command overflow app=%s\n", debugstr_w(app_name) );
+                return FALSE;
+            }
+            ERR( "PWGUEST cpl redirect app=%s control=%s args=%s\n", debugstr_w(target), debugstr_w(cpl_control),
+                 debugstr_w(args) );
+            app_name = cpl_control;
+            cmd_line = cpl_command;
+        }
+    }
+    if (!(subsystem = ps4_guest_image( app_name ))) return FALSE;''',
+       'Redirect a .cpl applet through control.exe in the guest path, keeping its arguments (Issue #289).')
 
 # W244 (W242: gta-vc.exe faulted in ntdll32's alloc_tls_slot writing its TLS index, 0x006DF9E0): a guest EXE's
 # layout and protections are traced before that write; writable sections the mapping left read-only become
@@ -8548,6 +8639,29 @@ revise('sechost','service','''        err = svcctl_OpenSCManagerW( machine, data
 
     SetLastError( err );
     return handle;''','The first OpenSCManager with no manager starts services.exe as a guest (04.78).')
+# No service manager call under the loader lock (W303 run-0354/run-0365, Soul Reaver 1&2 Remastered: Galaxy64.dll
+# loads Secur32.dll, whose DllMain runs start_samss). When services.exe already runs (the pad's winebus driver starts
+# it at boot), the 05.69 guard below is never reached: OpenSCManager's RPC goes to services.exe, a guest of this
+# process, which needs the loader lock the caller holds to answer. The title hung for good: the game, the shell and
+# the hang monitor all waited for the lock. Under the loader lock the call fails at once with
+# RPC_S_SERVER_UNAVAILABLE, whether or not services.exe runs; Secur32 then goes on without LSA packages
+revise('sechost','service','''    TRACE( "%s %s %#lx\\n", debugstr_w(machine), debugstr_w(database), access );
+
+    __TRY
+    {
+        err = svcctl_OpenSCManagerW( machine, database, access, &handle );''','''    TRACE( "%s %s %#lx\\n", debugstr_w(machine), debugstr_w(database), access );
+
+#ifdef _WIN64
+    if (!machine && ps4_scm_loader_locked())
+    {
+        ERR( "PWSCM no manager call: the loader lock is held (a DllMain)\\n" );
+        SetLastError( RPC_S_SERVER_UNAVAILABLE );
+        return NULL;
+    }
+#endif
+    __TRY
+    {
+        err = svcctl_OpenSCManagerW( machine, database, access, &handle );''','No service manager call under the loader lock (a DllMain): services.exe would wait for it.')
 # 04.79 (run-0122 of 20261125T182114Z: rpcss.exe, started by services.exe as a guest, called
 # StartServiceCtrlDispatcher, which made the whole title a Wine system process; with no user process left the server
 # ended it, "PWEXIT last thread aborted nb_threads=0", 10 s after boot): a service run as a guest leaves the title
@@ -8903,6 +9017,94 @@ revise('kernelbase','process','''        ERR( "PS4 guest module %p: other_thread
         InterlockedExchangePointer( (void **)&ps4_guest_exiting, NULL );
     }
     if (loader_locked) LdrUnlockLoaderLock( 0, loader_magic );''','The heap gate opens once the exiting guest\'s other threads are gone (05.91, W303 run-0094).')
+
+# W303 run-0237 (Skyrim SE): a launcher relaunched alone (base_taken64) is the title's main program. Its Play starts
+# SkyrimSE.exe as a guest and the launcher then exits, as it does on Windows; its ExitProcess ended the PS4 process
+# and the game with it (PWEXIT process_exit status=0, 11.6 s). On Windows the game outlives its launcher. Now the main
+# program of a title that runs alone (not explorer) waits in ExitProcess for the guests it started; the process ends
+# when the last one has ended. kernelbase keeps a named event set while no guest is live (conhost is not counted);
+# ntdll's RtlExitUserProcess waits on it only when it exists, which is never in explorer.
+revise('kernelbase','process','''/* at a guest's launch, before its EXE loads */''','''#ifdef _WIN64
+/* W303 run-0237: in a title that runs alone, an event set while no guest is live (ntdll RtlExitUserProcess waits on
+ * it before the main program's exit ends the process) */
+static void ps4_alone_guests_note(void)
+{
+    static const WCHAR explorer[] = L"\\\\explorer.exe";
+    static WCHAR event_name[] = L"\\\\BaseNamedObjects\\\\OrbisDeskAloneGuests";
+    static HANDLE event;
+    static LONG alone = -1;
+    UNICODE_STRING name;
+    OBJECT_ATTRIBUTES attr;
+    UINT i, live = 0;
+
+    if (alone < 0)
+    {
+        const UNICODE_STRING *image = &NtCurrentTeb()->Peb->ProcessParameters->ImagePathName;
+        const size_t length = image->Buffer ? image->Length / sizeof(WCHAR) : 0, tail = ARRAY_SIZE(explorer) - 1;
+
+        alone = !(length >= tail && !wcsnicmp( image->Buffer + length - tail, explorer, tail ));
+    }
+    if (!alone) return;
+    RtlAcquireSRWLockExclusive( &ps4_live_lock );
+    for (i = 0; i < ps4_live_count; i++) if (!ps4_live_guests[i]->console_host) live++;
+    if (!event)
+    {
+        RtlInitUnicodeString( &name, event_name );
+        InitializeObjectAttributes( &attr, &name, OBJ_OPENIF, 0, NULL );
+        if (NtCreateEvent( &event, EVENT_ALL_ACCESS, &attr, NotificationEvent, TRUE ) < 0) event = 0;
+    }
+    if (event)
+    {
+        if (live) NtResetEvent( event, NULL );
+        else NtSetEvent( event, NULL );
+    }
+    RtlReleaseSRWLockExclusive( &ps4_live_lock );
+}
+#else
+static void ps4_alone_guests_note(void) {}
+#endif
+
+/* at a guest's launch, before its EXE loads */''','W303 run-0237: an event that says whether a title that runs alone has live guests.')
+revise('kernelbase','process','''        ps4_cwd_taken = TRUE;
+    }
+    RtlReleaseSRWLockExclusive( &ps4_live_lock );
+}''','''        ps4_cwd_taken = TRUE;
+    }
+    RtlReleaseSRWLockExclusive( &ps4_live_lock );
+    ps4_alone_guests_note();  /* W303 run-0237 */
+}''','W303 run-0237: a guest\'s launch is noted for the main program\'s exit.')
+revise('kernelbase','process','''    RtlReleaseSRWLockExclusive( &ps4_live_lock );
+    if (restore && !ps4_cwd_launching)''','''    RtlReleaseSRWLockExclusive( &ps4_live_lock );
+    ps4_alone_guests_note();  /* W303 run-0237 */
+    if (restore && !ps4_cwd_launching)''','W303 run-0237: a guest\'s end is noted for the main program\'s exit.')
+revise('ntdll','loader','''    if (guest && guest[0]) ((void (WINAPI *)(void *, DWORD))guest[0])( guest, status );
+    RtlEnterCriticalSection( &loader_section );''','''    if (guest && guest[0]) ((void (WINAPI *)(void *, DWORD))guest[0])( guest, status );
+#ifdef _WIN64
+    /* W303 run-0237 (Skyrim SE): the main program of a title that runs alone (kernelbase ps4_alone_guests_note)
+     * waits for the guests it started, as a game outlives its launcher on Windows; the process then ends */
+    {
+        static WCHAR event_name[] = L"\\\\BaseNamedObjects\\\\OrbisDeskAloneGuests";
+        UNICODE_STRING name;
+        OBJECT_ATTRIBUTES attr;
+        LARGE_INTEGER zero;
+        HANDLE event;
+
+        RtlInitUnicodeString( &name, event_name );
+        InitializeObjectAttributes( &attr, &name, 0, 0, NULL );
+        if (!NtOpenEvent( &event, SYNCHRONIZE, &attr ))
+        {
+            zero.QuadPart = 0;
+            if (NtWaitForSingleObject( event, FALSE, &zero ) == STATUS_TIMEOUT)
+            {
+                ERR( "PWGUEST alone_exit status=%#lx: the main program waits for its guests\\n", (unsigned long)status );
+                NtWaitForSingleObject( event, FALSE, NULL );
+                ERR( "PWGUEST alone_exit status=%#lx: its guests ended\\n", (unsigned long)status );
+            }
+            NtClose( event );
+        }
+    }
+#endif
+    RtlEnterCriticalSection( &loader_section );''','W303 run-0237: the main program of a title that runs alone exits after its guests.')
 
 def build(arch,work,out):
     for folder in (work,out):folder.mkdir(parents=True,exist_ok=True)
