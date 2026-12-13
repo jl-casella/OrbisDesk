@@ -671,12 +671,25 @@ void DrawSettings(Painter& p, const SettingsView& view) {
   p.TextFit(98, 216, 16, kDim, view.subtitle, 400);
   p.Panel(510, 180, 1304, 740);
   p.Text(590, 222, 24, kAccent, "ORBISDESK & STEAM");
+  // The rows scroll inside the panel: at most kVisible of them, with the selected one kept in view, so the
+  // description below them stays inside the panel however many rows Settings has.
+  constexpr int kVisible = 7;
+  const int count = static_cast<int>(view.rows.size());
+  const int shown = std::min(count, kVisible);
+  const int first = std::clamp(view.selected - kVisible / 2, 0, std::max(0, count - kVisible));
   float y = 268;
-  for (std::size_t i = 0; i < view.rows.size(); ++i, y += 68) {
-    const auto& row = view.rows[i];
-    const bool sel = static_cast<int>(i) == view.selected;
+  for (int i = first; i < first + shown; ++i, y += 68) {
+    const auto& row = view.rows[static_cast<std::size_t>(i)];
+    const bool sel = i == view.selected;
     const std::string value = sel && row.choice ? "<  " + row.value + "  >" : row.value;
     p.Row(590, y, 1144, 58, row.label, value, sel ? 1 : 0, row.dim_value ? kDim : kAccent);
+  }
+  if (count > kVisible) {  // a scroll bar beside the rows
+    const float track = static_cast<float>(shown) * 68 - 10;
+    const float thumb = std::max(40.0f, track * static_cast<float>(shown) / static_cast<float>(count));
+    const float at = (track - thumb) * static_cast<float>(first) / static_cast<float>(count - kVisible);
+    sd_round(p.canvas(), 1748, 268, 6, track, 3, Alpha(kDim, 60));
+    sd_round(p.canvas(), 1748, 268 + at, 6, thumb, 3, kAccent);
   }
   y += 24;
   float used = 0;
