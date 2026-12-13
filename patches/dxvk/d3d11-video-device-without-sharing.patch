@@ -1,0 +1,18 @@
+--- a/src/d3d11/d3d11_main.cpp
++++ b/src/d3d11/d3d11_main.cpp
+@@ -51,6 +51,15 @@
+         return E_FAIL;
+     }
+     
++    // OrbisDesk: a device for video decoding needs shared resources (Unity's video player decodes on a second
++    // device and opens its frames on the first through IDXGIResource::GetSharedHandle). Without
++    // VK_KHR_external_memory_win32 no handle can be given, so the device is refused, as Wine merge request 11398 proposes
++    // for Wine bug 50277: the application decodes on the CPU instead.
++    if ((Flags & D3D11_CREATE_DEVICE_VIDEO_SUPPORT) && !dxvkAdapter->features().khrExternalMemoryWin32) {
++      Logger::err("D3D11InternalCreateDevice: D3D11_CREATE_DEVICE_VIDEO_SUPPORT refused: no shared resources");
++      return E_FAIL;
++    }
++
+     // Feature levels to probe if the
+     // application does not specify any.
+     std::array<D3D_FEATURE_LEVEL, 6> defaultFeatureLevels = {
