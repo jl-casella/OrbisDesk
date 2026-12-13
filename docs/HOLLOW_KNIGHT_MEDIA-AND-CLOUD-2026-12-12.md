@@ -1,5 +1,7 @@
 # Hollow Knight media and Cloud saves — 2026-12-12
 
+[English](HOLLOW_KNIGHT_MEDIA-AND-CLOUD-2026-12-12.md) | [Español](HOLLOW_KNIGHT_MEDIA-AND-CLOUD-2026-12-12-es.md)
+
 ## Video diagnosis
 
 The W303 logs and Unity player logs are from OrbisDesk. Unity reports
@@ -264,3 +266,17 @@ no shared-resource errors and no `0xc00d36c8`; Unity opened the cinematic,
 and the intro video played on the console. Unity warns that the video's colour
 primaries are unknown, which can shift colours slightly. A Stag ride has
 not been tested.
+
+## Review follow-up (#316)
+
+- `0008` stamps the first sample after a seek with the seek position, not
+  zero, when that sample has no timestamp (the position given to
+  `SetCurrentPosition` in 100 ns units; any other format resumes at zero as
+  before). Timestamps the demuxer gives are kept as they are.
+- `0008` no longer writes a sample's own zero or negative duration back over
+  the computed one: the reported duration is read into its own variable.
+- DXVK refuses `D3D11_CREATE_DEVICE_VIDEO_SUPPORT` only in Unity players
+  (`UnityPlayer.dll` loaded), so a program that asks for video support on the
+  device it renders with keeps getting that device.
+- Still to test: a nonzero seek, and WMV playback in DMC HD Collection, which
+  uses the same `winedmo` decoder.
