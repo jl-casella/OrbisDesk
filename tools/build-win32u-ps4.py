@@ -4009,6 +4009,159 @@ static BOOL ps5_GetCursorPos''','''    return processed != 0 || woken;
 }
 
 static BOOL ps5_GetCursorPos''','05.18: a drained wake socket re-arms the queue fd')
+# 06.26 (Prince of Persia from Big Picture, runs 278-305: OrbisDesk ended on the first pad input during the logos). In
+# Big Picture no Explorer window is ever active, so between the game's dialog and its main window's activation the
+# foreground is empty. Each thread that pulls input then called NtUserSetForegroundWindow: Explorer's desktop thread
+# and its tray thread, at once, for the 32-bit guest's window. Both deactivated their own thread
+# (set_active_window( 0 ) under the driver's event pull) and queued an activation to the game's thread, which was still
+# busy with its logos, so the foreground read empty again and the next input repeated it. Now one thread at a time
+# makes the window foreground, and the same window again only after a second; meanwhile the input goes to the window
+# as before. (The title itself died in the activation, not in its repetition: see 06.27 below.)
+revise('dlls/win32u/ps5drv.c','''static BOOL ps5_ProcessEvents( DWORD mask )''','''/* 06.26: one thread at a time gives the newest window the foreground, the same window again after a second */
+static LONG auto_foreground_owner;
+static HWND auto_foreground_hwnd;
+static DWORD auto_foreground_tick;
+
+static BOOL auto_foreground_claim( HWND hwnd )
+{
+    DWORD tid = GetCurrentThreadId(), now = NtGetTickCount();
+
+    if (InterlockedCompareExchange( &auto_foreground_owner, (LONG)tid, 0 )) return FALSE;
+    if (hwnd == auto_foreground_hwnd && now - auto_foreground_tick < 1000)
+    {
+        InterlockedExchange( &auto_foreground_owner, 0 );
+        return FALSE;
+    }
+    auto_foreground_hwnd = hwnd;
+    auto_foreground_tick = now;
+    return TRUE;
+}
+
+static void auto_foreground_release(void)
+{
+    InterlockedCompareExchange( &auto_foreground_owner, 0, (LONG)GetCurrentThreadId() );
+}
+
+static BOOL ps5_ProcessEvents( DWORD mask )''','06.26: one input thread at a time sets the foreground.')
+revise('dlls/win32u/ps5drv.c','''    if (!hwnd && (hwnd = last_shown_window()))
+    {''','''    if (!hwnd && (hwnd = last_shown_window()) && auto_foreground_claim( hwnd ))
+    {''','06.26: one input thread at a time sets the foreground.')
+revise('dlls/win32u/ps5drv.c','''    if (input_fd)
+    {
+        /* drain the wake pipe first''','''    auto_foreground_release();  /* 06.26: no-op unless this thread claimed it above */
+    if (input_fd)
+    {
+        /* drain the wake pipe first''','06.26: one input thread at a time sets the foreground.')
+# 06.27 (Prince of Persia from Big Picture, run 307: with 06.26 a single activation by the desktop thread still ended
+# OrbisDesk, so it was not the two threads at once). NtUserSetForegroundWindow for another thread's window first
+# deactivates the calling thread (set_active_window( 0 ): the CBT hook, WM_NCACTIVATE, WM_ACTIVATE and WM_ACTIVATEAPP
+# to its own windows, then its focus), and here that ran nested inside the driver's event pull, under the thread's own
+# message wait; the desktop thread never came back from it. When the game's own thread takes the foreground, as on
+# the desktop, that deactivation reaches Explorer later as a message, outside any pull. The pull now does the same:
+# the server gives the other thread's window the foreground and that thread activates it from its own queue. The
+# foreground is empty whenever this runs, so no window of this thread is foreground to deactivate.
+revise('dlls/win32u/ps5drv.c','''static void auto_foreground_release(void)''','''/* 06.27: another thread's window takes the foreground without activating anything inside this event pull */
+static void auto_foreground_set( HWND hwnd )
+{
+    BOOL ok, notify = FALSE;
+
+    if (get_window_thread( hwnd, NULL ) == GetCurrentThreadId())
+    {
+        NtUserSetForegroundWindow( hwnd );
+        return;
+    }
+    SERVER_START_REQ( set_foreground_window )
+    {
+        req->handle = wine_server_user_handle( hwnd );
+        req->internal = FALSE;
+        if ((ok = !wine_server_call( req ))) notify = reply->send_msg_new;
+    }
+    SERVER_END_REQ;
+    if (ok && notify)
+        NtUserMessageCall( hwnd, WM_WINE_SETACTIVEWINDOW, (WPARAM)hwnd, 0, 0, NtUserSendNotifyMessage, FALSE );
+}
+
+static void auto_foreground_release(void)''','06.27: the input pull leaves activation to the window thread.')
+revise('dlls/win32u/ps5drv.c','''        NtUserSetForegroundWindow( hwnd );
+    }
+    auto_foreground_release();''','''        auto_foreground_set( hwnd );
+    }
+    auto_foreground_release();''','06.27: the input pull leaves activation to the window thread.')
+# 06.29 (hardware, 06.27 runs 0312-0313: Prince of Persia from its tile). The separate process's window was drawn over
+# everything, always (native/pop_loader_spawn.h pw_hw_separate_draw), so its launcher's box sat over the running game,
+# and took the pointer there, while the keys went to the game. With the separate process on the title's own desktop
+# (native/pop_wine_child.c, 06.29), the box follows the foreground, as a window does on Windows:
+# - a new window of the separate process comes to the front once, as a program started by the one in front does
+#   (06.27's path: the server makes it foreground and its own thread, in its own process, activates it);
+# - where another process's window that has since become the foreground covers it (a game that took the foreground
+#   from it), it is not drawn and does not take the pointer; elsewhere it is. The foreground it replaced leaves it
+#   whole, as before 06.29: if the separate process could not be activated, its box stays on top, as it always was.
+# The check runs only when the foreground changes and while a separate window is shown; the title's own windows,
+# and every launch without a separate process, see no change.
+revise('dlls/win32u/ps5drv.c','''    auto_foreground_release();  /* 06.26: no-op unless this thread claimed it above */''',
+'''    auto_foreground_release();  /* 06.26: no-op unless this thread claimed it above */
+    separate_follow_foreground( hwnd );  /* 06.29 */''','06.29: the separate window follows the foreground.')
+revise('dlls/win32u/ps5drv.c','''static BOOL ps5_ProcessEvents( DWORD mask )''','''/* 06.29: the separate process's shown window, or 0, and whether it is drawn in front (native/pop_loader_spawn.h);
+ * weak defaults for links without the title (the separate process's own win32u, the diagnostic boot ELF) */
+unsigned long long pw_hw_separate_handle( void ) __attribute__((weak, visibility("default")));
+unsigned long long pw_hw_separate_handle( void ) { return 0; }
+void pw_hw_separate_cover( int covered, int left, int top, int right, int bottom ) __attribute__((weak, visibility("default")));
+void pw_hw_separate_cover( int covered, int left, int top, int right, int bottom )
+{ (void)covered; (void)left; (void)top; (void)right; (void)bottom; }
+
+static BOOL is_fronted( const HWND *fronted, HWND hwnd )
+{
+    UINT i;
+
+    for (i = 0; i < 8; i++) if (fronted[i] == hwnd) return TRUE;
+    return FALSE;
+}
+
+/* 06.29: the separate window comes to the front once, and is drawn in front except where another process's window
+ * that has taken the foreground since covers it. One input thread at a time (06.26's owner). */
+static void separate_follow_foreground( HWND foreground )
+{
+    static HWND seen, before, evaluated, fronted[8];  /* fronted: the windows already brought to the front once */
+    static UINT fronted_next;
+    HWND separate = (HWND)(ULONG_PTR)pw_hw_separate_handle();
+    DWORD separate_pid = 0, foreground_pid = 0;
+    RECT a, b, both = {0};
+    BOOL covered = FALSE;
+
+    if (!separate && !seen) return;
+    if (InterlockedCompareExchange( &auto_foreground_owner, (LONG)GetCurrentThreadId(), 0 )) return;
+    if (!separate) seen = 0;
+    else if (separate != seen && !is_fronted( fronted, separate ))
+    {
+        /* a new window: to the front; the foreground it replaces leaves it whole */
+        seen = separate;
+        fronted[fronted_next++ % ARRAY_SIZE(fronted)] = separate;
+        before = evaluated = foreground;
+        pw_hw_separate_cover( 0, 0, 0, 0, 0 );
+        if (foreground != separate) auto_foreground_set( separate );
+        fprintf( stderr, "PWSEP front hwnd=%p foreground=%p tid=%04x\\n", separate, foreground, (UINT)GetCurrentThreadId() );
+    }
+    else if (separate != seen || foreground != evaluated)
+    {
+        /* the foreground changed, or a window of it shown before is its top window again: covered as it says */
+        seen = separate;
+        evaluated = foreground;
+        if (foreground && foreground != separate && foreground != before && foreground != get_desktop_window())
+        {
+            get_window_thread( separate, &separate_pid );
+            get_window_thread( foreground, &foreground_pid );
+            if (foreground_pid != separate_pid && get_window_rect( separate, &a, get_thread_dpi() ) &&
+                get_window_rect( foreground, &b, get_thread_dpi() ) && intersect_rect( &both, &a, &b ))
+                covered = TRUE;
+        }
+        pw_hw_separate_cover( covered, both.left, both.top, both.right, both.bottom );
+        fprintf( stderr, "PWSEP covered=%d hwnd=%p foreground=%p rect=%d,%d-%d,%d\\n", covered, separate, foreground,
+                 (int)both.left, (int)both.top, (int)both.right, (int)both.bottom );
+    }
+    InterlockedCompareExchange( &auto_foreground_owner, 0, (LONG)GetCurrentThreadId() );
+}
+
+static BOOL ps5_ProcessEvents( DWORD mask )''','06.29: the separate window follows the foreground.')
 makefile=(UNIX/'Makefile').read_text().splitlines()
 def recipe(target):
     index=next((i for i,line in enumerate(makefile) if line.startswith(target+': ') and i+1<len(makefile)
