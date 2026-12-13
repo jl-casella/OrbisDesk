@@ -92,6 +92,9 @@ std::optional<OrbisDeskReleaseAsset> ParseOrbisDeskReleases(const std::string& b
   const auto json = steam::json::Parse(body, limits);
   if (!json || !json->is_array()) { *error = "GitHub release list could not be read"; return std::nullopt; }
   constexpr char tag_prefix[] = "orbisdesk-";
+  // GitHub orders releases by their commit's date, not by version, and one bad entry must not hide
+  // the others; every valid published release is considered and the highest version wins.
+  std::optional<OrbisDeskReleaseAsset> best;
   for (const auto& entry : json->array()) {
     if (!entry.is_object()) continue;
     const auto* draft = entry.Find("draft");
@@ -104,17 +107,17 @@ std::optional<OrbisDeskReleaseAsset> ParseOrbisDeskReleases(const std::string& b
     release.tag = tag->text();
     if (release.tag.size() != sizeof(tag_prefix) - 1 + 5 + 1 + 12 || release.tag[15] != '-') {
       *error = "The newest published OrbisDesk release has an invalid tag";
-      return std::nullopt;
+      continue;
     }
     release.version = release.tag.substr(sizeof(tag_prefix) - 1, 5);
-    if (!ValidOrbisVersion(release.version)) { *error = "The published OrbisDesk version is invalid"; return std::nullopt; }
+    if (!ValidOrbisVersion(release.version)) { *error = "The published OrbisDesk version is invalid"; continue; }
+    bool tag_ok = true;
     for (std::size_t i = 16; i < release.tag.size(); ++i)
-      if (!isxdigit(static_cast<unsigned char>(release.tag[i]))) {
-        *error = "The published OrbisDesk release tag is invalid";
-        return std::nullopt;
-      }
+      if (!isxdigit(static_cast<unsigned char>(release.tag[i]))) tag_ok = false;
+    if (!tag_ok) { *error = "The published OrbisDesk release tag is invalid"; continue; }
     const auto* assets = entry.Find("assets");
-    if (!assets || !assets->is_array()) { *error = "The published OrbisDesk release has no package assets"; return std::nullopt; }
+    if (!assets || !assets->is_array()) { *error = "The published OrbisDesk release has no package assets"; continue; }
+    bool found = false;
     for (const auto& asset : assets->array()) {
       if (!asset.is_object()) continue;
       const auto* name = asset.Find("name");
@@ -130,21 +133,25 @@ std::optional<OrbisDeskReleaseAsset> ParseOrbisDeskReleases(const std::string& b
       if (!release.size || release.size > (8ull << 30) || release.sha256.size() != 64 || release.url != expected ||
           !AllowedReleaseHost(release.url)) {
         *error = "The published OrbisDesk package is missing its size, checksum, or expected download URL";
-        return std::nullopt;
+        break;
       }
+      bool sum_ok = true;
       for (char& c : release.sha256) {
-        if (!isxdigit(static_cast<unsigned char>(c))) {
-          *error = "The published OrbisDesk package checksum is invalid";
-          return std::nullopt;
-        }
+        if (!isxdigit(static_cast<unsigned char>(c))) sum_ok = false;
         c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
       }
-      return release;  // GitHub returns releases newest first; only the newest published OrbisDesk release is eligible.
+      if (!sum_ok) { *error = "The published OrbisDesk package checksum is invalid"; break; }
+      found = true;
+      break;
     }
-    *error = "The newest published OrbisDesk release has no OrbisDesk.pkg asset";
-    return std::nullopt;
+    if (!found) {
+      if (error->empty()) *error = "The newest published OrbisDesk release has no OrbisDesk.pkg asset";
+      continue;
+    }
+    if (!best || release.version > best->version) best = release;
   }
-  *error = "No published OrbisDesk release was found";
+  if (best) { error->clear(); return best; }
+  if (error->empty()) *error = "No published OrbisDesk release was found";
   return std::nullopt;
 }
 
@@ -152,7 +159,7 @@ steam::HttpResponse ReleaseGet(steam::HttpClient& http, const std::string& url, 
                                std::size_t limit) {
   steam::HttpRequest request;
   request.url = url;
-  request.timeout_ms = 30'000;
+  request.timeout_ms = 120'000;  // a 4 MiB range on slow Wi-Fi
   request.max_response_bytes = limit;
   request.headers = {{"User-Agent", "OrbisDesk"}, {"Accept", "application/octet-stream"}};
   if (!range.empty()) request.headers.emplace_back("Range", "bytes=" + range);
@@ -230,6 +237,18 @@ void DownloadOrbisDeskRelease(steam::HttpClient& http, const OrbisDeskReleaseAss
   }
   const std::string path = "/data/pkg/OrbisDesk-" + release.version + "-" + release.tag.substr(release.tag.size() - 12) + ".pkg";
   const std::string part = path + ".part";
+  {
+    struct stat existing{};
+    bool reuse_ok = false;
+    if (stat(path.c_str(), &existing) == 0 && S_ISREG(existing.st_mode) &&
+        static_cast<std::uint64_t>(existing.st_size) == release.size && Sha256Hex(path, &reuse_ok) == release.sha256 && reuse_ok) {
+      SetReleaseUpdate([&](ReleaseUpdateSnapshot& s) {
+        s.phase = ReleaseUpdatePhase::kDownloaded; s.path = path; s.size = release.size; s.done = release.size;
+      });
+      steam_ui_poke();
+      return;
+    }
+  }
   int fd = open(part.c_str(), O_CREAT | O_RDWR | O_NOFOLLOW, 0666);
   if (fd < 0) { ReleaseUpdateFailed("Cannot create the package download in /data/pkg"); return; }
   struct stat info{};
@@ -371,6 +390,7 @@ bool StartReleaseUpdateJob(const std::string& ca, bool download) {
     const auto state = ReleaseUpdateStatus();
     if (state.phase != ReleaseUpdatePhase::kAvailable) { delete job; release_update.busy = false; return false; }
     job->asset = {state.version, state.tag, state.url, state.sha256, state.size};
+    SetReleaseUpdate([](ReleaseUpdateSnapshot& s) { s.phase = ReleaseUpdatePhase::kDownloading; s.done = 0; });
   } else {
     SetReleaseUpdate([](ReleaseUpdateSnapshot& s) { s.phase = ReleaseUpdatePhase::kChecking; s.error.clear(); });
   }
