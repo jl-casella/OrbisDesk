@@ -20,7 +20,7 @@ SOURCE=ROOT/'.deps/dxvk/source'
 SOURCE_COMMIT='c3dd74be6baec53786d4e064a572185b70347a17'
 TQ_PATCH=ROOT/'patches/dxvk/67dba69-tq-fullscreen.patch'
 VIDEO_PATCH=ROOT/'patches/dxvk/d3d11-video-device-without-sharing.patch'
-VIDEO_MARKER=b'D3D11_CREATE_DEVICE_VIDEO_SUPPORT refused: no shared resources'
+VIDEO_MARKER=b'D3D11InternalCreateDevice: D3D11_CREATE_DEVICE_VIDEO_SUPPORT refused: no shared resources'
 DLLS=('d3d8.dll','d3d9.dll','d3d10core.dll','d3d11.dll','dxgi.dll')
 # W197 (W195: no MangoHud on DXVK): DXVK 2.7.1 takes vkGetInstanceProcAddr from the first of
 # "winevulkan.dll" and "vulkan-1.dll" that loads (src/vulkan/vulkan_loader.cpp, a fixed list), so
@@ -154,7 +154,10 @@ def build_video_d3d11():
     subprocess.run([str(meson),'install','-C',str(build)],check=True,env=env)
     dll=prefix/'bin/d3d11.dll'
     if not dll.is_file():raise SystemExit('DXVK did not install its x64 d3d11.dll')
-    if VIDEO_MARKER not in dll.read_bytes():raise SystemExit('Rebuilt DXVK x64 d3d11.dll lacks the video device patch')
+    # GCC builds this message from 8-byte immediates in the code, not one string: look for those, in order
+    data=dll.read_bytes();pieces=[VIDEO_MARKER[i:i+8] for i in range(0,len(VIDEO_MARKER)-7,8)]
+    if VIDEO_MARKER not in data and not all(piece in data for piece in pieces):
+        raise SystemExit('Rebuilt DXVK x64 d3d11.dll lacks the video device patch')
     imports=subprocess.check_output(['x86_64-w64-mingw32-objdump','-p',str(dll)],text=True)
     if 'winpthread' in imports.lower():
         raise SystemExit('Rebuilt DXVK x64 d3d11.dll unexpectedly imports winpthread')
