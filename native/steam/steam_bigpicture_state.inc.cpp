@@ -258,10 +258,13 @@ void DownloadOrbisDeskRelease(steam::HttpClient& http, const OrbisDeskReleaseAss
     if (ftruncate(fd, 0) != 0) { close(fd); ReleaseUpdateFailed("Cannot reset the partial package"); return; }
     done = 0;
   }
-  struct statvfs space{};
-  if (statvfs("/data/pkg", &space) != 0 ||
-      static_cast<std::uint64_t>(space.f_bavail) * static_cast<std::uint64_t>(space.f_frsize) <
-          release.size - done + (64ull << 20)) {
+  // statvfs in this title's sandbox can return 0 without filling the struct
+  // (#302), which read as no free space. Measure as the Steam installer does; a reading that can't be made
+  // doesn't stop the download, and a drive that really is full fails the write instead.
+  const auto space = orbisdesk::MeasureFreeSpace("/data/pkg");
+  if (!space.ok) {
+    note("PWSTEAM release-update free_space unknown %s", space.detail.c_str());
+  } else if (space.bytes < release.size - done + (64ull << 20)) {
     close(fd);
     ReleaseUpdateFailed("Not enough free space in /data/pkg for this package");
     return;
