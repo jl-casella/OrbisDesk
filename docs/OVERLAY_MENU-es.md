@@ -71,7 +71,7 @@ Los colores son los del cliente de Steam: página `#1b2838`, franja `#171a21`, r
 | | DLL OVERRIDES: un preset y cada DLL en Wine o nativa | acción: una pantalla con las DLL del programa | por programa, `AppDefaults\<exe>\DllOverrides`, como winecfg (desde su próximo inicio) |
 | | CURSOR AL BOTÓN DEL DIÁLOGO: al abrirse un mensaje o diálogo, el cursor salta a su botón predeterminado (Aceptar, Sí; si no, el primer botón) y uno modal lo devuelve al cerrarse, si sigue sobre el diálogo. Encendido por defecto, para todos los programas, por encima del SPI_SETSNAPTODEFBUTTON de cada programa; se lee al abrirse cada diálogo (#215) | interruptor | `snaptobutton=off` (encendido no escribe línea) |
 | | COMPARTIR AJUSTES | acción: un código QR con los ajustes del perfil elegido para un reporte de compatibilidad | `C:\orbis\compat\<exe>.txt` (solo lectura) |
-| | IDIOMA: español, inglés, al pie de la sección | deslizador | `lang=` |
+| | IDIOMA: español, inglés, turco, al pie de la sección | deslizador | `lang=` |
 | STEAM (05.83) | MODO DE INICIO: directo, emulador de Steam API, emulación completa, ColdClient + SteamStub, Steam de Valve (Online) | deslizador | por juego de Steam, `.orbisdesk-launch-mode.txt` en su carpeta, que escribe el cliente de Steam al cerrar el juego |
 | | STEAM BIG PICTURE (05.86: solo acá) | acción | no |
 | SALIR | CERRAR EL PROGRAMA (VOLVER AL ESCRITORIO para un programa que corre solo) | acción | no |

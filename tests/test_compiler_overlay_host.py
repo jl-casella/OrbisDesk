@@ -25,11 +25,11 @@ code=r'''
 #include "pw_overlay_profiles.h"
 static struct pw_profiles profile_history;
 #define CONFIG_FILE "overlay.ini"
-enum {LANG_ES,LANG_EN,LANGS,STRINGS=1,CURSOR_GAME=0,CURSOR_ALWAYS=1,CURSOR_HIDDEN=2,CURSOR_MODES=3,CURSOR_SAVED=64,FPS_DEFAULT=30,FPS_CHOICES=4,TYPES=2};
+enum {LANG_ES,LANG_EN,LANG_TR,LANGS,STRINGS=1,CURSOR_GAME=0,CURSOR_ALWAYS=1,CURSOR_HIDDEN=2,CURSOR_MODES=3,CURSOR_SAVED=64,FPS_DEFAULT=30,FPS_CHOICES=4,TYPES=2};
 enum {S_T_COMPILER_NO_PROGRAM=1,S_T_COMPILER_FAILED,S_T_COMPILER_SAVED};
-static const char *lang_words[]={"es","en"},*cursor_words[]={"game","always","hidden"},*fps_words[]={"off","30","60","auto"},*type_words[]={"generic","x360"};
+static const char *lang_words[]={"es","en","tr"},*cursor_words[]={"game","always","hidden"},*fps_words[]={"off","30","60","auto"},*type_words[]={"generic","x360"};
 static const int fps_values[]={0,30,60,-1};
-static const char *strings[2][1]={{"es"},{"en"}};
+static const char *strings[3][1]={{"es"},{"en"},{"tr"}};
 static struct {char name[64];int mode,stretch,fps,fg,pad,swapsticks,swapbuttons,rsmouse;} cursor_saved[64];
 static int cursor_saved_count,compiler_choice,compiler_saved,lang,lang_choice,toast,snap_off;
 static char cursor_program[64];
@@ -58,6 +58,7 @@ int main(void){
  assert(strstr(text,"\nsnaptobutton=off\n"));
  snap_off=0;load();assert(snap_off&&lang==LANG_EN&&cursor_saved[cursor_slot("game.exe",0)].fps==60);
  snap_off=0;assert(save_config(LANG_EN));load();assert(!snap_off);
+ assert(save_config(LANG_TR));load();assert(lang==LANG_TR);
  puts("PASS: retired compiler rows ignored without slot exhaustion, removed on save; language, FPS, FG, input and cursor preserved; failed atomic save preserves disk; snap to dialog button round-trips");
 }
 '''
