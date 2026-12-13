@@ -284,6 +284,7 @@ std::string ReleaseUpdateValue(const ReleaseUpdateSnapshot& update) {
     case ReleaseUpdatePhase::kNoRelease: return "NO RELEASE";
     case ReleaseUpdatePhase::kAvailable: return update.version + " AVAILABLE";
     case ReleaseUpdatePhase::kDownloading:
+      if (update.size && update.done >= update.size) return "VERIFYING...";  // the SHA-256 of the whole package
       return update.size ? std::to_string(update.done * 100 / update.size) + "%" : "DOWNLOADING...";
     case ReleaseUpdatePhase::kDownloaded: return "DOWNLOADED";
     case ReleaseUpdatePhase::kFailed: return "RETRY CHECK";
@@ -310,6 +311,10 @@ void DescribeReleaseUpdate(const ReleaseUpdateSnapshot& update, bp::SettingsView
       view->detail = "Version " + update.version + " is available (" + Size(update.size) + "). Press X to download it to /data/pkg.";
       break;
     case ReleaseUpdatePhase::kDownloading:
+      if (update.size && update.done >= update.size) {
+        view->detail = "Checking the downloaded " + update.version + " package's SHA-256. This takes about a minute.";
+        break;
+      }
       view->detail = "Downloading " + update.version + ": " + Size(update.done) + " of " + Size(update.size) +
                      " to /data/pkg. The package is SHA-256 verified; it will not install itself.";
       break;

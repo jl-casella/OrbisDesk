@@ -232,18 +232,32 @@ void ReleaseUpdateFailed(const std::string& message) {
 
 void DownloadOrbisDeskRelease(steam::HttpClient& http, const OrbisDeskReleaseAsset& release) {
   if (mkdir("/data/pkg", 0777) != 0 && errno != EEXIST) { ReleaseUpdateFailed("Cannot create /data/pkg"); return; }
-  struct stat directory{};
-  if (stat("/data/pkg", &directory) != 0 || !S_ISDIR(directory.st_mode)) {
-    ReleaseUpdateFailed("/data/pkg is not a directory");
-    return;
+  // The SDK libc's struct stat is not the PS4 kernel's (steam_nonsteam.cpp): no stat()/fstat() field is read
+  // here. A directory is checked by opening it as one, and file sizes come from lseek.
+  {
+    const int directory = open("/data/pkg", O_RDONLY | O_DIRECTORY);
+    if (directory < 0) { ReleaseUpdateFailed("/data/pkg is not a directory"); return; }
+    close(directory);
   }
   const std::string path = "/data/pkg/OrbisDesk-" + release.version + "-" + release.tag.substr(release.tag.size() - 12) + ".pkg";
   const std::string part = path + ".part";
   {
-    struct stat existing{};
+    // a package already downloaded and verified is not fetched again
     bool reuse_ok = false;
-    if (stat(path.c_str(), &existing) == 0 && S_ISREG(existing.st_mode) &&
-        static_cast<std::uint64_t>(existing.st_size) == release.size && Sha256Hex(path, &reuse_ok) == release.sha256 && reuse_ok) {
+    const int existing_fd = open(path.c_str(), O_RDONLY | O_NOFOLLOW);
+    const off_t existing_size = existing_fd >= 0 ? lseek(existing_fd, 0, SEEK_END) : -1;
+    const bool present = existing_size >= 0 && static_cast<std::uint64_t>(existing_size) == release.size;
+    if (existing_fd >= 0) close(existing_fd);
+    if (present) {  // VERIFYING... while the package already in /data/pkg is checked
+      SetReleaseUpdate([&](ReleaseUpdateSnapshot& s) { s.size = release.size; s.done = release.size; });
+      steam_ui_poke();
+    }
+    const std::string existing_sum = present ? Sha256Hex(path, &reuse_ok) : std::string();
+    if (existing_fd >= 0)
+      note("PWSTEAM release-update existing package size=%lld present=%d verified=%d",
+           static_cast<long long>(existing_size), present ? 1 : 0,
+           reuse_ok && existing_sum == release.sha256 ? 1 : 0);
+    if (present && reuse_ok && existing_sum == release.sha256) {
       SetReleaseUpdate([&](ReleaseUpdateSnapshot& s) {
         s.phase = ReleaseUpdatePhase::kDownloaded; s.path = path; s.size = release.size; s.done = release.size;
       });
@@ -253,9 +267,9 @@ void DownloadOrbisDeskRelease(steam::HttpClient& http, const OrbisDeskReleaseAss
   }
   int fd = open(part.c_str(), O_CREAT | O_RDWR | O_NOFOLLOW, 0666);
   if (fd < 0) { ReleaseUpdateFailed("Cannot create the package download in /data/pkg"); return; }
-  struct stat info{};
-  if (fstat(fd, &info) != 0 || !S_ISREG(info.st_mode)) { close(fd); ReleaseUpdateFailed("Package partial file is invalid"); return; }
-  std::uint64_t done = static_cast<std::uint64_t>(info.st_size);
+  const off_t part_size = lseek(fd, 0, SEEK_END);
+  if (part_size < 0) { close(fd); ReleaseUpdateFailed("Package partial file is invalid"); return; }
+  std::uint64_t done = static_cast<std::uint64_t>(part_size);
   if (done > release.size) {
     if (ftruncate(fd, 0) != 0) { close(fd); ReleaseUpdateFailed("Cannot reset the partial package"); return; }
     done = 0;
@@ -276,6 +290,9 @@ void DownloadOrbisDeskRelease(steam::HttpClient& http, const OrbisDeskReleaseAss
   SetReleaseUpdate([&](ReleaseUpdateSnapshot& s) {
     s.phase = ReleaseUpdatePhase::kDownloading; s.path = path; s.size = release.size; s.done = done;
   });
+  note("PWSTEAM release-update download from=%llu of=%llu", static_cast<unsigned long long>(done),
+       static_cast<unsigned long long>(release.size));
+  steam_ui_poke();
   while (done < release.size) {
     if (target.empty() || done % (32ull << 20) == 0) {
       std::string error;
@@ -325,6 +342,7 @@ void DownloadOrbisDeskRelease(steam::HttpClient& http, const OrbisDeskReleaseAss
     SetReleaseUpdate([&](ReleaseUpdateSnapshot& s) { s.done = done; });
   }
   close(fd);
+  steam_ui_poke();  // the row shows VERIFYING... while the whole package is hashed
   bool hash_ok = false;
   const std::string actual = Sha256Hex(part, &hash_ok);
   if (!hash_ok || actual != release.sha256) {
@@ -395,7 +413,7 @@ bool StartReleaseUpdateJob(const std::string& ca, bool download) {
     const auto state = ReleaseUpdateStatus();
     if (state.phase != ReleaseUpdatePhase::kAvailable) { delete job; release_update.busy = false; return false; }
     job->asset = {state.version, state.tag, state.url, state.sha256, state.size};
-    SetReleaseUpdate([](ReleaseUpdateSnapshot& s) { s.phase = ReleaseUpdatePhase::kDownloading; s.done = 0; });
+    SetReleaseUpdate([](ReleaseUpdateSnapshot& s) { s.phase = ReleaseUpdatePhase::kDownloading; s.size = 0; s.done = 0; });  // "DOWNLOADING..." until the worker reads the partial file
   } else {
     SetReleaseUpdate([](ReleaseUpdateSnapshot& s) { s.phase = ReleaseUpdatePhase::kChecking; s.error.clear(); });
   }
