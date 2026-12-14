@@ -182,7 +182,12 @@ static const char *sip_padmap_key(const char *steam, char *letter)
         {"LEFT_CONTROL", "ctrl"}, {"RIGHT_CONTROL", "ctrl"}, {"CONTROL", "ctrl"}, {"LEFT_ALT", "alt"},
         {"RIGHT_ALT", "alt"}, {"ALT", "alt"}, {"UP_ARROW", "up"}, {"DOWN_ARROW", "down"}, {"LEFT_ARROW", "left"},
         {"RIGHT_ARROW", "right"}, {"HOME", "home"}, {"END", "end"}, {"PAGE_UP", "pageup"}, {"PAGE_DOWN", "pagedown"},
-        {"INSERT", "insert"}, {"DELETE", "delete"}};
+        {"INSERT", "insert"}, {"DELETE", "delete"}, {"COMMA", "comma"}, {"PERIOD", "period"},
+        {"LEFT_BRACKET", "bracket_left"}, {"RIGHT_BRACKET", "bracket_right"}, {"SEMICOLON", "semicolon"},
+        {"SINGLE_QUOTE", "quote"}, {"APOSTROPHE", "quote"}, {"FORWARD_SLASH", "slash"}, {"SLASH", "slash"},
+        {"BACKSLASH", "backslash"}, {"BACK_SLASH", "backslash"}, {"DASH", "minus"}, {"MINUS", "minus"},
+        {"EQUALS", "equals"}, {"BACK_TICK", "grave"}, {"BACKTICK", "grave"}, {"GRAVE", "grave"},
+        {"CAPSLOCK", "capslock"}, {"CAPS_LOCK", "capslock"}};
     for (unsigned i = 0; i < sizeof(names) / sizeof(names[0]); i++)
         if (sip_same(steam, names[i][0])) return names[i][1];
     if (steam[0] && !steam[1] && ((steam[0] >= 'A' && steam[0] <= 'Z') || (steam[0] >= 'a' && steam[0] <= 'z') ||

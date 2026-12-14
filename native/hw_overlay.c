@@ -2157,7 +2157,7 @@ static const char *const map_labels[LANGS][MAPS]={
                "TOUCHPAD CLICK","SHARE"}};
 /* the key picker, a keyboard of 13 columns: each key's profile name, its label (a string id, or text when -1) and
  * its width in columns; every row fills the 13. The last two rows are the mouse's buttons and wheel */
-enum {PICK_COLS=13,PICK_ROWS=9,PICK_ROW_KEYS=14};
+enum {PICK_COLS=13,PICK_ROWS=11,PICK_ROW_KEYS=14};
 struct pick_key {const char *name,*text;int label,cols;};
 static const struct pick_key pick_rows[PICK_ROWS][PICK_ROW_KEYS]={
     {{"escape","ESC",-1,1},{"f1","F1",-1,1},{"f2","F2",-1,1},{"f3","F3",-1,1},{"f4","F4",-1,1},{"f5","F5",-1,1},
@@ -2171,6 +2171,12 @@ static const struct pick_key pick_rows[PICK_ROWS][PICK_ROW_KEYS]={
      {"j","J",-1,1},{"k","K",-1,1},{"l","L",-1,1},{"enter",NULL,S_KEY_ENTER,2}},
     {{"shift",NULL,S_KEY_SHIFT,3},{"z","Z",-1,1},{"x","X",-1,1},{"c","C",-1,1},{"v","V",-1,1},{"b","B",-1,1},
      {"n","N",-1,1},{"m","M",-1,1},{"insert","INS",-1,1},{"home",NULL,S_KEY_HOME,2}},
+    /* punctuation (hw_pad.c profile_vk), US layout */
+    {{"grave","`",-1,1},{"minus","-",-1,1},{"equals","=",-1,1},{"bracket_left","[",-1,1},{"bracket_right","]",-1,1},
+     {"backslash","\\",-1,1},{"semicolon",";",-1,1},{"quote","'",-1,1},{"comma",",",-1,1},{"period",".",-1,1},
+     {"slash","/",-1,1},{"capslock","CAPS",-1,2}},
+    {{"lctrl","LCTRL",-1,2},{"rctrl","RCTRL",-1,2},{"lshift","LSHIFT",-1,2},{"rshift","RSHIFT",-1,2},
+     {"lalt","LALT",-1,2},{"ralt","RALT",-1,3}},
     {{"alt","ALT",-1,2},{"space",NULL,S_KEY_SPACE,5},{"pageup",NULL,S_KEY_PGUP,2},{"pagedown",NULL,S_KEY_PGDN,2},
      {"end",NULL,S_KEY_END,2}},
     {{"up",NULL,S_KEY_UP,3},{"down",NULL,S_KEY_DOWN,3},{"left",NULL,S_KEY_LEFT,3},{"right",NULL,S_KEY_RIGHT,4}},

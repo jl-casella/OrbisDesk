@@ -86,6 +86,7 @@ square = r
 triangle = space
 l1 = f
 options = escape
+touchpad = period
 l2 = mouse_right
 r2 = mouse_left
 up = 1
@@ -187,7 +188,7 @@ with tempfile.TemporaryDirectory() as tmp:
                    check=True)
     run = subprocess.run([str(d / 'check'), str(d / 'layout.vdf'), str(d / 'padmap.ini'), str(d / 'gamepad.vdf'),
                           *[str(d / (name + '.vdf')) for name in MALFORMED]], check=True, capture_output=True, text=True)
-    assert run.stdout.splitlines() == ['mapped=19 skipped=3', 'checks ok'], run.stdout
+    assert run.stdout.splitlines() == ['mapped=20 skipped=2', 'checks ok'], run.stdout
     got = (d / 'padmap.ini').read_text()
     assert got == EXPECTED, got
 print('PASS Steam Input layouts to pad maps: the plain bindings, skipped parts, gamepad-only and malformed layouts, paths')
