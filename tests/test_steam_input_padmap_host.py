@@ -97,9 +97,9 @@ stick_up = w
 stick_down = s
 stick_left = a
 stick_right = d
-l3 = shift
+l3 = lshift
 rstick = mouse
-r3 = ctrl
+r3 = lctrl
 '''
 
 GAMEPAD_ONLY = '''"controller_mappings" { "title" "Gamepad" "group" { "id" "0" "mode" "four_buttons" %s }

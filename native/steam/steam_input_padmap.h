@@ -178,9 +178,9 @@ static const char *sip_padmap_key(const char *steam, char *letter)
 {
     static const char *const names[][2] = {
         {"SPACE", "space"}, {"RETURN", "enter"}, {"ENTER", "enter"}, {"ESCAPE", "escape"}, {"TAB", "tab"},
-        {"BACKSPACE", "backspace"}, {"LEFT_SHIFT", "shift"}, {"RIGHT_SHIFT", "shift"}, {"SHIFT", "shift"},
-        {"LEFT_CONTROL", "ctrl"}, {"RIGHT_CONTROL", "ctrl"}, {"CONTROL", "ctrl"}, {"LEFT_ALT", "alt"},
-        {"RIGHT_ALT", "alt"}, {"ALT", "alt"}, {"UP_ARROW", "up"}, {"DOWN_ARROW", "down"}, {"LEFT_ARROW", "left"},
+        {"BACKSPACE", "backspace"}, {"LEFT_SHIFT", "lshift"}, {"RIGHT_SHIFT", "rshift"}, {"SHIFT", "shift"},
+        {"LEFT_CONTROL", "lctrl"}, {"RIGHT_CONTROL", "rctrl"}, {"CONTROL", "ctrl"}, {"LEFT_ALT", "lalt"},
+        {"RIGHT_ALT", "ralt"}, {"ALT", "alt"}, {"UP_ARROW", "up"}, {"DOWN_ARROW", "down"}, {"LEFT_ARROW", "left"},
         {"RIGHT_ARROW", "right"}, {"HOME", "home"}, {"END", "end"}, {"PAGE_UP", "pageup"}, {"PAGE_DOWN", "pagedown"},
         {"INSERT", "insert"}, {"DELETE", "delete"}, {"COMMA", "comma"}, {"PERIOD", "period"},
         {"LEFT_BRACKET", "bracket_left"}, {"RIGHT_BRACKET", "bracket_right"}, {"SEMICOLON", "semicolon"},
