@@ -61,6 +61,7 @@ The colours are the Steam client's: page `#1b2838`, band `#171a21`, highlight `#
 | GRAPHICS | RENDERER: DXVK or wined3d, Vulkan or OpenGL | slider | per 32-bit program, Wine's registry (from its next start) |
 | | DXVK VERSION: 2.7.1 (default), 3.1.1 (experimental), 2.7.1 ASYNC or 3.1.1 ASYNC | dropdown | per program, `dxvk.<exe>=`, next start |
 | | STRETCH | toggle | per program, `stretch.<exe>=on` |
+| | SCALING: sharp (nearest, as before), smooth (bilinear), FSR, FSR+ ([scaling](SCALING.md)) | slider | per program, `scaler.<exe>=` |
 | CONTROLS | CONTROLLER: generic, Xbox 360, Xbox One, DualSense | slider | per program, `pad.<exe>=` |
 | | SWAP STICKS | toggle | per program, `swapsticks.<exe>=on` |
 | | SWAP A/B AND X/Y | toggle | per program, `swapbuttons.<exe>=on` |
