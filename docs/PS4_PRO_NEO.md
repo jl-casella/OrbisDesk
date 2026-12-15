@@ -1,0 +1,81 @@
+# PS4 Pro (Neo) mode
+
+[English](PS4_PRO_NEO.md) | [Español](PS4_PRO_NEO-es.md)
+
+Status: **off by default; the experimental build hangs the GPU in a game** ([#354](https://github.com/jl-casella/OrbisDesk/issues/354)). The released package does not set the Neo bit, so a PS4 Pro keeps running OrbisDesk in base mode, as before. No performance claim is made: the FPS comparison was not run, because the hang below makes Neo mode unusable first.
+
+Results are from one console: PS4 Pro (Baikal), firmware 12.50, GoldHEN, test builds 06.52–06.56 (local, based on `dev`).
+
+## What changed
+
+- `tools/orbis_package.py` takes an `attribute` argument for the `param.sfo` `ATTRIBUTE` field and defines `SFO_ATTRIBUTE_NEO = 0x00800000` (bit 23). The default stays `0`.
+- `tools/build-wine-hardware.py --neo` sets that bit; without the flag the package is unchanged. The manifest records `sfo_neo`.
+- `native/wine_hardware.c` writes one `PWNEO` line per start to the run log, after the Vulkan probe:
+
+```text
+W303 PWNEO model=pro authentic_neo=1 has_neo=1 neo_mode=1 soc=0x740f10 cpu_hz=2100000000 gpu_hz=911000000 dmem=5368709120 cu=unread radv_cu=18 radv_se=2
+```
+
+| Field | Source | Meaning |
+| --- | --- | --- |
+| `model` / `authentic_neo` | `sceKernelIsAuthenticNeo()` | `pro` (1) on PS4 Pro hardware, `base` (0) on a base PS4 |
+| `has_neo` | `sceKernelHasNeoMode()` | Raw value; recorded, not interpreted |
+| `neo_mode` | `sceKernelIsNeoMode()` | 1 when this process runs in Neo mode |
+| `soc` | `sceKernelGetMainSocId()` | Raw SoC id |
+| `cpu_hz` | `sceKernelGetCpuFrequency()` | Reported CPU frequency |
+| `gpu_hz` | `sceGnmGetGpuCoreClockFrequency()`, looked up in the GNM module RADV loaded | GPU clock; `-1` if the module or symbol was not found |
+| `dmem` | `sceKernelGetDirectMemorySize()` | Direct memory the title gets |
+| `cu` | — | The active CU count cannot be read from an application, so it is `unread` |
+| `radv_cu`, `radv_se` | constants | What RADV is told (see below) |
+
+- `native/hw_sink_gpu/hw_sink_gpu.c` and `platform/ps4/pw_wine_sink_ps4.c`: in Neo mode only, the desktop is still composed at 1280x720, and the GPU scales each finished frame into a VideoOut buffer of the output's size before the flip (see "Display").
+
+## Measured on the Pro
+
+| Build | Neo bit | PWNEO | Result |
+| --- | --- | --- | --- |
+| 06.52 | yes | `model=pro neo_mode=1 gpu_hz=911000000 dmem=5368709120` | Black screen: every flip failed |
+| 06.55 | yes | same | Desktop, Steam and overlay OK; **NFS Most Wanted from Big Picture hung the GPU** |
+| 06.56 | no | `model=pro neo_mode=0 gpu_hz=800000000 dmem=4831838208` | The same NFS Most Wanted start from Big Picture worked |
+
+The bit alone puts a Pro in Neo mode: GPU clock 911 MHz instead of 800 MHz, and 512 MiB more direct memory.
+
+### Display
+
+In Neo mode the output was 1920x1080, and `sceVideoOutSubmitFlip` of a 1280x720 buffer failed with `0x8029001C` in every pixel format tried (`A8R8G8B8_SRGB`, `A8B8G8R8_SRGB`, `A2R10G10B10`). The same formats at 1920x1080 flipped. In base mode the console scales a 720p buffer itself; in Neo mode it does not. So in Neo mode the sink registers two 1920x1080 linear buffers and blits (`vkCmdBlitImage`, linear filter) the finished 720p frame, cursor and overlay included, into the one it flips.
+
+RADV builds its blit shaders on the first blit. Built on the sink's presenting thread, its compiler overflowed that thread's small stack (SIGSEGV in `nir_opt_varyings`, 06.54), so one blit is done when the buffers are created, on the thread that builds the sink's other pipelines (`PWSINK neo scanout_warm rc=0`).
+
+Known limit: if the GPU path fails (`PWSINK gpu_draw_failed: CPU copy from now on`), the CPU copy draws only into the 720p buffers, so in Neo mode the screen freezes on its last frame. That happened after the hang below.
+
+### The GPU hang
+
+With the Neo bit, NFS Most Wanted (32-bit, DXVK) started from Big Picture hung the GPU on its first draws: `radv/ps4: GPU hang? waiting for 4, completed 3, submitted 5`, with a hang report whose last indirect buffer has draws and a `WRITE_DATA` that never ran. Without the bit, the same start worked. That is one run each; the cause is not known. The likely suspect is RADV's description of the GPU (next section): in Neo mode the hardware has more shader engines than RADV programs for.
+
+### Base mode cannot be asked for
+
+`sceKernelSwitchToBaseMode` (exported by the SDK's `libkernel` stub, undocumented) returned `0x80020001` (EPERM) at start, and the process stayed in Neo mode. So a package with the bit cannot offer an "off" setting; base mode needs a package without the bit, which is the default.
+
+## Sources
+
+- The bit position comes from shadPS4's `PSFAttributes` (`src/common/elf_info.h`: `BitField<23, 1, u32> support_neo_mode`). Its `sceKernelIsNeoMode` returns true only when the console is a Pro **and** this bit is set (`src/core/libraries/kernel/process.cpp`). The hardware run above confirms it.
+- The OpenOrbis SDK (v0.5.4) declares `sceKernelIsNeoMode`, `sceKernelHasNeoMode` and `sceKernelIsAuthenticNeo` in `include/orbis/libkernel.h`, and its `libkernel` stub exports them together with `sceKernelGetMainSocId`, `sceKernelGetCpuFrequency` and `sceKernelSwitchToBaseMode`.
+- Unconfirmed: the psdevwiki `param.sfo` and PS4 Pro pages refused automated access (HTTP 403), so the bit's official description and any related `ATTRIBUTE2` bit were not checked there.
+
+## Graphics path: RADV describes the base GPU
+
+RADV runs on the console GPU through the PS4 winsys (`src/amd/common/ac_ps4_drm.c`, Crema's copy, built by `tools/vk-h0/build-mesa.sh`). Its answers to the amdgpu queries are constants for the base GPU: `CHIP_BONAIRE` (GFX7), 2 shader engines, 9 CUs per engine (18 in total), 8 render backends, 800 MHz, and fixed `GB_TILE_MODE`/`GB_ADDR_CONFIG` tables. Nothing in it changes in Neo mode.
+
+- **Tiling**: Neo mode adds an alternative tiling layout that applies only to resources whose descriptor sets the `alt_tile_mode` bit (shadPS4 `image_info.cpp`). RADV never sets it.
+- **Not used**: RADV's raster configuration and shader-engine count describe two engines. Telling RADV the Pro topology (4 engines, 36 CUs, 16 render backends, a matching `PA_SC_RASTER_CONFIG`/`_1`) needs a Mesa rebuild and a hardware experiment, gated on `sceKernelIsNeoMode()` so that a base PS4 keeps today's values. The Pro's exact raster configuration is not documented in any source used here. That is the next step before Neo mode can be turned on.
+
+## Console test (only with `--neo`)
+
+1. Start OrbisDesk. The run log's `PWNEO` line on a Pro: `model=pro neo_mode=1`; `PWSINK neo output rc=0 1920x1080 scanout=1920x1080` and `PWSINK neo scanout_warm rc=0`. On a base PS4, `model=base neo_mode=0` and no `PWSINK neo` lines.
+2. Desktop: Start menu, Explorer, WFM, close and reopen. Watch for `radv/ps4: GPU hang?`, `VK_ERROR_DEVICE_LOST` and wrong or missing tiles.
+3. NFS Most Wanted from Big Picture (the known hang), then the same game from the desktop and its home tile.
+4. Games, each from the desktop, Big Picture and its tile: a 64-bit DXVK game, a 32-bit DXVK game, a 32-bit wined3d game, a 64-bit wined3d game if one is installed, and a game with two pads if possible.
+5. Graphics teardown, twice: vkcube, glxgears and vkspin, closing vkcube first.
+6. FPS comparison, once nothing hangs: the same scene in the same game, same settings, MangoHud on, one minute each, with and without `--neo`. Record average FPS, 1% low, GPU busy and CPU load. Use one GPU-bound and one CPU-bound game.
+
+Without `--neo` the package is the one before this change, plus the `PWNEO` line; the sink code above runs only in Neo mode.

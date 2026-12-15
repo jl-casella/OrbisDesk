@@ -1500,6 +1500,31 @@ static void *log_sync(void *arg)
     for(;;){sceKernelUsleep(2000000);if(log_fd>=0)fsync(log_fd);}
     return NULL;
 }
+/* #354: one PWNEO line per start says what the console reports: whether it is a PS4 Pro (authentic Neo), whether
+ * this process runs in Neo mode (only with build-wine-hardware.py --neo, which sets the param.sfo Neo bit), the SoC
+ * id, the CPU frequency, the direct memory the title gets and, once RADV has loaded the GNM driver (after
+ * pw_vk_probe), the GPU clock GNM reports. The CU count is not readable from an application: cu=unread, and RADV
+ * describes the base GPU (18 CUs, 2 shader engines) in either mode (docs/PS4_PRO_NEO.md). */
+extern int32_t sceKernelGetMainSocId(void);
+static void neo_report(void)
+{
+    const int authentic=sceKernelIsAuthenticNeo(),has=sceKernelHasNeoMode(),neo=sceKernelIsNeoMode();
+    const unsigned soc=(unsigned)sceKernelGetMainSocId(),cpu_hz=(unsigned)sceKernelGetCpuFrequency();
+    const unsigned long long dmem=(unsigned long long)sceKernelGetDirectMemorySize();
+    /* sceGnmGetGpuCoreClockFrequency: no arguments, the clock in Hz; looked up in the modules already loaded */
+    long long gpu_hz=-1;
+    OrbisKernelModule handles[256];size_t count=0;
+    if(!sceKernelGetModuleList(handles,sizeof(handles)/sizeof(handles[0]),&count))
+        for(size_t i=0;i<count && i<sizeof(handles)/sizeof(handles[0]);i++){
+            void *fn=NULL;
+            if(!sceKernelDlsym((int32_t)handles[i],"sceGnmGetGpuCoreClockFrequency",&fn) && fn){
+                gpu_hz=(long long)((uint32_t(*)(void))fn)();break;
+            }
+        }
+    const char *model=authentic==1?"pro":authentic==0?"base":"unknown";
+    note(HW_BUILD " PWNEO model=%s authentic_neo=%d has_neo=%d neo_mode=%d soc=%#x cpu_hz=%u gpu_hz=%lld dmem=%llu cu=unread radv_cu=18 radv_se=2\n",
+         model,authentic,has,neo,soc,cpu_hz,gpu_hz,dmem);
+}
 int main(void)
 {
 #if PW_IMAGE_VIEW_FD_RELEASE
@@ -1597,6 +1622,7 @@ int main(void)
     note(HW_BUILD " vk_probe_start t_ms=%llu\n",(unsigned long long)(sceKernelGetProcessTime()/1000));
     pw_vk_probe();
     note(HW_BUILD " vk_probe_end t_ms=%llu\n",(unsigned long long)(sceKernelGetProcessTime()/1000));
+    neo_report();
     pw_vk_runtime_init();
     pw_native_heap_report();
     pw_telemetry_init();
