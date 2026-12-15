@@ -2195,6 +2195,11 @@ static const struct pick_key *pick_find(const char *name,int *row,int *index)
     if(!strcasecmp(name,"ctrl")) name="lctrl";
     else if(!strcasecmp(name,"shift")) name="lshift";
     else if(!strcasecmp(name,"alt")) name="lalt";
+    /* a punctuation key written as its character (hw_pad.c profile_vk takes both): shown as its picker key */
+    static const char punctuation[]="`-=[]\\;',./";
+    static const char *const punctuation_names[]={"grave","minus","equals","bracket_left","bracket_right","backslash",
+                                                  "semicolon","quote","comma","period","slash"};
+    if(name[0] && !name[1] && strchr(punctuation,name[0])) name=punctuation_names[strchr(punctuation,name[0])-punctuation];
     for(int r=0;r<PICK_ROWS;r++)
         for(int k=0;k<pick_count(r);k++)
             if(!strcasecmp(pick_rows[r][k].name,name)) {if(row) *row=r;if(index) *index=k;return &pick_rows[r][k];}

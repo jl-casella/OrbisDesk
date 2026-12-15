@@ -381,6 +381,7 @@ static uint32_t stick_keys_down,profile_buttons,profile_sticks,profile_sticks_na
 enum {PROFILE_MOUSE_LEFT=0x100,PROFILE_MOUSE_RIGHT,PROFILE_MOUSE_MIDDLE,PROFILE_WHEEL_UP,PROFILE_WHEEL_DOWN,PROFILE_TARGETS};
 static uint8_t profile_held[PROFILE_TARGETS];
 static char profile_name[96];  /* W213: the program whose profile is active */
+static int profile_caps_toggled;  /* CAPS presses the active profile sent, odd or even */
 /* W248: "rstick = mouse": the right stick as relative mouse motion, also in game mode */
 enum {RSTICK_SPEED=900};
 static int rstick_mouse,rstick_speed=RSTICK_SPEED,rstick_deadzone=DEADZONE;
@@ -397,7 +398,17 @@ static int profile_key(uint32_t vk,int down)
 {
     if(vk>=PROFILE_TARGETS) return 0;
     if(down? profile_held[vk]++ : (!profile_held[vk] || --profile_held[vk])) return 0;
+    if(vk==VK_CAPITAL && down) profile_caps_toggled^=1;
     profile_send(vk,down);return 1;
+}
+/* A game's map that pressed CAPS an odd number of times leaves Caps Lock on in Wine's key state, so the desktop typed
+ * in capitals after Duke Nukem 3D's autorun. When the game's profile goes, one more press puts it back. */
+static void profile_restore_caps(void)
+{
+    if(!profile_caps_toggled) return;
+    profile_caps_toggled=0;profile_send(VK_CAPITAL,1);profile_send(VK_CAPITAL,0);
+    fprintf(stderr,"PWPAD profile caps lock restored
+");
 }
 static const struct {const char *name;uint32_t button,stick;} profile_sources[]={
     {"cross",ORBIS_PAD_BUTTON_CROSS,0},{"circle",ORBIS_PAD_BUTTON_CIRCLE,0},{"square",ORBIS_PAD_BUTTON_SQUARE,0},
@@ -672,10 +683,10 @@ static void profile_apply_request(uint32_t *previous)
         FILE *ini=fopen(file,"r");
         if(!ini) {fprintf(stderr,"PWPAD guest profile=%s none, keeps %s\n",name,profile_name[0]?profile_name:"-");return;}
         fclose(ini);
-        profile_reset(previous);
+        profile_reset(previous);profile_restore_caps();
         pw_hw_pad_profile(name);
     } else if(kind==2 && profile_name[0] && !strcasecmp(name,profile_name)) {
-        profile_reset(previous);
+        profile_reset(previous);profile_restore_caps();
         fprintf(stderr,"PWPAD guest profile=%s cleared\n",name);
     } else if(kind==3) {  /* 04.36 */
         snprintf(file,sizeof(file),"/data/wine-prefix/drive_c/orbis/padmaps/%s.ini",name);
