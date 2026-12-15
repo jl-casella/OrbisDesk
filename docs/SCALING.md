@@ -15,6 +15,16 @@ The choice is saved as `scaler.<exe>=<word>` in `C:\orbis\overlay.ini` and appli
 
 ## Where it applies
 
+## RESOLUTION
+
+GRAPHICS > RESOLUTION, per program, picks the display mode the game starts at: 960X540, the desktop's in the middle (shown with its size, as `1280X720`; no line, the mode is left as it is; the default) or 1920X1080. It is saved as `resolution.<exe>=960x540|1920x1080` in `C:\orbis\overlay.ini` and read by kernelbase when the program next starts as a guest (`ps4_guest_set_resolution`, tools/build-guest-hw.py): after W248 notes the desktop's mode, it sets the chosen one (`PWSINK mode resolution guest=<exe> 1280x720 -> <w>x<h> result=<r>`), and W248 sets the desktop's back when the guest ends. The full-screen window at that mode is shown over the whole output (W248, W265), so 960X540 is enlarged and 1920X1080 reduced, with SCALING's filter.
+
+- A game that sets a mode of its own afterwards (its own resolution option) still does: the game's choice wins.
+- Only guests (the desktop, Big Picture and tile launches in the shared worlds, 32 and 64 bit). Separate and exclusive processes are not covered yet.
+- win32u (tools/build-win32u-ps4.py) accepts 960x540 as the 1280x720 mode at that size without offering it: the mode list stays W265's. Offered (06.40), it moved every larger mode one place in the sorted list, and GTA IV, which keeps its mode by place, started at 1152x864 instead of 1280x720 (06.42 run-0054). A game cannot choose 960x540 in its own options.
+- FSR is designed for enlarging, so 960X540 with FSR or FSR+ is the combination meant for more FPS.
+
+
 - **Only to image layers:** a Vulkan program's presented image, read where Mesa's headless WSI left it. DXVK, vkd3d and Vulkan games are image layers, as are wined3d's Vulkan and Zink paths. GDI windows, the desktop, the pointer, the title overlay and the Steam page keep the nearest pixel.
 - **All scales.** On a pixel centre (a picture shown 1:1) FSR returns the pixel itself and FSR+ only sharpens. FSR is designed for enlarging; for a small reduction (1366x768 to 1280x720) it acts like a smoothing filter.
 - **Frame generation:** the generated frame is a stack with the game's image replaced, so it is scaled the same way.

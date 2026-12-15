@@ -15,6 +15,16 @@ La elección se guarda como `scaler.<exe>=<palabra>` en `C:\orbis\overlay.ini` y
 
 ## Dónde se aplica
 
+## RESOLUCIÓN
+
+GRÁFICOS > RESOLUCION, por programa, elige el modo de pantalla con el que arranca el juego: 960X540, el del escritorio en el medio (se muestra con su tamaño, como `1280X720`; sin línea, el modo queda como está; es el predeterminado) o 1920X1080. Se guarda como `resolution.<exe>=960x540|1920x1080` en `C:\orbis\overlay.ini` y kernelbase lo lee la próxima vez que el programa arranca como guest (`ps4_guest_set_resolution`, tools/build-guest-hw.py): después de que W248 anota el modo del escritorio, fija el elegido (`PWSINK mode resolution guest=<exe> 1280x720 -> <an>x<al> result=<r>`), y W248 vuelve a poner el del escritorio cuando el guest termina. La ventana a pantalla completa en ese modo se muestra sobre toda la salida (W248, W265), así que 960X540 se agranda y 1920X1080 se achica, con el filtro de ESCALADO.
+
+- Un juego que después fija un modo propio (su propia opción de resolución) lo sigue haciendo: manda la elección del juego.
+- Solo guests (lanzamientos desde el escritorio, Big Picture y tile en los mundos compartidos, 32 y 64 bits). Los procesos separados y exclusivos todavía no.
+- win32u (tools/build-win32u-ps4.py) acepta 960x540 como el modo de 1280x720 a ese tamaño sin ofrecerlo: la lista de modos sigue siendo la de W265. Ofrecido (06.40), corría un lugar cada modo más grande en la lista ordenada, y GTA IV, que guarda su modo por posición, arrancaba en 1152x864 en vez de 1280x720 (06.42 run-0054). Un juego no puede elegir 960x540 en sus propias opciones.
+- FSR está pensado para agrandar, así que 960X540 con FSR o FSR+ es la combinación para ganar FPS.
+
+
 - **Solo a las capas de imagen:** la imagen que presenta un programa Vulkan, leída donde la dejó el WSI headless de Mesa. Los juegos DXVK, vkd3d y Vulkan son capas de imagen, y también los caminos Vulkan y Zink de wined3d. Las ventanas GDI, el escritorio, el puntero, el overlay de título y la página de Steam siguen con el píxel más cercano.
 - **A cualquier escala.** En el centro de un píxel (una imagen mostrada 1:1) FSR devuelve el píxel tal cual y FSR+ solo afila. FSR está pensado para agrandar; en una reducción chica (de 1366x768 a 1280x720) actúa como un filtro suavizante.
 - **Generación de cuadros:** el cuadro generado es una pila con la imagen del juego reemplazada, así que se escala igual.
