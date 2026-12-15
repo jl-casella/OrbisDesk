@@ -2,9 +2,9 @@
 
 [English](PS4_PRO_NEO.md) | [Español](PS4_PRO_NEO-es.md)
 
-Status: **off by default; the experimental build hangs the GPU in a game** ([#354](https://github.com/jl-casella/OrbisDesk/issues/354)). The released package does not set the Neo bit, so a PS4 Pro keeps running OrbisDesk in base mode, as before. No performance claim is made: the FPS comparison was not run, because the hang below makes Neo mode unusable first.
+Status: **off by default and paused: in Neo mode every Vulkan guest hangs the GPU** ([#354](https://github.com/jl-casella/OrbisDesk/issues/354)). The released package does not set the Neo bit, so a PS4 Pro keeps running OrbisDesk in base mode, as before. No performance claim is made: the FPS comparison was not run, because the hang below makes Neo mode unusable first.
 
-Results are from one console: PS4 Pro (Baikal), firmware 12.50, GoldHEN, test builds 06.52–06.56 (local, based on `dev`).
+Results are from one console: PS4 Pro (Baikal), firmware 12.50, GoldHEN, test builds 06.52–06.63 (local, based on `dev`).
 
 ## What changed
 
@@ -37,6 +37,7 @@ W303 PWNEO model=pro authentic_neo=1 has_neo=1 neo_mode=1 soc=0x740f10 cpu_hz=21
 | 06.52 | yes | `model=pro neo_mode=1 gpu_hz=911000000 dmem=5368709120` | Black screen: every flip failed |
 | 06.55 | yes | same | Desktop, Steam and overlay OK; **NFS Most Wanted from Big Picture hung the GPU** |
 | 06.56 | no | `model=pro neo_mode=0 gpu_hz=800000000 dmem=4831838208` | The same NFS Most Wanted start from Big Picture worked |
+| 06.61 | yes | `model=pro neo_mode=1` | Desktop, WFM, a DOS game, Minesweeper and SeaMonkey playing a YouTube video OK; **vkcube hung the GPU** |
 
 The bit alone puts a Pro in Neo mode: GPU clock 911 MHz instead of 800 MHz, and 512 MiB more direct memory.
 
@@ -50,7 +51,20 @@ Known limit: if the GPU path fails (`PWSINK gpu_draw_failed: CPU copy from now o
 
 ### The GPU hang
 
-With the Neo bit, NFS Most Wanted (32-bit, DXVK) started from Big Picture hung the GPU on its first draws: `radv/ps4: GPU hang? waiting for 4, completed 3, submitted 5`, with a hang report whose last indirect buffer has draws and a `WRITE_DATA` that never ran. Without the bit, the same start worked. That is one run each; the cause is not known. The likely suspect is RADV's description of the GPU (next section): in Neo mode the hardware has more shader engines than RADV programs for.
+With the Neo bit, NFS Most Wanted (32-bit, DXVK) started from Big Picture hung the GPU on its first draws: `radv/ps4: GPU hang? waiting for 4, completed 3, submitted 5`, with a hang report whose last indirect buffer has draws and a `WRITE_DATA` that never ran. Without the bit, the same start worked. vkcube hangs the same way (`waiting for 3, completed 2, submitted 4`), so it is not specific to one game: in Neo mode every Vulkan device a guest creates hangs on its first draws, while the desktop, whose sink composes with its own Vulkan device on the GPU, keeps working. The cause is not known.
+
+Ruled out on the Pro (each build still hung at the same submission; builds 06.58–06.63 are local experiments, none of them in this change):
+
+| Build | Change, Neo mode only | Result |
+| --- | --- | --- |
+| 06.58 | `RADV_DEBUG=nohiz` | Hang |
+| 06.59 | RADV told 4 shader engines and 36 CUs, with the ps4-linux `CHIP_GLADIUS` raster configuration (`0x2a00161a`/`0x2e`) | Hang |
+| 06.60 | Read `GB_TILE_MODE`/`GB_ADDR_CONFIG` with `COPY_DATA` from an application command buffer | The console closed the app: those registers cannot be read from an application |
+| 06.61 | As 06.59, plus 16 render backends (shadPS4 gives Neo mode 16 depth-counter pairs instead of 8) | Hang; also with `RADV_DEBUG=nofastclears` |
+| 06.62 | As 06.61, but RADV does not write `PA_SC_RASTER_CONFIG` and keeps the value the system loads | Hang |
+| 06.63 | As 06.62, plus every color surface linear (the hang report shows `TILE_MODE_INDEX = 8`) | Hang |
+
+So the hang does not come from RADV's shader-engine, CU or render-backend counts, the raster configuration, HiZ, fast clears or color tiling. Untested: whether, in Neo mode, a second Vulkan device (the guest's, created after the sink's) misses some per-context state that the system sets up for the first one. That test needs a sink without the GPU, and in Neo mode the CPU path freezes the screen (above). The work is paused there.
 
 ### Base mode cannot be asked for
 
@@ -67,7 +81,7 @@ With the Neo bit, NFS Most Wanted (32-bit, DXVK) started from Big Picture hung t
 RADV runs on the console GPU through the PS4 winsys (`src/amd/common/ac_ps4_drm.c`, Crema's copy, built by `tools/vk-h0/build-mesa.sh`). Its answers to the amdgpu queries are constants for the base GPU: `CHIP_BONAIRE` (GFX7), 2 shader engines, 9 CUs per engine (18 in total), 8 render backends, 800 MHz, and fixed `GB_TILE_MODE`/`GB_ADDR_CONFIG` tables. Nothing in it changes in Neo mode.
 
 - **Tiling**: Neo mode adds an alternative tiling layout that applies only to resources whose descriptor sets the `alt_tile_mode` bit (shadPS4 `image_info.cpp`). RADV never sets it.
-- **Not used**: RADV's raster configuration and shader-engine count describe two engines. Telling RADV the Pro topology (4 engines, 36 CUs, 16 render backends, a matching `PA_SC_RASTER_CONFIG`/`_1`) needs a Mesa rebuild and a hardware experiment, gated on `sceKernelIsNeoMode()` so that a base PS4 keeps today's values. The Pro's exact raster configuration is not documented in any source used here. That is the next step before Neo mode can be turned on.
+- **Not used**: RADV's raster configuration and shader-engine count describe two engines. Telling RADV the Pro topology (4 engines, 36 CUs, 16 render backends) and leaving the system's raster configuration was tried on the hardware (06.59–06.62) and did not fix the hang, so this change keeps RADV as it is.
 
 ## Console test (only with `--neo`)
 

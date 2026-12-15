@@ -2,9 +2,9 @@
 
 [English](PS4_PRO_NEO.md) | [Español](PS4_PRO_NEO-es.md)
 
-Estado: **apagado por defecto; el build experimental cuelga la GPU en un juego** ([#354](https://github.com/jl-casella/OrbisDesk/issues/354)). El paquete publicado no lleva el bit Neo, así que una PS4 Pro sigue corriendo OrbisDesk en modo base, como antes. No se afirma ninguna mejora de rendimiento: la comparación de FPS no se hizo, porque antes el cuelgue de abajo deja inutilizable el modo Neo.
+Estado: **apagado por defecto y en pausa: en modo Neo todo invitado con Vulkan cuelga la GPU** ([#354](https://github.com/jl-casella/OrbisDesk/issues/354)). El paquete publicado no lleva el bit Neo, así que una PS4 Pro sigue corriendo OrbisDesk en modo base, como antes. No se afirma ninguna mejora de rendimiento: la comparación de FPS no se hizo, porque antes el cuelgue de abajo deja inutilizable el modo Neo.
 
-Los resultados son de una sola consola: PS4 Pro (Baikal), firmware 12.50, GoldHEN, builds de prueba 06.52–06.56 (locales, basados en `dev`).
+Los resultados son de una sola consola: PS4 Pro (Baikal), firmware 12.50, GoldHEN, builds de prueba 06.52–06.63 (locales, basados en `dev`).
 
 ## Qué cambió
 
@@ -37,6 +37,7 @@ W303 PWNEO model=pro authentic_neo=1 has_neo=1 neo_mode=1 soc=0x740f10 cpu_hz=21
 | 06.52 | sí | `model=pro neo_mode=1 gpu_hz=911000000 dmem=5368709120` | Pantalla negra: fallaba cada flip |
 | 06.55 | sí | igual | Escritorio, Steam y overlay bien; **NFS Most Wanted desde Big Picture colgó la GPU** |
 | 06.56 | no | `model=pro neo_mode=0 gpu_hz=800000000 dmem=4831838208` | El mismo arranque de NFS Most Wanted desde Big Picture anduvo |
+| 06.61 | sí | `model=pro neo_mode=1` | Escritorio, WFM, un juego de DOS, Buscaminas y SeaMonkey reproduciendo un video de YouTube bien; **vkcube colgó la GPU** |
 
 El bit solo pone a una Pro en modo Neo: reloj de GPU de 911 MHz en vez de 800 MHz y 512 MiB más de memoria directa.
 
@@ -50,7 +51,20 @@ Límite conocido: si falla el camino por GPU (`PWSINK gpu_draw_failed: CPU copy 
 
 ### El cuelgue de la GPU
 
-Con el bit Neo, NFS Most Wanted (32 bits, DXVK) iniciado desde Big Picture colgó la GPU en sus primeros dibujos: `radv/ps4: GPU hang? waiting for 4, completed 3, submitted 5`, con un reporte de cuelgue cuyo último buffer indirecto tiene dibujos y un `WRITE_DATA` que nunca se ejecutó. Sin el bit, el mismo arranque anduvo. Es una corrida de cada uno; la causa no se conoce. La sospecha principal es cómo RADV describe la GPU (sección siguiente): en modo Neo el hardware tiene más motores de shaders de los que RADV programa.
+Con el bit Neo, NFS Most Wanted (32 bits, DXVK) iniciado desde Big Picture colgó la GPU en sus primeros dibujos: `radv/ps4: GPU hang? waiting for 4, completed 3, submitted 5`, con un reporte de cuelgue cuyo último buffer indirecto tiene dibujos y un `WRITE_DATA` que nunca se ejecutó. Sin el bit, el mismo arranque anduvo. vkcube se cuelga igual (`waiting for 3, completed 2, submitted 4`), así que no es algo de un juego: en modo Neo todo dispositivo Vulkan que crea un invitado se cuelga en sus primeros dibujos, mientras el escritorio, cuyo sink compone en la GPU con su propio dispositivo Vulkan, sigue andando. La causa no se conoce.
+
+Descartado en la Pro (cada build se siguió colgando en el mismo envío; los builds 06.58–06.63 son experimentos locales y ninguno está en este cambio):
+
+| Build | Cambio, solo en modo Neo | Resultado |
+| --- | --- | --- |
+| 06.58 | `RADV_DEBUG=nohiz` | Cuelgue |
+| 06.59 | Decirle a RADV 4 motores de shaders y 36 CU, con la configuración de rasterizado de ps4-linux para `CHIP_GLADIUS` (`0x2a00161a`/`0x2e`) | Cuelgue |
+| 06.60 | Leer `GB_TILE_MODE`/`GB_ADDR_CONFIG` con `COPY_DATA` desde un command buffer de la aplicación | La consola cerró la app: una aplicación no puede leer esos registros |
+| 06.61 | Como 06.59, más 16 render backends (shadPS4 le da al modo Neo 16 pares de contadores de profundidad en vez de 8) | Cuelgue; también con `RADV_DEBUG=nofastclears` |
+| 06.62 | Como 06.61, pero RADV no escribe `PA_SC_RASTER_CONFIG` y deja el valor que carga el sistema | Cuelgue |
+| 06.63 | Como 06.62, más todas las superficies de color lineales (el reporte muestra `TILE_MODE_INDEX = 8`) | Cuelgue |
+
+Así que el cuelgue no viene de la cantidad de motores, CU o render backends que ve RADV, ni de la configuración de rasterizado, HiZ, los borrados rápidos o el tiling de color. Sin probar: si en modo Neo a un segundo dispositivo Vulkan (el del invitado, creado después del del sink) le falta algún estado por contexto que el sistema prepara para el primero. Esa prueba necesita un sink sin GPU, y en modo Neo el camino por CPU congela la pantalla (arriba). El trabajo queda en pausa ahí.
 
 ### No se puede pedir el modo base
 
@@ -67,7 +81,7 @@ Con el bit Neo, NFS Most Wanted (32 bits, DXVK) iniciado desde Big Picture colg�
 RADV corre sobre la GPU de la consola a través del winsys de PS4 (`src/amd/common/ac_ps4_drm.c`, la copia de Crema, armada por `tools/vk-h0/build-mesa.sh`). Sus respuestas a las consultas de amdgpu son constantes de la GPU base: `CHIP_BONAIRE` (GFX7), 2 motores de shaders, 9 CU por motor (18 en total), 8 render backends, 800 MHz y tablas fijas de `GB_TILE_MODE`/`GB_ADDR_CONFIG`. Nada de eso cambia en modo Neo.
 
 - **Tiling**: el modo Neo agrega un tiling alternativo que se aplica solo a recursos cuyo descriptor pone el bit `alt_tile_mode` (shadPS4 `image_info.cpp`). RADV nunca lo pone.
-- **Sin usar**: la configuración de rasterizado de RADV y su cantidad de motores describen dos motores. Decirle a RADV la topología de la Pro (4 motores, 36 CU, 16 render backends, un `PA_SC_RASTER_CONFIG`/`_1` acorde) requiere recompilar Mesa y un experimento en hardware, condicionado a `sceKernelIsNeoMode()` para que una PS4 base conserve los valores de hoy. La configuración de rasterizado exacta de la Pro no está documentada en ninguna fuente usada acá. Ese es el paso siguiente antes de poder encender el modo Neo.
+- **Sin usar**: la configuración de rasterizado de RADV y su cantidad de motores describen dos motores. Decirle a RADV la topología de la Pro (4 motores, 36 CU, 16 render backends) y dejar la configuración de rasterizado del sistema se probó en el hardware (06.59–06.62) y no arregló el cuelgue, así que este cambio deja RADV como está.
 
 ## Prueba en consola (solo con `--neo`)
 
