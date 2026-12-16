@@ -2,9 +2,9 @@
 
 [English](PS4_PRO_NEO.md) | [Español](PS4_PRO_NEO-es.md)
 
-Status: **on the test Pro, Neo mode runs Vulkan guests on all 4 shader engines** ([#354](https://github.com/jl-casella/OrbisDesk/issues/354)). The overlay's PS4 PRO MODE setting, on by default on a Pro, chooses Neo or base mode for the next start (see "The PS4 PRO MODE setting"); whether the console follows it is being tested. The package without `--neo` does not set the Neo bit itself. A base PS4 is not changed, but this change was not run on one. No performance claim is made: the FPS comparison was not run.
+Status: **off by default; with `--neo`, on the test Pro, Neo mode runs Vulkan guests on all 4 shader engines** ([#354](https://github.com/jl-casella/OrbisDesk/issues/354)). The released package does not set the Neo bit, so a PS4 Pro keeps running OrbisDesk in base mode, as before; there is no in-app switch (see "No PS4 PRO MODE setting"). No performance claim is made: the FPS comparison was not run.
 
-Results are from one console: PS4 Pro (Baikal), firmware 12.50, GoldHEN, test builds 06.52–06.74 (local, based on `dev`).
+Results are from one console: PS4 Pro (Baikal), firmware 12.50, GoldHEN, test builds 06.52–06.76 (local, based on `dev`).
 
 ## What changed
 
@@ -77,9 +77,9 @@ After the hang fix, describing the Pro to RADV as ps4-linux does for `CHIP_GLADI
 
 `sceKernelSwitchToBaseMode` (exported by the SDK's `libkernel` stub, undocumented) returned `0x80020001` (EPERM) at start, and the process stayed in Neo mode. So base mode cannot be asked for from inside a running title.
 
-### The PS4 PRO MODE setting
+### No PS4 PRO MODE setting
 
-The console keeps a copy of each installed title's `param.sfo` in `/system_data/priv/appmeta/<title id>/`; on the test Pro, OrbisDesk's copy has `ATTRIBUTE 0x800000` after installing a package built with `--neo`. The overlay's SYSTEM > PS4 PRO MODE (below SNAP TO DIALOG BUTTON) sets or clears that bit in place and saves `ps4pro=off` in `overlay.ini` when off; at every start on a Pro the launcher puts the bit back in line with `overlay.ini`. Each change logs `PWNEO setting ps4pro=on|off appmeta attribute <before> -> <after> rc= errno=`. On a base PS4 the entry is greyed out and nothing is written. Installing the package again brings back the package's own bit. Whether the console reads the Neo bit from this copy when it starts the title is what the next start's `PWNEO ... neo_mode=` shows; it is not confirmed yet.
+The console keeps a copy of each installed title's `param.sfo` in `/system_data/priv/appmeta/<title id>/`; OrbisDesk's copy has `ATTRIBUTE 0x800000` after installing a package built with `--neo`. Test builds 06.75–06.76 had an overlay setting that cleared that bit, as root, for the next start. After it was cleared, the console refused to start OrbisDesk and said the application was damaged; installing the package again fixed it. So the console checks that copy, and the setting was removed: Neo or base mode is chosen by the package (`--neo`), and a title cannot change it.
 
 ## Sources
 
@@ -94,7 +94,7 @@ RADV runs on the console GPU through the PS4 winsys (`src/amd/common/ac_ps4_drm.
 - **Tiling**: Neo mode adds an alternative tiling layout that applies only to resources whose descriptor sets the `alt_tile_mode` bit (shadPS4 `image_info.cpp`). RADV never sets it.
 - **Not changed**: the tiling tables and the 800 MHz clock RADV is told; the `PWNEO` line logs the real 911 MHz.
 
-## Console test
+## Console test (only with `--neo`)
 
 1. Start OrbisDesk. The run log's `PWNEO` line on a Pro: `model=pro neo_mode=1`; `PWSINK neo output rc=0 1920x1080 scanout=1920x1080` and `PWSINK neo scanout_warm rc=0`. On a base PS4, `model=base neo_mode=0` and no `PWSINK neo` lines.
 2. Desktop: Start menu, Explorer, WFM, close and reopen. Watch for `radv/ps4: GPU hang?`, `VK_ERROR_DEVICE_LOST` and wrong or missing tiles.
@@ -103,6 +103,4 @@ RADV runs on the console GPU through the PS4 winsys (`src/amd/common/ac_ps4_drm.
 5. Graphics teardown, twice: vkcube, glxgears and vkspin, closing vkcube first.
 6. FPS comparison: the same scene in the same game, same settings, MangoHud on, one minute each, with and without `--neo`. Record average FPS, 1% low, GPU busy and CPU load. Use one GPU-bound and one CPU-bound game.
 
-7. PS4 PRO MODE: turn it off, restart: `PWNEO setting ps4pro=off appmeta attribute 0x800000 -> 0 rc=0`, then `neo_mode=0` and NOW: BASE MODE; play a game; turn it on, restart: `neo_mode=1`. On a base PS4 the entry is greyed out and the log has no `PWNEO setting` lines.
-
-The sink and RADV code above runs only in Neo mode.
+Without `--neo` the package is the one before this change, plus the `PWNEO` line; the sink and RADV code above runs only in Neo mode.

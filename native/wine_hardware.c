@@ -176,73 +176,6 @@ static void *usb_watch(void *unused)
     }
     return NULL;
 }
-/* #354: the overlay's PS4 PRO MODE. The console decides Neo or base mode when the title starts, from the Neo bit
- * (ATTRIBUTE bit 23) of the param.sfo copy it keeps for the installed title; sceKernelSwitchToBaseMode returns
- * EPERM to an application (docs/PS4_PRO_NEO.md). So the setting rewrites that bit in place (4 bytes, the file keeps
- * its size); installing the package again restores the package's own bit. */
-#define NEO_APPMETA_SFO "/system_data/priv/appmeta/" HL_ORBISDESK_TITLE "/param.sfo"
-#define NEO_SFO_BIT 0x00800000u
-/* the offset of ATTRIBUTE's 32-bit value in a param.sfo, or -1 */
-static long neo_sfo_attribute(int fd)
-{
-    unsigned char header[20],entry[16],key[16];
-    if(pread(fd,header,sizeof(header),0)!=sizeof(header) || memcmp(header,"\0PSF",4)) return -1;
-    uint32_t keys,data,count;
-    memcpy(&keys,header+8,4);memcpy(&data,header+12,4);memcpy(&count,header+16,4);
-    for(uint32_t i=0;i<count && i<256;i++){
-        uint16_t key_off,fmt;uint32_t len,off;
-        if(pread(fd,entry,sizeof(entry),20+16*i)!=sizeof(entry)) return -1;
-        memcpy(&key_off,entry,2);memcpy(&fmt,entry+2,2);memcpy(&len,entry+4,4);memcpy(&off,entry+12,4);
-        if(pread(fd,key,sizeof(key),keys+key_off)<10) continue;
-        if(!memcmp(key,"ATTRIBUTE",10) && fmt==0x404 && len==4) return (long)data+off;
-    }
-    return -1;
-}
-/* sets the bit for on, clears it for off; 0 when the console's copy says so afterwards. Needs root (below) */
-static int neo_write(int on)
-{
-    int fd=open(NEO_APPMETA_SFO,O_RDWR),rc=-1,err=0;
-    uint32_t before=0,after=0;
-    long at=fd>=0?neo_sfo_attribute(fd):-1;
-    if(fd<0) err=errno;
-    else if(at>=0 && pread(fd,&before,4,at)==4){
-        after=on?before|NEO_SFO_BIT:before&~NEO_SFO_BIT;
-        if(after==before || (pwrite(fd,&after,4,at)==4 && !fsync(fd))) rc=0;
-        else err=errno;
-    }
-    if(fd>=0) close(fd);
-    note(HW_BUILD " PWNEO setting ps4pro=%s appmeta attribute %#x -> %#x rc=%d errno=%d\n",
-         on?"on":"off",(unsigned)before,(unsigned)after,rc,err);
-    return rc;
-}
-/* #354 (06.75 on hardware: errno 13): the folder is root's, and the launcher runs as the app's user after
- * pw_hw_jailbreak. So the start sync runs inside pw_hw_jailbreak while it is root, before Wine starts, and the overlay
- * entry asks GoldHEN for root again (the jailbreak call), writes the 4 bytes and goes back to the app's user at once.
- * Without the jailbreak (no GoldHEN) the setting cannot reach the console's copy: -1. */
-int pw_neo_apply(int on)
-{
-    struct hw_jailbreak_backup scratch;int error=0;
-    if(!jailbroken || sceKernelIsAuthenticNeo()!=1) {note(HW_BUILD " PWNEO setting ps4pro=%s: no jailbreak or not a Pro\n",on?"on":"off");return -1;}
-    memset(&scratch,0,sizeof(scratch));
-    long jb=goldhen_cmd(2,&scratch,&error);
-    int rc=jb||error?-1:neo_write(on);
-    errno=0;int id_rc=setuid((uid_t)jailbreak_backup.cr_uid),id_errno=id_rc?errno:0;
-    note(HW_BUILD " PWNEO setting root jb=%ld errno=%d back_to_uid=%u rc=%d errno=%d uid=%d\n",
-         jb,error,(unsigned)jailbreak_backup.cr_uid,id_rc,id_errno,getuid());
-    return rc;
-}
-/* at every start on a Pro, from pw_hw_jailbreak while root: the console's copy follows overlay.ini; an
- * overlay.ini that cannot be read (other than missing) leaves the copy as it is */
-static void neo_sync(void)
-{
-    if(sceKernelIsAuthenticNeo()!=1) return;
-    char line[160];int off=0;
-    errno=0;FILE *file=fopen("/data/wine-prefix/drive_c/orbis/overlay.ini","r");
-    if(!file && errno!=ENOENT) {note(HW_BUILD " PWNEO setting overlay.ini unreadable errno=%d: console copy unchanged\n",errno);return;}
-    while(file && fgets(line,sizeof(line),file)) {line[strcspn(line,"\r\n")]=0;if(!strcmp(line,"ps4pro=off")) off=1;}
-    if(file) fclose(file);
-    neo_write(!off);
-}
 static void pw_hw_unjailbreak(const char *who);
 static void pw_hw_jailbreak(void)
 {
@@ -263,7 +196,6 @@ static void pw_hw_jailbreak(void)
     /* W228 (W227: "wineserver: lstat .../.wineserver/server-...: Permission denied"): GoldHEN's uid 0
      * does not override file permissions on the console, and Wine's own directories are 0700 of the
      * app's user. Back to that user (the backup's uid); the root directory and prison stay. */
-    neo_sync();  /* #354: while root, before Wine starts */
     unsigned own=jailbreak_backup.cr_uid;
     saved=pw_wine_sigaction(SIGSYS,&ignore,&previous);
     errno=0;int id_rc=setuid((uid_t)own),id_errno=id_rc?errno:0;
@@ -1569,7 +1501,7 @@ static void *log_sync(void *arg)
     return NULL;
 }
 /* #354: one PWNEO line per start says what the console reports: whether it is a PS4 Pro (authentic Neo), whether
- * this process runs in Neo mode (the param.sfo Neo bit: build-wine-hardware.py --neo, or PS4 PRO MODE above), the SoC
+ * this process runs in Neo mode (only with build-wine-hardware.py --neo, which sets the param.sfo Neo bit), the SoC
  * id, the CPU frequency, the direct memory the title gets and, once RADV has loaded the GNM driver (after
  * pw_vk_probe), the GPU clock GNM reports. The CU count is not readable from an application: cu=unread; radv_cu and
  * radv_se are what RADV is told (docs/PS4_PRO_NEO.md). */
@@ -1593,7 +1525,6 @@ static void neo_report(void)
     note(HW_BUILD " PWNEO model=%s authentic_neo=%d has_neo=%d neo_mode=%d soc=%#x cpu_hz=%u gpu_hz=%lld dmem=%llu cu=unread radv_cu=%d radv_se=%d\n",
          model,authentic,has,neo,soc,cpu_hz,gpu_hz,dmem,
          neo==1?36:18,neo==1?4:2);  /* tools/vk-h0/patch-crema-neo.py: 4 engines of 9 CUs in Neo mode */
-    {extern int pw_neo_pro,pw_neo_active;pw_neo_pro=authentic==1;pw_neo_active=neo==1;}
 }
 int main(void)
 {
