@@ -200,7 +200,7 @@ def run(d):
     if args.preview_dir:
         from PIL import Image
         for p in d.glob('*.ppm'):Image.open(p).save(p.with_suffix('.png'))
-        (d/'provenance.json').write_text(json.dumps({'kind':'Host rendering of real overlay; not PS4 evidence','source_hashes':{str(p.relative_to(r)):hashlib.sha256(p.read_bytes()).hexdigest() for p in (source,r/'native/hw_overlay_profiles.inc.c',r/'native/hw_overlay_profiles_draw.inc.c',r/'platform/ps4/pw_overlay_profiles.h')},'languages':['es','en','tr']},indent=2)+'\n')
+        (d/'provenance.json').write_text(json.dumps({'kind':'Host rendering of real overlay; not PS4 evidence','source_hashes':{str(p.relative_to(r)):hashlib.sha256(p.read_bytes()).hexdigest() for p in (source,r/'native/hw_overlay_profiles.inc.c',r/'native/hw_overlay_profiles_draw.inc.c',r/'platform/ps4/pw_overlay_profiles.h')},'languages':re.findall(r'"(\w\w)"',text[text.index('lang_words[LANGS]={'):text.index('};',text.index('lang_words[LANGS]={'))])},indent=2)+'\n')
 if args.preview_dir:
     d=args.preview_dir.resolve();d.mkdir(parents=True,exist_ok=True);run(d)
 else:
