@@ -18,6 +18,7 @@
 #include "gog/plan_file.h"
 #include "installs/install_record.h"
 #include "gog_redist.h"
+#include "steam_nonsteam_redist.h"
 
 #include <sys/stat.h>
 
@@ -787,6 +788,241 @@ void RecordsRoundTrip() {
   CHECK(!og::DecodeInstallRecord("odgog-install 2\n"));
 }
 
+// An imported game's installers (native/steam/steam_nonsteam_redist.h): classified by name, product and folders, found
+// in the game's folder above its bin/Win64 run, one per ID, and run by GOG's rules unless Microsoft's Visual C++ is chosen.
+void NonSteamRedists() {
+  using orbisdesk::ClassifyRedist;
+  using orbisdesk::ExeInfo;
+  const ExeInfo none;
+  auto id = [&](const std::string& path, const ExeInfo& info) {
+    const auto guess = ClassifyRedist(path, info);
+    return guess ? guess->id + " " + guess->arguments : std::string("-");
+  };
+  CHECK(id("_CommonRedist/vcredist/2008/vcredist_x86.exe", none) == "MSVC2008 /q");
+  CHECK(id("_CommonRedist/vcredist/2008/vcredist_x64.exe", none) == "MSVC2008_x64 /q");
+  CHECK(id("Redist/vcredist_2005_x86.exe", none) == "MSVC2005 /q");
+  CHECK(id("_CommonRedist/vcredist/2019/VC_redist.x64.exe", none) == "MSVC2015_x64 /install /quiet /norestart");
+  CHECK(id("Support/vcredist_x86.exe", none) == "-");  // no year anywhere: not guessed
+  ExeInfo product;
+  product.product = "Microsoft Visual C++ 2010  x86 Redistributable";
+  CHECK(id("Support/vcredist_x86.exe", product) == "MSVC2010 /q /norestart");
+  ExeInfo versioned;
+  versioned.version = "9.0.30729.6161";
+  CHECK(id("redist/vcredist.exe", versioned) == "MSVC2008 /q");
+  CHECK(id("redist/x64/vcredist.exe", versioned) == "MSVC2008_x64 /q");
+  CHECK(id("_CommonRedist/PhysX/9.13.0604/PhysX-9.13.0604-SystemSoftware-Legacy.msi", none) == "PHYSX /qn");
+  CHECK(id("Redist/PhysX_9.10.0513_SystemSoftware.exe", none) == "PHYSX ");
+  CHECK(id("Redist/oalinst.exe", none) == "openAL /s");
+  CHECK(id("_CommonRedist/DirectX/Jun2010/DXSETUP.exe", none) == "DirectX /silent");
+  CHECK(id("Engine/Extras/Redist/en-us/UE4PrereqSetup_x64.exe", none) == "UE4REDIST /quiet /norestart");
+  CHECK(id("_CommonRedist/DotNet/windowsdesktop-runtime-6.0.36-win-x64.exe", none) ==
+        "dotNetDesktopRuntime_x64 /install /quiet /norestart");
+  CHECK(id("_CommonRedist/DotNet/4.7.2/NDP472-KB4054530-x86-x64-AllOS-ENU.exe", none) == "dotNet /q /norestart");
+  CHECK(id("_CommonRedist/XNA/4.0/xnafx40_redist.msi", none) == "XNA ");
+  CHECK(id("Game.exe", none) == "-");
+
+  // a game whose program is in Binaries/Win64: its folder is two above, and its installers are found there
+  auto& roots = orbisdesk::Roots();
+  const std::string base = g_scratch.string() + "/nonsteam";
+  roots.drive_c = base + "/drive_c";
+  roots.z = base + "/z";
+  roots.usb = {base + "/usb0"};
+  const std::string game = roots.usb[0] + "/Games/Demo";
+  for (const char* dir : {"/Binaries/Win64", "/_CommonRedist/vcredist/2008", "/_CommonRedist/vcredist/2015",
+                          "/_CommonRedist/vcredist/2022", "/_CommonRedist/DirectX/Jun2010", "/_CommonRedist/PhysX"})
+    fs::create_directories(game + dir);
+  for (const char* file : {"/Binaries/Win64/Demo.exe", "/_CommonRedist/vcredist/2008/vcredist_x86.exe",
+                           "/_CommonRedist/vcredist/2015/vc_redist.x64.exe", "/_CommonRedist/vcredist/2022/vc_redist.x64.exe",
+                           "/_CommonRedist/DirectX/Jun2010/DXSETUP.exe", "/_CommonRedist/PhysX/PhysX_SystemSoftware.msi"}) {
+    FILE* f = std::fopen((game + file).c_str(), "wb");
+    CHECK(f);
+    std::fputs("not a pe", f);
+    std::fclose(f);
+  }
+  const std::string program = "D:\\Games\\Demo\\Binaries\\Win64\\Demo.exe";
+  std::string root;
+  const auto found = orbisdesk::FindRedistInstallers(program, &root);
+  CHECK(root == game && found.size() == 5);
+  auto steps = orbisdesk::PlanNonSteamRedists(program, false, &root);
+  std::map<std::string, og::RedistStep> by_id;
+  for (const auto& step : steps) by_id[step.id] = step;
+  CHECK(steps.size() == 4);  // 2015 and 2022 x64: one ID
+  CHECK(by_id["MSVC2008"].run && by_id["MSVC2008"].arguments == "/q" &&
+        by_id["MSVC2008"].program == "_CommonRedist/vcredist/2008/vcredist_x86.exe");
+  CHECK(!by_id["MSVC2015_x64"].run && by_id["MSVC2015_x64"].reason == "builtin");
+  CHECK(!by_id["DirectX"].run && by_id["DirectX"].reason == "builtin");
+  CHECK(by_id["PHYSX"].run && by_id["PHYSX"].arguments == "/qn");
+  CHECK(orbisdesk::HasModernMsvc(steps));
+  steps = orbisdesk::PlanNonSteamRedists(program, true, &root);
+  for (const auto& step : steps) by_id[step.id] = step;
+  CHECK(by_id["MSVC2015_x64"].run && by_id["MSVC2015_x64"].arguments == "/install /quiet /norestart");
+  CHECK(!by_id["DirectX"].run);
+  // the plan steam-open runs: Windows paths in the game's folder, an MSI through msiexec
+  const auto text = og::RedistPlanText(og::PendingRedists(steps, std::nullopt, "p"), "D:\\Games\\Demo");
+  CHECK(text.find("run\tMSVC2008\tD:\\Games\\Demo\\_CommonRedist\\vcredist\\2008\\vcredist_x86.exe\t") != std::string::npos);
+  CHECK(text.find("msiexec.exe /i \"D:\\Games\\Demo\\_CommonRedist\\PhysX\\PhysX_SystemSoftware.msi\" /qn") != std::string::npos);
+
+  // the shared folder: what the game lacks, for a game that chose Microsoft's Visual C++
+  const std::string shared = base + "/redist";
+  fs::create_directories(shared);
+  for (const char* file : {"/VC_redist.x64.exe", "/vc_redist.x86.exe", "/vcredist_2008_x86.exe", "/notes.txt"}) {
+    FILE* f = std::fopen((shared + file).c_str(), "wb");
+    CHECK(f);
+    std::fputs("not a pe", f);
+    std::fclose(f);
+  }
+  auto extra = orbisdesk::SharedMsvcRedists(shared, {});
+  CHECK(extra.size() == 2 && extra[0].id == "MSVC2015_x64" && extra[0].program == "VC_redist.x64.exe" && extra[0].run &&
+        extra[1].id == "MSVC2015" && extra[1].arguments == "/install /quiet /norestart");
+  extra = orbisdesk::SharedMsvcRedists(shared, steps);  // the game has its own 2015 x64
+  CHECK(extra.size() == 1 && extra[0].id == "MSVC2015");
+  CHECK(orbisdesk::SharedMsvcRedists(base + "/missing", {}).empty());
+  // a bundle's runtime packages, taken out into folders: they replace the bundle of their ID, Minimum first
+  for (const char* file : {"/vcRuntimeMinimum_amd64/vc_runtimeMinimum_x64.msi", "/vcRuntimeMinimum_amd64/cab1.cab",
+                           "/vcRuntimeAdditional_amd64/vc_runtimeAdditional_x64.msi", "/vcRuntimeAdditional_amd64/cab1.cab"}) {
+    fs::create_directories(fs::path(shared + file).parent_path());
+    FILE* f = std::fopen((shared + file).c_str(), "wb");
+    CHECK(f);
+    std::fputs("not an msi", f);
+    std::fclose(f);
+  }
+  extra = orbisdesk::SharedMsvcRedists(shared, {});
+  CHECK(extra.size() == 3 && extra[0].id == "MSVC2015_x64" &&
+        extra[0].program == "vcRuntimeMinimum_amd64/vc_runtimeMinimum_x64.msi" &&
+        extra[0].arguments == "/qn /norestart MSIFASTINSTALL=7 NOVSUI=1" && extra[1].id == "MSVC2015_x64" &&
+        extra[1].program == "vcRuntimeAdditional_amd64/vc_runtimeAdditional_x64.msi" && extra[2].id == "MSVC2015" &&
+        extra[2].program == "vc_redist.x86.exe");
+  const auto msi_plan = og::RedistPlanText(extra, "Z:\\orbisdesk\\redist");
+  CHECK(msi_plan.find("run\tMSVC2015_x64\tC:\\windows\\system32\\msiexec.exe\tmsiexec.exe /i "
+                      "\"Z:\\orbisdesk\\redist\\vcRuntimeMinimum_amd64\\vc_runtimeMinimum_x64.msi\" /qn") != std::string::npos);
+  CHECK(orbisdesk::SharedMsvcRedists(shared, steps).size() == 1);  // the game has its own 2015 x64
+
+  // the page's choice, per game
+  const std::string choices = base + "/microsoft-vc.txt";
+  CHECK(!orbisdesk::MicrosoftVcChosen(choices, 0x80000001u));
+  CHECK(orbisdesk::SetMicrosoftVc(choices, 0x80000001u, true) && orbisdesk::SetMicrosoftVc(choices, 0x80000002u, true));
+  CHECK(orbisdesk::MicrosoftVcChosen(choices, 0x80000001u) && orbisdesk::MicrosoftVcChosen(choices, 0x80000002u));
+  CHECK(orbisdesk::SetMicrosoftVc(choices, 0x80000001u, false));
+  CHECK(!orbisdesk::MicrosoftVcChosen(choices, 0x80000001u) && orbisdesk::MicrosoftVcChosen(choices, 0x80000002u));
+
+  // a Visual C++ "done" stands only while Microsoft's runtime DLL is in the prefix
+  const std::string windows = base + "/windows";
+  fs::create_directories(windows + "/system32");
+  fs::create_directories(windows + "/syswow64");
+  const auto put = [](const std::string& path, const char* text) {
+    FILE* f = std::fopen(path.c_str(), "wb");
+    CHECK(f);
+    std::fputs(text, f);
+    std::fclose(f);
+  };
+  const char* ms = "MZ....This program cannot be run in DOS mode";
+  put(windows + "/system32/vcruntime140.dll", "MZ....Wine builtin DLL....");  // Wine's x64
+  for (const char* dll : {"vcruntime140.dll", "msvcp140.dll"}) put((windows + "/syswow64/" + dll).c_str(), ms);  // Microsoft's x86
+  std::optional<og::RedistDone> done = og::RedistDone{};
+  done->results["MSVC2015_x64"] = {"ok", 0};
+  done->results["MSVC2015"] = {"ok", 0};
+  done->results["MSVC2013_x64"] = {"ok", 0};  // msvcr120.dll missing
+  done->results["PHYSX"] = {"ok", 0};
+  CHECK(orbisdesk::ForgetUninstalledMsvc(&done, windows) == 2);
+  CHECK(done->results.size() == 2 && done->results.count("MSVC2015") && done->results.count("PHYSX"));
+  // Microsoft's vcruntime140.dll beside Wine's msvcp140.dll and vcruntime140_1.dll: still not done
+  put(windows + "/system32/vcruntime140.dll", ms);
+  put(windows + "/system32/msvcp140.dll", "MZ....Wine builtin DLL....");
+  put(windows + "/system32/vcruntime140_1.dll", "MZ....Wine placeholder DLL....");
+  put(windows + "/system32/vcomp140.dll", "MZ....Wine builtin DLL....");
+  done->results["MSVC2015_x64"] = {"ok", 0};
+  CHECK(orbisdesk::ForgetUninstalledMsvc(&done, windows) == 1 && done->results.size() == 2);
+
+  // before the x64 package runs, Wine's copies go and Microsoft's stay; the x86 folder is left alone
+  put(windows + "/syswow64/vcomp140.dll", "MZ....Wine builtin DLL....");
+  std::vector<og::RedistStep> pending(1);
+  pending[0].id = "MSVC2015_x64";
+  CHECK(orbisdesk::RemoveWineMsvcCopies(pending, windows) == 3);
+  CHECK(fs::exists(windows + "/system32/vcruntime140.dll") && !fs::exists(windows + "/system32/msvcp140.dll") &&
+        !fs::exists(windows + "/system32/vcruntime140_1.dll") && !fs::exists(windows + "/system32/vcomp140.dll") &&
+        fs::exists(windows + "/syswow64/vcomp140.dll"));
+  pending[0].id = "PHYSX";
+  CHECK(orbisdesk::RemoveWineMsvcCopies(pending, windows) == 0);
+  put(windows + "/system32/msvcp140.dll", ms);
+  put(windows + "/system32/vcruntime140_1.dll", ms);
+  done->results["MSVC2015_x64"] = {"ok", 0};
+  CHECK(orbisdesk::ForgetUninstalledMsvc(&done, windows) == 0 && done->results.size() == 3);
+  std::optional<og::RedistDone> no_done;
+  CHECK(orbisdesk::ForgetUninstalledMsvc(&no_done, windows) == 0);
+
+  // Microsoft's msvcp140.dll: its version resource, then the game's registry.seed section
+  const auto pe = [](const std::string& path, unsigned major, unsigned minor, unsigned build, unsigned rbuild) {
+    std::string data = "MZ....This program cannot be run in DOS mode";
+    data.resize(256, '\0');
+    const std::uint32_t words[4] = {0xFEEF04BDu, 0x00010000u, major << 16 | minor, build << 16 | rbuild};
+    for (const auto word : words)
+      for (int i = 0; i < 4; ++i) data.push_back(static_cast<char>(word >> (8 * i) & 0xff));
+    data.resize(512, '\0');
+    FILE* f = std::fopen(path.c_str(), "wb");
+    CHECK(f);
+    std::fwrite(data.data(), 1, data.size(), f);
+    std::fclose(f);
+  };
+  pe(windows + "/system32/msvcp140.dll", 14, 44, 35211, 0);
+  const auto version = orbisdesk::PeFileVersion(windows + "/system32/msvcp140.dll");
+  CHECK(version && (*version)[0] == 14 && (*version)[1] == 44 && (*version)[2] == 35211 && (*version)[3] == 0);
+  CHECK(!orbisdesk::PeFileVersion(windows + "/syswow64/vcruntime140.dll"));
+
+  const std::string reg = "WINE REGISTRY Version 2\n\n[Software\\\\Microsoft\\\\VisualStudio\\\\14.0\\\\VC\\\\Runtimes\\\\x64] 1797197047\n"
+                          "#time=1dd8b48499db466\n\"Bld\"=dword:00008681\n\"Installed\"=dword:00000001\n"
+                          "\"Major\"=dword:0000000e\n\"Minor\"=dword:0000002a\n\"Rbld\"=dword:00000000\n"
+                          "\"Version\"=\"14.42.34433.0\"\n\n[Software\\\\Other] 1\n\"Bld\"=dword:1\n";
+  const auto live = orbisdesk::RegistryMsvcVersion(reg, true);
+  CHECK(live && (*live)[0] == 14 && (*live)[1] == 42 && (*live)[2] == 34433);
+  CHECK(!orbisdesk::RegistryMsvcVersion(reg, false));
+  const std::string system_reg = base + "/system.reg";
+  put(system_reg, reg.c_str());
+
+  // the user's own seed lines stay; the section is added once and the seed is armed again
+  const std::string seed = base + "/registry.seed";
+  put(seed, "[HKCU\\Software\\Example]\n\"Key\"=string:\"mine\"");
+  auto kept = orbisdesk::KeepMsvcSeed(seed, windows, system_reg);
+  CHECK(kept.written && kept.rearm && !kept.failed);
+  std::string seed_text;
+  {
+    FILE* f = std::fopen(seed.c_str(), "rb");
+    CHECK(f);
+    char buffer[4096];
+    seed_text.assign(buffer, std::fread(buffer, 1, sizeof(buffer), f));
+    std::fclose(f);
+  }
+  CHECK(seed_text.rfind("[HKCU\\Software\\Example]\n\"Key\"=string:\"mine\"\n; OrbisDesk:", 0) == 0);
+  CHECK(seed_text.find("[HKLM\\SOFTWARE\\Microsoft\\VisualStudio\\14.0\\VC\\Runtimes\\x64]\n\"Installed\"=dword:1\n"
+                  "\"Major\"=dword:14\n\"Minor\"=dword:44\n\"Bld\"=dword:35211\n\"Rbld\"=dword:0\n"
+                  "\"Version\"=string:\"v14.44.35211.00\"\n") != std::string::npos);
+  CHECK(seed_text.find("Runtimes\\x86") == std::string::npos);  // syswow64's msvcp140.dll is Microsoft's but has no version
+  // the registry already says 14.44: nothing to do
+  put(system_reg, "WINE REGISTRY Version 2\n\n[Software\\\\Microsoft\\\\VisualStudio\\\\14.0\\\\VC\\\\Runtimes\\\\x64] 1\n"
+                  "\"Bld\"=dword:0000898b\n\"Major\"=dword:0000000e\n\"Minor\"=dword:0000002c\n");
+  kept = orbisdesk::KeepMsvcSeed(seed, windows, system_reg);
+  CHECK(!kept.written && !kept.rearm && !kept.failed);
+  // an update put Wine's 14.42 back: applied again, the file unchanged
+  put(system_reg, reg.c_str());
+  kept = orbisdesk::KeepMsvcSeed(seed, windows, system_reg);
+  CHECK(!kept.written && kept.rearm);
+  // Wine's msvcp140.dll again: the section goes, the user's lines stay
+  put(windows + "/system32/msvcp140.dll", "MZ....Wine builtin DLL....");
+  kept = orbisdesk::KeepMsvcSeed(seed, windows, system_reg);
+  CHECK(kept.written && !kept.rearm);
+  {
+    FILE* f = std::fopen(seed.c_str(), "rb");
+    CHECK(f);
+    char buffer[4096];
+    seed_text.assign(buffer, std::fread(buffer, 1, sizeof(buffer), f));
+    std::fclose(f);
+  }
+  CHECK(seed_text == "[HKCU\\Software\\Example]\n\"Key\"=string:\"mine\"\n");
+  // no seed and Wine's runtime: no file made
+  fs::remove(seed);
+  kept = orbisdesk::KeepMsvcSeed(seed, windows, system_reg);
+  CHECK(!kept.written && !kept.rearm && !fs::exists(seed));
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -795,6 +1031,7 @@ int main(int argc, char** argv) {
   g_scratch = argv[2];
   RecordsRoundTrip();
   RedistChoices();
+  NonSteamRedists();
   Gen2Installs();
   Gen2Resumes();
   Gen1Installs();
