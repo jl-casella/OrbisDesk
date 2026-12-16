@@ -2,9 +2,13 @@
 """#354: RADV on a PS4 Pro in Neo mode (docs/PS4_PRO_NEO.md).
 
 Crema's winsys (ac_ps4_drm.c) answers every amdgpu query with the base PS4 GPU: 2 shader engines of 9 CUs and
-8 render backends. A Pro running a title with the param.sfo Neo bit has 4 shader engines (SEs). In Neo mode only
-(sceKernelIsNeoMode), the winsys reports 4 engines of 9 CUs (36) and 16 render backends, and ac_get_raster_config
-gives that Bonaire-class GPU a 4-SE PA_SC_RASTER_CONFIG / _1.
+8 render backends. A Pro running a title with the param.sfo Neo bit has 4 shader engines (SEs).
+- Draws (whenever the hardware runs in Neo mode, sceKernelIsNeoMode): PS4 Multiboot's 4-SE IA_MULTI_VGT_PARAM fix
+  (below), without which every Vulkan draw hangs the GPU, and Hawaii's 4-SE workarounds.
+- Description (Neo mode, and the overlay's PS4 PRO MODE on, the default): the winsys reports 4 engines of 9 CUs (36)
+  and 16 render backends, and ac_get_raster_config gives that Bonaire-class GPU a 4-SE PA_SC_RASTER_CONFIG / _1.
+  PS4 PRO MODE off (overlay.ini "ps4pro=off") keeps the base 2-engine description; it is read when each device is
+  created, so a program started after a change follows it.
 - Engines and CUs: the ps4-linux kernel for CHIP_GLADIUS (the PS4 Pro GPU, gfx_v7_0.c: max_shader_engines 4,
   max_cu_per_sh 9).
 - Raster config 0x16000012 / 0x0000002a (AMD's value for 4 SEs of 2 backends, Tonga/Polaris10): one packer of two
@@ -13,7 +17,6 @@ gives that Bonaire-class GPU a 4-SE PA_SC_RASTER_CONFIG / _1.
   64-pixel tile; either SE pair alone draws correctly.
 - 16 backends: shadPS4 gives Neo mode 16 depth-counter pairs instead of 8 (video_core/amdgpu/liverpool.cpp,
   num_counter_pairs), so an occlusion query's results take 16 slots.
-- Draws: PS4 Multiboot's 4-SE IA_MULTI_VGT_PARAM fix (below), without which every Vulkan draw hangs the GPU.
 Tiling (GB_TILE_MODE, GB_ADDR_CONFIG) stays the base PS4's: ps4-linux uses the same tables for both chips.
 A base PS4, and a Pro outside Neo mode, keep today's answers. Idempotent; usage: patch-crema-neo.py MESA_SRC
 """
@@ -35,19 +38,35 @@ def patch(path, edits):
 
 
 helper = MARK + r'''
-/* #354: a PS4 Pro running this title in Neo mode: 4 shader engines, 16 render backends (patch-crema-neo.py) */
+/* #354 (patch-crema-neo.py): ac_ps4_neo_hw, this title runs in Neo mode on a PS4 Pro, so the hardware has 4 shader
+ * engines and radv_cmd_buffer.c applies the 4-SE draw fixes. ps4_neo: RADV is also told the 4 engines, unless the
+ * overlay's PS4 PRO MODE is off ("ps4pro=off" in overlay.ini, read at each device's creation). */
 int sceKernelIsNeoMode(void);
+int ac_ps4_neo_hw(void);
+int
+ac_ps4_neo_hw(void)
+{
+   static int neo = -1;
+   if (neo < 0)
+      neo = sceKernelIsNeoMode() == 1;
+   return neo;
+}
 static int
 ps4_neo(void)
 {
-   static int neo = -1;
-   if (neo < 0) {
-      neo = sceKernelIsNeoMode() == 1;
-      if (neo)
-         fprintf(stderr, "radv/ps4: neo mode: 4 shader engines, 36 CUs, 16 render backends, "
-                 "raster config 0x16000012/0x2a\n");
+   if (!ac_ps4_neo_hw())
+      return 0;
+   char line[160];
+   int off = 0;
+   FILE *file = fopen("/data/wine-prefix/drive_c/orbis/overlay.ini", "r");
+   while (file && fgets(line, sizeof(line), file)) {
+      line[strcspn(line, "\r\n")] = 0;
+      if (!strcmp(line, "ps4pro=off"))
+         off = 1;
    }
-   return neo;
+   if (file)
+      fclose(file);
+   return !off;
 }
 
 int
@@ -57,7 +76,13 @@ patch(mesa / 'src/amd/common/ac_ps4_drm.c', [
     ('\nint\nac_drm_query_gpu_info(', '\n' + helper),
     ('   info->cu_bitmap[1][0] = 0x1ff;\n',
      '   info->cu_bitmap[1][0] = 0x1ff;\n'
-     '   if (ps4_neo()) {\n'
+     '   const int neo_full = ps4_neo();\n'
+     '   if (ac_ps4_neo_hw())\n'
+     '      fprintf(stderr, neo_full ? "radv/ps4: neo mode: 4 shader engines, 36 CUs, 16 render backends, "\n'
+     '                                 "raster config 0x16000012/0x2a\\n"\n'
+     '                               : "radv/ps4: neo mode, PS4 PRO MODE off: 2 shader engines, 18 CUs, "\n'
+     '                                 "8 render backends\\n");\n'
+     '   if (neo_full) {\n'
      '      info->num_shader_engines = 4;\n'
      '      info->rb_pipes = 16;\n'
      '      info->enabled_rb_pipes_mask = 0xffff;\n'
@@ -89,11 +114,13 @@ patch(mesa / 'src/amd/common/ac_gpu_info.c', [
 # The 4-SE draw fixes of PS4 Multiboot's patches/mesa/0004-gladius-4se-ia-multi-vgt-param.patch (blue0x1/ps4-multiboot):
 # with all 4 shader engines on, every draw with a pixel shader hangs the gfx ring when IA_MULTI_VGT_PARAM is written
 # only to its context register; Sony's Neo-mode init writes the uconfig copy (SET_UCONFIG_REG 0x40000258), which is the
-# one the GPU uses. Both copies get the same value. Plus Hawaii's 4-SE IA and streamout workarounds.
-NEO = '(gpu_info->family == CHIP_BONAIRE && gpu_info->max_se == 4)'
+# one the GPU uses. Both copies get the same value. Plus Hawaii's 4-SE IA and streamout workarounds. Gated on the
+# hardware's Neo mode, whatever RADV is told: 06.67 ran Neo mode with the 2-engine description and these fixes.
+NEO = 'ac_ps4_neo_hw()'
 patch(mesa / 'src/amd/vulkan/radv_cmd_buffer.c', [
+    ('#include "radv_cmd_buffer.h"\n',
+     '#include "radv_cmd_buffer.h"\n' + MARK + '\nint ac_ps4_neo_hw(void); /* ac_ps4_drm.c, patch-crema-neo.py */\n'),
     ('      if (gpu_info->family == CHIP_HAWAII) {\n         if (instanced_draw || indirect_draw)\n',
-     '      ' + MARK + '\n'
      '      /* #354: PS4 Pro in Neo mode, a 4-SE GFX7 like Hawaii */\n'
      '      if (' + NEO + ' && (instanced_draw || indirect_draw))\n'
      '         wd_switch_on_eop = true;\n'

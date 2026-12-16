@@ -1501,10 +1501,10 @@ static void *log_sync(void *arg)
     return NULL;
 }
 /* #354: one PWNEO line per start says what the console reports: whether it is a PS4 Pro (authentic Neo), whether
- * this process runs in Neo mode (only with build-wine-hardware.py --neo, which sets the param.sfo Neo bit), the SoC
+ * this process runs in Neo mode (the param.sfo Neo bit, set unless build-wine-hardware.py --no-neo), the SoC
  * id, the CPU frequency, the direct memory the title gets and, once RADV has loaded the GNM driver (after
  * pw_vk_probe), the GPU clock GNM reports. The CU count is not readable from an application: cu=unread; radv_cu and
- * radv_se are what RADV is told (docs/PS4_PRO_NEO.md). */
+ * radv_se are what RADV is told with PS4 PRO MODE on (docs/PS4_PRO_NEO.md). */
 extern int32_t sceKernelGetMainSocId(void);
 static void neo_report(void)
 {
@@ -1525,6 +1525,8 @@ static void neo_report(void)
     note(HW_BUILD " PWNEO model=%s authentic_neo=%d has_neo=%d neo_mode=%d soc=%#x cpu_hz=%u gpu_hz=%lld dmem=%llu cu=unread radv_cu=%d radv_se=%d\n",
          model,authentic,has,neo,soc,cpu_hz,gpu_hz,dmem,
          neo==1?36:18,neo==1?4:2);  /* tools/vk-h0/patch-crema-neo.py: 4 engines of 9 CUs in Neo mode */
+    /* #354: native/hw_overlay.c's PS4 PRO MODE is usable only on a Pro in Neo mode */
+    {extern int pw_neo_pro,pw_neo_active;pw_neo_pro=authentic==1;pw_neo_active=neo==1;}
 }
 int main(void)
 {

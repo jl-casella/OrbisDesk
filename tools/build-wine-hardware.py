@@ -13,8 +13,10 @@ from project_brand import normalize_marker
 EBOOT_BASE=0x1100000000
 ROOT=pathlib.Path(__file__).resolve().parents[1];sdk=ROOT/'.deps/sdk/OpenOrbis/PS4Toolchain'
 parser=argparse.ArgumentParser()
-parser.add_argument('--neo',action='store_true',
-                    help='experimental: set the param.sfo PS4 Pro (Neo) bit; a GPU hang is known (docs/PS4_PRO_NEO.md)')
+# #354: the param.sfo Neo bit is on by default: a PS4 Pro runs the title in Neo mode and the overlay's PS4 PRO MODE
+# picks 4 or 2 shader engines; a base PS4 has no Neo mode (docs/PS4_PRO_NEO.md). --no-neo builds without the bit.
+parser.add_argument('--no-neo',dest='neo',action='store_false',
+                    help='leave the param.sfo PS4 Pro (Neo) bit off: a Pro runs the title in base mode')
 parser.add_argument('--app-version',default='04.02',help='SFO and boot-selector version (NN.NN)')
 parser.add_argument('--runtime-outside-package',action='store_true',
                     help='development builds only: a package without the runtime (upload it with upload-hardware.py)')
@@ -1814,7 +1816,7 @@ if home_manifest.is_file():
 elif args.home_forwarder=='build':
     raise SystemExit('--home-forwarder build: tools/build-home-forwarder.py left no out/home-forwarder/manifest.json')
 pkg=package_app(ROOT,app,out,'OrbisDesk','ORBW00002',content,version=args.app_version,filename='OrbisDesk.pkg',extra=embedded,
-                attribute=SFO_ATTRIBUTE_NEO if args.neo else 0)  # #354: PS4 Pro Neo mode only on request
+                attribute=SFO_ATTRIBUTE_NEO if args.neo else 0)  # #354: PS4 Pro Neo mode unless --no-neo
 manifest={'build':'W303','app_version':args.app_version,'sfo_neo':args.neo,'title_id':'ORBW00002','package':str(pkg.relative_to(ROOT)),'package_sha256':sha(pkg),
     'package_bytes':pkg.stat().st_size,'eboot_sha256':sha(app/'eboot.bin'),'base_wine_elf_sha256':base['bootstrap_sha256'],
     'wine_commit':wine_commit,'prefix_package':verified,'hardware_status':'pending','Wine_booted':False,

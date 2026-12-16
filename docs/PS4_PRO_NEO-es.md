@@ -2,14 +2,14 @@
 
 [English](PS4_PRO_NEO.md) | [Español](PS4_PRO_NEO-es.md)
 
-Estado: **apagado por defecto; con `--neo`, en la Pro de prueba, el modo Neo corre los invitados con Vulkan en los 4 motores de shaders** ([#354](https://github.com/jl-casella/OrbisDesk/issues/354)). El paquete publicado no lleva el bit Neo, así que una PS4 Pro sigue corriendo OrbisDesk en modo base, como antes; no hay un interruptor en la app (ver "Sin ajuste MODO PS4 PRO"). No se afirma ninguna mejora de rendimiento: la comparación de FPS no se hizo.
+Estado: **el paquete lleva el bit Neo; en la Pro de prueba, el modo Neo corre los invitados con Vulkan en los 4 motores de shaders** ([#354](https://github.com/jl-casella/OrbisDesk/issues/354)). MODO PS4 PRO del overlay (encendido por defecto en una Pro) elige 4 o 2 motores; ver "El ajuste MODO PS4 PRO". Una PS4 base no tiene modo Neo y debería ignorar el bit; no se probó en una PS4 base. No se afirma ninguna mejora de rendimiento: la comparación de FPS no se hizo.
 
 Los resultados son de una sola consola: PS4 Pro (Baikal), firmware 12.50, GoldHEN, builds de prueba 06.52–06.76 (locales, basados en `dev`).
 
 ## Qué cambió
 
 - `tools/orbis_package.py` recibe un argumento `attribute` para el campo `ATTRIBUTE` de `param.sfo` y define `SFO_ATTRIBUTE_NEO = 0x00800000` (bit 23). El valor por defecto sigue siendo `0`.
-- `tools/build-wine-hardware.py --neo` pone ese bit; sin la opción el paquete no cambia. El manifiesto registra `sfo_neo`.
+- `tools/build-wine-hardware.py` pone ese bit salvo con `--no-neo`. El manifiesto registra `sfo_neo`.
 - `native/wine_hardware.c` escribe una línea `PWNEO` por arranque en el log de la corrida, después de la prueba de Vulkan:
 
 ```text
@@ -28,7 +28,8 @@ W303 PWNEO model=pro authentic_neo=1 has_neo=1 neo_mode=1 soc=0x740f10 cpu_hz=21
 | `cu` | — | Una aplicación no puede leer cuántas CU están activas, así que vale `unread` |
 | `radv_cu`, `radv_se` | `neo_mode` | Lo que se le dice a RADV: 36 y 4 en modo Neo, 18 y 2 si no (ver abajo) |
 
-- `tools/vk-h0/patch-crema-neo.py`, que corre `tools/vk-h0/build-mesa.sh`: solo en modo Neo, RADV describe la GPU de la Pro y aplica los arreglos de dibujo para cuatro motores (ver "El cuelgue de la GPU" y "Píxeles en cuatro motores").
+- `tools/vk-h0/patch-crema-neo.py`, que corre `tools/vk-h0/build-mesa.sh`: solo en modo Neo, RADV aplica los arreglos de dibujo para cuatro motores y, con MODO PS4 PRO encendido, describe la GPU de la Pro (ver "El cuelgue de la GPU", "Píxeles en cuatro motores" y "El ajuste MODO PS4 PRO").
+- `native/hw_overlay.c`: SISTEMA > MODO PS4 PRO.
 - `native/hw_sink_gpu/hw_sink_gpu.c` y `platform/ps4/pw_wine_sink_ps4.c`: solo en modo Neo, el escritorio se sigue componiendo a 1280x720 y la GPU escala cada cuadro terminado a un buffer de VideoOut del tamaño de la salida antes del flip (ver "Imagen").
 
 ## Medido en la Pro
@@ -78,9 +79,16 @@ Después del arreglo del cuelgue, describirle la Pro a RADV como hace ps4-linux 
 
 `sceKernelSwitchToBaseMode` (exportada por el stub `libkernel` del SDK, sin documentar) devolvió `0x80020001` (EPERM) al arrancar, y el proceso siguió en modo Neo. Así que el modo base no se puede pedir desde un título que ya corre.
 
-### Sin ajuste MODO PS4 PRO
+### El ajuste MODO PS4 PRO
 
-La consola guarda una copia del `param.sfo` de cada título instalado en `/system_data/priv/appmeta/<id del título>/`; la copia de OrbisDesk tiene `ATTRIBUTE 0x800000` después de instalar un paquete armado con `--neo`. Los builds de prueba 06.75–06.76 tenían un ajuste del overlay que borraba ese bit, como root, para el próximo inicio. Después de borrarlo, la consola no dejó iniciar OrbisDesk y dijo que la aplicación estaba dañada; volver a instalar el paquete lo arregló. Así que la consola verifica esa copia, y el ajuste se quitó: el modo Neo o base lo elige el paquete (`--neo`), y un título no puede cambiarlo.
+El modo de la consola no puede cambiar mientras el título corre: `sceKernelSwitchToBaseMode` devuelve EPERM, y la consola verifica su copia del `param.sfo` del título (`/system_data/priv/appmeta/<id del título>/`). Los builds de prueba 06.75–06.76 borraban el bit Neo de esa copia para el próximo inicio; la consola después no dejó iniciar OrbisDesk, diciendo que la aplicación estaba dañada, hasta volver a instalar el paquete. Así que nada escribe esa copia.
+
+En cambio, el paquete lleva el bit Neo y, en una Pro, el ajuste elige qué usa RADV. SISTEMA > MODO PS4 PRO, debajo de CURSOR AL BOTÓN DEL DIÁLOGO:
+
+- **Encendido** (por defecto en una Pro): a RADV se le dicen 4 motores de shaders, 36 CU y 16 render backends, con la configuración de rasterizado de arriba.
+- **Apagado** (`ps4pro=off` en `overlay.ini`): RADV mantiene los 2 motores, 18 CU y 8 render backends de la PS4 base. La consola sigue en modo Neo, con su reloj de 911 MHz, 5 GiB de memoria directa y salida a 1080p, y los arreglos de dibujo siguen, porque el hardware sigue corriendo 4 motores. En 06.67 esta combinación dibujó bien NFS Most Wanted.
+- RADV lee el ajuste al crearse cada dispositivo Vulkan, así que vale para los juegos y programas que se abran después del cambio; el escritorio mantiene el dispositivo con el que arrancó.
+- En una PS4 base, o con un paquete armado con `--no-neo`, la opción aparece en gris y apagada.
 
 ## Fuentes
 
@@ -95,7 +103,7 @@ RADV corre sobre la GPU de la consola a través del winsys de PS4 (`src/amd/comm
 - **Tiling**: el modo Neo agrega un tiling alternativo que se aplica solo a recursos cuyo descriptor pone el bit `alt_tile_mode` (shadPS4 `image_info.cpp`). RADV nunca lo pone.
 - **Sin cambiar**: las tablas de tiling y el reloj de 800 MHz que se le dice a RADV; la línea `PWNEO` registra los 911 MHz reales.
 
-## Prueba en consola (solo con `--neo`)
+## Prueba en consola
 
 1. Iniciar OrbisDesk. La línea `PWNEO` del log en una Pro: `model=pro neo_mode=1`; `PWSINK neo output rc=0 1920x1080 scanout=1920x1080` y `PWSINK neo scanout_warm rc=0`. En una PS4 base, `model=base neo_mode=0` y ninguna línea `PWSINK neo`.
 2. Escritorio: menú Inicio, Explorer, WFM, cerrar y volver a abrir. Buscar `radv/ps4: GPU hang?`, `VK_ERROR_DEVICE_LOST` y mosaicos mal dibujados o faltantes.
@@ -104,4 +112,6 @@ RADV corre sobre la GPU de la consola a través del winsys de PS4 (`src/amd/comm
 5. Cierre de gráficos, dos veces: vkcube, glxgears y vkspin, cerrando vkcube primero.
 6. Comparación de FPS: la misma escena del mismo juego, misma configuración, MangoHud activo, un minuto cada una, con y sin `--neo`. Anotar FPS promedio, 1% low, ocupación de GPU y carga de CPU. Usar un juego limitado por GPU y uno limitado por CPU.
 
-Sin `--neo` el paquete es el de antes de este cambio más la línea `PWNEO`; el código del sink y de RADV de arriba corre solo en modo Neo.
+7. MODO PS4 PRO apagado, y después un juego: el log tiene `radv/ps4: neo mode, PS4 PRO MODE off: 2 shader engines, 18 CUs, 8 render backends` para el dispositivo de ese juego, y la imagen se ve bien; encendido de nuevo, y un juego: la línea de 4 motores. En una PS4 base la opción aparece en gris.
+
+Con `--no-neo` el paquete es el de antes de este cambio más la línea `PWNEO`; el código del sink y de RADV de arriba corre solo en modo Neo.

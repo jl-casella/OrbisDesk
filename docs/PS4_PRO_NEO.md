@@ -2,14 +2,14 @@
 
 [English](PS4_PRO_NEO.md) | [Español](PS4_PRO_NEO-es.md)
 
-Status: **off by default; with `--neo`, on the test Pro, Neo mode runs Vulkan guests on all 4 shader engines** ([#354](https://github.com/jl-casella/OrbisDesk/issues/354)). The released package does not set the Neo bit, so a PS4 Pro keeps running OrbisDesk in base mode, as before; there is no in-app switch (see "No PS4 PRO MODE setting"). No performance claim is made: the FPS comparison was not run.
+Status: **the package sets the Neo bit; on the test Pro, Neo mode runs Vulkan guests on all 4 shader engines** ([#354](https://github.com/jl-casella/OrbisDesk/issues/354)). The overlay's PS4 PRO MODE (on by default on a Pro) picks 4 or 2 engines; see "The PS4 PRO MODE setting". A base PS4 has no Neo mode and should ignore the bit; that was not run on a base PS4. No performance claim is made: the FPS comparison was not run.
 
 Results are from one console: PS4 Pro (Baikal), firmware 12.50, GoldHEN, test builds 06.52–06.76 (local, based on `dev`).
 
 ## What changed
 
 - `tools/orbis_package.py` takes an `attribute` argument for the `param.sfo` `ATTRIBUTE` field and defines `SFO_ATTRIBUTE_NEO = 0x00800000` (bit 23). The default stays `0`.
-- `tools/build-wine-hardware.py --neo` sets that bit; without the flag the package is unchanged. The manifest records `sfo_neo`.
+- `tools/build-wine-hardware.py` sets that bit unless `--no-neo` is given. The manifest records `sfo_neo`.
 - `native/wine_hardware.c` writes one `PWNEO` line per start to the run log, after the Vulkan probe:
 
 ```text
@@ -28,7 +28,8 @@ W303 PWNEO model=pro authentic_neo=1 has_neo=1 neo_mode=1 soc=0x740f10 cpu_hz=21
 | `cu` | — | The active CU count cannot be read from an application, so it is `unread` |
 | `radv_cu`, `radv_se` | `neo_mode` | What RADV is told: 36 and 4 in Neo mode, 18 and 2 otherwise (see below) |
 
-- `tools/vk-h0/patch-crema-neo.py`, run by `tools/vk-h0/build-mesa.sh`: in Neo mode only, RADV describes the Pro GPU and applies the 4-engine draw fixes (see "The GPU hang" and "Pixels on four engines").
+- `tools/vk-h0/patch-crema-neo.py`, run by `tools/vk-h0/build-mesa.sh`: in Neo mode only, RADV applies the 4-engine draw fixes and, with PS4 PRO MODE on, describes the Pro GPU (see "The GPU hang", "Pixels on four engines" and "The PS4 PRO MODE setting").
+- `native/hw_overlay.c`: SYSTEM > PS4 PRO MODE.
 - `native/hw_sink_gpu/hw_sink_gpu.c` and `platform/ps4/pw_wine_sink_ps4.c`: in Neo mode only, the desktop is still composed at 1280x720, and the GPU scales each finished frame into a VideoOut buffer of the output's size before the flip (see "Display").
 
 ## Measured on the Pro
@@ -77,9 +78,16 @@ After the hang fix, describing the Pro to RADV as ps4-linux does for `CHIP_GLADI
 
 `sceKernelSwitchToBaseMode` (exported by the SDK's `libkernel` stub, undocumented) returned `0x80020001` (EPERM) at start, and the process stayed in Neo mode. So base mode cannot be asked for from inside a running title.
 
-### No PS4 PRO MODE setting
+### The PS4 PRO MODE setting
 
-The console keeps a copy of each installed title's `param.sfo` in `/system_data/priv/appmeta/<title id>/`; OrbisDesk's copy has `ATTRIBUTE 0x800000` after installing a package built with `--neo`. Test builds 06.75–06.76 had an overlay setting that cleared that bit, as root, for the next start. After it was cleared, the console refused to start OrbisDesk and said the application was damaged; installing the package again fixed it. So the console checks that copy, and the setting was removed: Neo or base mode is chosen by the package (`--neo`), and a title cannot change it.
+The console's mode cannot change while the title runs: `sceKernelSwitchToBaseMode` returns EPERM, and the console checks its copy of the title's `param.sfo` (`/system_data/priv/appmeta/<title id>/`). Test builds 06.75–06.76 cleared the Neo bit in that copy for the next start; the console then refused to start OrbisDesk, saying the application was damaged, until the package was installed again. So nothing writes that copy.
+
+Instead the package carries the Neo bit, and on a Pro the setting chooses what RADV uses. SYSTEM > PS4 PRO MODE, below SNAP TO DIALOG BUTTON:
+
+- **On** (the default on a Pro): RADV is told 4 shader engines, 36 CUs and 16 render backends, with the raster configuration above.
+- **Off** (`ps4pro=off` in `overlay.ini`): RADV keeps the base PS4's 2 engines, 18 CUs and 8 render backends. The console stays in Neo mode, with its 911 MHz clock, 5 GiB of direct memory and 1080p output, and the draw fixes stay, because the hardware still runs 4 engines. On 06.67 this combination drew NFS Most Wanted correctly.
+- RADV reads the setting when each Vulkan device is created, so it applies to the games and programs started after the change; the desktop keeps the device it started with.
+- On a base PS4, or a package built with `--no-neo`, the entry is greyed out and off.
 
 ## Sources
 
@@ -94,7 +102,7 @@ RADV runs on the console GPU through the PS4 winsys (`src/amd/common/ac_ps4_drm.
 - **Tiling**: Neo mode adds an alternative tiling layout that applies only to resources whose descriptor sets the `alt_tile_mode` bit (shadPS4 `image_info.cpp`). RADV never sets it.
 - **Not changed**: the tiling tables and the 800 MHz clock RADV is told; the `PWNEO` line logs the real 911 MHz.
 
-## Console test (only with `--neo`)
+## Console test
 
 1. Start OrbisDesk. The run log's `PWNEO` line on a Pro: `model=pro neo_mode=1`; `PWSINK neo output rc=0 1920x1080 scanout=1920x1080` and `PWSINK neo scanout_warm rc=0`. On a base PS4, `model=base neo_mode=0` and no `PWSINK neo` lines.
 2. Desktop: Start menu, Explorer, WFM, close and reopen. Watch for `radv/ps4: GPU hang?`, `VK_ERROR_DEVICE_LOST` and wrong or missing tiles.
@@ -103,4 +111,6 @@ RADV runs on the console GPU through the PS4 winsys (`src/amd/common/ac_ps4_drm.
 5. Graphics teardown, twice: vkcube, glxgears and vkspin, closing vkcube first.
 6. FPS comparison: the same scene in the same game, same settings, MangoHud on, one minute each, with and without `--neo`. Record average FPS, 1% low, GPU busy and CPU load. Use one GPU-bound and one CPU-bound game.
 
-Without `--neo` the package is the one before this change, plus the `PWNEO` line; the sink and RADV code above runs only in Neo mode.
+7. PS4 PRO MODE off, then a game: the log has `radv/ps4: neo mode, PS4 PRO MODE off: 2 shader engines, 18 CUs, 8 render backends` for that game's device, and the image is correct; on again, then a game: the 4-engine line. On a base PS4 the entry is greyed out.
+
+With `--no-neo` the package is the one before this change, plus the `PWNEO` line; the sink and RADV code above runs only in Neo mode.
