@@ -33,8 +33,8 @@
  *                 C:\orbis\padhid-xinput.txt exists). The type of the last program opened (with none, that default)
  *                 goes to C:\orbis\padtype.txt, which winebus (native/winebus_orbis.c: an unplug and a plug on a
  *                 change, W236), xinput and dinput (tools/build-xinput-hw.py, build-dinput-hw.py) read
- *   CONFIG        W240: the overlay's language, saved in C:\orbis\overlay.ini ("lang=es", "en", "pt", "fr", "de"
- *                 or "it"); every text it shows comes from the strings table below
+ *   CONFIG        W240: the overlay's language, saved in C:\orbis\overlay.ini ("lang=es", "en", "pt", "fr", "de",
+ *                 "it" or "tr"); every text it shows comes from the strings table below
  * 04.31: laid out as a quick access menu (docs/OVERLAY_MENU.md): a rail of section icons at the left (PERFORMANCE,
  * GRAPHICS, CONTROLS, SYSTEM, and EXIT at its foot) and the section's items at the right, changed in place (toggles,
  * sliders of choices, actions); the selected item's help and the buttons sit in a band at the bottom, as on the
@@ -116,12 +116,12 @@ static const char *const type_names[TYPES]={NULL,"XBOX 360","XBOX ONE","DUALSENS
 static const char *const type_words[TYPES]={"generic","x360","xone","dualsense"};
 
 /* W240: every text the overlay shows, in Spanish and in English, as UTF-8. W294: with the accents and the N with
- * tilde Spanish needs (text() draws them: a base letter and a mark, marked_glyphs below). Portuguese, French, German
- * and Italian too, with their marks. LANGUAGE's slider shows each one's code; the item's value, its full name. */
-enum {LANG_ES,LANG_EN,LANG_PT,LANG_FR,LANG_DE,LANG_IT,LANGS};
-static const char *const lang_words[LANGS]={"es","en","pt","fr","de","it"};
-static const char *const lang_names[LANGS]={"ESPAÑOL","ENGLISH","PORTUGUÊS","FRANÇAIS","DEUTSCH","ITALIANO"};
-static const char *const lang_codes[LANGS]={"ES","EN","PT","FR","DE","IT"};
+ * tilde Spanish needs (text() draws them: a base letter and a mark, marked_glyphs below). Portuguese, French, German,
+ * Italian and Turkish too, with their marks. LANGUAGE's slider shows each one's code; the item's value, its full name. */
+enum {LANG_ES,LANG_EN,LANG_PT,LANG_FR,LANG_DE,LANG_IT,LANG_TR,LANGS};
+static const char *const lang_words[LANGS]={"es","en","pt","fr","de","it","tr"};
+static const char *const lang_names[LANGS]={"ESPAÑOL","ENGLISH","PORTUGUÊS","FRANÇAIS","DEUTSCH","ITALIANO","TÜRKÇE"};
+static const char *const lang_codes[LANGS]={"ES","EN","PT","FR","DE","IT","TR"};
 enum {S_ENTRY_EXIT,S_ENTRY_STATS,S_ENTRY_KEYBOARD,S_ENTRY_MOUSE,S_ENTRY_CONTROL,
       S_SEC_PERF,S_SEC_GRAPHICS,S_SEC_CONTROLS,S_SEC_SYSTEM,S_ITEM_LANG,S_ITEM_EXIT,S_ITEM_EXIT_ALONE,
       S_FOOT_RAIL,S_FOOT_CHOICE,S_FOOT_SAVE,S_FOOT_TOGGLE,S_FOOT_HUD,S_FOOT_OPEN,S_FOOT_EXIT,S_FOOT_BACK,
@@ -1440,7 +1440,216 @@ static const char *const strings[LANGS][STRINGS]={
         [S_T_PRESET_SEPARATE]="OVERRIDE SALVATI. MODO: PROCESSI SEPARATI",[S_T_WINE_FAILED]="MODIFICA NON SALVATA",
         [S_T_WINE_NO_ANSWER]="REGISTRO SENZA RISPOSTA",[S_T_WINE_NO_PROGRAM]="NESSUN PROGRAMMA SCELTO",
         [S_WINE_WAIT]="ATTENDI LA RISPOSTA DEL REGISTRO",
-    }};
+    },
+    [LANG_TR]={
+        [S_ITEM_EXEC]="ÇALIŞMA MODU",
+        [S_HELP_EXEC]="BU EXE'NİN NASIL ÇALIŞACAĞI (WINECFG GİBİ): OTOMATİK, MASAÜSTÜNDE, AYRI İŞLEMLER (GOLDHEN "
+                      "YÜKLEYİCİ), ÖZEL (MASAÜSTÜNÜ YENİDEN BAŞLATIR) VEYA ÖZEL X86 ÇEVİRİCİ (32-BİT).",
+        [S_EXEC_AUTO]="OTOMATİK",[S_EXEC_GUEST]="MASAÜSTÜNDE",[S_EXEC_SEPARATE]="AYRI İŞLEMLER",
+        [S_EXEC_EXCLUSIVE]="ÖZEL",[S_EXEC_TRANSLATOR]="ÖZEL X86",
+        [S_EXEC_SHORT_AUTO]="OTO",[S_EXEC_SHORT_GUEST]="MASA",[S_EXEC_SHORT_SEPARATE]="AYRI",
+        [S_EXEC_SHORT_EXCLUSIVE]="ÖZEL",[S_EXEC_SHORT_TRANSLATOR]="X86",
+        [S_ITEM_PRESET]="DLL OVERRIDES",
+        [S_HELP_PRESET]="BU EXE'NİN DLL OVERRIDES LİSTESİNİ AÇAR (WINECFG KÜTÜPHANELERİ): HER DLL İÇİN WINE VEYA "
+                        "YEREL SEÇİMİ VE HIZLI ÖN AYARLAR. D3D8 VE D3D9, RENDERER MENÜSÜNDE KALIR.",
+        [S_PRESET_WINE]="WINE VARSAYILAN",[S_PRESET_D3D11]="DXVK D3D11",[S_PRESET_D3D12]="VKD3D-PROTON D3D12",
+        [S_PRESET_DDRAW]="DONANIM DIRECTDRAW",[S_PRESET_DINPUT]="ORBISDESK DIRECTINPUT",
+        [S_PRESET_OPENGL]="YEREL OPENGL",[S_PRESET_DINPUT8]="KENDİ DINPUT8 ÖNCE",
+        [S_PRESET_CUSTOM]="ÖZEL",
+        [S_DLLS_SUBTITLE]="EXE'NİN KULLANDIĞI KURULU DLL'LER VE DİĞER OVERRIDES",[S_DLLS_WINE]="WINE",
+        [S_DLLS_NATIVE]="YEREL",[S_DLLS_NONE]="BU EXE'NİN ÖN AYARLI BİR DLL'İ YOK.",
+        [S_DLLS_HELP]="EXE'NİN HER DLL'İ İÇİN WINE VEYA YEREL SEÇİMİ (WINECFG KÜTÜPHANELERİ). ÖN AYAR LİSTEYİ TEK "
+                      "SEFERDE DOLDURUR; DİĞER SEÇİMLER ÖZEL OLUR. + DLL EKLE İLE YENİ EKLENİR. D3D8/D3D9 RENDERER'DADIR.",
+        [S_DLLS_ADD]="+ DLL EKLE",[S_DLLS_ADD_TITLE]="DLL EKLE",[S_DLLS_ADD_TYPE]="AD YAZIN...",
+        [S_DLLS_ADD_HELP]="Önce EXE'nin, sonra Wine ve sistem DLL'leri (winecfg gibi). YEREL olarak eklenir.",
+        [S_DLLS_ADD_NONE]="Öneri yok: adı yazın.",
+        [S_DLLS_ADD_FOOT]="X: SEÇ     SOL/SAĞ: SAYFA     O: GERİ",
+        [S_DLLS_FOOT_ADD]="X: EKLE     O: GERİ",[S_DLLS_FOOT_ADD_DIRTY]="X: EKLE     O: VAZGEÇ",
+        [S_PRESET_KNOWN]="BİLİNEN",[S_DLLS_KNOWN_NOTE]="%s İÇİN BİLİNEN ÖN AYAR: %s MODUNU DA SEÇER.",
+        [S_DLLS_PRESET_MODE]="ÖN AYAR BU MODU DA SEÇER; %s BU OVERRIDES AYARLARINI KULLANIR.",
+        [S_DLLS_FOOT_PRESET]="< >: SEÇ     X: LİSTE     O: GERİ",[S_DLLS_PICK_TITLE]="ÖN AYAR SEÇ",
+        [S_DLLS_PICK_KNOWN]="BİLİNEN OYUNLAR",[S_DLLS_PICK_IMPORTS]="%s İMPORTLARINA GÖRE",
+        [S_DLLS_PICK_OWN]="(ÖNERİLEN)",[S_DLLS_PICK_CURRENT]="MEVCUT LİSTE",
+        [S_DLLS_PICK_FOOT]="X: UYGULA     O: GERİ",
+        [S_DLLS_PICK_HELP]="ÖN AYAR LİSTEYİ (VE OYUNSA MODU) DOLDURUR; DLL OVERRIDES'TA X İLE KAYDEDENE KADAR YAZILMAZ.",
+        [S_DLL_NAME]="DLL ADI",
+        [S_DLL_NAME_HELP]="Sadece ad, örneğin dinput8. Sonda R1 öneriyi tamamlar. D3D8/D3D9: RENDERER.",
+        [S_T_DLL_INVALID]="GEÇERSİZ DLL ADI",[S_T_DLL_RENDERER]="D3D8/D3D9: RENDERER'DA",
+        [S_T_DLL_FULL]="LİSTE DOLU: 12 DLL",
+        [S_SEC_STEAM]="STEAM",[S_ITEM_STEAMMODE]="BAŞLATMA MODU",
+        [S_HELP_STEAMMODE]="BIG PICTURE, KISAYOL VEYA KAREDEN AÇILAN STEAM KÜTÜPHANESİ OYUNLARI İÇİN. "
+                           "DİĞER PROGRAMLARIN BAŞLATMA MODU YOKTUR.",
+        [S_STEAM_SCOPE]="STEAM OYUNU: SONRAKİ AÇILIŞ",[S_STEAM_REC]=" BU OYUN İÇİN ÖNERİLİR.",
+        [S_STEAM_APPLY]=" OYUN KAPANINCA UYGULANIR (BIG PICTURE'DA ÜÇGEN GİBİ): PLAY, KISAYOL VE KARE BUNU KULLANIR.",
+        [S_STEAM_SAVED_NOW]=" OYUN ŞU AN BU MODLA ÇALIŞIYOR.",
+        [S_STEAM_DIRECT]="DOĞRUDAN",[S_STEAM_API]="STEAM API EMÜLATÖRÜ",[S_STEAM_COLD]="TAM EMÜLASYON",
+        [S_STEAM_COMPAT]="COLDCLIENT + STEAMSTUB",[S_STEAM_ONLINE]="VALVE STEAM (ONLINE)",
+        [S_STEAM_DESC_DIRECT]="DOĞRUDAN: OYUNUN KENDİ STEAM DOSYALARI.",
+        [S_STEAM_DESC_API]="STEAM API EMÜLATÖRÜ: STEAM YERİNE GBE_FORK STEAM_API KULLANILIR.",
+        [S_STEAM_DESC_COLD]="TAM EMÜLASYON, DENEYSEL: GBE_FORK COLDCLIENT YÜKLEYİCİ VE İSTEMCİSİ. ÇEVRİMİÇİ ÖZELLİK YOK.",
+        [S_STEAM_DESC_COMPAT]="COLDCLIENT + STEAMSTUB, DENEYSEL: BELLEKTE BAŞLATMA UYUMLULUĞU İLE TAM EMÜLASYON.",
+        [S_STEAM_DESC_ONLINE]="VALVE STEAM (ONLINE): BIG PICTURE AÇIKKEN OYUNUN YANINDA VALVE İSTEMCİSİ ÇALIŞIR.",
+        [S_T_STEAM_NEXT]="MOD KAYDEDİLDİ: OYUN KAPANINCA UYGULANIR",[S_T_STEAM_KEEP]="MOD DEĞİŞMEDİ",
+        [S_T_STEAM_NONE]="STEAM KÜTÜPHANESİ OYUNU DEĞİL",
+        [S_STEAM_APPLY_CLOSED]=" OYUN KAPALI: BIG PICTURE, KISAYOL VEYA KAREDEN SONRAKİ AÇILIŞTA UYGULANIR.",
+        [S_T_STEAM_NEXT_CLOSED]="MOD KAYDEDİLDİ: SONRAKİ AÇILIŞTA",
+        [S_DLLS_FOOT]="< >: SEÇ     O: GERİ",[S_DLLS_FOOT_DIRTY]="< >: SEÇ     X: KAYDET     O: VAZGEÇ",
+        [S_DLLS_OK]="%s BU OVERRIDES AYARLARINI KULLANIR.",
+        [S_DLLS_TO_SEPARATE]="%s BU OVERRIDES AYARLARINI KULLANMAZ: KAYDETMEK EXE'Yİ AYRI İŞLEMLERE ALIR.",
+        [S_DLLS_SAVING]="KAYDEDİLİYOR...",[S_DLLS_READING]="KAYIT DEFTERİ OKUNUYOR...",
+        [S_DLLS_RETRY]="KAYIT DEFTERİ YANIT VERMEDİ. O: GERİ DÖNÜP TEKRAR DENEYİN.",
+        [S_T_EXEC_SAVED]="MOD: SONRAKİ AÇILIŞTA",[S_T_EXEC_NEEDS_SEPARATE]="MOD: DLL'LERİ AYRI İŞLEM GEREKTİRİR",
+        [S_T_PRESET_SAVED]="OVERRIDES: SONRAKİ AÇILIŞTA",[S_T_PRESET_SEPARATE]="OVERRIDES KAYITLI. MOD: AYRI İŞLEMLER",
+        [S_T_WINE_FAILED]="AYAR KAYDEDİLEMEDİ",
+        [S_T_WINE_NO_ANSWER]="KAYIT DEFTERİ YANIT YOK",[S_T_WINE_NO_PROGRAM]="PROGRAM SEÇİLİ DEĞİL",
+        [S_WINE_WAIT]="KAYIT DEFTERİ YANITINI BEKLEYİN",
+        [S_ITEM_SHARE]="AYARLARI PAYLAŞ",
+        [S_HELP_SHARE]="SEÇİLİ EXE'NİN AYARLARINI UYUMLULUK RAPORU İÇİN QR KOD OLARAK GÖSTERİR. "
+                       "C:\\ORBIS\\COMPAT İÇİNE KAYDEDİLİR.",
+        [S_SHARE_SCOPE]="SEÇİLİ PROFİL: SALT OKUNUR",
+        [S_SHARE_READING]="KAYIT DEFTERİ OKUNUYOR...",
+        [S_SHARE_HELP]="KODU TELEFONLA OKUTUN: RAPOR FORMU BU AYARLARLA AÇILIR. OYUN ADINI, SONUCU, KONSOL MODELİNİ VE "
+                       "YAZILIM SÜRÜMÜNÜ EKLEYİN.",
+        [S_SHARE_FOOT]="X: TEKRAR OKU     O: GERİ",
+        [S_SHARE_SAVED]="KAYDEDİLDİ:",[S_SHARE_NOT_SAVED]="DOSYA KAYDEDİLEMEDİ",
+        [S_SHARE_NO_ANSWER]="KAYIT DEFTERİ YANIT YOK: MOD VE DLL EKSİK",
+        [S_SHARE_TOO_LONG]="QR KOD İÇİN ÇOK UZUN: DOSYAYI KULLANIN",[S_SHARE_NOT_READ]="OKUNMADI",
+        [S_SHARE_MODE]="ÇALIŞMA MODU",[S_SHARE_BITS]="MİMARİ",[S_SHARE_DLLS]="DLL OVERRIDES",
+        [S_SHARE_VERSION]="SÜRÜM",[S_SHARE_NA]="YOK (64-BİT)",
+        [S_RENDER_RETRY]="YANIT YOK; X: TEKRAR DENE",
+        [S_RENDER_RETRY_FOOT]="X: TEKRAR DENE     O: GERİ",
+        [S_ITEM_STEAM]="STEAM BIG PICTURE",
+        [S_HELP_STEAM]="EKRANDAKİNİN ÜZERİNDE STEAM İSTEMCİSİNİ AÇAR. OYUN ALTTA AÇIK KALIR.",
+        [S_SWAPSTICKS]="STICKLERİ DEĞİŞTİR",[S_SWAPBUTTONS]="A/B VE X/Y DEĞİŞTİR",
+        [S_HELP_SWAPSTICKS]="BU EXE İÇİN SOL VE SAĞ STICKLERİ (L3/R3 DAHİL) DEĞİŞTİRİR. PROFİL FARE VE TUŞ ATAMALARI "
+                            "DEĞİŞEN STICKİ İZLER. MENÜ KONTROLLERİ AYNI KALIR.",
+        [S_HELP_SWAPBUTTONS]="A İLE B'Yİ VE X İLE Y'Yİ DEĞİŞTİRİR: ÇARPI/DAİRE VE KARE/ÜÇGEN. OYUNA VE TUŞ ATAMASINA "
+                             "UYGULANIR; MENÜ TUŞLARI DEĞİŞMEZ.",
+        [S_PROFILE_READING]="OKUNUYOR...",
+        [S_PROFILE_NAME_HINT]="L1 / R1: İMLEÇ   L2: SHIFT   R2: SEMBOLLER   O: GERİ",
+        [S_PROFILE_TITLE]="EXE PROFİLİ",
+        [S_PROFILE_ADD]="EXE Ekle...",
+        [S_PROFILE_NAME]="EXE ADI",
+        [S_PROFILE_INVALID]="GEÇERSİZ EXE VEYA DAHİLİ BİLEŞEN",
+        [S_PROFILE_WAIT]="RENDERER YANITINI BEKLEYİN",
+        [S_PROFILE_RUNNING]="ÇALIŞIYOR",
+        [S_PROFILE_CLOSED]="KAPALI",
+        [S_PROFILE_PICK_HELP]="Profil seçmek için ad üzerinde X'e basın. Başka profili düzenlemek çalışan programı etkilemez.",
+        [S_PROFILE_PICK_FOOT]="YUKARI / AŞAĞI: SEÇ   X: DÜZENLE   O: GERİ",
+        [S_PROFILE_NAME_HELP]="Sadece ad, örneğin hl2.exe; klasör yolu değil.",
+        [S_PROFILE_NAME_FOOT]="X: TUŞ   KARE: SİL   OPTIONS: EKLE   O: GERİ",
+        [S_PROFILE_NOW]="SEÇİLİ PROFİL: HEMEN UYGULANIR",
+        [S_PROFILE_NEXT]="SEÇİLİ PROFİL: SONRAKİ AÇILIŞ",
+        [S_PROFILE_SESSION]="MEVCUT OTURUM / PENCERE İŞLEMİ",
+        [S_PROFILE_EMPTY]="EXE seç veya ekle",
+        [S_ENTRY_EXIT]="ÇIKIŞ",[S_ENTRY_STATS]="İSTATİSTİKLER",[S_ENTRY_KEYBOARD]="KLAVYE",[S_ENTRY_MOUSE]="SAĞ STICK FARE",
+        [S_ENTRY_CONTROL]="KONTROLCÜ",
+        [S_SEC_PERF]="PERFORMANS",[S_SEC_GRAPHICS]="GRAFİKLER",[S_SEC_CONTROLS]="KONTROLLER",[S_SEC_SYSTEM]="SİSTEM",
+        [S_ITEM_LANG]="DİL",[S_ITEM_EXIT]="PROGRAMI KAPAT",[S_ITEM_EXIT_ALONE]="MASAÜSTÜNE DÖN",
+        [S_FOOT_RAIL]="X: AÇ     O: KAPAT",[S_FOOT_CHOICE]="< >: SEÇ     O: GERİ",
+        [S_FOOT_SAVE]="< >: SEÇ     X: KAYDET     O: GERİ",[S_FOOT_TOGGLE]="X: AÇ / KAPAT     O: GERİ",
+        [S_FOOT_HUD]="X: GÖSTER / GİZLE     O: GERİ",[S_FOOT_OPEN]="X: AÇ     O: GERİ",
+        [S_FOOT_EXIT]="X: KAPAT     O: GERİ",[S_FOOT_BACK]="O: GERİ",
+        [S_RENDER_32_ONLY]="SADECE 32-BİT",[S_T_RENDER_64]="RENDERER: SADECE 32-BİT PROGRAMLAR",
+        [S_ENTRY_CURSOR]="İMLEÇ",[S_CURSOR_GAME]="OYUN",[S_CURSOR_ALWAYS]="HER ZAMAN",[S_CURSOR_HIDDEN]="GİZLİ",
+        [S_CURSOR_PROGRAM]="PROGRAM:",[S_T_CURSOR_NO_PROGRAM]="İMLEÇ: AÇIK PROGRAM YOK",
+        [S_ENTRY_STRETCH]="EKRANA YAY",
+        [S_ENTRY_RENDER]="RENDERER",
+        [S_HELP_RENDER]="D3D8/9 İÇİN VULKAN VEYA OPENGL ÜZERİNDE DXVK YA DA WINED3D; ARDINDAN DIRECTDRAW VE D3D7. "
+                        "WINE KAYIT DEFTERİNE KAYDEDİLİR VE SONRAKİ AÇILIŞTA GEÇERLİ OLUR. SADECE 32-BİT.",
+        [S_RENDER_DXVK_VK]="DXVK + VULKAN",[S_RENDER_DXVK_GL]="DXVK + OPENGL",[S_RENDER_WINED3D_VK]="WINED3D + VULKAN",
+        [S_RENDER_WINED3D_GL]="WINED3D + OPENGL",
+        [S_T_RENDER_SAVED]="RENDERER: SONRAKİ AÇILIŞTA",[S_T_RENDER_FAILED]="RENDERER: KAYDEDİLEMEDİ",
+        [S_T_RENDER_NO_ANSWER]="RENDERER: YANIT YOK",[S_T_RENDER_NO_PROGRAM]="RENDERER: AÇIK PROGRAM YOK",
+        [S_ENTRY_FPS]="FPS SINIRI",[S_FPS_AUTO]="OTO",[S_T_FPS_NO_PROGRAM]="FPS SINIRI: AÇIK PROGRAM YOK",
+        [S_HELP_FPS]="PROGRAMIN VULKAN KARELERİ DÜZENLİ 30 VEYA 60 FPS OLUR. OTO: 60, 52 ALTINDA 30. SEÇİLENE KADAR 30. "
+                     "MANGOHUD SINIRI DA AÇIKSA DÜŞÜK OLAN GEÇERLİDİR.",
+        [S_ENTRY_FRAMEGEN]="KARE ÜRETİMİ",[S_T_FRAMEGEN_NO_PROGRAM]="KARE ÜRETİMİ: AÇIK PROGRAM YOK",
+        [S_PAD_GENERIC]="GENEL",[S_T_PAD_NO_PROGRAM]="KONTROLCÜ: AÇIK PROGRAM YOK",
+        [S_HELP_FRAMEGEN]="FPS SINIRI 30 İKEN 60 GÖSTERİR: HER İKİ OYUN KARESİ ARASINA BİR KARE ÜRETİR. BİR KARE GECİKME "
+                          "EKLER. GPU YETİŞEMEZSE SADECE GERÇEK KARELER GÖSTERİLİR. DENEYSEL.",
+        [S_HELP_STRETCH]="SEÇİLİ EXE'NİN GÖRÜNTÜSÜ SİYAH KENARLIK OLMADAN TÜM EKRANI DOLDURUR VEYA EN-BOY ORANINI KORUR. "
+                         "PROGRAM KAPALIYKEN DE KAYDEDİLİR.",
+        [S_HELP_CURSOR]="OYUN: OYUN İMLEÇ KOYMADIĞINDA TAM EKRAN HARİÇ OK GÖRÜNÜR. HER ZAMAN: HEP GÖRÜNÜR. "
+                        "GİZLİ: PROGRAM AÇIKKEN GÖRÜNMEZ. KONTROLCÜ YİNE HAREKET ETTİRİR.",
+        [S_ON]="AÇIK",[S_OFF]="KAPALI",
+        /* #215: SNAP TO DIALOG BUTTON */
+        [S_ITEM_SNAP]="İMLECİ DİYALOG TUŞUNA AL",
+        [S_HELP_SNAP]="MESAJ KUTUSU VEYA DİYALOG AÇILINCA İMLEÇ VARSAYILAN TUŞA (TAMAM, EVET) ATLAR. MODAL PENCERE "
+                      "KAPANINCA HALA ÜZERİNDEYSE GERİ DÖNER. TÜM PROGRAMLAR İÇİN C:\\ORBIS\\OVERLAY.INI'DE SAKLANIR.",
+        [S_SCOPE_ALL]="TÜM PROGRAMLAR",
+        [S_HELP_EXIT]="ETKİN PENCERENİN PROGRAMINI ANINDA KAPATIR VE MASAÜSTÜ KALIR. "
+                      "SORMAZ VE KAYDETMEZ: KAYDEDİLMEMİŞ VERİLER KAYBOLUR.",
+        [S_HELP_EXIT_ALONE]="TEK BAŞINA ÇALIŞAN BU PROGRAMI KAPATIR VE UYGULAMA MASAÜSTÜNDE YENİDEN BAŞLAR. SORMAZ VE KAYDETMEZ.",
+        [S_HELP_STATS]="MANGOHUD DÜZENİNDE KÖŞE GÖSTERGESİ: GPU, CPU, RAM, FPS VE KARE SÜRELERİ. "
+                       "-- ÖLÇÜM YOK DEMEKTİR. MASAÜSTÜNDE AÇILMAZ.",
+        [S_HELP_STATS_HUD]="MANGOHUD, SHIFT+F12 TUŞUYLA GÖSTERİLİR VEYA GİZLENİR; PROGRAM BUNU ALMAZ. OVERLAY GÖRÜNÜR "
+                           "OLUP OLMADIĞINI BİLMEZ: EKRANA BAKIN. MANGOJUICE AYARLARI TÜM HUD'LARA UYGULANIR.",
+        [S_HELP_KEYBOARD]="ODAKTAKİ PENCERE İÇİN EKRAN KLAVYESİ. KARE SİLER, ÜÇGEN BOŞLUK, L1 R1 İMLEÇ, "
+                          "L2 BÜYÜK HARF, R2 SEMBOLLER, OPTIONS ENTER, DAİRE KAPATIR.",
+        [S_HELP_MOUSE]="BU EXE İÇİN SAĞ STICK OYUN MODUNDA DA FAREYİ HAREKET ETTİRİR VE OYUN BU STICKİ OKUMAZ. "
+                       "TOUCHPAD FARE KALIR. STICKLERİ DEĞİŞTİR AÇIKSA FARE SOL STICKE GEÇER.",
+        [S_HELP_CONTROL]="GENEL: TUŞ ATAMALARI VE PROFİLLER KALIR. XBOX 360 VE ONE: XINPUT İÇİN XBOX KOLU. DUALSENSE: "
+                         "HAM DUALSENSE. PROGRAM AÇILIŞTA BUNU BEKLER; DEĞİŞMEZSE OYUNU YENİDEN BAŞLATIN.",
+        [S_HELP_CONFIG]="OVERLAY DİLİ, C:\\ORBIS\\OVERLAY.INI DOSYASINA KAYDEDİLİR. ANINDA UYGULANIR.",
+        [S_KB_TITLE]="KLAVYE",[S_KB_CAPS]="BÜYÜK",[S_KB_LOWER]="küçük",
+        [S_KB_HINT1]="X TUŞ  KARE SİL  ÜÇGEN BOŞLUK  L1 R1 İMLEÇ",
+        [S_KB_HINT2]="L2 BÜYÜK HARF  R2 SEMBOLLER  OPTIONS ENTER  DAİRE KAPAT",
+        [S_KEY_SHIFT]="SHIFT",[S_KEY_SPACE]="BOŞLUK",[S_KEY_BACK]="GERİ SİL",[S_KEY_ENTER]="ENTER",
+        [S_KEY_HOME]="HOME",[S_KEY_END]="END",[S_KEY_DELETE]="SİL",
+        [S_STAT_FRAMES]="KARELER",[S_STAT_INTERVAL]="ARALIK",[S_STAT_DIRECT]="DOĞRUDAN",[S_STAT_OUTPUT]="ÇIKIŞ",
+        [S_T_HUD_SENT]="MANGOHUD: SHIFT+F12 GÖNDERİLDİ",[S_T_TYPE_NOT_SAVED]="TÜR KAYDEDİLEMEDİ",
+        [S_T_CONFIG_NOT_SAVED]="AYAR KAYDEDİLEMEDİ",[S_T_CLOSED]="PROGRAM KAPATILDI",
+        [S_T_REFUSED_DESKTOP]="ÇIKILIYOR...",[S_T_REFUSED_NONE]="ÇIKIŞ: ETKİN PENCERE YOK",
+        [S_T_REFUSED_CONSOLE]="ÇIKIŞ: KONSOL PROGRAMI KAPATILMAZ",[S_T_KEPT]="KAPATILAMADI",
+        [S_T_ASKED32]="ÇIKILIYOR...",[S_T_UNKNOWN]="ÇIKIŞ: BİLİNMEYEN SONUÇ",
+        [S_T_NOT_TAKEN]="ÇIKIŞ: YANIT YOK",[S_T_NO_RESULT]="ÇIKIŞ: SONUÇ YOK",
+        [S_T_BACK_DESKTOP]="MASAÜSTÜNE DÖNÜLÜYOR",[S_T_BACK_FAILED]="MASAÜSTÜNE DÖNÜLEMEDİ",
+        [S_T_SEARCHING]="ÇIKIŞ: ETKİN PROGRAM ARANIYOR",
+        [S_ITEM_KEYMAP]="TUŞ ATAMA",
+        [S_HELP_KEYMAP]="SADECE KLAVYE VE FARE OKUYAN OYUNLAR İÇİN HER KONTROLCÜ TUŞU VE STICK YÖNÜNE BİR TUŞ VEYA "
+                        "FARE TIKLAMASI ATAR. C:\\ORBIS\\PADMAPS İÇİNE KAYDEDİLİR.",
+        [S_KM_HELP]="BİR TUŞ ATANINCA BOŞ TUŞLAR İŞLEM YAPMAZ VE SOL STICK WASD GÖNDERİR (OTO). R1 OYUNUN STEAM "
+                    "DÜZENİNİ (VEYA EXE YANINDAKİ STEAM_INPUT.VDF'Yİ) OKUR. ELLE: EXE YANINA <EXE ADI>.PADMAP.INI.",
+        [S_KM_PICK_HELP]="KONTROLCÜ TUŞU BASILI TUTULDUKÇA KLAVYE VEYA FARE TUŞU BASILI KALIR; TIKLAMA İMLECİN OLDUĞU "
+                         "YERE GİDER. TEKERLEK HER BASIŞTA BİR ADIM DÖNER. OPTIONS KAYDEDER.",
+        [S_KM_FOOT]="X: ATA   KARE: TEMİZLE   ÜÇGEN: VARSAYILAN   R1: STEAM'DEN OKU   O: GERİ",
+        [S_KM_FOOT_DIRTY]="X: ATA  KARE: TEMİZLE  ÜÇGEN: VARSAY.  R1: STEAM'DEN  OPTIONS: KAYDET  O: İPTAL",
+        [S_KM_PICK_TITLE]="TUŞ SEÇ:",[S_KM_PICK_FOOT]="X: ATA    KARE: TUŞ YOK    O: İPTAL",
+        [S_KM_MOUSE]="İMLEÇ",[S_KM_SYSTEM]="SİSTEM",[S_KM_AUTO]="OTO",
+        [S_KEY_UP]="YUKARI",[S_KEY_DOWN]="AŞAĞI",[S_KEY_LEFT]="SOL",[S_KEY_RIGHT]="SAĞ",[S_KEY_PGUP]="SYF YK",
+        [S_KEY_PGDN]="SYF AŞ",[S_KEY_MOUSE_LEFT]="SOL TIK",[S_KEY_MOUSE_RIGHT]="SAĞ TIK",
+        [S_KEY_MOUSE_MIDDLE]="ORTA TIK",[S_KEY_WHEEL_UP]="TEKER YUKARI",[S_KEY_WHEEL_DOWN]="TEKER AŞAĞI",
+        [S_T_KM_SAVED]="TUŞ ATAMA KAYDEDİLDİ",[S_T_KM_NOT_SAVED]="TUŞ ATAMA: KAYDEDİLEMEDİ",
+        [S_T_KM_NO_PROGRAM]="TUŞ ATAMA: AÇIK PROGRAM YOK",[S_T_KM_SHARE]="SHARE SİSTEME AİTTİR",
+        [S_T_KM_DEFAULT]="VARSAYILAN YÜKLENDİ: OPTIONS KAYDEDER",[S_T_KM_NO_DEFAULT]="VARSAYILAN PROFİL YOK: TEMİZLENDİ",
+        [S_T_KM_STEAM]="STEAM DÜZENİ YÜKLENDİ: OPTIONS KAYDEDER",[S_T_KM_STEAM_EMPTY]="STEAM DÜZENİ: ATANACAK TUŞ YOK",
+        [S_T_KM_NO_STEAM]="STEAM DÜZENİ YOK: STEAM'DEN 1 KEZ AÇIN",
+        [S_KM_APP]="STEAM APP:",[S_KM_APP_NONE]="YOK",[S_KM_APP_CHANGE]="L1: DEĞİŞTİR",
+        [S_KM_APP_ASKING]="STEAM'E SORULUYOR...",
+        [S_KM_APP_HELP]="OYUNUN STEAM APP ID'Sİ: MAĞAZA SAYFASI ADRESİNDEKİ SAYI (STORE.STEAMPOWERED.COM/APP/22330). "
+                        "R1 VE PLAY, STEAM'DEN TUŞ DÜZENLERİNİ BUNUNLA İSTER.",
+        [S_KM_APP_FOOT]="YUKARI/AŞAĞI: RAKAM   SOL/SAĞ: HAREKET   X: KAYDET VE STEAM'E SOR   O: İPTAL",
+        [S_T_KM_ASKING]="STEAM'DEN DÜZEN İSTENİYOR...",[S_T_KM_NO_APP]="STEAM APP YOK: L1 İLE AYARLAYIN",
+        [S_T_KM_NONE_KEYS]="STEAM'DE TUŞLU DÜZEN YOK",[S_T_KM_SIGNED_OUT]="ÖNCE ORBISDESK'TE STEAM'E GİRİN",
+        [S_T_KM_ASK_FAILED]="STEAM'E SORULAMADI",[S_T_KM_BUSY]="STEAM'E ZATEN SORULUYOR",
+        [S_ENTRY_SCALER]="ÖLÇEK",
+        [S_HELP_SCALER]="OYUN GÖRÜNTÜSÜNÜN EKRANA NASIL ÖLÇEKLENDİĞİ. KESKİN: HER ZAMANKİ GİBİ. YUMUŞAK: BİLİNEER. "
+                        "FSR: AMD FSR 1, TEMİZ KENARLAR. FSR+: EK KESKİNLİK. EN İYİSİ OYUN 1280X720 VEYA ALTINDAYKEN.",
+        [S_SCALER_NEAREST]="KESKİN",[S_SCALER_BILINEAR]="YUMUŞAK",[S_SCALER_FSR]="FSR",[S_SCALER_FSR_SHARP]="FSR+",
+        [S_ENTRY_RESOLUTION]="ÇÖZÜNÜRLÜK",
+        [S_HELP_RESOLUTION]="OYUNUN AÇILDIĞI EKRAN MODU. ORTADAKİ MASAÜSTÜNÜNKİ, HER ZAMANKİ GİBİ. 960X540: DAHA FAZLA FPS, "
+                            "ÖLÇEKLEMEYLE (FSR) BÜYÜTÜLÜR. 1920X1080: DAHA FAZLA DETAY, EKRANA KÜÇÜLTÜLÜR. "
+                            "SONRAKİ AÇILIŞTA; OYUN AYARLARINDA BAŞKASINI SEÇERSE OYUNUNKİ GEÇERLİ OLUR.",
+        [S_ENTRY_DXVK]="DXVK SÜRÜMÜ",
+        [S_HELP_DXVK]="ALTERNATİFLER OYUNU ÖZEL MODA GEÇİRİR; 2.7.1 ÖNCEKİ MODUNA DÖNDÜRÜR.",
+        [S_DXVK_DEFAULT]="2.7.1 (VARSAYILAN)",[S_DXVK_SAVED]="DXVK: SONRAKİ AÇILIŞ İÇİN KAYDEDİLDİ",
+        [S_ITEM_NEO]="PS4 PRO MODU",
+        [S_HELP_NEO]="PS4 PRO'DA OYUNLAR VE PROGRAMLAR PRO'NUN TÜM GPU'SUNU KULLANIR (4 MOTOR, 36 CU). KAPALI: "
+            "STANDART PS4 GİBİ 2 MOTOR KULLANIR; KONSOL PRO MODUNDA KALIR. STANDART PS4'TE PRO MODU YOKTUR.",
+        [S_NEO_NEXT]="ŞİMDİDEN SONRA AÇILANLAR İÇİN",[S_NEO_NOW_PRO]="KONSOL PRO MODUNDA",[S_NEO_NOW_BASE]="KONSOL TEMEL MODDA",
+        [S_T_NEO_BASE]="SADECE PS4 PRO'DA",
+        [S_T_KM_APP_ZERO]="ÖNCE BİR APP ID GİRİN"}};
 
 /* 04.31: what each item is: its name, its help, and how it is changed (a choice of values, on/off, or an action) */
 enum {KIND_CHOICE,KIND_TOGGLE,KIND_ACTION};
@@ -1676,7 +1885,7 @@ static const char *type_name(int type)
     if(type<0 || type>=TYPES) return "--";
     return type==TYPE_GENERIC?str(S_PAD_GENERIC):type_names[type];
 }
-/* C:\orbis\overlay.ini: "key=value" lines: lang (es, en, pt, fr, de, it); W261: cursor.<exe> (game, always, hidden) */
+/* C:\orbis\overlay.ini: "key=value" lines: lang (es, en, pt, fr, de, it, tr); W261: cursor.<exe> (game, always, hidden) */
 static void read_config(void)
 {
     char line[160];
@@ -3103,7 +3312,11 @@ static const char *const map_labels[LANGS][MAPS]={
     [LANG_IT]={"CROCE","CERCHIO","QUADRATO","TRIANGOLO","DIREZ. SU","DIREZ. GIÙ","DIREZ. SINISTRA","DIREZ. DESTRA",
                "L1","R1","L2","R2","L3 (CLIC STICK SX)","R3 (CLIC STICK DX)","STICK SX SU","STICK SX GIÙ",
                "STICK SX SINISTRA","STICK SX DESTRA","STICK DX SU","STICK DX GIÙ","STICK DX SINISTRA",
-               "STICK DX DESTRA","OPTIONS","CLIC TOUCHPAD","SHARE"}};
+               "STICK DX DESTRA","OPTIONS","CLIC TOUCHPAD","SHARE"},
+    [LANG_TR]={"ÇARPI","DAİRE","KARE","ÜÇGEN","YÖN TUŞU YUKARI","YÖN TUŞU AŞAĞI","YÖN TUŞU SOL","YÖN TUŞU SAĞ","L1",
+               "R1","L2","R2","L3 (SOL STICK TIK)","R3 (SAĞ STICK TIK)","SOL STICK YUKARI","SOL STICK AŞAĞI",
+               "SOL STICK SOL","SOL STICK SAĞ","SAĞ STICK YUKARI","SAĞ STICK AŞAĞI","SAĞ STICK SOL","SAĞ STICK SAĞ",
+               "OPTIONS","TOUCHPAD TIKLAMA","SHARE"}};
 /* the key picker, a keyboard of 13 columns: each key's profile name, its label (a string id, or text when -1) and
  * its width in columns; every row fills the 13. The last two rows are the mouse's buttons and wheel */
 enum {PICK_COLS=13,PICK_ROWS=11,PICK_ROW_KEYS=14};
@@ -4277,6 +4490,7 @@ static const unsigned char lower_glyphs[26][7]={
     {0,0,31,2,4,8,31}};
 static const struct {unsigned short c;unsigned char rows[7];} extra_glyphs[]={
     {0xa1,{4,0,4,4,4,4,4}},{0xbf,{4,0,4,8,16,17,14}},  /* W294: ¡ ¿ */
+    {0x0131,{0,0,12,4,4,4,14}},  /* Turkish dotless ı */
     {'!',{4,4,4,4,4,0,4}},{'"',{10,10,10,0,0,0,0}},{'#',{10,10,31,10,31,10,10}},{'$',{4,15,20,14,5,30,4}},
     {'&',{12,18,20,8,21,18,13}},{'\'',{12,4,8,0,0,0,0}},{'(',{2,4,8,8,8,4,2}},{')',{8,4,2,2,2,4,8}},
     {'*',{0,4,21,14,21,4,0}},{'+',{0,4,4,31,4,4,0}},{',',{0,0,0,0,12,4,8}},{';',{0,12,12,0,12,4,8}},
@@ -4288,8 +4502,8 @@ static const struct {unsigned short c;unsigned char rows[7];} extra_glyphs[]={
 /* W294: letters Spanish needs: the base letter's glyph and a mark of two rows, drawn above a capital (rows -2 and -1,
  * so it keeps its height), over a lowercase letter one row lower (rows -1 and 0, row 1 free; i loses its dot), or
  * below the baseline (rows 7 and 8) for the cedilla. Portuguese, French, German and Italian add the grave, the
- * circumflex, the cedilla and more letters with the tilde and the diaeresis. The first six marks keep the order and
- * shapes of the Turkish ones (PR 319), so the two tables stay one. */
+ * circumflex, the cedilla and more letters with the tilde and the diaeresis; Turkish (PR 319) the breve (G), the dot
+ * (capital I) and the cedilla (S), and the dotless i is its own glyph. A g keeps its top rows and its breve goes above. */
 enum {MARK_ACUTE,MARK_TILDE,MARK_DIAERESIS,MARK_BREVE,MARK_DOT,MARK_CEDILLA,MARK_GRAVE,MARK_CIRCUMFLEX};
 static const unsigned char marks[8][2]={{2,4},{13,22},{0,10},{17,14},{0,4},{4,12},{8,4},{4,10}};
 static const struct {unsigned short c;char base;unsigned char mark;} marked_glyphs[]={
@@ -4304,7 +4518,8 @@ static const struct {unsigned short c;char base;unsigned char mark;} marked_glyp
     {0xea,'e',MARK_CIRCUMFLEX},{0xeb,'e',MARK_DIAERESIS},{0xec,'i',MARK_GRAVE},{0xed,'i',MARK_ACUTE},
     {0xee,'i',MARK_CIRCUMFLEX},{0xef,'i',MARK_DIAERESIS},{0xf1,'n',MARK_TILDE},{0xf2,'o',MARK_GRAVE},
     {0xf3,'o',MARK_ACUTE},{0xf4,'o',MARK_CIRCUMFLEX},{0xf5,'o',MARK_TILDE},{0xf6,'o',MARK_DIAERESIS},
-    {0xf9,'u',MARK_GRAVE},{0xfa,'u',MARK_ACUTE},{0xfb,'u',MARK_CIRCUMFLEX},{0xfc,'u',MARK_DIAERESIS}};
+    {0xf9,'u',MARK_GRAVE},{0xfa,'u',MARK_ACUTE},{0xfb,'u',MARK_CIRCUMFLEX},{0xfc,'u',MARK_DIAERESIS},
+    {0x011e,'G',MARK_BREVE},{0x0130,'I',MARK_DOT},{0x015e,'S',MARK_CEDILLA},{0x011f,'g',MARK_BREVE},{0x015f,'s',MARK_CEDILLA}};
 static const unsigned char *glyph(unsigned c)
 {
     if(c>='A' && c<='Z') return hw_glyphs[c-'A'];
@@ -4358,7 +4573,7 @@ static void text(const struct surface *s,int x,int y,const char *t,uint32_t colo
             if(marked_glyphs[i].c==c) {
                 g=glyph((unsigned char)marked_glyphs[i].base);mark=marks[marked_glyphs[i].mark];
                 under=marked_glyphs[i].mark==MARK_CEDILLA;
-                lower=!under && marked_glyphs[i].base>='a';
+                lower=!under && marked_glyphs[i].base>='a' && marked_glyphs[i].base!='g';
             }
         if(!g) continue;
         if(lower) glyph_rows(s,x,y,g+2,2,5,color,scale);  /* the mark takes the top rows */
@@ -4386,7 +4601,7 @@ static void text_small(const struct surface *s,int x,int y,const char *t,uint32_
             if(marked_glyphs[i].c==c) {
                 g=glyph((unsigned char)marked_glyphs[i].base);mark=marks[marked_glyphs[i].mark];
                 under=marked_glyphs[i].mark==MARK_CEDILLA;
-                lower=!under && marked_glyphs[i].base>='a';
+                lower=!under && marked_glyphs[i].base>='a' && marked_glyphs[i].base!='g';
             }
         if(!g) continue;
         unsigned char cells[33][15]={{0}};

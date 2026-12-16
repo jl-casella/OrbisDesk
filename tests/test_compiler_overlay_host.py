@@ -25,11 +25,11 @@ code=r'''
 #include "pw_overlay_profiles.h"
 static struct pw_profiles profile_history;
 #define CONFIG_FILE "overlay.ini"
-enum {LANG_ES,LANG_EN,LANG_PT,LANG_FR,LANG_DE,LANG_IT,LANGS,STRINGS=1,CURSOR_GAME=0,CURSOR_ALWAYS=1,CURSOR_HIDDEN=2,CURSOR_MODES=3,CURSOR_SAVED=64,FPS_DEFAULT=30,FPS_CHOICES=4,TYPES=2};
+enum {LANG_ES,LANG_EN,LANG_PT,LANG_FR,LANG_DE,LANG_IT,LANG_TR,LANGS,STRINGS=1,CURSOR_GAME=0,CURSOR_ALWAYS=1,CURSOR_HIDDEN=2,CURSOR_MODES=3,CURSOR_SAVED=64,FPS_DEFAULT=30,FPS_CHOICES=4,TYPES=2};
 enum {S_T_COMPILER_NO_PROGRAM=1,S_T_COMPILER_FAILED,S_T_COMPILER_SAVED};
-static const char *lang_words[]={"es","en","pt","fr","de","it"},*cursor_words[]={"game","always","hidden"},*fps_words[]={"off","30","60","auto"},*type_words[]={"generic","x360"};
+static const char *lang_words[]={"es","en","pt","fr","de","it","tr"},*cursor_words[]={"game","always","hidden"},*fps_words[]={"off","30","60","auto"},*type_words[]={"generic","x360"};
 static const int fps_values[]={0,30,60,-1};
-static const char *strings[6][1]={{"es"},{"en"},{"pt"},{"fr"},{"de"},{"it"}};
+static const char *strings[7][1]={{"es"},{"en"},{"pt"},{"fr"},{"de"},{"it"},{"tr"}};
 static struct {char name[64];int mode,stretch,fps,fg,pad,swapsticks,swapbuttons,rsmouse,dxvk,dxvkmode;} cursor_saved[64];
 enum {DXVK_VERSIONS=4};
 static const char *const dxvk_versions[DXVK_VERSIONS]={"2.7.1","3.1.1","2.7.1-async","3.1.1-async"};

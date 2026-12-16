@@ -75,7 +75,7 @@ The colours are the Steam client's: page `#1b2838`, band `#171a21`, highlight `#
 | | SNAP TO DIALOG BUTTON: when a message box or dialog opens, the cursor jumps to its default button (OK, Yes; else the first button) and a modal one puts it back when it closes, if it is still over the dialog. On by default, for all programs, over a program's own SPI_SETSNAPTODEFBUTTON; read when each dialog opens (#215) | toggle | `snaptobutton=off` (on writes no line) |
 | | PS4 PRO MODE: on a PS4 Pro, games and programs use the full Pro GPU (4 shader engines, 36 CUs); off, 2 engines as on a base PS4, while the console stays in Neo mode. On by default on a Pro; greyed out and off on a base PS4. Read when each program's Vulkan device is created ([PS4 Pro mode](PS4_PRO_NEO.md)) (#354) | toggle | `ps4pro=off` (on writes no line) |
 | | SHARE SETTINGS | action: a QR code of the selected profile's settings for a compatibility report | `C:\orbis\compat\<exe>.txt` (read only) |
-| | LANGUAGE: Spanish, English, Portuguese, French, German, Italian, at the foot of the section | slider | `lang=` |
+| | LANGUAGE: Spanish, English, Portuguese, French, German, Italian, Turkish, at the foot of the section | slider | `lang=` |
 | STEAM (05.83) | LAUNCH MODE: direct, Steam API emulator, full emulation, ColdClient + SteamStub, Valve Steam (Online) | slider | per Steam game, its folder's `.orbisdesk-launch-mode.txt`, written by the Steam client when the game closes |
 | | STEAM BIG PICTURE (05.86: only here) | action | no |
 | EXIT | CLOSE THE PROGRAM (BACK TO THE DESKTOP for a program that runs alone) | action | no |
@@ -108,14 +108,14 @@ RENDERER only applies to 32-bit programs, so it is greyed out for a 64-bit one:
 ## Languages
 
 SYSTEM → LANGUAGE offers Spanish (`lang=es`), English (`en`), Portuguese (`pt`, Brazilian wording), French (`fr`),
-German (`de`) and Italian (`it`). It applies at once and is saved in `C:\orbis\overlay.ini`; without a `lang=` line
+German (`de`), Italian (`it`) and Turkish (`tr`). It applies at once and is saved in `C:\orbis\overlay.ini`; without a `lang=` line
 the menu is in English. The item's value shows the full name of the pending language (`ESPAÑOL`, `PORTUGUÊS`,
-`FRANÇAIS`...), and the slider under it shows one short code per position: `ES EN PT FR DE IT`.
+`FRANÇAIS`...), and the slider under it shows one short code per position: `ES EN PT FR DE IT TR`.
 
 Every text of the menu, the button names of KEY MAPPING and the statistics' `OUTPUT` label come from one table per
 language. The 5×7 font draws the accented letters these languages need as a base letter plus a mark: acute, grave,
 circumflex, tilde and diaeresis above the letter, and the cedilla (`Ç`, `ç`) below the baseline. German `ß` has its
-own glyph; capitals write it `SS`. Each translation keeps every string within the longer of its Spanish and English
+own glyph; capitals write it `SS`. Turkish adds `Ğ ğ` (breve), `İ` (dot), `Ş ş` (cedilla) and the dotless `ı`. Each translation keeps every string within the longer of its Spanish and English
 versions, and each toast within its 47-byte buffer, so the existing layouts fit.
 
 ## Navigation
