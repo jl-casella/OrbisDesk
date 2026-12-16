@@ -2,7 +2,7 @@
 
 [English](FILE_PARKING.md) | [Español](FILE_PARKING-es.md)
 
-Status: 06.92, not tested on the console yet. 2026-12-16.
+Status: 06.92 tested on the console in run-0538 (GoldHEN): GTA IV: The Ballad of Gay Tony loads and plays, with the live files at the budget of 48, more than 500 parks, the highest descriptor at 460 and no `EMFILE`. A game that writes while it runs, and one on a USB drive, are not tested yet. 2026-12-16.
 
 ## The problem
 

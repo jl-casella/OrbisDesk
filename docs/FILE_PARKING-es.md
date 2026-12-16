@@ -2,7 +2,7 @@
 
 [English](FILE_PARKING.md) | [Español](FILE_PARKING-es.md)
 
-Estado: 06.92, todavía sin probar en la consola. 2026-12-16.
+Estado: la 06.92 se probó en la consola en run-0538 (GoldHEN): GTA IV: The Ballad of Gay Tony carga y se juega, con los archivos vivos en el presupuesto de 48, más de 500 aparcados, el descriptor más alto en 460 y ningún `EMFILE`. Falta probar un juego que escribe mientras se ejecuta y uno en una unidad USB. 2026-12-16.
 
 ## El problema
 
