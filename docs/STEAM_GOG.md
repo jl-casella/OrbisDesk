@@ -29,6 +29,7 @@ The GOG protocol, installer and phone page come from Playden PS5 (`native/gog/pl
 - A game with no Windows build, or not owned by the account, says so, and INSTALL is greyed out. A drive short of space shows a warning.
 - **Installed:** SIZE, LOCATION, STARTS (the program Play runs), VERSION (`Build A · GOG HAS B` when GOG's live build differs), DLC (installed and owned), REGISTRY (how many values, and whether they are set at the next start) and REDISTRIBUTABLES (for example "1 installed · 1 failed · 1 at the next start · 1 not needed").
 - **EXECUTABLE** chooses the program Play starts, its folder and its launch options, as on an Epic game's page. Only programs inside the game's folder can be chosen. SAVE keeps the choice in the game's folder (`orbisdesk::LaunchOverride`), USE GOG'S goes back to the play task. When the chosen program is gone, Play starts GOG's and the page says so.
+- **The page's controls** follow a Steam game's page: Left and Right choose an action, Cross runs it, Circle goes back (there is no BACK button), and OPTIONS uninstalls an installed game after asking.
 
 ## Installing
 
@@ -38,7 +39,13 @@ The GOG protocol, installer and phone page come from Playden PS5 (`native/gog/pl
 - **Language:** the one in Settings › Steam language, as GOG's nearest code. When the base depots don't carry it, English is installed. Steam's Arabic, Bulgarian, Thai and Vietnamese have no GOG code and install English.
 - **After the files:** the base game's `goggame-<id>.info` gives the primary play task (program, working folder, arguments). Each product's `goggame-<id>.script` then runs once: `supportData` copies (never over a file already there, unless the script says to overwrite) and `setIni` values. The registry values become the game's `registry.seed` (see [Registry values](#registry-values)). The record, `.orbisdesk-gog`, is written last, and the installer's journal (`.playden-download`) is removed.
 - **Stopped installs:** a folder without a record is a stopped install. It shows under Downloads › Paused and as GO ON and DELETE DOWNLOAD on its page. GO ON downloads only what is missing; the saved plan is reused, so a resume never moves to a newer build. An install that fails before writing anything (not owned, no Windows build, GOG not reached) removes its empty folder, so it is not listed as stopped.
-- **UNINSTALL** asks first and deletes the game's folder. The game stays in the GOG library.
+- **UNINSTALL** (OPTIONS on the page) asks first and deletes the game's folder, its shortcuts and its PS4 tile. The game stays in the GOG library.
+
+## Shortcuts and PS4 tiles
+
+- **Shortcuts:** an install writes the game's shortcut on the Desktop and in Start » Programs » GOG, as a Steam install does. Settings › Create shortcuts writes them again for every installed GOG game, beside the Steam games. UNINSTALL removes them; a shortcut of the same name that the user made is left alone. An update keeps them.
+- **What they start:** `C:\orbis\steam-open.exe --store <app>`, with the game's program as the icon. steam-open hands the start to the title's Steam client, as for a Valve Steam (Online) game's shortcut: Big Picture opens (or comes back) and starts the game as PLAY does, applying the registry seed and redistributables first. The program chosen with EXECUTABLE is followed without making the shortcut again. When the store is signed out, so the game isn't in the library, Big Picture says so.
+- **PS4 tile:** ADD TO PS4 HOME on an installed game's page adds a Home tile that starts the same `steam-open.exe --store <app> --wait`; REMOVE PS4 TILE removes it, and UNINSTALL removes it too. The tile's picture is the game's saved cover, never Steam's art (see [PS4 Home-screen tiles](HOME_TILES.md)).
 
 ## The download queue
 

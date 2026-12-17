@@ -29,6 +29,7 @@ El protocolo de GOG, el instalador y la página para el teléfono vienen de Play
 - Un juego sin compilación para Windows, o que la cuenta no tiene, lo indica, e INSTALL queda en gris. Una unidad sin espacio suficiente muestra una advertencia.
 - **Instalado:** SIZE, LOCATION, STARTS (el programa que ejecuta Play), VERSION (`Build A · GOG HAS B` cuando la compilación vigente de GOG es otra), DLC (instalados y comprados), REGISTRY (cuántos valores, y si se escriben en el próximo arranque) y REDISTRIBUTABLES (por ejemplo "1 installed · 1 failed · 1 at the next start · 1 not needed").
 - **EXECUTABLE** elige el programa que inicia Play, su carpeta y sus opciones de inicio, como en la página de un juego de Epic. Solo se pueden elegir programas dentro de la carpeta del juego. SAVE guarda la elección en la carpeta del juego (`orbisdesk::LaunchOverride`), USE GOG'S vuelve a la tarea de juego. Si el programa elegido ya no está, Play inicia el de GOG y la página lo indica.
+- **Los controles de la página** siguen a los de la página de un juego de Steam: Izquierda y Derecha eligen una acción, Cruz la ejecuta, Círculo vuelve (no hay botón BACK) y OPTIONS desinstala un juego instalado después de preguntar.
 
 ## Instalación
 
@@ -38,7 +39,13 @@ El protocolo de GOG, el instalador y la página para el teléfono vienen de Play
 - **Idioma:** el de Settings › Steam language, con el código más cercano de GOG. Si los depots base no lo tienen, se instala inglés. El árabe, búlgaro, tailandés y vietnamita de Steam no tienen código de GOG y se instalan en inglés.
 - **Después de los archivos:** el `goggame-<id>.info` del juego base da la tarea de juego principal (programa, carpeta de trabajo, argumentos). Luego el `goggame-<id>.script` de cada producto se ejecuta una vez: copias `supportData` (nunca sobre un archivo que ya existe, salvo que el script indique sobrescribir) y valores `setIni`. Los valores de registro forman el `registry.seed` del juego (ver [Valores del registro](#valores-del-registro)). El registro de instalación, `.orbisdesk-gog`, se escribe al final, y se quita el diario del instalador (`.playden-download`).
 - **Instalaciones detenidas:** una carpeta sin registro es una instalación detenida. Aparece en Downloads › Paused y como GO ON y DELETE DOWNLOAD en su página. GO ON descarga solo lo que falta; se reutiliza el plan guardado, así que una reanudación nunca pasa a una compilación más nueva. Una instalación que falla antes de escribir nada (juego no comprado, sin compilación para Windows, GOG inaccesible) borra su carpeta vacía, así que no aparece como detenida.
-- **UNINSTALL** pregunta primero y borra la carpeta del juego. El juego sigue en la biblioteca de GOG.
+- **UNINSTALL** (OPTIONS en la página) pregunta primero y borra la carpeta del juego, sus accesos directos y su ícono de PS4. El juego sigue en la biblioteca de GOG.
+
+## Accesos directos e íconos de PS4
+
+- **Accesos directos:** una instalación escribe el acceso directo del juego en el Escritorio y en Inicio » Programs » GOG, como una instalación de Steam. Settings › Create shortcuts los vuelve a escribir para todos los juegos de GOG instalados, junto con los de Steam. UNINSTALL los borra; un acceso directo con el mismo nombre que hizo el usuario no se toca. Una actualización los conserva.
+- **Qué arrancan:** `C:\orbis\steam-open.exe --store <app>`, con el programa del juego como ícono. steam-open le pasa el arranque al cliente de Steam del título, como el acceso directo de un juego de Valve Steam (Online): Big Picture se abre (o vuelve) y arranca el juego como PLAY, aplicando antes la semilla de registro y los redistribuibles. El programa elegido con EXECUTABLE se respeta sin rehacer el acceso directo. Si la tienda no tiene sesión iniciada, y por eso el juego no está en la biblioteca, Big Picture lo avisa.
+- **Ícono de PS4:** ADD TO PS4 HOME en la página de un juego instalado agrega un ícono en Home que arranca el mismo `steam-open.exe --store <app> --wait`; REMOVE PS4 TILE lo quita, y UNINSTALL también. La imagen del ícono es la portada guardada del juego, nunca el arte de Steam (ver [Íconos de juegos en la pantalla de inicio de PS4](HOME_TILES-es.md)).
 
 ## La cola de descargas
 
