@@ -20,12 +20,12 @@ La barra de pestañas tiene Home, Library, Downloads, Storage y Settings, la des
 | Pantalla | Qué muestra | Botones |
 | --- | --- | --- |
 | Home | Continuar jugando (por la última vez que se usó Jugar), luego los juegos instalados | Las direcciones mueven, X abre, cuadrado marca un favorito |
-| Library | Vistas (All Games; Installed; una por tienda: Steam, Epic Games, Local; Favorites; una por unidad con juegos) y una cuadrícula de 6×2 portadas. Abre en All Games. Un filtro de tienda (ALL, STEAM, EPIC, LOCAL, junto a SORT) acota All Games, Installed, Favorites y las unidades | Izquierda desde la primera columna llega a las vistas; triángulo cambia el orden (nombre, tamaño, última partida); cuadrado en la columna de vistas cambia el filtro de tienda |
+| Library | Vistas (All Games; Installed; una por tienda: Steam, Epic Games, GOG, Local; Favorites; una por unidad con juegos) y una cuadrícula de 6×2 portadas. Abre en All Games. Un filtro de tienda (ALL, STEAM, EPIC, GOG, LOCAL, junto a SORT) acota All Games, Installed, Favorites y las unidades. Las vistas Epic Games y GOG aparecen mientras hay sesión iniciada en esa tienda o mientras hay juegos suyos en la lista ([Epic Games](STEAM_EPIC_GAMES-es.md), [GOG](STEAM_GOG-es.md)) | Izquierda desde la primera columna llega a las vistas; triángulo cambia el orden (nombre, tamaño, última partida) y, en la vista Epic Games o GOG, vuelve a leer la lista de esa tienda; cuadrado en la columna de vistas cambia el filtro de tienda |
 | Página del juego | Portada, estado, una fila de botones y los datos de la instalación | Izquierda/derecha eligen un botón; siguen los atajos de antes: cuadrado idioma, triángulo emulador de Steam API, R1 mover, OPTIONS desinstalar |
 | Lugar de instalación | Las unidades con su espacio libre y el que queda tras instalar | X instala ahí, cuadrado la hace predeterminada |
 | Mover | Destino, confirmación, las cinco etapas con su progreso, el resultado | Círculo detiene el traslado; el original se queda |
 | Downloads | La descarga en curso, juegos en cola, instalaciones en pausa y lo que terminó en esta sesión | Cuadrado pausa o elimina, cruz arranca un juego en cola si no hay nada descargando |
-| Storage | El uso de cada unidad (juegos de Steam, otros archivos, libre) y sus juegos | Cuadrado hace predeterminada la unidad, triángulo vuelve a medir |
+| Storage | El uso de cada unidad (juegos de Steam, juegos de Epic, juegos de GOG, otros archivos, libre) y sus juegos | Cuadrado hace predeterminada la unidad, triángulo vuelve a medir |
 | Settings | Modo de arranque, lugar de instalación, idioma de Steam, salir o reiniciar, cuenta | Izquierda/derecha cambian un valor |
 | Apagado | Exit to desktop (o Back to the desktop), Close OrbisDesk, Cancel | Un juego todavía abierto pregunta antes de cerrarse, con Return to the game preseleccionado |
 

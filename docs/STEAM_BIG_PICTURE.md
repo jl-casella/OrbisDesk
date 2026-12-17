@@ -20,12 +20,12 @@ The tab bar holds Home, Library, Downloads, Storage and Settings, the download i
 | Screen | What it shows | Buttons |
 | --- | --- | --- |
 | Home | Continue playing (by last Play), then the installed games | Directions move, X opens, square marks a favorite |
-| Library | Views (All Games; Installed; one per store: Steam, Epic Games, Local; Favorites; one per drive holding games) and a 6×2 cover grid. It opens on All Games. A store filter (ALL, STEAM, EPIC, LOCAL, shown beside SORT) narrows All Games, Installed, Favorites and the drives | Left from the first column reaches the views; triangle changes the sort (name, size, last played); square on the views column cycles the store filter |
+| Library | Views (All Games; Installed; one per store: Steam, Epic Games, GOG, Local; Favorites; one per drive holding games) and a 6×2 cover grid. It opens on All Games. A store filter (ALL, STEAM, EPIC, GOG, LOCAL, shown beside SORT) narrows All Games, Installed, Favorites and the drives. The Epic Games and GOG views show while signed in to that store or while its games are listed ([Epic Games](STEAM_EPIC_GAMES.md), [GOG](STEAM_GOG.md)) | Left from the first column reaches the views; triangle changes the sort (name, size, last played), and on the Epic Games or GOG view reads that store's list again; square on the views column cycles the store filter |
 | Game page | Cover, state, a button row and the install's facts | Left/right choose a button; the old shortcuts stay: square language, triangle Steam API emulator, R1 move, OPTIONS uninstall |
 | Install location | The drives with free space and space after the install | X installs there, square makes it the default |
 | Move | Destination, confirmation, the five stages with progress, the result | Circle stops a move; the original stays |
 | Downloads | The download in progress, queued games, paused installs, what ended this session | Square pauses or removes, Cross starts a queued game when nothing downloads |
-| Storage | Each drive's use (Steam games, other files, free) and its games | Square makes the drive the default, triangle measures again |
+| Storage | Each drive's use (Steam games, Epic games, GOG games, other files, free) and its games | Square makes the drive the default, triangle measures again |
 | Settings | Startup mode, install location, Steam language, exit or restart, account | Left/right change a value |
 | Power | Exit to desktop (or Back to the desktop), Close OrbisDesk, Cancel | A game still running asks before it is closed, with Return to the game preselected |
 
