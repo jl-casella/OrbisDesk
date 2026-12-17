@@ -121,9 +121,19 @@ EpicErrorInfo ParseEpicError(const std::vector<std::uint8_t>& body) {
   if (const auto* num = parsed->Find("numericErrorCode"); num && num->is_number()) {
     if (const auto u = num->AsUint64()) info.numeric_code = static_cast<std::int64_t>(*u);
   }
-  if (const auto* url = parsed->Find("continuationUrl");
-      url && url->is_string() && IsAllowedEpicWebUrl(url->text())) {
-    info.continuation_url = url->text();
+  if (const auto* url = parsed->Find("continuationUrl"); url && url->is_string()) {
+    // Epic may give it relative to its site ("/id/login/...")
+    const std::string full =
+        url->text().size() > 1 && url->text()[0] == '/' && url->text()[1] != '/'
+            ? "https://www.epicgames.com" + std::string(url->text())
+            : std::string(url->text());
+    if (IsAllowedEpicWebUrl(full)) info.continuation_url = full;
+  }
+  if (const auto* action = parsed->Find("correctiveAction"); action && action->is_string()) {
+    const std::string_view name = action->text();
+    bool plain = !name.empty() && name.size() <= 64;
+    for (const char c : name) plain = plain && ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_');
+    if (plain) info.corrective_action = std::string(name);
   }
   return info;
 }
