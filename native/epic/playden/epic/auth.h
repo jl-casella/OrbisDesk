@@ -63,8 +63,9 @@ struct DevicePollResult {
   };
   Kind kind = Kind::kNetwork;
   long status = 0;
-  std::string continuation_url;  // kCorrectiveAction
-  Tokens tokens;                 // kSignedIn
+  std::string continuation_url;   // kCorrectiveAction
+  std::string corrective_action;  // kCorrectiveAction: Epic's name for it, when given
+  Tokens tokens;                  // kSignedIn
 };
 
 struct TokenResult {
@@ -73,6 +74,7 @@ struct TokenResult {
   long status = 0;
   std::string error_code;
   std::string continuation_url;
+  std::string corrective_action;  // kCorrectiveAction: Epic's name for it, when given
   Tokens tokens;
 };
 

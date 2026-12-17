@@ -13,6 +13,7 @@ Los archivos del protocolo de Epic vienen de Playden PS5 (`native/epic/playden/`
 - La sesión se guarda: en el siguiente arranque la lista guardada aparece enseguida mientras se consulta de nuevo a Epic. **Sign out** está en la misma fila de Settings. Borra de la consola la sesión guardada y la lista.
 - Almacenamiento: `/data/orbisdesk/epic`. El refresh token se sella con AES-GCM, igual que la sesión de Steam (`epic_session.cpp`, `SealedSave` de `steam_session.cpp`). La lista de juegos es `library.txt` y las portadas están en `art/`.
 - **Privacidad:** las líneas de registro (`PWEPIC`) llevan solo el paso y su resultado. No se registra ningún token, código, nombre visible ni ID de cuenta (`tests/test_epic_host.py` lo verifica).
+- **Un paso más:** cuando Epic aprueba el código pero pide aceptar algo en la cuenta antes (sus términos o la política de privacidad), la consola muestra el QR de la página de Epic para eso, con el nombre que da Epic. Aceptalo ahí con la misma cuenta y apretá Cruz para iniciar sesión de nuevo. El log guarda el nombre y la dirección de la página sin su consulta (`PWEPIC device corrective action=`).
 
 ## Biblioteca por tienda
 
