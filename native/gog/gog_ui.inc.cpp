@@ -674,8 +674,11 @@ bool GogPlay(Shell& shell, const Game& game) {
   const auto steps = og::PlanRedists(*record);
   const std::string prefix_id = orbisdesk::RegistrySeedPrefixId();
   auto pending = og::PendingRedists(steps, og::ReadRedistDone(root), prefix_id);
-  for (const auto& step : steps)
-    note("PWGOG play redist id=%s action=%s", step.id.c_str(), step.run ? "run" : ("skip reason=" + step.reason).c_str());
+  // each package's decision only when one is still to run: a game started often logs one line, not one per package
+  if (pending.empty()) note("PWGOG play redist steps=%zu pending=0", steps.size());
+  else
+    for (const auto& step : steps)
+      note("PWGOG play redist id=%s action=%s", step.id.c_str(), step.run ? "run" : ("skip reason=" + step.reason).c_str());
   const std::string windows_root = orbisdesk::StorageWindowsPath(root, "");
   if (!pending.empty() &&
       (windows_root.empty() || !og::WriteRedistPlan(root, og::RedistPlanText(pending, windows_root)))) {
@@ -754,7 +757,12 @@ bool GogPlay(Shell& shell, const Game& game) {
 // beside the game, then put in place once it isn't running (PLAY marks the game it runs). Started again it carries on:
 // a stopped staging keeps what it got, and files left half put in place are finished first, without the network.
 void StartGogUpdate(Shell& shell, const Game& game, const orbisdesk::GameStorage& storage, const std::string& root) {
-  if (!GogCanDownload(game)) return;
+  if (!gog_account) return;
+  if (DownloadRunning()) {  // not GogCanDownload: its text is about installing, and an update can't be queued
+    StorageMessage("DOWNLOADS\n" + game.name + "\n" +Upper(download->name) +
+                   " IS DOWNLOADING NOW. UPDATE THIS GAME ONCE IT HAS FINISHED.");
+    return;
+  }
   download = std::make_unique<Download>();
   Download* d = download.get();
   d->gog = true;
@@ -951,24 +959,26 @@ bp::GameView GogGameView(Shell& shell, const Game& game, bool asking_again, std:
     const auto pending = root.empty() ? og::UpdateStep::kNone : og::PendingUpdate(root);
     const bool newer =
         record && sized && og::UpdateAvailable(*record, details.build_id, details.generation, details.product_ids);
+    // one download at a time: an update waits for the running download, as Epic's does
+    const bool other_download = DownloadRunning();
     if (pending == og::UpdateStep::kApplying) {
       view.status += "  \xc2\xb7  UPDATE HALF IN PLACE";
-      add("FINISH UPDATE");
+      add("FINISH UPDATE", other_download);
       add("PLAY", true);
     } else if (pending == og::UpdateStep::kReady) {
       view.status += "  \xc2\xb7  UPDATE READY";
       add("PLAY", !record);
-      add("FINISH UPDATE");
+      add("FINISH UPDATE", other_download);
       add("DISCARD UPDATE");
     } else if (pending == og::UpdateStep::kStaging) {
       view.status += "  \xc2\xb7  UPDATE STOPPED";
       add("PLAY", !record);
-      add("GO ON UPDATING");
+      add("GO ON UPDATING", other_download);
       add("DISCARD UPDATE");
     } else {
       if (newer) view.status += "  \xc2\xb7  UPDATE AVAILABLE";
       add("PLAY", !record);
-      if (newer) add("UPDATE");
+      if (newer) add("UPDATE", other_download);
     }
     if (record && pending != og::UpdateStep::kApplying) add("EXECUTABLE");
     add("UNINSTALL");

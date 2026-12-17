@@ -102,7 +102,7 @@ static int set_dword(HKEY root, const WCHAR *path, const WCHAR *name, DWORD valu
  * deliberately small: only value writes, and validate the entire file before changing Wine's
  * registry. This is an OrbisDesk seed format, not an arbitrary .reg script. */
 #define SEED_MAX_BYTES (64 * 1024)
-#define SEED_MAX_VALUES 64
+#define SEED_MAX_VALUES 192  /* each HKLM value is written to both views: a GOG game has Galaxy's key (11) plus its scripts' */
 struct seed_value {
     HKEY hive;
     REGSAM view;
@@ -939,6 +939,9 @@ static void run_gog_redists(unsigned long app, const char *plan_path, const char
                  result, code, (GetTickCount() - start) / 1000);
         gog_redist_log(log, line);
     }
+    /* run once: a later --play reading the same launch plan finds no redistributable plan (Big Picture writes a new
+     * one for packages still pending, from the done file) */
+    DeleteFileW(wide_plan);
     snprintf(line, sizeof(line), "PWSTEAM gog_redist app=%lu ran=%u ok=%u\n", app, ran, ok);
     gog_redist_log(log, line);
     if (log != INVALID_HANDLE_VALUE) CloseHandle(log);

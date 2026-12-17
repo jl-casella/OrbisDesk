@@ -142,7 +142,13 @@ std::string RegistrySeed(const std::vector<pg::RegistrySetting>& settings, std::
     const std::string name = setting.default_value || setting.name.empty() ? "@" : "\"" + SeedQuoted(setting.name) + "\"";
     if (name == "@") continue;  // the seed format names every value
     std::string line = name + "=";
-    if (setting.type == pg::RegistrySetting::Type::kDword) line += "dword:" + setting.data;
+    if (setting.type == pg::RegistrySetting::Type::kDword) {
+      // a number only: anything else (a line break) would add seed lines of its own
+      if (setting.data.empty() || setting.data.size() > 10 ||
+          setting.data.find_first_not_of("0123456789") != std::string::npos)
+        continue;
+      line += "dword:" + setting.data;
+    }
     else line += "string:\"" + SeedQuoted(setting.data) + "\"";
     const std::vector<const char*> hives =
         setting.machine ? std::vector<const char*>{"HKLM32", "HKLM"} : std::vector<const char*>{"HKCU"};
@@ -620,6 +626,9 @@ InstallOutcome RunInstall(Account& account, const InstallJob& job, const Install
     if (progress) progress(p.done, p.total);
   });
   result.error = MapError(outcome.error);
+  // a download that failed before writing anything (not owned, no build, GOG not reached) leaves no empty folder to
+  // be listed as a stopped download; rmdir removes only an empty one
+  if (result.error != Error::kNone && rmdir(job.root.c_str()) == 0) log(game + " step=folder result=removed-empty");
   log(game + " step=download result=" + InstallErrorName(result.error) + " generation=" +
       std::to_string(outcome.generation) + " files=" + std::to_string(outcome.files) + " bytes=" +
       std::to_string(outcome.install_bytes) + " products=" + std::to_string(outcome.products.size()) +
@@ -686,6 +695,10 @@ const char* UpdateStepName(UpdateStep step) {
 UpdateStep PendingUpdate(const std::string& root) {
   if (!IsFolder(root + "/" + playden::installs::kUpdateDirName)) return UpdateStep::kNone;
   const auto state = playden::installs::ReadUpdateState(root);
+  // a work folder whose state is gone: a finished update's leftovers (its last step deletes the state, then sweeps
+  // the folder, which the console's readdir can leave behind). Staging writes its state right after making the folder,
+  // before any download, and a staged update needs it too (GogUpdateStaged).
+  if (!state) return UpdateStep::kNone;
   if (state && state->phase != playden::installs::UpdatePhase::kStaging) return UpdateStep::kApplying;
   return playden::stores::GogUpdateStaged(root) ? UpdateStep::kReady : UpdateStep::kStaging;
 }
