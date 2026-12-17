@@ -480,7 +480,14 @@ struct EpicProgram {
 std::string EpicRelative(std::string path) {
   std::replace(path.begin(), path.end(), '\\', '/');
   while (!path.empty() && path.front() == '/') path.erase(0, 1);
-  if (path == "." || path.find("..") != std::string::npos) path.clear();
+  // a ".." folder would leave the game's folder; a name like "Game..exe" is fine
+  for (std::size_t at = 0; at <= path.size();) {
+    const std::size_t end = std::min(path.find('/', at), path.size());
+    const std::string part = path.substr(at, end - at);
+    if (part == "..") return std::string();
+    at = end + 1;
+  }
+  if (path == ".") path.clear();
   return path;
 }
 std::string EpicFolderOf(const std::string& exe) {
