@@ -148,7 +148,7 @@ Verify does not change them.
 
 Switching restarts the title with `sceSystemServiceLoadExec`, as Reset as Root does (`pw_hw_restart_mode`); every start is still ROOT when GoldHEN is there. A failed relaunch shows its reason and leaves the current session running. Close OrbisDesk ends the title as Wine's exit does (`pw_hw_close_title`).
 
-A Big Picture start's Explorer has no taskbar, Start or icons. Up to 06.83 a client that ended there (signed out, sign-in cancelled, library not loaded) left that empty screen. Since 06.84 the client restarts the title into the desktop once when it ends in a Big Picture start (`PWSTEAM bigpicture restart to=desktop after=client_end`); `startup.ini` keeps Big Picture for the next start. A start that is Big Picture because of `startup.ini` and finds no saved session doesn't show the sign-in: it goes to the desktop (`PWSTEAM signin skipped reason=bigpicture_startup`, `pw_hw_bigpicture_startup`). Start's Steam Big Picture (`next-mode`) still opens the sign-in.
+A Big Picture start's Explorer has no taskbar, Start or icons. Up to 06.83 a client that ended there (signed out, sign-in cancelled, library not loaded) left that empty screen. Since 06.84 the client restarts the title into the desktop once when it ends in a Big Picture start (`PWSTEAM bigpicture restart to=desktop after=client_end`); `startup.ini` keeps Big Picture for the next start. A start that is Big Picture because of `startup.ini` and finds no saved session doesn't show the sign-in: it goes to the desktop (`PWSTEAM signin skipped reason=bigpicture_startup`, `pw_hw_bigpicture_boot` 2). Start's Steam Big Picture (`next-mode`) still opens the sign-in.
 
 ## Covers
 

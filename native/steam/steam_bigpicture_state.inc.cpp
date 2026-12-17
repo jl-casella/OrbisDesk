@@ -21,7 +21,6 @@ constexpr char kTitleLaunchDir[] = ORBIS_DIR "/process-p014";
 // native/wine_hardware.c and native/hw_overlay.c, inside OrbisDesk's title; weak, so the standalone title and
 // the host link without them
 extern "C" int pw_hw_bigpicture_boot(void) __attribute__((weak));
-extern "C" int pw_hw_bigpicture_startup(void) __attribute__((weak));
 extern "C" const char* pw_hw_restart_mode(const char* mode) __attribute__((weak));
 extern "C" void pw_hw_close_title(void) __attribute__((weak));
 extern "C" int pw_hw_open_programs(void) __attribute__((weak));
@@ -444,7 +443,7 @@ bool InOrbisDesk() {
 }
 bool BigPictureBoot() { return pw_hw_bigpicture_boot && pw_hw_bigpicture_boot(); }
 // Big Picture because startup.ini says so, not because Start's "Steam Big Picture" asked for it
-bool BigPictureStartup() { return pw_hw_bigpicture_startup && pw_hw_bigpicture_startup(); }
+bool BigPictureStartup() { return pw_hw_bigpicture_boot && pw_hw_bigpicture_boot() == 2; }
 
 std::string FirstLine(const std::string& path) {
   std::string text;
