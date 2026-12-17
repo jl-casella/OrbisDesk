@@ -592,28 +592,65 @@ void DrawDownloads(Painter& p, const DownloadsView& view) {
     p.Text(590, y + 44, 20, kDim, "NOTHING IS DOWNLOADING.");
     y += 110;
   }
-  auto section = [&](const char* title, const std::vector<DownloadRow>& rows) {
-    if (rows.empty()) return;
-    p.Text(590, y, 20, kDim, title);
-    y += 30;
-    for (const auto& r : rows) {
-      if (y > 840) {
-        ++row;
-        continue;
-      }
-      const bool sel = view.selected == row++;
-      sd_round(p.canvas(), 590, y, 1144, 76, 8, sel ? 0x0fffffff : kBg);
-      if (sel) sd_round_outline(p.canvas(), 590, y, 1144, 76, 8, 1.5f, Alpha(kAccent, 153));
-      const float w = p.TextFit(614, y + 22, 22, kInk, r.name, 420);
-      p.TextFit(614 + w + 20, y + 26, 17, kDim, r.detail, 1100 - w - 20 - (r.right.empty() ? 0 : p.Width(17, r.right) + 20));
-      if (!r.right.empty()) p.TextRight(1710, y + 26, 17, kAccent, r.right);
-      y += 86;
+  struct ListItem {
+    const char* heading = nullptr;
+    const DownloadRow* download = nullptr;
+    int selected_row = -1;
+    float top = 0;
+  };
+  std::vector<ListItem> items;
+  float content_height = 0;
+  auto section = [&](const char* title, const std::vector<DownloadRow>& downloads) {
+    if (downloads.empty()) return;
+    items.push_back({title, nullptr, -1, content_height});
+    content_height += 30;
+    for (const auto& download : downloads) {
+      items.push_back({nullptr, &download, row++, content_height});
+      content_height += 86;
     }
-    y += 14;
+    content_height += 14;
   };
   section("QUEUED GAMES - SQUARE REMOVES", view.queued);
   section("PAUSED", view.paused);
   section("FINISHED THIS SESSION", view.finished);
+
+  constexpr float kListBottom = 896;
+  const float viewport_height = std::max(0.0f, kListBottom - y);
+  float scroll = 0;
+  for (const auto& item : items) {
+    if (!item.download || item.selected_row != view.selected) continue;
+    if (item.top < scroll) scroll = item.top;
+    else if (item.top + 76 > scroll + viewport_height) scroll = item.top + 76 - viewport_height;
+    break;
+  }
+  scroll = std::clamp(scroll, 0.0f, std::max(0.0f, content_height - viewport_height));
+
+  // The active download stays fixed above this viewport. The sections below it scroll as one list, so
+  // moving the selection through queued, paused, and finished rows never lands on an invisible item.
+  sd_canvas* c = p.canvas();
+  sd_clip(c, 590, y, 1144, viewport_height);
+  for (const auto& item : items) {
+    const float item_y = y + item.top - scroll;
+    if (item.heading) {
+      p.Text(590, item_y, 20, kDim, item.heading);
+      continue;
+    }
+    const auto& download = *item.download;
+    const bool selected = view.selected == item.selected_row;
+    sd_round(c, 590, item_y, 1144, 76, 8, selected ? 0x0fffffff : kBg);
+    if (selected) sd_round_outline(c, 590, item_y, 1144, 76, 8, 1.5f, Alpha(kAccent, 153));
+    const float name_width = p.TextFit(614, item_y + 22, 22, kInk, download.name, 420);
+    p.TextFit(614 + name_width + 20, item_y + 26, 17, kDim, download.detail,
+              1100 - name_width - 20 - (download.right.empty() ? 0 : p.Width(17, download.right) + 20));
+    if (!download.right.empty()) p.TextRight(1710, item_y + 26, 17, kAccent, download.right);
+  }
+  sd_unclip(c);
+  if (content_height > viewport_height && viewport_height > 0) {
+    const float thumb_height = std::max(40.0f, viewport_height * viewport_height / content_height);
+    const float thumb_y = y + (viewport_height - thumb_height) * scroll / (content_height - viewport_height);
+    sd_round(c, 1748, y, 6, viewport_height, 3, Alpha(kDim, 60));
+    sd_round(c, 1748, thumb_y, 6, thumb_height, 3, kAccent);
+  }
   p.HintBar({{kNoButton, kUpDown, "CHOOSE"}, {kCross, "", "OPEN / START NEXT"},
              {kSquare, "", view.active ? "PAUSE / REMOVE" : "REMOVE"}, {kNoButton, "L1 / R1", "SECTIONS"},
              {kNoButton, "OPTIONS", "POWER"}});
@@ -945,12 +982,14 @@ void DrawDetails(Painter& p, const DetailsView& view) {
   p.HintBar(view.hints);
 }
 
-KeyKind KeyAt(int row, int col, bool shift, std::string* text) {
+KeyKind KeyAt(int row, int col, int layer, std::string* text) {
   static const char* const kLower[4] = {"1234567890", "qwertyuiop", "asdfghjkl'", "zxcvbnm-:."};
   static const char* const kUpper[4] = {"!&()+,?/#_", "QWERTYUIOP", "ASDFGHJKL\"", "ZXCVBNM;@."};
+  static const char* const kSymbols[4] = {"$%*=<>[]{}", "|\\^`~!@#&?", "+-_/:;,.'\"", "()+-*/=.,:"};
+  static const char* const* const kLayers[kKeyLayers] = {kLower, kUpper, kSymbols};
   if (row < 0 || row >= kKeyRows || col < 0 || col >= kKeyCols) return kKeyDone;
   if (row < 4) {
-    if (text) *text = std::string(1, (shift ? kUpper : kLower)[row][col]);
+    if (text) *text = std::string(1, kLayers[layer >= 0 && layer < kKeyLayers ? layer : 0][row][col]);
     return kKeyChar;
   }
   return col < 2 ? kKeyShift : col < 5 ? kKeySpace : col < 7 ? kKeyDelete : kKeyDone;
@@ -963,8 +1002,14 @@ void DrawKeyboard(Painter& p, const KeyboardView& view) {
   p.Text(580, 252, 18, kDim, view.field);
   sd_round(c, 580, 284, 1030, 72, 10, kBg);
   sd_round_outline(c, 580, 284, 1030, 72, 10, 1.5f, kAccent);
-  // the end of a long text stays in view
-  std::string shown = view.text;
+  // the end of a long text stays in view; a password shows one * per character (UTF-8 lead bytes)
+  std::string shown;
+  if (view.secret) {
+    for (const char ch : view.text)
+      if ((static_cast<unsigned char>(ch) & 0xc0) != 0x80) shown += '*';
+  } else {
+    shown = view.text;
+  }
   while (!shown.empty() && p.Width(28, shown) > 980) {
     std::size_t cut = 1;
     while (cut < shown.size() && (static_cast<unsigned char>(shown[cut]) & 0xc0) == 0x80) ++cut;
@@ -976,7 +1021,7 @@ void DrawKeyboard(Painter& p, const KeyboardView& view) {
   for (int r = 0; r < kKeyRows; ++r) {
     for (int col = 0; col < kKeyCols; ++col) {
       std::string text;
-      const KeyKind kind = KeyAt(r, col, view.shift, &text);
+      const KeyKind kind = KeyAt(r, col, view.layer, &text);
       int span = 1;
       if (r == 4) {
         // one key over its columns: SHIFT 0-1, SPACE 2-4, DELETE 5-6, DONE 7-9
@@ -986,11 +1031,12 @@ void DrawKeyboard(Painter& p, const KeyboardView& view) {
           if (col == starts[s]) k = s;
         if (k < 0) continue;
         span = spans[k];
-        text = kind == kKeyShift ? "SHIFT" : kind == kKeySpace ? "SPACE" : kind == kKeyDelete ? "DELETE" : "DONE";
+        // SHIFT names the layer it moves to
+        text = kind == kKeyShift ? (view.layer == 0 ? "SHIFT" : view.layer == 1 ? "#+=" : "abc") : kind == kKeySpace ? "SPACE" : kind == kKeyDelete ? "DELETE" : "DONE";
       }
       const bool on = view.row == r && view.col >= col && view.col < col + span;
       const float x = kx + col * (kw + gap), y = ky + r * (kh + gap), w = span * kw + (span - 1) * gap;
-      const bool lit = kind == kKeyShift && view.shift;
+      const bool lit = kind == kKeyShift && view.layer != 0;
       sd_round(c, x, y, w, kh, 8, on ? kAccent : kRaise);
       if (lit && !on) sd_round_outline(c, x, y, w, kh, 8, 2, kAccent);
       const float size = r == 4 ? 16 : 22;
