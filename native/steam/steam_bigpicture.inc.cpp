@@ -2172,8 +2172,8 @@ LaunchOutcome LaunchAndWait(Shell& shell, const Game& game, const orbisdesk::Lau
     return outcome;
   }
   // the prefix names OrbisDesk as Steam again, whatever a game's emulator wrote since
-  // an Epic game's app id is OrbisDesk's own (EpicAppId), not a Steam one: claimed as a non-Steam game is
-  const std::uint32_t steam_app = game.non_steam || game.epic ? 0 : game.app;
+  // an Epic or GOG game's app id is OrbisDesk's own (EpicAppId, GogAppId), not a Steam one: claimed as a non-Steam game is
+  const std::uint32_t steam_app = game.non_steam || game.epic || game.gog ? 0 : game.app;
   if (claim_registration) ClaimSteamRegistration(steam_app, true);
   else ClaimSteamRegistration(steam_app, true, true);
   const int baseline = OpenPrograms();
@@ -2209,13 +2209,13 @@ LaunchOutcome LaunchAndWait(Shell& shell, const Game& game, const orbisdesk::Lau
   shell.running_token = token;
   shell.running_baseline = baseline < 0 ? 0 : baseline;
   // the overlay's SHARE SETTINGS puts a Steam game's app id and launch mode in its snippet while it runs
-  if (pw_hw_share_steam && !game.non_steam && !game.epic) {
+  if (pw_hw_share_steam && !game.non_steam && !game.epic && !game.gog) {
     const std::string root = GameRoot(game.app);
     pw_hw_share_steam(game.app, root.empty() ? "" : kModeNames[CurrentLaunchMode(root)]);
   }
   // 05.84: the overlay's STEAM tab offers the game's launch modes while it runs, those LaunchModeMenu would offer
   orbisdesk::InstalledRecord record;
-  const std::string mode_root = game.non_steam || game.epic ? "" : GameRoot(game.app);
+  const std::string mode_root = game.non_steam || game.epic || game.gog ? "" : GameRoot(game.app);
   const bool modes = pw_hw_steam_modes && !mode_root.empty() && orbisdesk::ReadInstallRecord(mode_root, &record);
   if (modes) {
     const int current = CurrentLaunchMode(mode_root);
