@@ -227,6 +227,7 @@ Regenerar ambos idiomas: `python3 tools/build-doc-index.py`.
 - [COMPATIBILITY_REPORTS-es.md](COMPATIBILITY_REPORTS-es.md) — Reportes y sitio de compatibilidad
 - [CPU-IDENTITY-PROFILES-es.md](CPU-IDENTITY-PROFILES-es.md) — Perfiles de identidad de CPU por juego
 - [DESKTOP_BACKGROUND-es.md](DESKTOP_BACKGROUND-es.md) — Diálogo de fondo de escritorio: tus propias imágenes como fondo (borrador)
+- [DISC_IMAGES-es.md](DISC_IMAGES-es.md) — Imágenes de disco y Agregar o quitar programas
 - [FILE_DATES-es.md](FILE_DATES-es.md) — Fechas de archivo anteriores a 1980
 - [FILE_PARKING-es.md](FILE_PARKING-es.md) — Aparcar archivos: juegos con muchos archivos abiertos
 - [FPS_LIMIT-es.md](FPS_LIMIT-es.md) — Límite de FPS (por programa)
@@ -242,6 +243,7 @@ Regenerar ambos idiomas: `python3 tools/build-doc-index.py`.
 - [POP_SEPARATE_PROCESS-es.md](POP_SEPARATE_PROCESS-es.md) — Procesos de Windows separados (fases B–D de PoP)
 - [PROCESS_FAMILY_PROBES-es.md](PROCESS_FAMILY_PROBES-es.md) — Sondas de familias de procesos para launchers de base fija
 - [PS4_PRO_NEO-es.md](PS4_PRO_NEO-es.md) — Modo PS4 Pro (Neo)
+- [REGISTRY_ACROSS_UPDATES-es.md](REGISTRY_ACROSS_UPDATES-es.md) — El registro de los programas instalados entre actualizaciones
 - [RELEASES-es.md](RELEASES-es.md) — Construcción del producto, releases y rama de desarrollo
 - [RELEASE_LICENSES-es.md](RELEASE_LICENSES-es.md) — Licencias del release (alpha-1)
 - [RELEASE_TRACES-es.md](RELEASE_TRACES-es.md) — Trazas en release: un solo interruptor para el alpha-1
