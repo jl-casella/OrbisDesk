@@ -23,6 +23,7 @@
 #include "epic_session.h"
 #include "epic/chunk.h"
 #include "epic/hash.h"
+#include "epic/http.h"
 #include "epic/manifest.h"
 
 namespace pe = playden::epic;
@@ -294,6 +295,23 @@ int main(int argc, char** argv) {
   const std::string dir = std::string(argv[1]) + "/epic";
   FakeEpic fake;
   Logs logs;
+
+  {  // a corrective action: its name and Epic's page, also when Epic gives the page relative to its site
+    auto parse = [](const std::string& body) {
+      return playden::epic::ParseEpicError(std::vector<std::uint8_t>(body.begin(), body.end()));
+    };
+    const auto info = parse(R"({"errorCode":"errors.com.epicgames.oauth.corrective_action_required",)"
+                            R"("correctiveAction":"PRIVACY_POLICY_ACCEPTANCE","continuationUrl":"/id/login/fix?c=1"})");
+    CHECK(info.is_corrective_action());
+    CHECK(info.corrective_action == "PRIVACY_POLICY_ACCEPTANCE");
+    CHECK(info.continuation_url == "https://www.epicgames.com/id/login/fix?c=1");
+    const auto odd = parse(R"({"errorCode":"x.corrective_action_required","correctiveAction":"A B
+C",)"
+                           R"("continuationUrl":"//example.com/x"})");
+    CHECK(odd.corrective_action.empty());
+    CHECK(odd.continuation_url.empty());
+    CHECK(parse(R"({"continuationUrl":"https://example.com/x"})").continuation_url.empty());
+  }
 
   {  // nothing saved: signed out; then a device-code sign-in and the library
     oe::Account account(MakeOptions(dir, fake, logs));

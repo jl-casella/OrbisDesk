@@ -172,6 +172,7 @@ void Account::SignIn() {
     cancel_ = false;
     view_.state = AccountState::kAsking;
     view_.message.clear();
+    view_.fix_url.clear();
     ++view_.version;
     commands_.push_back(Command::kSignIn);
   }
@@ -420,13 +421,14 @@ void Account::Restore() {
 }
 
 void Account::DeviceSignIn() {
-  auto finish = [&](const std::string& message) {
+  auto finish = [&](const std::string& message, const std::string& fix_url = std::string()) {
     cancel_ = false;  // only the calls of this sign-in were canceled
     Publish([&](AccountView& view) {
       view.state = AccountState::kSignedOut;
       view.user_code.clear();
       view.verify_url.clear();
       view.message = message;
+      view.fix_url = fix_url;
     });
   };
   auto canceled = [&] {
@@ -474,9 +476,17 @@ void Account::DeviceSignIn() {
       case pe::DevicePollResult::Kind::kNetwork:
         interval = std::min<std::uint32_t>(std::max<std::uint32_t>(interval, 1) * 2, 30);
         continue;
-      case pe::DevicePollResult::Kind::kCorrectiveAction:
+      case pe::DevicePollResult::Kind::kCorrectiveAction: {
         ZeroizeSecret(code_copy);
-        return finish("Epic needs you to accept its updated terms at epicgames.com. Then sign in again.");
+        // the page's address only: its query can hold the correction's token
+        const std::string& fix = poll.continuation_url;
+        Log("device corrective action=" + (poll.corrective_action.empty() ? std::string("unnamed") : poll.corrective_action) +
+            " page=" + fix.substr(0, fix.find_first_of("?#")));
+        return finish("Epic needs you to accept something on your account first" +
+                          (poll.corrective_action.empty() ? std::string() : " (" + poll.corrective_action + ")") +
+                          ". Scan the code with your phone, accept it on Epic's page, then sign in again.",
+                      fix);
+      }
       case pe::DevicePollResult::Kind::kExpired:
         ZeroizeSecret(code_copy);
         return finish("The code expired or was refused. Sign in again for a new one.");
