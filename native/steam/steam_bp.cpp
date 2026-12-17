@@ -684,8 +684,6 @@ void DrawStorage(Painter& p, const StorageView& view) {
              {kNoButton, "OPTIONS", "POWER"}});
 }
 
-// the setting rows Settings shows at once, above the selected row's explanation
-
 void DrawSettings(Painter& p, const SettingsView& view) {
   DrawFrame(p, view.frame);
   p.Text(96, 166, 38, kInk, "SETTINGS");

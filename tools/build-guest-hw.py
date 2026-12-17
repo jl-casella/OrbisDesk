@@ -1574,8 +1574,11 @@ revise('kernelbase','process','''    info->hThread = info->hProcess = 0;
             cur_dir = ps4_dir;
         }
         ps4_base_taken = TRUE;
-        ERR( "PWWOW guest32 base_taken relaunch image=%s cmd=%s dir=%s\\n", debugstr_w(app_name),
-             debugstr_w(tidy_cmdline), debugstr_w(cur_dir) );
+        {
+            WCHAR shown[1100];  /* An Epic game's sign-in code isn't logged (ps4_log_cmdline) */
+            ERR( "PWWOW guest32 base_taken relaunch image=%s cmd=%s dir=%s\\n", debugstr_w(app_name),
+                 debugstr_w(ps4_log_cmdline( tidy_cmdline, shown, ARRAY_SIZE(shown) )), debugstr_w(cur_dir) );
+        }
         SetLastError( saved );
         /* PoP D.7 (hardware 2026-11-13: Vampire - Bloodlines' vampire.exe, the game itself, starts a "CleanUp
          * Application" from %TEMP% at its own base 0x400000; D.6 moved the game to a separate process, where Direct3D

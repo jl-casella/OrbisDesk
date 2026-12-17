@@ -2677,7 +2677,7 @@ int ApplyPendingLaunchMode(const Game& game, bool with_default) {
 }
 
 #include "steam_nonsteam_ui.inc.cpp"
-#include "epic_ui.inc.cpp"  // native/epic: the Epic Games Store
+#include "../epic/epic_ui.inc.cpp"  // native/epic: the Epic Games Store (by path: the S4 build has no -I native/epic)
 
 // One queued game, from the queue's front or Cross in Downloads: its saved choices, no pages of its own. Whatever
 // stops it before its download starts (no plan, the drive or a move, a failed check) takes it out of the queue with

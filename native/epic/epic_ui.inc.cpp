@@ -547,7 +547,14 @@ struct EpicProgram {
 std::string EpicRelative(std::string path) {
   std::replace(path.begin(), path.end(), '\\', '/');
   while (!path.empty() && path.front() == '/') path.erase(0, 1);
-  if (path == "." || path.find("..") != std::string::npos) path.clear();
+  // a ".." folder would leave the game's folder; a name like "Game..exe" is fine
+  for (std::size_t at = 0; at <= path.size();) {
+    const std::size_t end = std::min(path.find('/', at), path.size());
+    const std::string part = path.substr(at, end - at);
+    if (part == "..") return std::string();
+    at = end + 1;
+  }
+  if (path == ".") path.clear();
   return path;
 }
 std::string EpicFolderOf(const std::string& exe) {
@@ -638,6 +645,15 @@ bool EpicPlay(Shell& shell, const Game& game) {
       note("PWEPIC play canceled sign_in=%s", oe::LaunchSignInName(sign_in.status));
       return false;
     }
+  }
+  // Explorer's launch request holds 1023 characters of command line (platform/ps4/pw_shell_open.h): the quoted
+  // program, a space and the arguments. Longer, the game would start with its sign-in arguments cut off.
+  if (entry.image.size() + 3 + entry.arguments.size() > 1000) {
+    playden::platform::ZeroizeSecret(entry.arguments);
+    if (record->ownership_token) unlink(ovt_file.c_str());
+    note("PWEPIC play canceled command_chars=%zu", entry.image.size() + 3 + entry.arguments.size());
+    StorageMessage("PLAY\n" + game.name + "\nTHE GAME'S COMMAND LINE IS TOO LONG FOR ORBISDESK TO START IT.");
+    return false;
   }
   note("PWEPIC play start image=%s sign_in=%s deployment=%d can_run_offline=%d ownership_token=%d", entry.image.c_str(),
        oe::LaunchSignInName(sign_in.status), !record->deployment_id.empty(), record->can_run_offline,
