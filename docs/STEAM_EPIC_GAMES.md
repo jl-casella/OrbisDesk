@@ -13,6 +13,7 @@ The Epic protocol files come from Playden PS5 (`native/epic/playden/`, see its `
 - The sign-in is kept: on the next start the saved list shows at once while Epic is asked again. **Sign out** is on the same Settings row. It deletes the saved sign-in and the list from the console.
 - Storage: `/data/orbisdesk/epic`. The refresh token is sealed with AES-GCM, as the Steam session is (`epic_session.cpp`, `steam_session.cpp` `SealedSave`). The game list is `library.txt` and the covers are in `art/`.
 - **Privacy:** log lines (`PWEPIC`) carry only the step and its result. No token, code, display name or account ID is logged (`tests/test_epic_host.py` checks this).
+- **One more step:** when Epic approves the code but wants something accepted on the account first (its terms or privacy policy), the console shows the QR code of Epic's page for it, with the name Epic gives. Accept it there with the same account, then press Cross to sign in again. The log keeps the name and the page address without its query (`PWEPIC device corrective action=`).
 
 ## Library by store
 
