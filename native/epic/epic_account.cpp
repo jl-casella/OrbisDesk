@@ -415,6 +415,10 @@ void Account::DeviceSignIn() {
     Log(std::string("session save=") + SessionFileErrorName(stored));
     known_.clear();
     Publish([&](AccountView& view) {
+      // a Circle pressed after the last canceled() check finds kSignedIn from here on (CancelSignIn holds the
+      // same lock): drop it, or every later Epic call would fail at once until sign-out
+      cancel_sign_in_ = false;
+      if (!stop_) cancel_ = false;
       view.state = AccountState::kSignedIn;
       view.user_code.clear();
       view.verify_url.clear();
