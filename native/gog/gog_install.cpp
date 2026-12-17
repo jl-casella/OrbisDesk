@@ -538,6 +538,10 @@ const char* UpdateStepName(UpdateStep step) {
 UpdateStep PendingUpdate(const std::string& root) {
   if (!IsFolder(root + "/" + playden::installs::kUpdateDirName)) return UpdateStep::kNone;
   const auto state = playden::installs::ReadUpdateState(root);
+  // a work folder whose state is gone: a finished update's leftovers (its last step deletes the state, then sweeps
+  // the folder, which the console's readdir can leave behind). Staging writes its state right after making the folder,
+  // before any download, and a staged update needs it too (GogUpdateStaged).
+  if (!state) return UpdateStep::kNone;
   if (state && state->phase != playden::installs::UpdatePhase::kStaging) return UpdateStep::kApplying;
   return playden::stores::GogUpdateStaged(root) ? UpdateStep::kReady : UpdateStep::kStaging;
 }

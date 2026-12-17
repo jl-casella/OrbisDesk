@@ -899,6 +899,9 @@ static void run_gog_redists(unsigned long app, const char *plan_path, const char
                  result, code, (GetTickCount() - start) / 1000);
         gog_redist_log(log, line);
     }
+    /* run once: a later --play reading the same launch plan finds no redistributable plan (Big Picture writes a new
+     * one for packages still pending, from the done file) */
+    DeleteFileW(wide_plan);
     snprintf(line, sizeof(line), "PWSTEAM gog_redist app=%lu ran=%u ok=%u\n", app, ran, ok);
     gog_redist_log(log, line);
     if (log != INVALID_HANDLE_VALUE) CloseHandle(log);
