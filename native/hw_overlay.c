@@ -1934,21 +1934,6 @@ static const char *cpu_profile_label(int choice)
 {
     return choice>0 && choice<=cpu_profile_count?cpu_profiles[choice-1].label:str(S_CPU_HOST);
 }
-/* The PE loader asks at main-image map time so both CPU backends select the profile before the entry point runs. */
-int pw_hw_overlay_cpu_profile_for(const char *exe,struct pw_cpu_profile *out)
-{
-    const char *base=exe;
-    int slot,choice,found=0;
-    for(const char *at=exe;at && *at;at++) if(*at=='\\' || *at=='/') base=at+1;
-    if(!base || !base[0] || !out) return 0;
-    pthread_once(&once,init);
-    pthread_mutex_lock(&lock);
-    slot=cursor_slot(base,0);
-    choice=slot>=0?cpu_profile_index(cursor_saved[slot].cpuid):0;
-    if(choice>0 && choice<=cpu_profile_count) {*out=cpu_profiles[choice-1];found=1;}
-    pthread_mutex_unlock(&lock);
-    return found;
-}
 /* C:\orbis\overlay.ini: "key=value" lines: lang (es, en, pt, fr, de, it, tr); W261: cursor.<exe> (game, always, hidden) */
 static void read_config(void)
 {
@@ -4958,7 +4943,9 @@ static void draw_panel(const struct surface *s,int alone,int hud)
         } else if(kind==KIND_CHOICE_COMPACT) {
             int n,current,*choice=choice_of(it,&n,&current),pending=*choice;
             const char *value=choice_value(it,pending>=0 && pending<n?pending:current);
-            text(s,right-text_width(value,1),y+16,value,pending!=current?C_EDGE:C_TEXT,1);
+            /* the profile's label at the items' size when it fits beside the name, smaller when it does not */
+            int size=cx+12+text_width(name,2)+24<=right-text_width(value,2)?2:1;
+            text(s,right-text_width(value,size),y+(size==2?15:16),value,pending!=current?C_EDGE:C_TEXT,size);
         } else if(kind==KIND_TOGGLE) {
             if(it==IT_STATS && hud) text(s,right-text_width("MANGOHUD",2),y+15,"MANGOHUD",C_ON,2);
             else toggle(s,right,y+11,it==IT_STATS?stats_on:it==IT_SNAP?!snap_off:it==IT_NEO?NEO_USABLE && !neo_off:profile_value(it));

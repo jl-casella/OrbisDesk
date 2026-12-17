@@ -44,30 +44,8 @@ extern int __real_sceKernelDebugOutText(int, const char *);
 
 static int child_log = -1;
 
-/* The separate Wine child links the shared PE loader without the main app's
- * overlay object. Resolve the same per-executable choice from its persisted
- * config so CPUID selection also applies to helper-launched titles. */
-int pw_hw_overlay_cpu_profile_for(const char *exe, struct pw_cpu_profile *out)
-{
-    const char *base=exe;
-    char line[160];
-    FILE *file;
-    int found=0;
-    if(!exe || !out) return 0;
-    for(const char *at=exe;*at;at++) if(*at=='\\' || *at=='/') base=at+1;
-    if(!base[0]) return 0;
-    file=fopen("/data/wine-prefix/drive_c/orbis/overlay.ini","r");
-    if(!file) return 0;
-    while(fgets(line,sizeof(line),file)) {
-        char *eq;
-        line[strcspn(line,"\r\n")]=0;
-        if(strncmp(line,"cpuid.",6) || !(eq=strrchr(line,'='))) continue;
-        *eq=0;
-        if(!strcasecmp(line+6,base) && pw_cpu_profile_find(eq+1,out)) found=1;
-    }
-    fclose(file);
-    return found;
-}
+/* The separate Wine child links the shared PE loader, which reads the overlay's per-EXE CPU profile itself
+ * (pw_cpu_profile_for_exe in platform/ps4/pw_cpu_profiles.h). */
 
 static void clog(const char *fmt, ...){
     char line[600];

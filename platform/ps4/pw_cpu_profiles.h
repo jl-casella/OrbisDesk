@@ -7,9 +7,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 #define PW_CPU_PROFILE_FILE "/data/wine-prefix/drive_c/orbis/cpu-profiles.txt"
 #define PW_CPU_PROFILE_MAX 7
+/* the overlay's settings (native/hw_overlay.c CONFIG_FILE): "cpuid.<exe>=<id>" lines */
+#define PW_CPU_PROFILE_CHOICES "/data/wine-prefix/drive_c/orbis/overlay.ini"
 
 struct pw_cpu_profile {
     char id[24];
@@ -90,6 +93,24 @@ static inline int pw_cpu_profile_find(const char *id, struct pw_cpu_profile *pro
         return 1;
     }
     return 0;
+}
+
+/* The profile the overlay saved for exe (a file name, no directory), read from the files themselves so the loader
+ * needs no overlay state or lock; the separate Wine child uses it too. The last cpuid.<exe> line wins. */
+static inline int pw_cpu_profile_for_exe(const char *exe, struct pw_cpu_profile *out)
+{
+    char line[192], id[32]={0};
+    FILE *file;
+    if (!exe || !exe[0] || !out || !(file=fopen(PW_CPU_PROFILE_CHOICES,"r"))) return 0;
+    while (fgets(line,sizeof(line),file)) {
+        char *eq;
+        line[strcspn(line,"\r\n")]=0;
+        if (strncmp(line,"cpuid.",6) || !(eq=strrchr(line,'=')) || eq==line+6) continue;
+        *eq=0;
+        if (!strcasecmp(line+6,exe)) snprintf(id,sizeof(id),"%s",eq+1);
+    }
+    fclose(file);
+    return id[0] && pw_cpu_profile_find(id,out);
 }
 
 #endif

@@ -5,11 +5,14 @@
 
 #include <stdatomic.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
-/* A site is only patched with PW_CPUID_CLEAN_BYTES of error-free decoding on both sides: data that happens to hold
- * 0F A2 (opcode tables, the encrypted payload of Steam's .bind stub) breaks the decoding near it, real code does not.
- * A skipped site only sees the host CPU; a patched data byte would corrupt the program. */
+/* CPUID sites are found by following the image's control flow from places that are code for certain (the entry
+ * point, exports, TLS callbacks), never by sweeping bytes: a section can hold data that happens to read 0F A2 (jump
+ * tables, constants, a packer's payload), and a patched data byte would corrupt the program. A missed site only sees
+ * the host CPU. Weak seeds (function pointers found in data) may still be data, so their sites also need
+ * PW_CPUID_CLEAN_BYTES of error-free decoding after them. */
 enum {PW_CPUID_SITE_MAX=4096,PW_SIGILL_ORBIS=4,PW_CPUID_CLEAN_BYTES=64};
 static _Atomic int active,native_backend;
 /* The profile is written by the loader and read by CPUID traps and the translator on other threads: a sequence
@@ -120,25 +123,95 @@ static int decodes_cleanly(const uint8_t *code,size_t size,size_t offset)
     return 1;
 }
 
-/* A linear sweep that steps one byte past anything that does not decode, so data in the middle of a section does
- * not end the scan (it used to stop there, missing every later site). */
-int pw_cpu_profile_patch_text(void *base,size_t size)
+/* the range holding rva, or NULL */
+static const struct pw_code_range *range_of(const struct pw_code_range *ranges,int count,uint32_t rva)
 {
-    uint8_t *code=base;
-    size_t offset=0,clean_from=0;
-    int patched=0;
-    if(!code || !size || !pw_cpu_profile_native_intercept()) return 0;
-    while(offset<size) {
-        unsigned length=decode_at(code,size,offset);
-        if(!length) {offset++;clean_from=offset;continue;}
-        if(length==2 && code[offset]==0x0f && code[offset+1]==0xa2 && offset-clean_from>=PW_CPUID_CLEAN_BYTES &&
-           decodes_cleanly(code,size,offset+2) && cpuid_site_add((uintptr_t)(code+offset))) {
-            /* UD2 preserves instruction length. SIGILL identifies the exact site in the host signal bridge. */
-            code[offset+1]=0x0b;
-            patched++;
-        }
-        offset+=length;
+    for(int i=0;i<count;i++) if(rva>=ranges[i].start && rva<ranges[i].end) return &ranges[i];
+    return NULL;
+}
+
+struct walk {uint32_t *items;size_t count,capacity;};
+static int walk_push(struct walk *walk,uint32_t rva)
+{
+    if(walk->count==walk->capacity) {
+        size_t capacity=walk->capacity?walk->capacity*2:256;
+        uint32_t *items=realloc(walk->items,capacity*sizeof(*items));
+        if(!items) return 0;
+        walk->items=items;walk->capacity=capacity;
     }
+    walk->items[walk->count++]=rva;
+    return 1;
+}
+
+/* Recursive descent: decode from each seed, follow direct jumps, calls and conditional branches, stop at returns,
+ * indirect jumps, int3, hlt, ud2 and anything that does not decode. Returns the sites patched. */
+static int walk_code(uint8_t *base,const struct pw_code_range *ranges,int range_count,uint8_t *seen,
+                     struct walk *walk,int weak)
+{
+    int patched=0;
+    while(walk->count) {
+        uint32_t rva=walk->items[--walk->count];
+        for(;;) {
+            const struct pw_code_range *range=range_of(ranges,range_count,rva);
+            hde32s in;
+            uint32_t target;
+            unsigned length;
+            int relative,stop=0;
+            if(!range || (seen[rva>>3]&(1u<<(rva&7)))) break;
+            seen[rva>>3]|=1u<<(rva&7);
+            length=decode_at(base+range->start,range->end-range->start,rva-range->start);
+            if(!length) break;
+            {
+                uint8_t bytes[16]={0};
+                size_t left=range->end-rva;
+                memcpy(bytes,base+rva,left<15?left:15);
+                hde32_disasm(bytes,&in);
+            }
+            relative=(in.flags&F_RELATIVE)!=0;
+            target=rva+length+(uint32_t)((in.flags&F_IMM8)?(int32_t)(int8_t)in.imm.imm8:
+                                          (in.flags&F_IMM32)?(int32_t)in.imm.imm32:0);
+            if(in.opcode==0x0f && in.opcode2==0xa2 && length==2 &&
+               (!weak || decodes_cleanly(base+range->start,range->end-range->start,rva+2-range->start)) &&
+               cpuid_site_add((uintptr_t)(base+rva))) {
+                /* UD2 keeps the instruction's length; SIGILL names the exact site in the host signal bridge */
+                base[rva+1]=0x0b;
+                patched++;
+            }
+            switch(in.opcode) {
+            case 0xc3: case 0xc2: case 0xcb: case 0xca: case 0xcf: case 0xcc: case 0xf4: stop=1;break;
+            case 0xe9: case 0xeb: if(relative) rva=target;else stop=1;continue;
+            case 0xe8: case 0xe0: case 0xe1: case 0xe2: case 0xe3:
+                if(relative && !walk_push(walk,target)) stop=1;
+                break;
+            case 0xff: if(in.modrm_reg==4 || in.modrm_reg==5) stop=1;break;  /* jmp through a register or memory */
+            case 0x0f:
+                if(in.opcode2==0x0b) stop=1;  /* ud2 */
+                else if(in.opcode2>=0x80 && in.opcode2<=0x8f && relative && !walk_push(walk,target)) stop=1;
+                break;
+            default:
+                if(in.opcode>=0x70 && in.opcode<=0x7f && relative && !walk_push(walk,target)) stop=1;
+            }
+            if(stop) break;
+            rva+=length;
+        }
+    }
+    return patched;
+}
+
+int pw_cpu_profile_patch_image(void *image,size_t size,const struct pw_code_range *ranges,int range_count,
+                               const uint32_t *seeds,size_t seed_count,const uint32_t *weak_seeds,size_t weak_count)
+{
+    struct walk walk={0};
+    uint8_t *seen;
+    int patched=0;
+    if(!image || !size || size>0x7fffffff || !range_count || !pw_cpu_profile_native_intercept()) return 0;
+    if(!(seen=calloc(size/8+1,1))) return 0;
+    /* every certain seed first, so code they reach is never first seen through a weak one */
+    for(size_t i=0;i<seed_count;i++) if(seeds[i]<size) walk_push(&walk,seeds[i]);
+    patched+=walk_code(image,ranges,range_count,seen,&walk,0);
+    for(size_t i=0;i<weak_count;i++) if(weak_seeds[i]<size) walk_push(&walk,weak_seeds[i]);
+    patched+=walk_code(image,ranges,range_count,seen,&walk,1);
+    free(walk.items);free(seen);
     return patched;
 }
 

@@ -136,54 +136,132 @@ replace('virtual','''static void delete_view( struct file_view *view ) /* [in] V
 #endif
     if (!(view->protect & VPROT_SYSTEM)) unmap_area( view->base, view->size );''')
 replace('virtual','''static NTSTATUS map_image_into_view( struct file_view *view, const UNICODE_STRING *nt_name, int fd,''','''#ifdef __ORBIS__
-/* OrbisDesk: select the main EXE's CPU profile and mark the CPUID instructions of a PE32 image for native WoW64.
- * Both kinds of image mapping call it, before their protections are set. */
+/* OrbisDesk: the CPU profile of a 32-bit EXE that starts (overlay.ini's cpuid.<exe>, C:\\orbis\\cpu-profiles.txt).
+ * Every 32-bit EXE sets it, Auto included, so the next program never keeps the last one's identity. Read before
+ * virtual_mutex is taken: it opens two small files. */
+static void pw_cpuid_select( const struct pe_mapping_info *pe_mapping )
+{
+    struct pw_cpu_profile cpu_profile;
+    const UNICODE_STRING *nt_name = &pe_mapping->nt_name;
+    const WCHAR *base_name, *end_name;
+    char exe[64];
+    size_t n = 0;
+    int found;
+
+    if ((pe_mapping->image.image_charact & IMAGE_FILE_DLL) ||
+        pe_mapping->image.machine != IMAGE_FILE_MACHINE_I386 || !nt_name->Buffer) return;
+    base_name = nt_name->Buffer;
+    end_name = nt_name->Buffer + nt_name->Length / sizeof(WCHAR);
+    for (const WCHAR *at = base_name; at < end_name; at++)
+        if (*at == '\\\\' || *at == '/') base_name = at + 1;
+    while (base_name + n < end_name && n + 1 < sizeof(exe) && base_name[n] < 0x80)
+    {
+        exe[n] = (char)base_name[n]; n++;
+    }
+    exe[n] = 0;
+    if (base_name + n != end_name || !exe[0]) return;
+    found = pw_cpu_profile_for_exe( exe, &cpu_profile );
+    pw_cpu_profile_set_active( found ? &cpu_profile : NULL );
+    fprintf( stderr, "PWCPUID profile exe=%s id=%s backend=%s\\n", exe, found ? cpu_profile.id : "auto",
+             pw_cpu_profile_native_intercept() ? "native" : found ? "translator" : "-" );
+}
+
+/* OrbisDesk: mark the CPUID instructions of a PE32 image for native WoW64, before its protections are set. Only code
+ * reached from the entry point, exports and TLS callbacks counts as certain; function pointers in data sections
+ * (relocated values pointing into code) are weak seeds. */
 static void pw_cpuid_image( const IMAGE_NT_HEADERS *nt, const IMAGE_SECTION_HEADER *sec, char *ptr,
                             SIZE_T total_size, const UNICODE_STRING *nt_name )
 {
-    int i;
-    if (!(nt->FileHeader.Characteristics & IMAGE_FILE_DLL))
+    const IMAGE_NT_HEADERS32 *nt32 = (const IMAGE_NT_HEADERS32 *)nt;
+    const IMAGE_DATA_DIRECTORY *dir;
+    struct pw_code_range ranges[96];
+    uint32_t *seeds = NULL, *weak = NULL;
+    size_t seed_count = 0, weak_count = 0, seed_cap = 0, weak_cap = 0;
+    ULONG image_base;
+    int i, range_count = 0, patched;
+
+    if (nt->FileHeader.Machine != IMAGE_FILE_MACHINE_I386 || nt->OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR32_MAGIC ||
+        !pw_cpu_profile_native_intercept()) return;
+    image_base = nt32->OptionalHeader.ImageBase;
+    for (i = 0; i < nt->FileHeader.NumberOfSections && range_count < (int)ARRAY_SIZE(ranges); i++)
     {
-        extern int pw_hw_overlay_cpu_profile_for( const char *, struct pw_cpu_profile * );
-        extern void pw_cpu_profile_set_active( const struct pw_cpu_profile * );
-        struct pw_cpu_profile cpu_profile;
-        char exe[64];
-        const WCHAR *base_name = nt_name->Buffer, *end_name = nt_name->Buffer + nt_name->Length / sizeof(WCHAR);
-        size_t n = 0;
-        for (const WCHAR *at = base_name; at < end_name; at++)
-            if (*at == '\\\\' || *at == '/') base_name = at + 1;
-        while (base_name + n < end_name && n + 1 < sizeof(exe) && base_name[n] < 0x80)
+        SIZE_T size;
+        if (!(sec[i].Characteristics & IMAGE_SCN_MEM_EXECUTE) || sec[i].VirtualAddress >= total_size) continue;
+        size = sec[i].Misc.VirtualSize ? sec[i].Misc.VirtualSize : sec[i].SizeOfRawData;
+        if (size > total_size - sec[i].VirtualAddress) size = total_size - sec[i].VirtualAddress;
+        ranges[range_count].start = sec[i].VirtualAddress;
+        ranges[range_count++].end = sec[i].VirtualAddress + size;
+    }
+    if (!range_count) return;
+
+#define PW_SEED(list, count, cap, value) do { \\
+        if (count == cap) { uint32_t *grown = realloc( list, (cap = cap ? cap * 2 : 64) * sizeof(*list) ); \\
+            if (!grown) break; list = grown; } \\
+        list[count++] = (value); } while (0)
+
+    if (nt32->OptionalHeader.AddressOfEntryPoint) PW_SEED( seeds, seed_count, seed_cap, nt32->OptionalHeader.AddressOfEntryPoint );
+    if ((dir = get_data_dir( nt, total_size, IMAGE_DIRECTORY_ENTRY_EXPORT )) && dir->Size >= sizeof(IMAGE_EXPORT_DIRECTORY))
+    {
+        const IMAGE_EXPORT_DIRECTORY *exports = (const IMAGE_EXPORT_DIRECTORY *)(ptr + dir->VirtualAddress);
+        if (exports->AddressOfFunctions < total_size &&
+            exports->NumberOfFunctions <= (total_size - exports->AddressOfFunctions) / sizeof(DWORD))
         {
-            exe[n] = (char)base_name[n]; n++;
-        }
-        exe[n] = 0;
-        if (base_name + n != end_name) exe[0] = 0;
-        if (nt->FileHeader.Machine == IMAGE_FILE_MACHINE_I386 && exe[0] &&
-            pw_hw_overlay_cpu_profile_for( exe, &cpu_profile ))
-        {
-            pw_cpu_profile_set_active( &cpu_profile );
-            fprintf( stderr, "PWCPUID profile exe=%s id=%s backend=%s\\n", exe, cpu_profile.id,
-                     pw_cpu_profile_native_intercept() ? "native" : "translator" );
+            const DWORD *functions = (const DWORD *)(ptr + exports->AddressOfFunctions);
+            for (DWORD f = 0; f < exports->NumberOfFunctions; f++)
+                if (functions[f]) PW_SEED( seeds, seed_count, seed_cap, functions[f] );
         }
     }
-    if (nt->FileHeader.Machine == IMAGE_FILE_MACHINE_I386 && pw_cpu_profile_native_intercept())
+    if ((dir = get_data_dir( nt, total_size, IMAGE_DIRECTORY_ENTRY_TLS )) && dir->Size >= sizeof(IMAGE_TLS_DIRECTORY32))
     {
-        extern int pw_cpu_profile_patch_text( void *, size_t );
-        int patched = 0;
-        for (i = 0; i < nt->FileHeader.NumberOfSections; i++)
+        const IMAGE_TLS_DIRECTORY32 *tls = (const IMAGE_TLS_DIRECTORY32 *)(ptr + dir->VirtualAddress);
+        ULONG callbacks = tls->AddressOfCallBacks - image_base;
+        for (int c = 0; tls->AddressOfCallBacks && c < 64 && callbacks + (c + 1) * sizeof(DWORD) <= total_size; c++)
         {
-            SIZE_T size;
-            if (!(sec[i].Characteristics & IMAGE_SCN_MEM_EXECUTE) || sec[i].VirtualAddress >= total_size) continue;
-            size = sec[i].Misc.VirtualSize ? sec[i].Misc.VirtualSize : sec[i].SizeOfRawData;
-            if (size > total_size - sec[i].VirtualAddress) size = total_size - sec[i].VirtualAddress;
-            patched += pw_cpu_profile_patch_text( ptr + sec[i].VirtualAddress, size );
+            DWORD callback = ((const DWORD *)(ptr + callbacks))[c];
+            if (!callback) break;
+            PW_SEED( seeds, seed_count, seed_cap, callback - image_base );
         }
-        if (patched) fprintf( stderr, "PWCPUID native sites=%d image=%s\\n", patched, debugstr_us(nt_name) );
     }
+    if ((dir = get_data_dir( nt, total_size, IMAGE_DIRECTORY_ENTRY_BASERELOC )))
+    {
+        const IMAGE_BASE_RELOCATION *rel = (const IMAGE_BASE_RELOCATION *)(ptr + dir->VirtualAddress);
+        const IMAGE_BASE_RELOCATION *end = (const IMAGE_BASE_RELOCATION *)((const char *)rel + dir->Size);
+        while (rel < end - 1 && rel->SizeOfBlock >= sizeof(*rel) && rel->VirtualAddress < total_size)
+        {
+            const USHORT *entry = (const USHORT *)(rel + 1);
+            size_t entries = (rel->SizeOfBlock - sizeof(*rel)) / sizeof(USHORT);
+            for (size_t e = 0; e < entries; e++)
+            {
+                ULONG site = rel->VirtualAddress + (entry[e] & 0xfff), target;
+                int in_code = 0;
+                if ((entry[e] >> 12) != IMAGE_REL_BASED_HIGHLOW || site + sizeof(DWORD) > total_size) continue;
+                for (int r = 0; r < range_count; r++) if (site >= ranges[r].start && site < ranges[r].end) in_code = 1;
+                if (in_code) continue;  /* jump tables and operands live in code: never a seed */
+                target = *(const DWORD *)(ptr + site) - image_base;
+                for (int r = 0; r < range_count; r++)
+                    if (target >= ranges[r].start && target < ranges[r].end) { PW_SEED( weak, weak_count, weak_cap, target ); break; }
+            }
+            rel = (const IMAGE_BASE_RELOCATION *)((const char *)rel + rel->SizeOfBlock);
+        }
+    }
+#undef PW_SEED
+    patched = pw_cpu_profile_patch_image( ptr, total_size, ranges, range_count, seeds, seed_count, weak, weak_count );
+    if (patched) fprintf( stderr, "PWCPUID native sites=%d seeds=%u weak=%u image=%s\\n", patched,
+                         (unsigned)seed_count, (unsigned)weak_count, debugstr_us(nt_name) );
+    free( seeds );
+    free( weak );
 }
 #endif
 
 static NTSTATUS map_image_into_view( struct file_view *view, const UNICODE_STRING *nt_name, int fd,''')
+replace('virtual','''    server_enter_uninterrupted_section( &virtual_mutex, &sigset );
+
+    status = map_image_view( &view, &pe_mapping->image, size, limit_low, limit_high, alloc_type );''','''#ifdef __ORBIS__
+    pw_cpuid_select( pe_mapping );
+#endif
+    server_enter_uninterrupted_section( &virtual_mutex, &sigset );
+
+    status = map_image_view( &view, &pe_mapping->image, size, limit_low, limit_high, alloc_type );''')
 replace('virtual','''        /* set the image protections */
         set_vprot( view, ptr, total_size, VPROT_COMMITTED | VPROT_READ | VPROT_WRITECOPY | VPROT_EXEC );''','''#ifdef __ORBIS__
         pw_cpuid_image( nt, sec, ptr, total_size, nt_name );  /* a flat image's CPUID sites, as below */
