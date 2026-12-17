@@ -1917,7 +1917,7 @@ extern "C" int pw_hw_steam_apply_pending(unsigned long app) {
 // whatever it was behind. "accepted", then the answer in kOnlineReply; "busy" while another request waits.
 extern "C" const char* pw_hw_steam_online(const char* request) {
   unsigned long app = 0, token = 0;
-  if (!request || sscanf(request, "%lu %lu", &app, &token) != 2 || !app || app >= 0x80000000ul || !token ||
+  if (!request || sscanf(request, "%lu %lu", &app, &token) != 2 || !app || app > 0xfffffffful || !token ||
       token > 0xfffffffful)
     return "error request";
   std::lock_guard<std::mutex> hold(online_lock);
