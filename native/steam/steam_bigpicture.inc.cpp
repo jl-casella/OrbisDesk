@@ -3720,6 +3720,10 @@ void AskLibraryRefresh(Shell& shell) {
 bool BigPictureShell(Context& context, const playden::StoredSession& session, Library& library, Installs* installs) {
   MergeNonSteam(&library);
   Shell shell(context, session, library, installs);
+  frame_covers = &shell.covers;
+  struct FrameCoversReset {
+    ~FrameCoversReset() { frame_covers = nullptr; }  // before the shell (and its covers) goes
+  } frame_covers_reset;
   shell.big_picture = BigPictureBoot();
   shell.favorites = LoadFavorites();
   shell.played = LoadPlayed();
