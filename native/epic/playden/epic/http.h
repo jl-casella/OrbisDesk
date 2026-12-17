@@ -32,6 +32,7 @@ std::string BearerAuthorization(std::string_view access_token);
 struct EpicErrorInfo {
   std::string error_code;
   std::string continuation_url;  // Verified https:// URL on epicgames.com when corrective action is needed
+  std::string corrective_action;  // correctiveAction, e.g. PRIVACY_POLICY_ACCEPTANCE: letters, digits and _ only
   std::int64_t numeric_code = 0;
 
   bool is_corrective_action() const {

@@ -23,6 +23,7 @@
 #include "epic_session.h"
 #include "epic/chunk.h"
 #include "epic/hash.h"
+#include "epic/http.h"
 #include "epic/manifest.h"
 
 namespace pe = playden::epic;
@@ -295,6 +296,23 @@ int main(int argc, char** argv) {
   FakeEpic fake;
   Logs logs;
 
+  {  // a corrective action: its name and Epic's page, also when Epic gives the page relative to its site
+    auto parse = [](const std::string& body) {
+      return playden::epic::ParseEpicError(std::vector<std::uint8_t>(body.begin(), body.end()));
+    };
+    const auto info = parse(R"({"errorCode":"errors.com.epicgames.oauth.corrective_action_required",)"
+                            R"("correctiveAction":"PRIVACY_POLICY_ACCEPTANCE","continuationUrl":"/id/login/fix?c=1"})");
+    CHECK(info.is_corrective_action());
+    CHECK(info.corrective_action == "PRIVACY_POLICY_ACCEPTANCE");
+    CHECK(info.continuation_url == "https://www.epicgames.com/id/login/fix?c=1");
+    const auto odd = parse(R"({"errorCode":"x.corrective_action_required","correctiveAction":"A B
+C",)"
+                           R"("continuationUrl":"//example.com/x"})");
+    CHECK(odd.corrective_action.empty());
+    CHECK(odd.continuation_url.empty());
+    CHECK(parse(R"({"continuationUrl":"https://example.com/x"})").continuation_url.empty());
+  }
+
   {  // nothing saved: signed out; then a device-code sign-in and the library
     oe::Account account(MakeOptions(dir, fake, logs));
     account.Start();
@@ -474,7 +492,8 @@ int main(int argc, char** argv) {
       CHECK(oe::WindowsArgument("dir\\ x\\") == "\"dir\\ x\\\\\"");
     }
 
-    // an install Epic has no build for stops with an error, and leaves no install record
+    // an install Epic has no build for stops with an error and leaves no install record; one that can never go on
+    // removes the folder it made (a folder without a record reads as a stopped download)
     const std::string root = std::string(argv[1]) + "/epic-games/" + kGame1;
     oe::InstallHooks hooks;
     hooks.make_transport = [&fake]() -> playden::epic::Transport {
@@ -491,8 +510,10 @@ int main(int argc, char** argv) {
     std::printf("install outcome=%s\n", oe::InstallErrorName(outcome.error));
     CHECK(outcome.error != oe::InstallOutcome::Error::kNone);
     CHECK(!outcome.record_saved);
-    CHECK(Exists(root));
     CHECK(!Exists(root + "/" + oe::kInstallRecordName));
+    using E = oe::InstallOutcome::Error;
+    const bool never = outcome.error == E::kNoBuild || outcome.error == E::kNotOwned || outcome.error == E::kPartnerLauncher;
+    CHECK(Exists(root) != never);  // kept when the install could go on (a damaged file, Epic unreachable)
     CHECK(!oe::InstallErrorText(outcome.error).empty());
 
     {  // an update: install 1.0, then 2.0 stages only what changed, waits while the game runs, then goes in place
