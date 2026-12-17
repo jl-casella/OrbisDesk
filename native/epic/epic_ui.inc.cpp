@@ -231,10 +231,8 @@ void EpicAccountScreen(Shell& shell) {
       case oe::AccountState::kSignedOut: {
         if (!view.fix_url.empty()) {
           // Epic approved the code but wants something accepted first (its terms, the privacy policy): its page
-          const std::string text = "EPIC GAMES: ONE MORE STEP
-" + Upper(view.message) +
-                                   "
-THE CODE OPENS EPIC'S PAGE FOR IT. SIGN IN THERE WITH THE SAME ACCOUNT." PAGE_FOOTER
+          const std::string text = "EPIC GAMES: ONE MORE STEP\n" + Upper(view.message) +
+                                   "\nTHE CODE OPENS EPIC'S PAGE FOR IT. SIGN IN THERE WITH THE SAME ACCOUNT." PAGE_FOOTER
                                    "X: SIGN IN AGAIN   O: BACK";
           if (shown_code != view.fix_url) {  // once: the page is redrawn only when it changes
             steam_ui_show(text.c_str(), view.fix_url.c_str());
