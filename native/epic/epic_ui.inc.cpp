@@ -462,6 +462,12 @@ void EpicQueue(Shell& shell, const Game& game) {
 // nothing is asked. False when it can't start (signed out, the drive gone, installed meanwhile): the queue skips it.
 bool EpicRunQueued(Shell& shell, const Game& game, const std::string& storage_id) {
   if (!epic_account || DownloadRunning()) return false;
+  // before the folder is made: signed out, the install can't get a token and would leave it, read as a stopped
+  // download. (A sign-in not yet confirmed at start, `offline`, still starts: the installer's token waits for it.)
+  if (epic_account->View().state != oe::AccountState::kSignedIn) {
+    note("PWEPIC queue skipped reason=signed-out");
+    return false;
+  }
   if (!EpicFindRoot(shell, game, true, nullptr).empty()) {
     note("PWEPIC queue skipped reason=installed");
     return false;
@@ -486,11 +492,14 @@ bool EpicRunQueued(Shell& shell, const Game& game, const std::string& storage_id
 }
 
 // The queue's front is an Epic game the library doesn't hold yet because Epic's list is still being read at start:
-// the queue waits for it rather than dropping it.
+// the queue waits for it rather than dropping it. Only while a list is coming: signed in with no saved list and no
+// network, nothing comes this session, and waiting would hold every Steam game queued behind it.
 bool EpicQueueWaiting(std::uint32_t app) {
   if (!epic_account || !(app & 0x40000000u)) return false;
   const auto view = epic_account->View();
-  return view.state == oe::AccountState::kStarting || (view.state == oe::AccountState::kSignedIn && epic_games.empty());
+  if (view.state == oe::AccountState::kStarting) return true;
+  // read now, or read and not yet taken into the library (TakeEpic, between screens)
+  return view.state == oe::AccountState::kSignedIn && epic_games.empty() && (view.loading || !view.games.empty());
 }
 
 // Install: the default drive when one is set and present, else the picker (the same choice as Steam's games).
