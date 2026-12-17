@@ -221,6 +221,23 @@ void EpicAccountScreen(Shell& shell) {
         }
         continue;
       case oe::AccountState::kSignedOut: {
+        if (!view.fix_url.empty()) {
+          // Epic approved the code but wants something accepted first (its terms, the privacy policy): its page
+          const std::string text = "EPIC GAMES: ONE MORE STEP
+" + Upper(view.message) +
+                                   "
+THE CODE OPENS EPIC'S PAGE FOR IT. SIGN IN THERE WITH THE SAME ACCOUNT." PAGE_FOOTER
+                                   "X: SIGN IN AGAIN   O: BACK";
+          if (shown_code != view.fix_url) {  // once: the page is redrawn only when it changes
+            steam_ui_show(text.c_str(), view.fix_url.c_str());
+            shown_code = view.fix_url;
+            note("PWEPIC corrective page shown");
+          }
+          button = steam_ui_wait_for(STEAM_UI_CROSS | STEAM_UI_CIRCLE, 1000);
+          if (button == STEAM_UI_CIRCLE) return;
+          if (button == STEAM_UI_CROSS) epic_account->SignIn();
+          continue;
+        }
         shown_code.clear();
         bp::MessageView page;
         page.label = "EPIC GAMES";

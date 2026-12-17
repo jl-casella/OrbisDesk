@@ -36,6 +36,7 @@ struct AccountView {
   std::string user_code;     // kCode: the code to type at verify_url
   std::string verify_url;    // kCode: the page to open (the QR code), with the code already in it
   std::string message;       // the last problem, for the player; empty when none
+  std::string fix_url;       // kSignedOut after Epic asked for a correction: Epic's page for it (a QR code)
   bool offline = false;      // kSignedIn with a saved sign-in Epic couldn't be asked about yet
   bool loading = false;      // the library is being read
   std::vector<LibraryGame> games;  // the games to list (no hidden ones), by title
