@@ -19,13 +19,15 @@ two things from its HTTP client that it didn't have yet, an `HttpMethod::kDelete
 `native/steam/patches/0012-http-delete-and-connect-timeout.patch` adds both. The installer also needs
 `IsEpicValue` from `library/store.h`, which `native/steam/patches/0013-library-is-epic-value.patch` adds.
 
-One OrbisDesk change: a file never has a hole (`installer.cpp`, `TargetFilePool::WriteSlice` and the download loop;
-`installer.h`, two counters in `Stats`). On the PS4's drive a slice written into a 64 KB block with a hole before it
-comes back damaged once the hole is written: the rest of the block reads back as other bytes. Steam's chunks start at
-1 MiB steps inside a file, so their holes are whole blocks; Epic's slices start anywhere. A slice past its file's end
-first fills the gap with zeros, and a later slice writes over them. The chunks go in file order, then part order, so
-few gaps need filling. A resume writes again, from the start, a file whose kept parts don't run unbroken from its
-first. Keep this change when updating from Playden.
+One OrbisDesk change: every write covers whole 64 KiB blocks (`installer.cpp`, `TargetFilePool`: `WriteSlice`,
+`WriteAligned`, `ClaimBlocks`/`ReleaseBlocks`). On the PS4's drive the part of a write that starts inside a block is
+lost: when the file is checked later it is wrong from where that write began up to the block's end, holding bytes of a
+deleted file. Steam's chunks start at 1 MiB steps inside a file; Epic's slices start anywhere. So a file takes its full
+size at once when it is opened (`ftruncate`), and a slice is written as the whole blocks it touches: the file's own
+bytes around the slice are read back (zeros past the file's end), the slice is copied in, and the blocks go in one
+`pwrite`. Writes that share a block wait for each other (a claim per file and block range); writes to other blocks of
+the same file don't. The `gap_fills` / `gap_fill_bytes` counters in `Stats` and in the log lines are left from an
+earlier version of this change and stay 0. Keep this change when updating from Playden.
 
 The installer includes two Playden headers that aren't copied here. `native/epic/shim` has OrbisDesk stand-ins for them:
 `epic/session.h` holds only `AccessToken` (the installer gets its tokens through a callback; Playden's own session
