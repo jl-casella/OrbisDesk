@@ -102,6 +102,10 @@ sink_obj=work/'sink.o';run([*flags,'-I'+str(ROOT/'native'),'-DPW_SINK_MAX_DUMPS=
 pad=work/'hw_pad.o';run([*flags,'-c',ROOT/'native/hw_pad.c','-o',pad])
 # W236: the control overlay (L3+R3), driven by the pad thread and drawn by the sink
 overlay_obj=work/'hw_overlay.o';run([*flags,'-I'+str(ROOT/'native'),'-c',ROOT/'native/hw_overlay.c','-o',overlay_obj])
+# Per-EXE CPUID identity: HDE32 decodes loaded PE32 code before marking exact CPUID sites as same-size UD2 traps.
+hde32_obj=work/'hde32.o';run([*flags,'-I'+str(ROOT/'third_party/hde32'),'-c',ROOT/'third_party/hde32/hde32.c','-o',hde32_obj])
+cpu_profile_obj=work/'pw_cpu_profile_runtime.o';run([*flags,'-I'+str(ROOT/'platform/ps4'),'-I'+str(ROOT/'third_party/hde32'),
+    '-c',ROOT/'platform/ps4/pw_cpu_profile_runtime.c','-o',cpu_profile_obj])
 # PS4 Home-screen tiles (docs/HOME_TILES.md): the manager Big Picture calls to install and remove a game's tile,
 # and the generator of the tile's package, with the game's name and picture (native/home_link_pkg.c,
 # LGPL-3.0-or-later, from LibOrbisPkg), and the tile's picture for the start screen (native/home_link_cover.c, the
@@ -174,6 +178,16 @@ if not text.startswith('SECTIONS\n{'):raise SystemExit('unexpected SDK link.x st
 text='SECTIONS\n{\n\t. = 0x%x;\n\tHIDDEN(__dso_handle = .);\n'%EBOOT_BASE+text[len('SECTIONS\n{'):]
 link_script.write_text(text)
 command=base['bootstrap_command'].copy();command[command.index('-o')+1]=str(work/'wine.elf')
+# The CPU-profile runtime and its HDE32 decoder are linked into the proven boot
+# probe, but the hardware image builds its own copies with the final hardware
+# flags below. Older cached link reports can also retain copies from the boot
+# work directory, so remove every inherited copy before adding the hardware
+# objects. Otherwise a reused build workspace links the same global symbols
+# twice (or mixes objects built with different flags).
+command=[arg for arg in command if not (
+    pathlib.PurePosixPath(arg).name in ('pw_cpu_profile_runtime.o','hde32.o')
+    and '/build/' in arg
+)]
 system_original=str(ROOT/'build/wine-boot/system.o')
 if command.count(system_original)!=1:raise SystemExit('Expected one proven Wine system object in link')
 command=[str(ROOT/telemetry_build['object']) if arg==system_original else arg for arg in command]
@@ -228,7 +242,7 @@ command[1:1]=['--wrap=sceKernelMapDirectMemory',str(map_hint)]
 # 05.17: the stall sampler (platform/ps4/pw_stall_sample.c): SIGPROF to running Wine threads, only with
 # /data/orbisdesk/stallsample.on (native/wine_hardware.c sets PW_STALLSAMPLE)
 stall_sample=work/'pw_stall_sample.o';run([*flags,'-c',ROOT/'platform/ps4/pw_stall_sample.c','-o',stall_sample])
-command[1:1]=[str(stall_sample)]
+command[1:1]=[str(stall_sample),str(cpu_profile_obj),str(hde32_obj)]
 command[command.index('--script')+1]=str(link_script)
 first_lib=next(i for i,arg in enumerate(command) if arg.startswith('-L'))
 command[first_lib:first_lib]=[str(dl_override),str(vk_probe),str(vk_runtime),str(sink_gpu),'--whole-archive',*map(str,mesa_libs),'--no-whole-archive',
@@ -659,6 +673,7 @@ shutil.copyfile(work/'separate_probe64.exe',prefix/'drive_c/orbis/separate_probe
 # updates); C:\orbis\padmaps-default holds the shipped ones, which its DEFAULT action restores (native/hw_overlay.c).
 (prefix/'drive_c/orbis/padmaps').mkdir(exist_ok=True)
 (prefix/'drive_c/orbis/padmaps-default').mkdir(exist_ok=True)
+shutil.copyfile(ROOT/'fixtures/cpu-profiles.txt',prefix/'drive_c/orbis/cpu-profiles.txt')
 for profile in sorted((ROOT/'fixtures/padmaps').glob('*.ini')):
     shutil.copyfile(profile,prefix/'drive_c/orbis/padmaps'/profile.name)
     shutil.copyfile(profile,prefix/'drive_c/orbis/padmaps-default'/profile.name)
@@ -1631,7 +1646,9 @@ print(json.dumps({'identity_stripped':len(stripped['identity'])}))
 # maps it from there, and native/pop_wine_child.c opens lib/wine/x86_64-windows/ntdll.dll by path. comctl32_v6
 # stays too: Wine loads it by that name only from the builtin folder (see its staging above), so a prefix copy
 # (a reused local runtime folder had one) must never stand in for it.
-KEEP_LIBRARY_COPY={'ntdll.dll','apisetschema.dll','comctl32_v6.dll'}  # opened only from lib/wine
+# PCSX2's Qt qwindows.dll imports SkipPointerFrameMessages, available in the patched PE64 user32. Keep that
+# builtin ahead of the older prefix copy; the other entries are opened only from lib/wine.
+KEEP_LIBRARY_COPY={'ntdll.dll','apisetschema.dll','comctl32_v6.dll','user32.dll'}
 # A module whose Unix library is linked into the ELF stays too: platform/ps4/pw_wine_unixlibs.c finds
 # it by the unix_path Wine sets only for a builtin loaded from lib/wine. 04.42 and 04.43 loaded win32u
 # from system32 with no Unix side ("PWBOOT static_unixlib .../win32u.so" never logged): conhost crashed
@@ -1648,6 +1665,14 @@ for arch,windows in (('x86_64-windows','system32'),('i386-windows','syswow64')):
         if (module.is_file() and not keep_library_copy(module.name) and twin.is_file()
                 and twin.read_bytes()==module.read_bytes()):
             module.unlink();library_copies_removed.append(module.relative_to(data).as_posix())
+# The sealed prefix may already contain an older user32 in lib/wine. Reapply the freshly-built PE64 after pruning
+# so the package cannot silently keep that stale file when adding the Qt compatibility API.
+gui_user32=gui['modules']['user32.dll']
+copy_verified(ROOT/'out/wine-gui'/gui_user32['path'],
+             data/'wine/lib/wine/x86_64-windows/user32.dll',gui_user32['sha256'])
+qt_user32=data/'wine/lib/wine/x86_64-windows/user32.dll'
+if not qt_user32.is_file() or b'SkipPointerFrameMessages' not in qt_user32.read_bytes():
+    raise SystemExit('Qt compatibility: the patched x64 user32 builtin must be shipped from lib/wine')
 print(json.dumps({'library_copies_removed':len(library_copies_removed),
                   'mb':round(sum((prefix/'drive_c/windows'/('system32' if p.split('/')[3]=='x86_64-windows' else 'syswow64')/p.split('/')[-1]).stat().st_size
                                  for p in library_copies_removed)/2**20,1)}))
@@ -1823,7 +1848,11 @@ manifest={'build':'W303','app_version':args.app_version,'sfo_neo':args.neo,'titl
     'runtime_root':str(data.relative_to(ROOT)),
     'directories':runtime_directories,'runtime_files':runtime_files,
     'source_hashes':{str(p.relative_to(ROOT)):sha(p) for p in (ROOT/'native/wine_hardware.c',ROOT/'native/hw_text.h',ROOT/'platform/ps4/pw_wine_fs.c',ROOT/'platform/ps4/pw_wine_platform.c',
-        ROOT/'native/wine_boot.c',ROOT/'native/hw_pad.c',ROOT/'native/hw_overlay.c',ROOT/'platform/ps4/pw_wine_sink_ps4.c',ROOT/'tools/build-wine-hardware.py',ROOT/'tools/orbis_package.py',ROOT/'native/hw_install.h',ROOT/'tools/console_state.py')},
+        ROOT/'native/wine_boot.c',ROOT/'native/hw_pad.c',ROOT/'native/hw_overlay.c',ROOT/'platform/ps4/pw_wine_signals.c',ROOT/'platform/ps4/pw_cpu_profiles.h',
+        ROOT/'platform/ps4/pw_cpu_profile_runtime.h',ROOT/'platform/ps4/pw_cpu_profile_runtime.c',ROOT/'fixtures/cpu-profiles.txt',ROOT/'third_party/hde32/LICENSE.txt',
+        ROOT/'third_party/hde32/hde32.c',ROOT/'third_party/hde32/hde32.h',ROOT/'third_party/hde32/table32.h',
+        ROOT/'platform/ps4/pw_wine_sink_ps4.c',ROOT/'tools/build-wowprospero-ps4.py',ROOT/'tools/build-wow64-world-ps4.py',ROOT/'tools/build-wine-hardware.py',
+        ROOT/'tools/orbis_package.py',ROOT/'native/hw_install.h',ROOT/'tools/console_state.py')},
     'link_command':command,'eboot_base':hex(EBOOT_BASE),'drive_mounts':{'dosdevices/c:':'../drive_c','dosdevices/z:':'../..'},
     'expected_result':'reports/increment15/native-prefix-console32/result.txt'}
 # Reference directory naming differs in older evidence; the canonical increment11
