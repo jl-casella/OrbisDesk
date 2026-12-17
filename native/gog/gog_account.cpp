@@ -483,6 +483,10 @@ void Account::Exchange() {
   Log(std::string("session save=") + SessionFileErrorName(stored));
   known_.clear();
   Publish([&](AccountView& view) {
+    // a Circle pressed after the last canceled() check finds kSignedIn from here on (CancelSignIn holds the same
+    // lock): drop it, or every later GOG call would fail at once until sign-out
+    cancel_sign_in_ = false;
+    if (!stop_) cancel_ = false;
     view.state = AccountState::kSignedIn;
     view.username = username_;
     view.message = stored == SessionFileError::kNone ? "" : "Signed in, but the sign-in couldn't be saved on the console.";
@@ -526,9 +530,12 @@ void Account::LoadLibrary() {
   std::size_t fetched = 0, kept = 0, failed = 0, unanswered = 0, asked = 0;
   for (std::size_t i = 0; i < owned.ids.size(); ++i) {
     {
+      // a sign-out asked meanwhile runs next, without waiting for the rest of the library
       std::lock_guard<std::mutex> lock(mutex_);
-      if (stop_) return;
+      if (stop_ || std::find(commands_.begin(), commands_.end(), Command::kSignOut) != commands_.end()) return;
     }
+    // a game page or an install asking for a token doesn't wait for the whole library either
+    AnswerTokens();
     const std::uint64_t id = owned.ids[i];
     const auto old = before.find(id);
     const bool fresh = old != before.end() && now >= old->second.fetched_at &&
