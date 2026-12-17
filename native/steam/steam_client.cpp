@@ -394,7 +394,7 @@ std::optional<playden::StoredSession> Restore(Context& context, const orbisdesk:
   Secret(saved.access_token);
   for (;;) {
     // ORBISDESK above: the client also opens for Epic and GOG games (2026-12-17)
-    steam_ui_show("ORBISDESK\nRESTORING THE SAVED STEAM SESSION...", nullptr);
+    steam_ui_show("ORBISDESK\nRESTORING THE SAVED LAUNCHERS SESSIONS...", nullptr);
     const std::atomic<bool> cancel{false};
     auto restored = context.auth->Restore(saved, cancel);
     note("PWSTEAM session restore error=%s", AuthErrorName(restored.error));
