@@ -423,8 +423,13 @@ const char *pw_hw_reset_mode(int root)
 #define HW_NEXT_MODE "/data/orbisdesk/next-mode"
 #define HW_BIGPICTURE_FAILED "/data/orbisdesk/bigpicture-failed"
 static int bigpicture_boot;
+/* A Big Picture start chosen by startup.ini (OrbisDesk opened from the PS4), not by HW_NEXT_MODE (Start's
+ * "Steam Big Picture"): with no saved session the client does not ask for a sign-in, the desktop comes back.
+ * pw_hw_bigpicture_boot says so with 2 (1: any other Big Picture start), so the client's ELF needs no new
+ * symbol from the title. */
+static int bigpicture_startup;
 int pw_hw_bigpicture_boot(void);
-int pw_hw_bigpicture_boot(void) {return bigpicture_boot;}
+int pw_hw_bigpicture_boot(void) {return bigpicture_boot?(bigpicture_startup?2:1):0;}
 void pw_hw_bigpicture_ready(void);
 void pw_hw_bigpicture_ready(void)
 {
@@ -454,6 +459,7 @@ static int startup_bigpicture(void)
         return 0;
     }
     if(want) {FILE *marker=fopen(HW_BIGPICTURE_FAILED,"w");if(marker) fclose(marker);}
+    bigpicture_startup=want && !strcmp(source,"startup.ini");
     note(HW_BUILD " PWBIGPICTURE mode=%s source=%s\n",want?"bigpicture":"desktop",source);
     return want;
 }
@@ -1940,6 +1946,7 @@ int main(void)
         const char *source;
         const char *backend=pw_hw_guest_cpu(wow64_cpu,sizeof(wow64_cpu),&source);
         int translator=!strcmp(backend,"wowprospero.dll");
+        {extern void pw_cpu_profile_set_backend(int);pw_cpu_profile_set_backend(!translator);}
         args[argc++]=wow64_cpu;cpu=translator?"wowprospero":"wow64native";
         note(HW_BUILD " wow64_cpu backend=%s source=%s\n",backend,source);
         if(pw_trace_on()) args[debug_arg]=pe32_log;args[d3d_arg]=d3d_vulkan;
@@ -1954,6 +1961,7 @@ int main(void)
      * explorer without them, as before B0 */
     else {
         OrbisKernelStat relaunch_marker;
+        {extern void pw_cpu_profile_set_backend(int);pw_cpu_profile_set_backend(1);}
         if(sceKernelStat("/data/wine-prefix/drive_c/orbis/pe32relaunch.txt",&relaunch_marker)!=0) {
             args[argc++]=native_signals;
             args[argc++]=wow64_cpu;
