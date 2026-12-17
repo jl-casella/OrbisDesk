@@ -1756,6 +1756,22 @@ int ClientRun() {
 #endif
   const int rc = Run();
   note("PWSTEAM client " CLIENT_VERSION " result=%s", rc == kPass ? "pass" : rc == kDeclined ? "declined" : "fail");
+#ifdef STEAM_UI_HOSTED
+  // A Big Picture start's Explorer has no taskbar, Start or icons: a client that ends there (signed out, the
+  // sign-in cancelled, the library not loaded) would leave an empty screen. The title restarts into the
+  // desktop once instead; startup.ini keeps Big Picture for the next start.
+  if (BigPictureBoot() && pw_hw_restart_mode) {
+    if (DownloadRunning()) {
+      Installs paused;
+      PauseDownload(&paused);
+    }
+    JoinLibraryRefresh(true);
+    Splash("OPENING THE DESKTOP");
+    note("PWSTEAM bigpicture restart to=desktop after=client_end");
+    const char* reply = pw_hw_restart_mode("desktop");
+    note("PWSTEAM bigpicture restart failed reply=%s", reply ? reply : "(none)");
+  }
+#endif
   note("PWSTEAM client " CLIENT_VERSION " end");
   ForgetSecrets();
   steam_ui_close();
