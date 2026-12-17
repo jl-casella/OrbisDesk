@@ -1681,6 +1681,12 @@ int Run() {
   if (!session) {
     // no saved session (never signed in, signed out, or Steam revoked it): no library of a past one
     DeleteLibraryCache(LIBRARY_CACHE);
+    if (BigPictureStartup()) {
+      // OrbisDesk opened into Big Picture with nobody signed in: the desktop instead of a sign-in nobody asked
+      // for (ClientRun restarts into it); Start's "Steam Big Picture" opens the sign-in from there
+      note("PWSTEAM signin skipped reason=bigpicture_startup");
+      return kDeclined;
+    }
     session = SignIn(context);
     if (!session) {
       note("PWSTEAM signin none");

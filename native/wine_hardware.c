@@ -425,6 +425,11 @@ const char *pw_hw_reset_mode(int root)
 static int bigpicture_boot;
 int pw_hw_bigpicture_boot(void);
 int pw_hw_bigpicture_boot(void) {return bigpicture_boot;}
+/* A Big Picture start chosen by startup.ini (OrbisDesk opened from the PS4), not by HW_NEXT_MODE (Start's
+ * "Steam Big Picture"): with no saved session the client does not ask for a sign-in, the desktop comes back. */
+static int bigpicture_startup;
+int pw_hw_bigpicture_startup(void);
+int pw_hw_bigpicture_startup(void) {return bigpicture_boot && bigpicture_startup;}
 void pw_hw_bigpicture_ready(void);
 void pw_hw_bigpicture_ready(void)
 {
@@ -454,6 +459,7 @@ static int startup_bigpicture(void)
         return 0;
     }
     if(want) {FILE *marker=fopen(HW_BIGPICTURE_FAILED,"w");if(marker) fclose(marker);}
+    bigpicture_startup=want && !strcmp(source,"startup.ini");
     note(HW_BUILD " PWBIGPICTURE mode=%s source=%s\n",want?"bigpicture":"desktop",source);
     return want;
 }
