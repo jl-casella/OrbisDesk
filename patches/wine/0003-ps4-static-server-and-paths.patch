@@ -1255,6 +1255,15 @@
          return STATUS_TOO_MANY_OPENED_FILES;
 --- a/server/fd.c
 +++ b/server/fd.c
+@@ -1928,7 +1928,7 @@
+  * with STATUS_FILE_DELETED, as a parked directory does.
+  * WINE_PS5_PARK_FILES=0 parks nothing; =N keeps N files live; and
+  * WINE_PS5_CACHED_FILES=N lets the client cache N files. */
+-#define PS5_CACHED_FILES 48
++#define PS5_CACHED_FILES 64  /* OrbisDesk 06.92: the client's budget, tools/wine_fd_pressure.py */
+ #define PS5_LIVE_FILES   48
+ 
+ static int ps5_env_count( const char *name, int fallback )
 @@ -2052,6 +2052,12 @@
      fd->ps5_offset = offset;
      fd->ps5_parked = 1;
@@ -1268,6 +1277,15 @@
      return 1;
  }
  
+@@ -2132,7 +2138,7 @@
+ 
+ static int ps5_reopen_file( struct fd *fd )
+ {
+-    struct stat st;
++    struct stat st = {0};  /* OrbisDesk 06.92: read by PWPARK reopen_changed */
+     int unix_fd;
+ 
+     ps5_trim_live_files( ps5_live_files_limit() ? ps5_live_files_limit() - 1 : 0, fd, 0 );
 @@ -2140,6 +2146,8 @@
          unix_fd = open( fd->unix_name, fd->ps5_park_flags );
      if (unix_fd == -1)

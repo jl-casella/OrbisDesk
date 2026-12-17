@@ -227,6 +227,7 @@ Regenerate both languages: `python3 tools/build-doc-index.py`.
 - [COMPATIBILITY_REPORTS.md](COMPATIBILITY_REPORTS.md) — Compatibility reports and site
 - [DESKTOP_BACKGROUND.md](DESKTOP_BACKGROUND.md) — Desktop background dialog: your own pictures as wallpaper (draft)
 - [FILE_DATES.md](FILE_DATES.md) — File dates before 1980
+- [FILE_PARKING.md](FILE_PARKING.md) — File parking: games with many open files
 - [FPS_LIMIT.md](FPS_LIMIT.md) — FPS limit (per program)
 - [FRAME_GENERATION.md](FRAME_GENERATION.md) — Frame generation (experimental)
 - [GUEST_COMPATIBILITY.md](GUEST_COMPATIBILITY.md) — Guest launch compatibility: 04.59 candidate
@@ -247,7 +248,6 @@ Regenerate both languages: `python3 tools/build-doc-index.py`.
 - [RUNTIME_SIZE.md](RUNTIME_SIZE.md) — Runtime size
 - [SCALING.md](SCALING.md) — Scaling (experimental)
 - [SEAMONKEY_DESCRIPTORS.md](SEAMONKEY_DESCRIPTORS.md) — SeaMonkey and the title's file descriptors
-- [FILE_PARKING.md](FILE_PARKING.md) — File parking: games with many open files (prospero-win 0871-1021)
 - [SEAMONKEY_FILE_LOCKS.md](SEAMONKEY_FILE_LOCKS.md) — SeaMonkey, SQLite and byte-range file locks
 - [SEAMONKEY_FLEXIBLE_MEMORY.md](SEAMONKEY_FLEXIBLE_MEMORY.md) — SeaMonkey and the flexible memory pool
 - [SEAMONKEY_GPU.md](SEAMONKEY_GPU.md) — SeaMonkey GPU compositing

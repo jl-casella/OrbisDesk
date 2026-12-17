@@ -1043,6 +1043,18 @@ revise('server/fd.c','''    if (unix_fd == -1)
                      (unsigned long long)st.st_dev, (unsigned long long)fd->inode->device->dev,
                      (unsigned long long)st.st_ino, (unsigned long long)fd->inode->ino, fd->unix_name );
         close( unix_fd );''')
+# 06.92: the line above prints st after a failed fstat too; zero it so such a line shows dev=0 ino=0
+revise('server/fd.c','''static int ps5_reopen_file( struct fd *fd )
+{
+    struct stat st;''','''static int ps5_reopen_file( struct fd *fd )
+{
+    struct stat st = {0};  /* OrbisDesk 06.92: read by PWPARK reopen_changed */''')
+# 06.92: the client caches up to 64 file descriptors (tools/wine_fd_pressure.py, PW_FILE_FD_CACHE_LIMIT); prospero's 48
+# left files 49 to 64, cached on dev, handed out for one call at a time with a release_fd_loan request after each
+from wine_fd_pressure import BUDGET_CHANGES as fd_budget_changes
+fd_cache_limit=int(re.search(r'PW_FILE_FD_CACHE_LIMIT = (\d+)',''.join(new for old,new in fd_budget_changes)).group(1))
+revise('server/fd.c','#define PS5_CACHED_FILES 48\n',
+       '#define PS5_CACHED_FILES %d  /* OrbisDesk 06.92: the client\'s budget, tools/wine_fd_pressure.py */\n'%fd_cache_limit)
 # 04.59: high-file-descriptor cache pressure fix, shared with the world producer.
 from wine_fd_pressure import OLD as fd_pressure_old, NEW as fd_pressure_new, BUDGET_CHANGES
 revise('dlls/ntdll/unix/server.c', fd_pressure_old, fd_pressure_new)

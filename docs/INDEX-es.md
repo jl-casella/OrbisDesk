@@ -227,6 +227,7 @@ Regenerar ambos idiomas: `python3 tools/build-doc-index.py`.
 - [COMPATIBILITY_REPORTS-es.md](COMPATIBILITY_REPORTS-es.md) — Reportes y sitio de compatibilidad
 - [DESKTOP_BACKGROUND-es.md](DESKTOP_BACKGROUND-es.md) — Diálogo de fondo de escritorio: tus propias imágenes como fondo (borrador)
 - [FILE_DATES-es.md](FILE_DATES-es.md) — Fechas de archivo anteriores a 1980
+- [FILE_PARKING-es.md](FILE_PARKING-es.md) — Aparcar archivos: juegos con muchos archivos abiertos
 - [FPS_LIMIT-es.md](FPS_LIMIT-es.md) — Límite de FPS (por programa)
 - [FRAME_GENERATION-es.md](FRAME_GENERATION-es.md) — Generación de fotogramas (experimental)
 - [GUEST_COMPATIBILITY-es.md](GUEST_COMPATIBILITY-es.md) — Compatibilidad al iniciar guests: candidata 04.59
@@ -247,7 +248,6 @@ Regenerar ambos idiomas: `python3 tools/build-doc-index.py`.
 - [RUNTIME_SIZE-es.md](RUNTIME_SIZE-es.md) — Tamaño del runtime
 - [SCALING-es.md](SCALING-es.md) — Escalado (experimental)
 - [SEAMONKEY_DESCRIPTORS-es.md](SEAMONKEY_DESCRIPTORS-es.md) — SeaMonkey y los descriptores de archivo del título
-- [FILE_PARKING-es.md](FILE_PARKING-es.md) — Aparcar archivos: juegos con muchos archivos abiertos (prospero-win 0871-1021)
 - [SEAMONKEY_FILE_LOCKS-es.md](SEAMONKEY_FILE_LOCKS-es.md) — SeaMonkey, SQLite y los bloqueos de rangos de bytes
 - [SEAMONKEY_FLEXIBLE_MEMORY-es.md](SEAMONKEY_FLEXIBLE_MEMORY-es.md) — SeaMonkey y la memoria flexible
 - [SEAMONKEY_GPU-es.md](SEAMONKEY_GPU-es.md) — Composición por GPU en SeaMonkey
