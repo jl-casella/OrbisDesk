@@ -339,7 +339,8 @@ int main(int argc, char** argv) {
       CHECK(oe::WindowsArgument("dir\\ x\\") == "\"dir\\ x\\\\\"");
     }
 
-    // an install Epic has no build for stops with an error, and leaves no install record
+    // an install Epic has no build for stops with an error, leaves no install record, and removes the empty
+    // folder it made (a folder without a record reads as a stopped download)
     const std::string root = std::string(argv[1]) + "/epic-games/" + kGame1;
     oe::InstallHooks hooks;
     hooks.make_transport = [&fake]() -> playden::epic::Transport {
@@ -356,8 +357,8 @@ int main(int argc, char** argv) {
     std::printf("install outcome=%s\n", oe::InstallErrorName(outcome.error));
     CHECK(outcome.error != oe::InstallOutcome::Error::kNone);
     CHECK(!outcome.record_saved);
-    CHECK(Exists(root));
     CHECK(!Exists(root + "/" + oe::kInstallRecordName));
+    CHECK(!Exists(root));
     CHECK(!oe::InstallErrorText(outcome.error).empty());
 
     const int kills_before = fake.kills;
