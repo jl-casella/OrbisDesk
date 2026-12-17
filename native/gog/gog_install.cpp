@@ -134,6 +134,11 @@ std::string SeedQuoted(const std::string& text) {
 // The scripts' registry values as a registry seed (docs/STEAM_REGISTRY_SEEDS.md). GOG's installer is a 32-bit program,
 // so a HKEY_LOCAL_MACHINE value goes to the 32-bit view (HKLM32) as Steam's do, and to the 64-bit one too, for a 64-bit
 // game. Empty when there is nothing to write.
+// A seed's first line when OrbisDesk wrote it (older ones too), and the note before the values it kept from the
+// previous seed (MergeRegistrySeed).
+constexpr char kSeedWrittenBy[] = "; Written by OrbisDesk";
+constexpr char kSeedKeptNote[] = "; Kept from the previous seed";
+
 std::string RegistrySeed(const std::vector<pg::RegistrySetting>& settings, std::size_t* values) {
   *values = 0;
   std::string seed;
@@ -156,7 +161,7 @@ std::string RegistrySeed(const std::vector<pg::RegistrySetting>& settings, std::
     ++*values;
   }
   if (seed.empty()) return {};
-  return "; Written by OrbisDesk from GOG metadata, title defaults, and install scripts.\n" + seed;
+  return std::string(kSeedWrittenBy) + " from GOG metadata, title defaults, and install scripts.\n" + seed;
 }
 
 // GOG Galaxy's own key for an installed game, HKLM\Software\GOG.com\Games\<id>, with the value names Galaxy
@@ -272,13 +277,21 @@ std::string TrimSeedLine(std::string_view line) {
   return std::string(line);
 }
 
-// The refreshed seed: the generated values (GOG metadata, title defaults, install scripts), then any value of the
-// existing seed the generated ones don't name, such as a line added by hand. Generated values win, so a refresh at
-// Play still corrects an older OrbisDesk's values and follows a new path or build. A value the game or the user
-// changed in the registry is kept anyway: steam-open writes back only the seed's values the registry no longer has
-// (RegistrySeedToApply).
+// The refreshed seed: the generated values (GOG metadata, title defaults, install scripts), then the values of the
+// existing seed that OrbisDesk didn't generate and the generated ones don't name. Generated values win, so a refresh
+// at Play still corrects an older OrbisDesk's values and follows a new path or build.
+// Which existing values count as not generated: in a seed OrbisDesk wrote (its first line), only those under its
+// "Kept from the previous seed" note. The rest of it is OrbisDesk's own older output, and a value no longer generated
+// (another language's, one an update's script dropped) goes with it. A seed written by hand is kept whole. A value
+// the game or the user changed in the registry is kept anyway: steam-open writes back only the seed's values the
+// registry no longer has (RegistrySeedToApply).
 std::string MergeRegistrySeed(const std::string& existing, const std::string& generated) {
-  if (existing.empty() || generated.empty()) return generated.empty() ? existing : generated;
+  std::string candidates = existing;
+  if (existing.rfind(kSeedWrittenBy, 0) == 0) {
+    const std::size_t kept_at = existing.find(std::string("\n") + kSeedKeptNote);
+    candidates = kept_at == std::string::npos ? std::string() : existing.substr(kept_at + 1);
+  }
+  if (candidates.empty() || generated.empty()) return generated.empty() ? candidates : generated;
 
   std::set<std::string> generated_names;
   // calls each(section, name, line) for each value line of `text`
@@ -305,10 +318,10 @@ std::string MergeRegistrySeed(const std::string& existing, const std::string& ge
   });
   std::string kept, kept_section;
   std::set<std::string> kept_names;
-  walk(existing, [&](const std::string& section, const std::string& name, const std::string& line) {
+  walk(candidates, [&](const std::string& section, const std::string& name, const std::string& line) {
     const std::string identity = SeedIdentity(section, name);
     if (generated_names.count(identity) || !kept_names.insert(identity).second) return;
-    if (kept.empty()) kept += "\n; Kept from the previous seed: values OrbisDesk does not generate.\n";
+    if (kept.empty()) kept += std::string("\n") + kSeedKeptNote + ": values OrbisDesk does not generate.\n";
     if (SeedIdentity(section, "") != SeedIdentity(kept_section, "") || kept_section.empty()) {
       kept += "\n[" + section + "]\n";
       kept_section = section;
