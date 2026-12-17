@@ -531,7 +531,15 @@ UpdateOutcome RunUpdate(Account& account, const std::string& root, const std::st
     target.update = true;
     target.excluded_dlc = installed->excluded_dlc;
     for (const auto& d : installed->dlc) target.known_dlc.push_back(d.catalog_item_id);
-    log("step=stage start build=" + installed->build_version + " dlc=" + std::to_string(installed->dlc.size()));
+    // the language the game was installed in (its install plan's): with none, every other language's files would
+    // count as changed, and the update's plan would record the game as installed in every language
+    pe::EpicInstaller::Target installed_plan;
+    installed_plan.catalog_item_id = installed->catalog_item_id;
+    installed_plan.root = root;
+    const auto installed_language = pe::EpicInstaller::SavedLanguage(installed_plan);
+    if (installed_language && *installed_language != "\n") target.language = *installed_language;
+    log("step=stage start build=" + installed->build_version + " dlc=" + std::to_string(installed->dlc.size()) +
+        " language=" + (target.language.empty() ? std::string("all") : target.language));
     pe::EpicInstaller installer(InstallerHooks(account, hooks, &setup, [&](const std::string& line) {
       if (hooks.log) hooks.log("PWEPIC " + line);
     }));

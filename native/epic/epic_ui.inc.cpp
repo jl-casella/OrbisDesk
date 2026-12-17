@@ -435,7 +435,12 @@ std::atomic<std::uint32_t> epic_playing_app{0};
 // are downloaded beside the game, then put in place. Started again it carries on: a stopped staging keeps what it got,
 // and files left half put in place are finished first.
 void StartEpicUpdate(Shell& shell, const Game& game, const orbisdesk::GameStorage& storage, const std::string& root) {
-  if (!EpicCanDownload(game)) return;
+  if (!epic_account) return;
+  if (DownloadRunning()) {  // not EpicCanDownload: its text is about installing
+    StorageMessage("DOWNLOADS\n" + game.name + "\n" + Upper(download->name) +
+                   " IS DOWNLOADING NOW. UPDATE THIS GAME ONCE IT HAS FINISHED.");
+    return;
+  }
   download = std::make_unique<Download>();
   Download* d = download.get();
   d->epic = true;
@@ -476,7 +481,8 @@ void StartEpicUpdate(Shell& shell, const Game& game, const orbisdesk::GameStorag
                 " REMOVED).";
     else if (outcome.waiting_for_game)
       d->page = "UPDATE READY\n" + Upper(title) +
-                "\nTHE GAME WAS RUNNING. FINISH UPDATE ON ITS PAGE PUTS THE NEW FILES IN PLACE, WITHOUT DOWNLOADING AGAIN.";
+                "\nTHE GAME WAS RUNNING. GO ON UPDATING (OR FINISH UPDATE) ON ITS PAGE PUTS THE NEW FILES IN PLACE, WITHOUT "
+                "DOWNLOADING AGAIN.";
     else if (!d->result.canceled)
       d->page = "NOT UPDATED\n" + Upper(title) + "\n" + Upper(d->result.failure) +
                 " THE GAME STAYS AS IT WAS; UPDATE GOES ON FROM WHAT WAS DOWNLOADED.";
@@ -838,19 +844,21 @@ bp::GameView EpicGameView(Shell& shell, const Game& game, bool asking_again, std
     view.cross_hint = true;
     const auto pending = root.empty() ? oe::UpdateStep::kNone : oe::PendingUpdate(root);
     const bool newer = record && sized && EpicNewer(details, *record);
+    // an update runs in the one download slot: while another game downloads its buttons wait (StartEpicUpdate)
+    const bool other_download = DownloadRunning();
     if (pending == oe::UpdateStep::kApplying) {
       view.status += "  \xc2\xb7  UPDATE HALF IN PLACE";
-      add("FINISH UPDATE");
+      add("FINISH UPDATE", other_download);
       add("PLAY", true);
     } else if (pending == oe::UpdateStep::kStaging) {
       view.status += "  \xc2\xb7  UPDATE STOPPED";
       add("PLAY", !record);
-      add("GO ON UPDATING");
+      add("GO ON UPDATING", other_download);
       add("DISCARD UPDATE");
     } else {
       if (newer) view.status += "  \xc2\xb7  UPDATE AVAILABLE";
       add("PLAY", !record);
-      if (newer) add("UPDATE");
+      if (newer) add("UPDATE", other_download);
     }
     if (record && pending != oe::UpdateStep::kApplying) add("EXECUTABLE");
     add("UNINSTALL");
