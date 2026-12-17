@@ -393,7 +393,8 @@ std::optional<playden::StoredSession> Restore(Context& context, const orbisdesk:
   Secret(saved.refresh_token);
   Secret(saved.access_token);
   for (;;) {
-    steam_ui_show("STEAM\nRESTORING THE SAVED SESSION...", nullptr);
+    // ORBISDESK above: the client also opens for Epic and GOG games (2026-12-17)
+    steam_ui_show("ORBISDESK\nRESTORING THE SAVED STEAM SESSION...", nullptr);
     const std::atomic<bool> cancel{false};
     auto restored = context.auth->Restore(saved, cancel);
     note("PWSTEAM session restore error=%s", AuthErrorName(restored.error));
@@ -1613,7 +1614,7 @@ bool GuardedNetworkStart(int* signal_caught) {
 int Run() {
   // the screen first, so every later step can say what it is doing
   if (steam_ui_open(note)) return kFail;
-  steam_ui_show("STEAM\nSTARTING...", nullptr);
+  steam_ui_show("ORBISDESK\nSTARTING...", nullptr);  // it also opens for Epic and GOG games and shortcuts
   if (!ClockCheck()) return StartFailed("THE CONSOLE CLOCK DOES NOT RUN AS EXPECTED.");
   Context context;
   context.data = DATA_DIR;
