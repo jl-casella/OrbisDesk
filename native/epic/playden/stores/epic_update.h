@@ -13,7 +13,8 @@
 //   (the new build's file list), paths (both versions' paths, for an uninstall in between);
 // - staging/<path>: each staged file, at the path the new plan places it; epic-journal: the staging's journal;
 // - epic/: the new build's plan and its manifest (manifests/<sha1>);
-// - record: the new .playden-install.json, written by the runner before the phase leaves staging.
+// - record: the new install record (OrbisDesk: .orbisdesk-epic, kEpicGameRecordName), written by the runner before
+//   the phase leaves staging.
 //
 // Paths it acts on: a game path (epic::NormalizePath leaves it as it is) whose first component doesn't start with
 // ".playden" in any case (epic::IsReservedName). Any other line in the lists is skipped and counted. Paths are matched
@@ -32,9 +33,10 @@
 //   config (epic-launch.txt) is made from the record, which changes with every build; then removing `old` marks the
 //   deletion done;
 // - finishing: epic/plan and the new manifest are renamed into .playden-epic/ (the other builds' manifests there go),
-//   files to .playden-files, each only when still there; record is renamed to .playden-install.json and the folder
-//   synced; then the work folder goes: the staged files by the staged list (the console's readdir is unreliable), the
-//   journal, epic/, the lists, update.json last, then whatever is left of the folder.
+//   files to .playden-files, each only when still there; record is renamed over the game's record (OrbisDesk:
+//   .orbisdesk-epic) and the folder synced; then the work folder goes: the staged files by the staged list (the
+//   console's readdir is unreliable), the journal, epic/, the lists, update.json last, then whatever is left of the
+//   folder.
 // Cancel stops between files: the phase stays and the next call carries on.
 //
 // Plain absolute-path POSIX and stdio calls only (no descriptor-relative calls, no streams), so the console runs the

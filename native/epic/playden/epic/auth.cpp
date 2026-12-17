@@ -92,6 +92,7 @@ TokenResult ParseLauncherTokenResponse(const steam::HttpResponse& resp) {
     if (err.is_corrective_action()) {
       out.kind = TokenResult::Kind::kCorrectiveAction;
       out.continuation_url = err.continuation_url.empty() ? "https://www.epicgames.com/id/login" : err.continuation_url;
+      out.corrective_action = err.corrective_action;
       return out;
     }
     out.kind = (resp.status_code >= 400 && resp.status_code < 500) ? TokenResult::Kind::kRejected
@@ -319,6 +320,7 @@ DevicePollResult PollDeviceAuthorization(Transport& transport, const ClientConfi
     if (err.is_corrective_action()) {
       out.kind = DevicePollResult::Kind::kCorrectiveAction;
       out.continuation_url = err.continuation_url.empty() ? "https://www.epicgames.com/id/login" : err.continuation_url;
+      out.corrective_action = err.corrective_action;
       return out;
     }
     out.kind = (resp.status_code >= 400 && resp.status_code < 500) ? DevicePollResult::Kind::kExpired
@@ -374,6 +376,7 @@ DevicePollResult PollDeviceAuthorization(Transport& transport, const ClientConfi
     case TokenResult::Kind::kCorrectiveAction:
       out.kind = DevicePollResult::Kind::kCorrectiveAction;
       out.continuation_url = std::move(redeemed.continuation_url);
+      out.corrective_action = std::move(redeemed.corrective_action);
       return out;
     case TokenResult::Kind::kNetwork:
       out.kind = DevicePollResult::Kind::kNetwork;
