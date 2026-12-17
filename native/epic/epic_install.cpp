@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "epic_install.h"
 
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -15,6 +16,7 @@
 
 #include "epic/client_config.h"
 #include "epic/installer.h"
+#include "epic/plan_file.h"
 #include "platform/secret.h"
 
 namespace orbisdesk::epic {
@@ -72,6 +74,37 @@ bool MakeDirs(const std::string& path) {
     if (mkdir(part.c_str(), 0755) != 0 && errno != EEXIST) return false;
   }
   return true;
+}
+
+// A Playden work folder (.playden-epic, .playden-download) and what it holds. readdir's type decides (the SDK's
+// struct stat is not the kernel's): a folder is entered, anything else, links included, is unlinked.
+void RemoveTree(const std::string& path) {
+  if (DIR* dir = opendir(path.c_str())) {
+    while (const dirent* entry = readdir(dir)) {
+      const std::string name = entry->d_name;
+      if (name == "." || name == "..") continue;
+      const std::string child = path + "/" + name;
+      if (entry->d_type == DT_DIR) RemoveTree(child);
+      else unlink(child.c_str());
+    }
+    closedir(dir);
+  }
+  rmdir(path.c_str());
+}
+
+// The game folder holds nothing but Playden's work folders: no file of the game to go on from
+bool OnlyWorkFolders(const std::string& root) {
+  DIR* dir = opendir(root.c_str());
+  if (!dir) return false;
+  bool only = true;
+  while (const dirent* entry = readdir(dir)) {
+    const std::string name = entry->d_name;
+    if (name == "." || name == ".." || name == pe::kEpicDirName || name == pe::kDownloadDirName) continue;
+    only = false;
+    break;
+  }
+  closedir(dir);
+  return only;
 }
 
 }  // namespace
@@ -284,7 +317,19 @@ InstallOutcome RunInstall(Account& account, const InstallJob& job, const Install
       " corrupt_retries=" + std::to_string(outcome.stats.corrupt_retries) +
       " stalls=" + std::to_string(outcome.stats.stalls) + " gap_fills=" + std::to_string(outcome.stats.gap_fills) +
       " gap_fill_kb=" + std::to_string(outcome.stats.gap_fill_bytes >> 10));
-  if (result.error != Error::kNone) return result;
+  if (result.error != Error::kNone) {
+    // a folder with no record reads as a stopped download (GO ON, Downloads › Paused). An install that can never
+    // go on (no Windows build, not owned, a partner launcher) and left only Playden's work folders removes it, so
+    // the game reads as not installed; a folder holding anything else is kept.
+    const bool permanent = result.error == Error::kNoBuild || result.error == Error::kNotOwned ||
+                           result.error == Error::kPartnerLauncher;
+    if (permanent && OnlyWorkFolders(job.root)) {
+      RemoveTree(job.root + "/" + pe::kEpicDirName);
+      RemoveTree(job.root + "/" + pe::kDownloadDirName);
+      if (rmdir(job.root.c_str()) == 0) log("install folder removed (nothing to go on from)");
+    }
+    return result;
+  }
 
   InstallRecord& record = result.record;
   record.catalog_item_id = outcome.catalog_item_id.empty() ? job.catalog_item_id : outcome.catalog_item_id;
