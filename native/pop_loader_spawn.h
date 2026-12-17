@@ -16,6 +16,7 @@
 #include <string.h>
 #include <unistd.h>
 #include <pthread.h>
+#include <time.h>
 #include <sys/stat.h>
 #include <sys/socket.h>
 #include <sys/un.h>
@@ -228,6 +229,33 @@ static int pop_sep_cover_get(int *left,int *top,int *right,int *bottom){
     pthread_mutex_unlock(&pop_sep_cover_lock);
     return covered;
 }
+/* 06.71: a separate process counts as an open program for Big Picture (pw_hw_separate_open, native/hw_overlay.c
+ * pw_hw_open_programs) from its start request until its first window connects (at most POP_SEP_STARTING_S), and
+ * while its windows are connected. GOG Diablo's launcher, separate: Big Picture came back over it after 1-5 s, and
+ * each Play then started another launcher. */
+enum {POP_SEP_STARTING_S=30};
+static volatile int pop_sep_connected;
+static volatile long pop_sep_starting_until;   /* CLOCK_MONOTONIC seconds, 0 for none */
+/* 06.93: the Steam client (steam.exe under orbisdesk/steam-client, started for a -steam game such as Black Mesa) is
+ * not a program of the game: counted, it raised Big Picture's baseline at Play, and when its 30 s ran out the game
+ * alone was "no more than before", so Big Picture ended play over a running game (run-0532, 06.91) */
+static volatile int pop_sep_steam_client;
+static int pop_sep_is_steam_client(const char *request){
+    /* the request is token, image, command line and folder, one a line (kernelbase, tools/build-guest-hw.py) */
+    const char *image=strchr(request,'\n');char low[600];size_t n=0;
+    if(!image)return 0;
+    for(image++;*image&&*image!='\n'&&n<sizeof(low)-1;image++)
+        low[n++]=(char)((*image>='A'&&*image<='Z')?*image+32:(*image=='/'?'\\':*image));
+    low[n]=0;
+    return strstr(low,"\\orbisdesk\\steam-client\\")!=NULL;
+}
+static long pop_sep_now_s(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return (long)t.tv_sec;}
+int pw_hw_separate_open(void);
+int pw_hw_separate_open(void){
+    const long until=pop_sep_starting_until;
+    if(pop_sep_steam_client)return 0;
+    return pop_sep_connected || (until && pop_sep_now_s()<until);
+}
 extern void pw_hw_cursor_moved(void);           /* platform/ps4/pw_wine_sink_ps4.c: re-show the output */
 
 static int pop_sep_read_all(int fd,void *buf,size_t len){
@@ -250,6 +278,7 @@ static void *pop_sep_surface_thread(void *arg){
         int client=accept(fd,NULL,NULL);
         if(client<0){if(errno!=EINTR){pop_sep_log(log,"surface_accept_errno",errno);usleep(100000);}continue;}
         pop_sep_log(log,"surface_connected",client);
+        pop_sep_connected=1;pop_sep_starting_until=0;
         unsigned long frames=0;
         for(;;){
             struct pop_sep_frame hdr;
@@ -275,6 +304,7 @@ static void *pop_sep_surface_thread(void *arg){
         }
         pthread_mutex_lock(&pop_sep_surface_lock);pop_sep_visible=0;pthread_mutex_unlock(&pop_sep_surface_lock);
         __atomic_store_n(&pop_sep_current,0ull,__ATOMIC_RELEASE);   /* 06.29 */
+        pop_sep_connected=0;
         pw_hw_cursor_moved();
         pop_sep_log(log,"surface_closed_frames",(long)frames);
         close(client);
@@ -389,6 +419,9 @@ static void *pop_separate_watch(void *arg){
             char app[8192];size_t got=fread(app,1,sizeof(app)-1,req);app[got]=0;fclose(req);
             unlink(POP_SEP_REQUEST);
             pop_sep_log(log,"spawn_requested",(long)got);
+            pop_sep_steam_client=pop_sep_is_steam_client(app);
+            pop_sep_log(log,"spawn_steam_client",pop_sep_steam_client);
+            pop_sep_starting_until=pop_sep_now_s()+POP_SEP_STARTING_S;
 #if PW_IMAGE_VIEW_FD_RELEASE
             {
                 extern void pw_wine_resource_snapshot(const char *);
@@ -426,6 +459,7 @@ static void *pop_separate_watch(void *arg){
                 unlink(POP_SEP_JOB);   /* no stale job for the next start */
                 snprintf(failed,sizeof(failed),POP_SEP_DIR "/desktop-%lu",token);unlink(failed);   /* 06.29: kernelbase's */
                 pop_sep_log(log,"spawn_failed_reported",(long)token);
+                pop_sep_starting_until=0;
             }
         }
         usleep(200000);
