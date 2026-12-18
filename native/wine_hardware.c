@@ -538,6 +538,26 @@ int pw_hw_separate_child(const char *image,const char *command,const char *dir,u
     note(HW_BUILD " PWSEP alone_timeout token=%lu\n",token);
     return -1;
 }
+/* An Epic game's one-time sign-in code (-AUTH_PASSWORD=<code>, native/epic/epic_launch.h) is never logged: `text`,
+ * or a copy of it in `out` with the code as <hidden> (pw_log_command in platform/ps4/pw_shell_open.h does the same) */
+static const char *hw_log_text(const char *text,char *out,size_t size)
+{
+    static const char secret[]="-AUTH_PASSWORD=";
+    if(!strstr(text,secret) || size<2) return text;
+    size_t n=0;
+    for(const char *at=text;*at && n+1<size;) {
+        if(!strncmp(at,secret,sizeof(secret)-1)) {
+            int wrote=snprintf(out+n,size-n,"%s<hidden>",secret);
+            n=wrote<0 || (size_t)wrote>=size-n ? size-1 : n+(size_t)wrote;
+            at+=sizeof(secret)-1;
+            while(*at && *at!=' ' && *at!='\t' && *at!='"') ++at;
+            continue;
+        }
+        out[n++]=*at++;
+    }
+    out[n]=0;
+    return out;
+}
 int pw_hw_switch_program(const char *image,const char *command_line)
 {
     enum {MAX_SWITCH_ARGS=16};  /* W265: was 6 (Worms 3D: /W 1280 /H 720 /FS /REFRESH 60) */
@@ -569,7 +589,8 @@ int pw_hw_switch_program(const char *image,const char *command_line)
         word[n]=0;
         if(!n) continue;  /* an empty argument ("") has no line of its own in HW_NEXT */
         fprintf(next,"%s\n",word);++args;
-        note(HW_BUILD " switch_program arg=%.200s\n",word);
+        char shown[320];
+        note(HW_BUILD " switch_program arg=%.200s\n",hw_log_text(word,shown,sizeof(shown)));
     }
     fclose(next);
     /* W262: the starter's working directory and variables, when ntdll handed them */
@@ -590,7 +611,10 @@ int pw_hw_switch_program(const char *image,const char *command_line)
         }
         note(HW_BUILD " switch_context dir=%s envs=%d written=%d\n",switch_dir,envs,written);
     }
-    note(HW_BUILD " switch_program command=%.200s\n",command_line);
+    {
+        char shown[1100];
+        note(HW_BUILD " switch_program command=%.200s\n",hw_log_text(command_line,shown,sizeof(shown)));
+    }
     note(HW_BUILD " switch_program image=%s args=%d t_ms=%llu\n",image,args,(unsigned long long)(sceKernelGetProcessTime()/1000));
     pw_hw_unjailbreak("switch_program");
     int rc=sceSystemServiceLoadExec(HW_SELF,NULL);
@@ -658,13 +682,13 @@ static void home_link_claim(void)
     if(status==HL_OK) status=hl_next_files(&tile,next,sizeof(next),context,sizeof(context));
     if(status!=HL_OK) {note(HW_BUILD " PWHOMELINK request=%s tile=%s record=%s\n",request.id,request.tile,hl_status_name(status));return;}
     unlink(HW_NEXT_CONTEXT);
-    if(tile.kind==HL_KIND_STEAM && pw_hw_steam_apply_pending) {
+    if(tile.kind==HL_KIND_STEAM && !hl_is_store(&tile) && pw_hw_steam_apply_pending) {
         /* 05.84: a launch mode the overlay's STEAM tab kept for this game while it ran from its tile or shortcut
          * (native/hw_overlay.c), not applied yet: put in effect before its launch plan is read below */
         int applied=pw_hw_steam_apply_pending(tile.appid);
         if(applied) note(HW_BUILD " PWHOMELINK tile=%s launch_mode_pending=%d\n",request.tile,applied);
     }
-    if(tile.kind==HL_KIND_STEAM && home_link_steam_via_launcher(tile.appid)) {
+    if(tile.kind==HL_KIND_STEAM && !hl_is_store(&tile) && home_link_steam_via_launcher(tile.appid)) {
         /* 05.71: a Steam game the client starts (Valve Steam (Online), a Steam Cloud game, a ColdClient loader) goes
          * through steam-open as its Desktop shortcut does (ShortcutThroughLauncher); run directly it had no Steam
          * client and no SteamAppId (Alan Wake's American Nightmare ended with status 1, Silksong without its Cloud) */
@@ -673,7 +697,7 @@ static void home_link_claim(void)
         if(n<0||(size_t)n>=sizeof(next)||m<0||(size_t)m>=sizeof(context)) ok=0;
         note(HW_BUILD " PWHOMELINK claim tile=%s steam_launcher=1 ok=%d\n",request.tile,ok);
     }
-    if(tile.kind==HL_KIND_NON_STEAM) {
+    if(tile.kind==HL_KIND_NON_STEAM && !hl_is_store(&tile)) {
         /* a non-Steam tile runs steam-open --play <id> --wait (native/home_link.h hl_next_files): its plan, from the record */
         char plan[2048],plan_path[96];
         if(hl_plan_text(&tile,plan,sizeof(plan))!=HL_OK) ok=0;
