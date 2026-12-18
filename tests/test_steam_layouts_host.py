@@ -30,6 +30,10 @@ code = r'''#include <sys/stat.h>
 #include "steam/secret.h"
 #include "steam_session.h"
 #include <mutex>
+#include <fstream>
+#include <sstream>
+#include "hw_install_key.h"
+#define STEAM_LAYOUT_DIR "@LAYOUTS@"
 #define CA_BUNDLE "cacert.pem"
 #define DATA_DIR "steam-data"
 namespace steam = playden::steam;
@@ -43,8 +47,9 @@ struct Context{steam::HttpClient* http=nullptr;steam::CmClient* cm=nullptr;};
 struct Shell{Context& context;const playden::StoredSession& session;};
 void Splash(const std::string&,int=-1){}
 void note(const char* f,...){va_list a;va_start(a,f);vprintf(f,a);va_end(a);puts("");}
-bool WriteText(const std::string&,const std::string&,mode_t){return false;}
-bool ReadAll(const std::string&,std::string*,int* e){*e=2;return false;}
+bool WriteText(const std::string& p,const std::string& text,mode_t){std::ofstream f(p);f<<text;return bool(f);}
+bool ReadAll(const std::string& p,std::string* text,int* e){std::ifstream f(p);if(!f){*e=2;return false;}
+  std::stringstream s;s<<f.rdbuf();*text=s.str();return true;}
 bool DeviceSeed(const std::string&,std::string*){return false;}
 // inside an unnamed namespace, as steam_client.cpp includes it: what main doesn't reach isn't built
 namespace {
@@ -77,6 +82,28 @@ int main(){
     if(LayoutDetails(json,&f2)!=1||f2[0].url!="https://cdn/ugc/x/"||f2[0].size!=4567||f2[0].title!="KB+M"||!f2[1].url.empty())return 12;
     if(LayoutDetails("{}",&f2)!=-1)return 13;
   }
+  { /* issue 386: a shared launcher's files are its install's; an install without its own reads the launcher's */
+    const std::string duke="Z:\\orbisdesk\\gog-games\\1207658730\\DOSBOX\\DOSBox.exe";
+    const std::string other="Z:\\orbisdesk\\gog-games\\1207658901\\DOSBOX\\DOSBox.exe";
+    if(LayoutName(duke)!="dosbox.exe@gog-1207658730"||LayoutShared(LayoutName(duke))!="dosbox.exe"||!LayoutShared("oblivion.exe").empty())return 20;
+    mkdir(kLayoutDir,0755);
+    WriteText(LayoutPath("dosbox.exe",".app"),"434050 user\n",0644);
+    WriteText(LayoutPath("dosbox.exe",".vdf"),"layout\n",0644);
+    std::string source;
+    if(LayoutApp(LayoutName(duke),&source)!=434050||source!="user"||OverlayLayoutApp(other,0)!=434050)return 21;
+    if(OverlayLayoutApp(other,22330)!=22330||OverlayLayoutApp(duke,0)!=434050)return 22;
+    if(!orbisdesk::PathExists(LayoutPath("dosbox.exe@gog-1207658901",".app")))return 23;
+    /* clearing an install's own leaves the launcher's; clearing what an install reads from the launcher removes that */
+    if(OverlayLayoutApp(other,kLayoutAppClear)!=434050||orbisdesk::PathExists(LayoutPath("dosbox.exe@gog-1207658901",".app")))return 24;
+    if(OverlayLayoutApp(duke,kLayoutAppClear)!=0||orbisdesk::PathExists(LayoutPath("dosbox.exe",".app"))||
+       orbisdesk::PathExists(LayoutPath("dosbox.exe",".vdf")))return 25;
+    if(OverlayLayoutApp(duke,0)!=0||OverlayLayoutApp(other,0)!=0)return 26;
+    /* any other program: its own file, cleared */
+    const std::string oblivion="C:\\Games\\Oblivion\\Oblivion.exe";
+    if(OverlayLayoutApp(oblivion,22330)!=22330||OverlayLayoutApp(oblivion,kLayoutAppClear)!=0||
+       orbisdesk::PathExists(LayoutPath("oblivion.exe",".app")))return 27;
+    if(OverlayLayoutApp(oblivion,kLayoutAppClear)!=0)return 28;  /* nothing to clear */
+  }
   { /* a game that reads the pad as XInput (native/hw_pad.c's <exe>.xinput): Play doesn't ask Steam */
     mkdir(STEAM_LAYOUT_DIR,0777);
     const std::string mark=std::string(STEAM_LAYOUT_DIR)+"/tq.exe.xinput";
@@ -84,6 +111,11 @@ int main(){
     if(!SteamLayoutWanted("Z:\\Games\\TQ.exe"))return 14;
     FILE* f=fopen(mark.c_str(),"w");if(!f)return 15;fputs("odxinput 1\n",f);fclose(f);
     if(SteamLayoutWanted("Z:\\Games\\TQ.exe")||!SteamLayoutWanted("Z:\\Games\\Oblivion.exe"))return 16;
+    /* STEAM APP set by the user: the mark is turned off, not removed, and the game's layouts are wanted again */
+    if(OverlayLayoutApp("Z:\\Games\\TQ.exe",475150)!=475150||LayoutXinputGame("tq.exe"))return 17;
+    {std::string text;int error=0;if(!ReadAll(mark,&text,&error)||text!="odxinput 0 user\n")return 18;}
+    if(!SteamLayoutWanted("Z:\\Games\\TQ.exe"))return 19;
+    unlink(LayoutPath("tq.exe",".app").c_str());
     unlink(mark.c_str());
   }
   puts("ok");return 0;}
@@ -98,15 +130,14 @@ CmError CmClient::WithServiceSession(const StoredSession&,std::uint32_t,const st
 with tempfile.TemporaryDirectory() as work:
     source = pathlib.Path(work) / 'check.cpp'
     binary = pathlib.Path(work) / 'check'
-    source.write_text(code)
-    layouts = pathlib.Path(work) / 'layouts'
-    subprocess.run(['g++', '-std=c++17', f'-DSTEAM_LAYOUT_DIR="{layouts}"', '-Wall', '-Wextra', '-Werror', '-Wno-misleading-indentation',
+    source.write_text(code.replace("@LAYOUTS@", str(pathlib.Path(work) / 'layouts')))
+    subprocess.run(['g++', '-std=c++17', '-Wall', '-Wextra', '-Werror', '-Wno-misleading-indentation',
                     '-Wno-unused-parameter', '-Wno-unused-function', '-O1', '-fsanitize=address,undefined', '-fno-sanitize=vptr',
                     f'-I{root / "native"}', f'-I{root / "native/steam"}', f'-I{playden / "src"}',
                     f'-I{playden / "include"}', str(source), str(playden / 'src/steam/backend/proto_wire.cpp'), str(playden / 'src/steam/backend/json.cpp'),
                     '-o', str(binary)], check=True)
     result = subprocess.run([str(binary)], capture_output=True, text=True)
     lines = result.stdout.strip().splitlines()
-    assert result.returncode == 0 and lines[-1] == 'ok', (result.returncode, result.stdout, result.stderr)
+    assert result.returncode == 0 and lines[-1:] == ['ok'], (result.returncode, result.stdout, result.stderr)
     assert 'PWSTEAM layout skip exe=tq.exe reason=xinput-game' in lines, lines
 print('steam layouts host test passed')

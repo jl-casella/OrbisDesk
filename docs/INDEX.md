@@ -31,6 +31,8 @@ Regenerate both languages: `python3 tools/build-doc-index.py`.
 
 - [GAMES.md](GAMES.md) — W114: games in Start → Programs → Games
 - [STEAM_BIG_PICTURE.md](STEAM_BIG_PICTURE.md) — Steam Big Picture
+- [STEAM_EPIC_GAMES.md](STEAM_EPIC_GAMES.md) — The Epic Games Store in Big Picture
+- [STEAM_GOG.md](STEAM_GOG.md) — GOG in Big Picture
 - [STEAM_HOSTED.md](STEAM_HOSTED.md) — The Steam client inside OrbisDesk
 - [STEAM_ONLINE.md](STEAM_ONLINE.md) — Native Steam online launch mode
 - [STEAM_REGISTRY_SEEDS.md](STEAM_REGISTRY_SEEDS.md) — Per-title registry seeds
@@ -225,8 +227,10 @@ Regenerate both languages: `python3 tools/build-doc-index.py`.
 
 - [CI.md](CI.md) — Running CI and measuring the platform matrix
 - [COMPATIBILITY_REPORTS.md](COMPATIBILITY_REPORTS.md) — Compatibility reports and site
+- [CPU-IDENTITY-PROFILES.md](CPU-IDENTITY-PROFILES.md) — Per-game CPU identity profiles
 - [DESKTOP_BACKGROUND.md](DESKTOP_BACKGROUND.md) — Desktop background dialog: your own pictures as wallpaper (draft)
 - [FILE_DATES.md](FILE_DATES.md) — File dates before 1980
+- [FILE_PARKING.md](FILE_PARKING.md) — File parking: games with many open files
 - [FPS_LIMIT.md](FPS_LIMIT.md) — FPS limit (per program)
 - [FRAME_GENERATION.md](FRAME_GENERATION.md) — Frame generation (experimental)
 - [GUEST_COMPATIBILITY.md](GUEST_COMPATIBILITY.md) — Guest launch compatibility: 04.59 candidate

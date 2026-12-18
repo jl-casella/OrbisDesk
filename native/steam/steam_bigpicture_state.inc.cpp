@@ -442,6 +442,8 @@ bool InOrbisDesk() {
 #endif
 }
 bool BigPictureBoot() { return pw_hw_bigpicture_boot && pw_hw_bigpicture_boot(); }
+// Big Picture because startup.ini says so, not because Start's "Steam Big Picture" asked for it
+bool BigPictureStartup() { return pw_hw_bigpicture_boot && pw_hw_bigpicture_boot() == 2; }
 
 std::string FirstLine(const std::string& path) {
   std::string text;
@@ -537,6 +539,12 @@ struct Download {
   // Valve's Steam client for games in Online mode (docs/STEAM_ONLINE.md), not a game: app stays 0, and plan
   // and storage are unused
   bool steam_client = false;
+  // an Epic game (native/epic/epic_ui.inc.cpp, StartEpicInstall): plan, precheck and storage's library are unused
+  bool epic = false;
+  bool epic_update = false;  // an Epic game's update (StartEpicUpdate), not its install
+  // a GOG game (native/gog/gog_ui.inc.cpp, StartGogInstall): as an Epic game's
+  bool gog = false;
+  bool gog_update = false;  // a GOG game's update (StartGogUpdate), not its install
   std::uint32_t app = 0;
   std::string name, root, drive;
   orbisdesk::GameStorage storage;
