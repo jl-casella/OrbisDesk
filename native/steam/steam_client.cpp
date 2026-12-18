@@ -95,6 +95,9 @@
 // The Epic Games Store (native/epic): only inside OrbisDesk, where its games can be added to the library
 #define EPIC_STORE 1
 #define EPIC_DIR "/data/orbisdesk/epic"
+// GOG (native/gog): the same, beside Epic
+#define GOG_STORE 1
+#define GOG_DIR "/data/orbisdesk/gog"
 #elif !defined(STEAM_HOST)
 #include <orbis/Sysmodule.h>
 #include <orbis/libkernel.h>
@@ -109,6 +112,10 @@
 #ifdef ORBISDESK_EPIC  // host checks of the Epic glue
 #define EPIC_STORE 1
 #define EPIC_DIR "epic-data"
+#endif
+#ifdef ORBISDESK_GOG  // host checks of the GOG glue
+#define GOG_STORE 1
+#define GOG_DIR "gog-data"
 #endif
 #define STEAM_LOG "steam-client.txt"
 #define STEAM_LOG_PREVIOUS "steam-client.prev.txt"
@@ -127,6 +134,14 @@
 #include "epic_install.h"
 #include "epic_launch.h"
 #include "epic_details.h"
+#include "platform/secret.h"
+#endif
+#ifdef GOG_STORE
+#include "gog_account.h"
+#include "gog_details.h"
+#include "gog_install.h"
+#include "gog_redist.h"
+#include "gog_signin.h"
 #include "platform/secret.h"
 #endif
 
@@ -379,7 +394,8 @@ std::optional<playden::StoredSession> Restore(Context& context, const orbisdesk:
   Secret(saved.refresh_token);
   Secret(saved.access_token);
   for (;;) {
-    steam_ui_show("STEAM\nRESTORING THE SAVED SESSION...", nullptr);
+    // ORBISDESK above: the client also opens for Epic and GOG games (2026-12-17)
+    steam_ui_show("ORBISDESK\nRESTORING THE SAVED LAUNCHERS SESSIONS...", nullptr);
     const std::atomic<bool> cancel{false};
     auto restored = context.auth->Restore(saved, cancel);
     note("PWSTEAM session restore error=%s", AuthErrorName(restored.error));
@@ -601,6 +617,10 @@ struct Game {
   bool epic = false;
   std::string epic_id;     // the catalog item ID
   std::string epic_cover;  // its portrait art on an Epic image host, or empty
+  // A GOG game (native/gog, gog_ui.inc.cpp): listed under GOG. `app` is GogAppId(gog_id), beside Epic's range.
+  bool gog = false;
+  std::uint64_t gog_id = 0;  // the product ID
+  std::string gog_cover;     // its portrait art on GOG's image host, or empty
 };
 
 struct Library {
@@ -1595,7 +1615,7 @@ bool GuardedNetworkStart(int* signal_caught) {
 int Run() {
   // the screen first, so every later step can say what it is doing
   if (steam_ui_open(note)) return kFail;
-  steam_ui_show("STEAM\nSTARTING...", nullptr);
+  steam_ui_show("ORBISDESK\nSTARTING...", nullptr);  // it also opens for Epic and GOG games and shortcuts
   if (!ClockCheck()) return StartFailed("THE CONSOLE CLOCK DOES NOT RUN AS EXPECTED.");
   Context context;
   context.data = DATA_DIR;
@@ -1900,7 +1920,7 @@ extern "C" int pw_hw_steam_apply_pending(unsigned long app) {
 // whatever it was behind. "accepted", then the answer in kOnlineReply; "busy" while another request waits.
 extern "C" const char* pw_hw_steam_online(const char* request) {
   unsigned long app = 0, token = 0;
-  if (!request || sscanf(request, "%lu %lu", &app, &token) != 2 || !app || app >= 0x80000000ul || !token ||
+  if (!request || sscanf(request, "%lu %lu", &app, &token) != 2 || !app || app > 0xfffffffful || !token ||
       token > 0xfffffffful)
     return "error request";
   std::lock_guard<std::mutex> hold(online_lock);
