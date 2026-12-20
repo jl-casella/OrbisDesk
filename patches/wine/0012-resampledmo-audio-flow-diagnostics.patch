@@ -1,0 +1,73 @@
+resampledmo: log bounded setup, input and output details for audio conversion
+
+On the Hollow Knight Stag ride, the resampler's initial EINVAL is gone, but
+Unity still skips the cinematic. Log the first four successful setups and the
+first eight input/output conversions so the next console run shows whether
+samples reach the resampler and whether it emits decoded audio. Keep the logs
+bounded because this is a shared Wine component.
+
+diff --git a/dlls/resampledmo/resampler.c b/dlls/resampledmo/resampler.c
+index 70deed5..fa2e35e 100644
+--- a/dlls/resampledmo/resampler.c
++++ b/dlls/resampledmo/resampler.c
+@@ -41,6 +41,9 @@
+ WINE_DEFAULT_DEBUG_CHANNEL(dmo);
+ 
+ static const AVRational USER_TIME_BASE_Q = {1, 10000000};
++static LONG logged_resampler_init;
++static LONG logged_resampler_input;
++static LONG logged_resampler_output;
+ 
+ static void clear_dmo_media_type(DMO_MEDIA_TYPE *mt)
+ {
+@@ -255,6 +258,10 @@ static HRESULT resampler_process_frame(struct resampler *impl, AVFrame *input_fr
+         duration = av_rescale(output_frame.nb_samples, 10000000, output_frame.sample_rate);
+     }
+ 
++    if (InterlockedIncrement(&logged_resampler_output) <= 8)
++        WARN("output convert ret %d samples %u pts %I64d duration %I64d.\n",
++                ret, output_frame.nb_samples, resampler_time_to_user(impl, pts), duration);
++
+     if (!output_frame.opaque)
+         av_frame_move_ref(&impl->output_frame, &output_frame);
+     else
+@@ -302,6 +309,7 @@ static HRESULT resampler_process_input(struct resampler *impl, const DMO_OUTPUT_
+     IMFSample *sample;
+     HRESULT hr;
+     int ret;
++    unsigned int input_size;
+ 
+     if (!impl->context)
+         return DMO_E_TYPE_NOT_SET;
+@@ -310,6 +318,7 @@ static HRESULT resampler_process_input(struct resampler *impl, const DMO_OUTPUT_
+ 
+     if (!(buffer = buffer_from_media_buffer(input->pBuffer, AV_BUFFER_FLAG_READONLY)))
+         return E_OUTOFMEMORY;
++    input_size = buffer->size;
+     if ((ret = audio_frame_wrap_buffer(&impl->current_frame, &impl->input_format, buffer)) < 0)
+     {
+         ret = audio_frame_copy_from_buffer(&impl->input_frame, &impl->input_format, buffer);
+@@ -328,6 +337,9 @@ static HRESULT resampler_process_input(struct resampler *impl, const DMO_OUTPUT_
+ 
+     impl->current_frame.pts = resampler_time_from_user(impl, pts);
+     impl->current_frame.duration = resampler_time_from_user(impl, duration);
++    if (InterlockedIncrement(&logged_resampler_input) <= 8)
++        WARN("input samples %u bytes %u pts %I64d duration %I64d.\n",
++                impl->current_frame.nb_samples, input_size, pts, duration);
+     TRACE("input samples %u, time %s, duration %s\n", impl->current_frame.nb_samples,
+             debugstr_avtime(impl->current_frame.pts, impl->time_base),
+             debugstr_avtime(impl->current_frame.duration, impl->time_base));
+@@ -419,6 +431,13 @@ static HRESULT resampler_init(struct resampler *impl)
+ 
+     if ((ret = swr_init(impl->context)) < 0)
+         goto failed;
++    if (InterlockedIncrement(&logged_resampler_init) <= 4)
++        WARN("initialized input tag %#x channels %u mask %#lx rate %lu bits %u, output tag %#x channels %u mask %#lx rate %lu bits %u.\n",
++                impl->input_format.Format.wFormatTag, impl->input_format.Format.nChannels,
++                impl->input_format.dwChannelMask, impl->input_format.Format.nSamplesPerSec,
++                impl->input_format.Format.wBitsPerSample, impl->output_format.Format.wFormatTag,
++                impl->output_format.Format.nChannels, impl->output_format.dwChannelMask,
++                impl->output_format.Format.nSamplesPerSec, impl->output_format.Format.wBitsPerSample);
+     return S_OK;
+ 
+ failed:
