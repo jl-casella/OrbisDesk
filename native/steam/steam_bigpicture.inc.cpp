@@ -3778,7 +3778,6 @@ void DrawTab(Shell& shell) {
           EpicSettingText(&view);
           break;
         case 13:
-        case 13:
           GogSettingText(&view);
           break;
         case 14:
