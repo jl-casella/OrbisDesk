@@ -177,7 +177,6 @@ for name in ('epic_session','epic_library','epic_account','epic_install','epic_l
 for name in GOG_WEB:compile(cxx,src/'web'/(name+'.cpp'),name='web_'+name)
 for name in ('gog_session','gog_library','gog_account','gog_signin','gog_install','gog_redist','gog_details'):
     compile(cxx,ROOT/'native/gog'/(name+'.cpp'),strict=True,extra=('-include',PS4_STAT))
-compile(cxx,ROOT/'native/steam/orbis/storage_none.cpp')
 # OrbisDesk's own sources use the PS4 kernel's struct stat rather than the SDK's layout.
 STAT_FIX=('-include',ROOT/'native/steam/orbis/orbis_stat_fix.h')
 # Publisher accounts use Playden's file-backed Storage API. Compile the pinned Steam host's real
