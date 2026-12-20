@@ -3721,8 +3721,6 @@ void DrawTab(Shell& shell) {
         view.rows.push_back({"Rockstar Games account", RockstarSettingValue(), false, true});
         kinds.push_back(14);
       }
-        kinds.push_back(13);
-      }
       view.rows.push_back({"Steam account", shell.session.account_name.empty() ? "SIGN OUT" : shell.session.account_name, false, false});
       kinds.push_back(4);
       if (shell.set_row >= static_cast<int>(view.rows.size())) shell.set_row = 0;
