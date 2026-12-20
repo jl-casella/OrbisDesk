@@ -1818,8 +1818,9 @@ int main(void)
      * 04.72 (run-0062 of 20261125T025118Z: FDICopy succeeded but extracted nothing, silently; the same MSI and cab install
      * under the host's Wine, 32- and 64-bit): trace+msi and trace+cabinet, about 9000 lines per install, none otherwise.
      * 04.73: the trace (run-0081 of 20261125T104317Z) showed every file extracted and SetFileTime failing (futimens was
-     * an SDK stub, now pw_wine_signals.c); back to warn+msi and warn+cabinet */
-    static char release_log[]="--env=WINEDEBUG=fixme-all,warn+module,warn+msi,warn+cabinet";
+     * an SDK stub, now pw_wine_signals.c); back to warn+msi and warn+cabinet. 08.04's bounded
+     * resampledmo diagnostics use warn+dmo for the Hollow Knight Stag playback trace. */
+    static char release_log[]="--env=WINEDEBUG=fixme-all,warn+module,warn+msi,warn+cabinet,warn+dmo";
     int debug_arg=argc;
     args[argc++]=pw_trace_on()?mesa_log:release_log;
     static char trace_env[]="--env=PW_TRACE=0";
