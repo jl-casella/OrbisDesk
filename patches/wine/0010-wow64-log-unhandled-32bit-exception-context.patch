@@ -1,0 +1,29 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+Subject: wow64: Log context for unhandled 32-bit exceptions
+
+OrbisDesk's 32-bit guest fault tracer does not always run before a second-chance
+exception reaches wow64_NtRaiseException. Preserve the guest exception record
+and register state at this boundary so early startup failures can be mapped to
+the exact PE instruction without requiring a separate debug build.
+
+--- a/dlls/wow64/syscall.c
++++ b/dlls/wow64/syscall.c
+@@ -805,6 +805,18 @@
+     void *context32 = get_ptr( &args );
+     BOOL first_chance = get_ulong( &args );
+ 
++    if (!first_chance && rec32 && context32)
++    {
++        const WOW64_CONTEXT *context = context32;
++        ERR_(seh)("PWWOW exception32 unhandled tid=%04lx code=%#lx flags=%#lx address=%08lx "
++                  "eip=%08lx esp=%08lx ebp=%08lx eax=%08lx ebx=%08lx ecx=%08lx edx=%08lx "
++                  "esi=%08lx edi=%08lx access=%lu target=%08lx\n",
++                  GetCurrentThreadId(), rec32->ExceptionCode, rec32->ExceptionFlags, rec32->ExceptionAddress,
++                  context->Eip, context->Esp, context->Ebp, context->Eax, context->Ebx, context->Ecx, context->Edx,
++                  context->Esi, context->Edi,
++                  rec32->NumberParameters > 0 ? rec32->ExceptionInformation[0] : 0,
++                  rec32->NumberParameters > 1 ? rec32->ExceptionInformation[1] : 0);
++    }
+     pBTCpuSetContext( GetCurrentThread(), GetCurrentProcess(), NULL, context32 );
+     raise_exception( rec32, context32, first_chance, exception_record_32to64( rec32 ));
+     return STATUS_SUCCESS;
