@@ -807,8 +807,8 @@ static WCHAR *launcher_environment(DWORD launcher_pid, const WCHAR *launcher_ima
     source = GetEnvironmentStringsW();
     if (!source) return NULL;
     for (entry = source; *entry; entry += wcslen(entry) + 1)
-        if (_wcsnicmp(entry, pid_prefix, ARRAY_SIZE(pid_prefix) - 1) &&
-            _wcsnicmp(entry, image_prefix, ARRAY_SIZE(image_prefix) - 1))
+        if (_wcsnicmp(entry, pid_prefix, PW_ARRAY_SIZE(pid_prefix) - 1) &&
+            _wcsnicmp(entry, image_prefix, PW_ARRAY_SIZE(image_prefix) - 1))
             ++count;
     entries = HeapAlloc(GetProcessHeap(), 0, count * sizeof(*entries));
     if (!entries) {
@@ -817,8 +817,8 @@ static WCHAR *launcher_environment(DWORD launcher_pid, const WCHAR *launcher_ima
     }
     i = 0;
     for (entry = source; *entry; entry += wcslen(entry) + 1)
-        if (_wcsnicmp(entry, pid_prefix, ARRAY_SIZE(pid_prefix) - 1) &&
-            _wcsnicmp(entry, image_prefix, ARRAY_SIZE(image_prefix) - 1))
+        if (_wcsnicmp(entry, pid_prefix, PW_ARRAY_SIZE(pid_prefix) - 1) &&
+            _wcsnicmp(entry, image_prefix, PW_ARRAY_SIZE(image_prefix) - 1))
             entries[i++] = entry;
     entries[i++] = pid_entry;
     entries[i++] = image_entry;
