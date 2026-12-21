@@ -355,6 +355,9 @@ replace('process','''        if (!helper) pw_hw_switch_program( image, command )
                 for (; child && *child && count < 8; child += len + 1)
                 {
                     BOOL keep = TRUE;
+                    BOOL launcher_identity =
+                        !wcsncmp( child, L"PW_LAUNCHER_PID=", ARRAY_SIZE(L"PW_LAUNCHER_PID=") - 1 ) ||
+                        !wcsncmp( child, L"PW_LAUNCHER_IMAGE=", ARRAY_SIZE(L"PW_LAUNCHER_IMAGE=") - 1 );
 
                     len = wcslen( child );
                     for (k = 0; k < ARRAY_SIZE(skip) && keep; k++)
@@ -362,10 +365,15 @@ replace('process','''        if (!helper) pw_hw_switch_program( image, command )
                         const char *p = skip[k];
                         const WCHAR *c = child;
                         while (*p && *c && ((*c >= 'a' && *c <= 'z') ? *c - 32 : *c) == (WCHAR)*p) { p++; c++; }
-                        if (!*p) keep = FALSE;
+                        /* W303 (GTA IV, run-0733 -> run-0734): preserve only the two
+                         * game-scoped helper identity values across the 32-bit relaunch. */
+                        if (!*p && !(launcher_identity && k == 5)) keep = FALSE;
                     }
                     for (n = 0; n < len && keep; n++) if (child[n] < 32 || child[n] >= 128) keep = FALSE;
-                    for (own = own_env; keep && own && *own; own += wcslen( own ) + 1)
+                    /* These values were set in the starter process before CreateProcess, so they
+                     * are equal in the child's environment by design. Keep them anyway: the new
+                     * OrbisDesk run needs them to expose the still-running helper to this game. */
+                    for (own = own_env; keep && !launcher_identity && own && *own; own += wcslen( own ) + 1)
                     {
                         for (m = 0; own[m] && own[m] == child[m]; m++);
                         if (!own[m] && !child[m]) keep = FALSE;
