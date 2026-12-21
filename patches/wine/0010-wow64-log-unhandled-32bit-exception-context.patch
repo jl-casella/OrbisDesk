@@ -8,13 +8,14 @@ the exact PE instruction without requiring a separate debug build.
 
 --- a/dlls/wow64/syscall.c
 +++ b/dlls/wow64/syscall.c
-@@ -805,6 +805,32 @@
+@@ -805,6 +805,33 @@
      void *context32 = get_ptr( &args );
      BOOL first_chance = get_ulong( &args );
  
 +    if (!first_chance && rec32 && context32)
 +    {
 +        const WOW64_CONTEXT *context = context32;
++        extern BOOL pw_wow64_world;
 +        if (pw_wow64_world)
 +            ERR("PWWOW fault syscall_thunk tid=%04lx teb64=%p wow_offset=%#lx teb32=%p stored=%#lx bop=%p\n",
 +                GetCurrentThreadId(), NtCurrentTeb(), NtCurrentTeb()->WowTebOffset, NtCurrentTeb32(),
