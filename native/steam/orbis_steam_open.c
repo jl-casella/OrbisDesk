@@ -794,7 +794,7 @@ static WCHAR *launcher_environment(DWORD launcher_pid, const WCHAR *launcher_ima
 {
     static const WCHAR pid_prefix[] = L"PW_LAUNCHER_PID=";
     static const WCHAR image_prefix[] = L"PW_LAUNCHER_IMAGE=";
-    WCHAR pid_entry[48], image_entry[MAX_PATH * 2 + ARRAY_SIZE(image_prefix)];
+    WCHAR pid_entry[48], image_entry[MAX_PATH * 2 + ARRAYSIZE(image_prefix)];
     LPWCH source;
     const WCHAR *entry;
     const WCHAR **entries;
