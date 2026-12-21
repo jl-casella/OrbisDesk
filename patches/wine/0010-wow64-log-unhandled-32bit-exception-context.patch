@@ -43,7 +43,8 @@ the exact PE instruction without requiring a separate debug build.
      raise_exception( rec32, context32, first_chance, exception_record_32to64( rec32 ));
      return STATUS_SUCCESS;
 
-@@ -1070,5 +1096,9 @@
+ 
+@@ -1070,5 +1096,12 @@
  static void thread_init(void)
  {
      NtCurrentTeb32()->WOW32Reserved = PtrToUlong( pBTCpuGetBopCode() );
@@ -53,3 +54,12 @@ the exact PE instruction without requiring a separate debug build.
 +            pBTCpuGetBopCode(), NtCurrentTeb32()->WOW32Reserved, wow64info->CpuFlags);
      NtCurrentTeb()->TlsSlots[WOW64_TLS_WOW64INFO] = wow64info;
      if (pBTCpuThreadInit) pBTCpuThreadInit();
++    if (pw_wow64_world)
++        ERR("PWWOW syscall_thunk_after_cpu_init thread=%04lx teb32=%p stored=%#lx bop=%p\n",
++            GetCurrentThreadId(), NtCurrentTeb32(), NtCurrentTeb32()->WOW32Reserved, pBTCpuGetBopCode());
+@@ -1491,2 +1525,5 @@ void WINAPI Wow64LdrpInitialize( CONTEXT *context )
+     thread_init();
++    if (pw_wow64_world)
++        ERR("PWWOW syscall_thunk_before_guest thread=%04lx teb32=%p stored=%#lx bop=%p\n",
++            GetCurrentThreadId(), NtCurrentTeb32(), NtCurrentTeb32()->WOW32Reserved, pBTCpuGetBopCode());
+     cpu_simulate();

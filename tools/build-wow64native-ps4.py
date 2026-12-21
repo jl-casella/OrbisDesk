@@ -391,6 +391,20 @@ static void pw_wow64_fatal( NTSTATUS status )
         if (pw_traced())  /* alpha-1 */
             ERR( "PWWOW wow64 thread_init thread=%04lx\\n", HandleToULong( NtCurrentTeb()->ClientId.UniqueThread ) );  /* W236 */
     }'''),
+    ('''    if (pBTCpuThreadInit) pBTCpuThreadInit();
+''','''    if (pBTCpuThreadInit) pBTCpuThreadInit();
+    if (pw_wow64_world)
+        ERR( "PWWOW syscall_thunk_after_cpu_init thread=%04lx teb32=%p stored=%#lx bop=%p\\n",
+             GetCurrentThreadId(), NtCurrentTeb32(), NtCurrentTeb32()->WOW32Reserved, pBTCpuGetBopCode() );
+'''),
+    ('''    thread_init();
+    cpu_simulate();
+''','''    thread_init();
+    if (pw_wow64_world)
+        ERR( "PWWOW syscall_thunk_before_guest thread=%04lx teb32=%p stored=%#lx bop=%p\\n",
+             GetCurrentThreadId(), NtCurrentTeb32(), NtCurrentTeb32()->WOW32Reserved, pBTCpuGetBopCode() );
+    cpu_simulate();
+'''),
     # W236 (W235 run-0003.log: 207 nested c0000005 at wow64+0x11ACD): an exception whose 32-bit context has no
     # stack (esp 0) cannot reach 32-bit code; in the world it ends that thread instead of faulting again.
     ('''void WINAPI Wow64PassExceptionToGuest( EXCEPTION_POINTERS *ptrs )
