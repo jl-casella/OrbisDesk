@@ -8,13 +8,17 @@ the exact PE instruction without requiring a separate debug build.
 
 --- a/dlls/wow64/syscall.c
 +++ b/dlls/wow64/syscall.c
-@@ -805,6 +805,28 @@
+@@ -805,6 +805,32 @@
      void *context32 = get_ptr( &args );
      BOOL first_chance = get_ulong( &args );
  
 +    if (!first_chance && rec32 && context32)
 +    {
 +        const WOW64_CONTEXT *context = context32;
++        if (pw_wow64_world)
++            ERR("PWWOW fault syscall_thunk tid=%04lx teb64=%p wow_offset=%#lx teb32=%p stored=%#lx bop=%p\n",
++                GetCurrentThreadId(), NtCurrentTeb(), NtCurrentTeb()->WowTebOffset, NtCurrentTeb32(),
++                NtCurrentTeb32()->WOW32Reserved, pBTCpuGetBopCode());
 +        ERR("PWWOW exception32 unhandled tid=%04lx code=%#lx flags=%#lx address=%08lx "
 +                  "eip=%08lx esp=%08lx ebp=%08lx eax=%08lx ebx=%08lx ecx=%08lx edx=%08lx "
 +                  "esi=%08lx edi=%08lx access=%lu target=%08lx\n",
@@ -37,3 +41,14 @@ the exact PE instruction without requiring a separate debug build.
      pBTCpuSetContext( GetCurrentThread(), GetCurrentProcess(), NULL, context32 );
      raise_exception( rec32, context32, first_chance, exception_record_32to64( rec32 ));
      return STATUS_SUCCESS;
+
+@@ -1070,5 +1096,9 @@
+ static void thread_init(void)
+ {
+     NtCurrentTeb32()->WOW32Reserved = PtrToUlong( pBTCpuGetBopCode() );
++    if (pw_wow64_world)
++        ERR("PWWOW syscall_thunk thread=%04lx teb64=%p wow_offset=%#lx teb32=%p bop=%p stored=%#lx flags=%#lx\n",
++            GetCurrentThreadId(), NtCurrentTeb(), NtCurrentTeb()->WowTebOffset, NtCurrentTeb32(),
++            pBTCpuGetBopCode(), NtCurrentTeb32()->WOW32Reserved, wow64info->CpuFlags);
+     NtCurrentTeb()->TlsSlots[WOW64_TLS_WOW64INFO] = wow64info;
+     if (pBTCpuThreadInit) pBTCpuThreadInit();
