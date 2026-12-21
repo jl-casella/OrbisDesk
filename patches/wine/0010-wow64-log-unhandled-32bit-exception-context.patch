@@ -15,7 +15,7 @@ the exact PE instruction without requiring a separate debug build.
 +    if (!first_chance && rec32 && context32)
 +    {
 +        const WOW64_CONTEXT *context = context32;
-+        ERR_(seh)("PWWOW exception32 unhandled tid=%04lx code=%#lx flags=%#lx address=%08lx "
++        ERR("PWWOW exception32 unhandled tid=%04lx code=%#lx flags=%#lx address=%08lx "
 +                  "eip=%08lx esp=%08lx ebp=%08lx eax=%08lx ebx=%08lx ecx=%08lx edx=%08lx "
 +                  "esi=%08lx edi=%08lx access=%lu target=%08lx\n",
 +                  GetCurrentThreadId(), rec32->ExceptionCode, rec32->ExceptionFlags, rec32->ExceptionAddress,
