@@ -8,7 +8,7 @@ the exact PE instruction without requiring a separate debug build.
 
 --- a/dlls/wow64/syscall.c
 +++ b/dlls/wow64/syscall.c
-@@ -805,6 +805,18 @@
+@@ -805,6 +805,28 @@
      void *context32 = get_ptr( &args );
      BOOL first_chance = get_ulong( &args );
  
@@ -23,6 +23,16 @@ the exact PE instruction without requiring a separate debug build.
 +                  context->Esi, context->Edi,
 +                  rec32->NumberParameters > 0 ? rec32->ExceptionInformation[0] : 0,
 +                  rec32->NumberParameters > 1 ? rec32->ExceptionInformation[1] : 0);
++        {
++            ULONG stack[12] = {0};
++            SIZE_T bytes_read = 0;
++            NTSTATUS status = NtReadVirtualMemory( GetCurrentProcess(), (void *)(ULONG_PTR)context->Esp,
++                                                   stack, sizeof(stack), &bytes_read );
++            ERR("PWWOW exception32 stack tid=%04lx status=%#lx bytes=%lu words=%08lx,%08lx,%08lx,%08lx,"
++                "%08lx,%08lx,%08lx,%08lx,%08lx,%08lx,%08lx,%08lx\n", GetCurrentThreadId(), status,
++                (ULONG)bytes_read, stack[0], stack[1], stack[2], stack[3], stack[4], stack[5], stack[6],
++                stack[7], stack[8], stack[9], stack[10], stack[11]);
++        }
 +    }
      pBTCpuSetContext( GetCurrentThread(), GetCurrentProcess(), NULL, context32 );
      raise_exception( rec32, context32, first_chance, exception_record_32to64( rec32 ));
