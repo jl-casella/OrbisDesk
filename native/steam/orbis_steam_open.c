@@ -783,8 +783,68 @@ static void wait_pumping(HANDLE handle, DWORD time_ms);
 static int game_processes(char *first, size_t size);
 static void wait_for_game(unsigned long app, int baseline);
 
+static int compare_environment_entries(const void *left, const void *right)
+{
+    const WCHAR *const *a = left, *const *b = right;
+    return _wcsicmp(*a, *b);
+}
+
+/* Build a child environment from the current environment, replacing the two scoped launcher values. */
+static WCHAR *launcher_environment(DWORD launcher_pid, const WCHAR *launcher_image)
+{
+    static const WCHAR pid_prefix[] = L"PW_LAUNCHER_PID=";
+    static const WCHAR image_prefix[] = L"PW_LAUNCHER_IMAGE=";
+    WCHAR pid_entry[48], image_entry[MAX_PATH * 2 + ARRAY_SIZE(image_prefix)];
+    LPWCH source;
+    const WCHAR *entry;
+    const WCHAR **entries;
+    size_t count = 2, chars = 1, i;
+    WCHAR *block, *out;
+
+    if (swprintf(pid_entry, PW_ARRAY_SIZE(pid_entry), L"%ls%lu", pid_prefix, launcher_pid) < 0 ||
+        swprintf(image_entry, PW_ARRAY_SIZE(image_entry), L"%ls%ls", image_prefix, launcher_image) < 0)
+        return NULL;
+    source = GetEnvironmentStringsW();
+    if (!source) return NULL;
+    for (entry = source; *entry; entry += wcslen(entry) + 1)
+        if (_wcsnicmp(entry, pid_prefix, ARRAY_SIZE(pid_prefix) - 1) &&
+            _wcsnicmp(entry, image_prefix, ARRAY_SIZE(image_prefix) - 1))
+            ++count;
+    entries = HeapAlloc(GetProcessHeap(), 0, count * sizeof(*entries));
+    if (!entries) {
+        FreeEnvironmentStringsW(source);
+        return NULL;
+    }
+    i = 0;
+    for (entry = source; *entry; entry += wcslen(entry) + 1)
+        if (_wcsnicmp(entry, pid_prefix, ARRAY_SIZE(pid_prefix) - 1) &&
+            _wcsnicmp(entry, image_prefix, ARRAY_SIZE(image_prefix) - 1))
+            entries[i++] = entry;
+    entries[i++] = pid_entry;
+    entries[i++] = image_entry;
+    qsort(entries, i, sizeof(*entries), compare_environment_entries);
+    for (count = 0; count < i; ++count) chars += wcslen(entries[count]) + 1;
+    block = HeapAlloc(GetProcessHeap(), 0, chars * sizeof(*block));
+    if (!block) {
+        HeapFree(GetProcessHeap(), 0, entries);
+        FreeEnvironmentStringsW(source);
+        return NULL;
+    }
+    out = block;
+    for (count = 0; count < i; ++count) {
+        const size_t length = wcslen(entries[count]) + 1;
+        memcpy(out, entries[count], length * sizeof(*out));
+        out += length;
+    }
+    *out = 0;
+    HeapFree(GetProcessHeap(), 0, entries);
+    FreeEnvironmentStringsW(source);
+    return block;
+}
+
 /* plan's command line and `extra`, started with CreateProcessW into started_process: 0, or the error */
-static DWORD create_plan_process(const char *image, const char *command, const char *directory, const char *extra)
+static DWORD create_plan_process(const char *image, const char *command, const char *directory, const char *extra,
+                                 DWORD launcher_pid, const WCHAR *launcher_image)
 {
     const int args = extra && extra[0];
     char line[4096];
@@ -799,11 +859,17 @@ static DWORD create_plan_process(const char *image, const char *command, const c
     si.cb = sizeof(si);
     PROCESS_INFORMATION pi;
     memset(&pi, 0, sizeof(pi));
-    if (!CreateProcessW(wide_image, wide_command, NULL, NULL, FALSE, 0, NULL, wide_directory[0] ? wide_directory : NULL,
+    WCHAR *environment = launcher_pid ? launcher_environment(launcher_pid, launcher_image) : NULL;
+    if (launcher_pid && !environment) return ERROR_NOT_ENOUGH_MEMORY;
+    if (!CreateProcessW(wide_image, wide_command, NULL, NULL, FALSE,
+                        launcher_pid ? CREATE_UNICODE_ENVIRONMENT : 0, environment,
+                        wide_directory[0] ? wide_directory : NULL,
                         &si, &pi)) {
         const DWORD error = GetLastError();
+        if (environment) HeapFree(GetProcessHeap(), 0, environment);
         return error ? error : ERROR_GEN_FAILURE;
     }
+    if (environment) HeapFree(GetProcessHeap(), 0, environment);
     CloseHandle(pi.hThread);
     started_process = pi.hProcess;
     return 0;
@@ -1317,7 +1383,7 @@ static int start_plan(const char *how, unsigned long app, const char *extra, int
     DWORD helper_pid = 0;
     int baseline = 0;
     if (helper_image[0]) {
-        WCHAR ready_wide[MAX_PATH * 3], helper_wide[MAX_PATH * 3], credential_wide[MAX_PATH * 3], pid_text[16];
+        WCHAR ready_wide[MAX_PATH * 3], helper_wide[MAX_PATH * 3], credential_wide[MAX_PATH * 3];
         DWORD timeout = helper_wait_text[0] ? (DWORD)strtoul(helper_wait_text, NULL, 10) : 90;
         if (!timeout || timeout > 180 ||
             !MultiByteToWideChar(CP_UTF8, 0, helper_image, -1, helper_wide, PW_ARRAY_SIZE(helper_wide)) ||
@@ -1354,18 +1420,7 @@ static int start_plan(const char *how, unsigned long app, const char *extra, int
             show_utf8("OrbisDesk could not monitor the Rockstar launcher helper.", MB_ICONERROR);
             return 1;
         }
-        struct saved_wide_env saved_pid, saved_image;
-        save_wide_env(L"PW_LAUNCHER_PID", &saved_pid);
-        save_wide_env(L"PW_LAUNCHER_IMAGE", &saved_image);
-        swprintf(pid_text, PW_ARRAY_SIZE(pid_text), L"%lu", helper_pid);
-        DWORD error = ERROR_SUCCESS;
-        if (!SetEnvironmentVariableW(L"PW_LAUNCHER_PID", pid_text) ||
-            !SetEnvironmentVariableW(L"PW_LAUNCHER_IMAGE", helper_wide))
-            error = GetLastError() ? GetLastError() : ERROR_ENVVAR_NOT_FOUND;
-        else
-            error = create_plan_process(image, command, directory, extra);
-        restore_wide_env(L"PW_LAUNCHER_PID", &saved_pid);
-        restore_wide_env(L"PW_LAUNCHER_IMAGE", &saved_image);
+        DWORD error = create_plan_process(image, command, directory, extra, helper_pid, helper_wide);
         if (error) {
             stop_rockstar_helper(helper_process);
             launcher_process_id = 0;
@@ -1388,7 +1443,7 @@ static int start_plan(const char *how, unsigned long app, const char *extra, int
         DeleteFileW(credential_wide);
         return 0;
     }
-    const DWORD error = create_plan_process(image, command, directory, extra);
+    const DWORD error = create_plan_process(image, command, directory, extra, 0, NULL);
     report_run(how, app, args, "ok", !error, error);
     if (error) {
         if (error == ERROR_INVALID_DATA) return 1;
