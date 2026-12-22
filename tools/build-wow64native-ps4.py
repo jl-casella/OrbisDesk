@@ -159,6 +159,48 @@ void * WINAPI pw_native_prepare_simulate(void)
 '''),
     ('        NtTerminateProcess(GetCurrentProcess(), status);\n        RtlRaiseStatus(status);\n',
      '        pw_end_after_failure(status);\n        RtlRaiseStatus(status);\n'),
+    # OrbisDesk B1: the custom 32-bit world launch can allocate/reset the guest TEB after wow64.dll's
+    # process_init. Set the syscall gate at the last point before entering native 32-bit execution.
+    ('''    return (void *)(ULONG_PTR)params.state;
+}''',
+     '''    {
+        TEB *teb = NtCurrentTeb();
+        if (teb->WowTebOffset)
+        {
+            TEB32 *guest_teb = (TEB32 *)((char *)teb + teb->WowTebOffset);
+            ULONG previous = guest_teb->WOW32Reserved;
+            ULONG gate = PtrToUlong( &((struct thunk_opcodes *)code_buffer)->syscall_thunk );
+            static LONG logged;
+
+            guest_teb->WOW32Reserved = gate;
+            if (InterlockedIncrement( &logged ) <= 8)
+                WINE_MESSAGE( "PWNATIVE world_gate_ready tid=%lu teb=%p gate=%08lx previous=%08lx\\n",
+                              HandleToULong( teb->ClientId.UniqueThread ), guest_teb, gate, previous );
+        }
+    }
+    return (void *)(ULONG_PTR)params.state;
+}
+
+static void pw_native_set_world_syscall_gate(void)
+{
+    TEB *teb = NtCurrentTeb();
+    if (teb->WowTebOffset)
+    {
+        TEB32 *guest_teb = (TEB32 *)((char *)teb + teb->WowTebOffset);
+        ULONG previous = guest_teb->WOW32Reserved;
+        ULONG gate = PtrToUlong( &((struct thunk_opcodes *)code_buffer)->syscall_thunk );
+        guest_teb->WOW32Reserved = gate;
+        WINE_MESSAGE( "PWNATIVE world_gate_final tid=%lu teb=%p gate=%08lx previous=%08lx\\n",
+                      HandleToULong( teb->ClientId.UniqueThread ), guest_teb, gate, previous );
+    }
+}'''),
+    # Reassert after the native context setup, immediately before entering guest compatibility mode.
+    ('                   "movl ss32_sel(%rip),%eax\\n\\t"   /* context->SegSs */\\n                   "jmp syscall_32to64_return\\n" )\\n',
+     '                   "movl ss32_sel(%rip),%eax\\n\\t"   /* context->SegSs */\\n'
+     '                   "subq $0x20,%rsp\\n\\t"\\n'
+     '                   "call " __ASM_NAME("pw_native_set_world_syscall_gate") "\\n\\t"\\n'
+     '                   "addq $0x20,%rsp\\n\\t"\\n'
+     '                   "jmp syscall_32to64_return\\n" )\\n'),
     # NFS MW (06.26): a 32-bit thread's first x87/SSE state was the FXSAVE of whatever the 64-bit side had left
     # in this thread (W262 "first state"), sticky exception flags included; NFS MW then unmasks exceptions with
     # _controlfp and its next x87 instruction traps on a stale invalid-operation flag. Windows starts a thread
@@ -337,7 +379,13 @@ adaptations.append(adapt(WINE/'dlls/wow64/syscall.c',syscall_c,[
     /* OrbisDesk B1 launches its first 32-bit world thread directly instead of through
      * Wow64LdrpInitialize(), so Wine's thread_init() never fills this syscall gate. Keep
      * the custom world thread's TEB in sync with ntdll's dispatcher before guest code runs. */
-    if (pw_wow64_world) NtCurrentTeb32()->WOW32Reserved = *p__wine_syscall_dispatcher;'''),
+    if (pw_wow64_world)
+    {
+        NtCurrentTeb32()->WOW32Reserved = *p__wine_syscall_dispatcher;
+        ERR( "PWWOW world_gate_init thread=%04lx teb32=%p dispatcher=%08lx wow32=%08lx\\n",
+             HandleToULong( NtCurrentTeb()->ClientId.UniqueThread ), NtCurrentTeb32(),
+             *p__wine_syscall_dispatcher, NtCurrentTeb32()->WOW32Reserved );
+    }'''),
     ('#undef GET_PTR\n','#undef GET_CPU_PTRS\n#undef GET_PTR\n'),
     # B1 (pe32-en-explorer-plan.md P4): 32-bit threads of a 64-bit process (explorer's 32-bit guests).
     # The process's machine is AMD64 there, so the emulated one is i386 for a WoW64 thread; a failure
