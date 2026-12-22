@@ -822,8 +822,115 @@ adaptations.append(adapt(WINE/'dlls/wow64/sync.c',sync_c,[
      '    NTSTATUS status;\n\n'
      '    if (pw_wow64_yield( &status )) return status;\n'
      '    return NtYieldExecution();')]))
+# OrbisDesk 07.19 (07.18 winhttp_probe3: select() -> WSAEINVAL in the 32-bit world): wow64's file.c
+file_c=work/'src/file.c'
+afd_poll='''/* OrbisDesk 07.19: wineserver reads IOCTL_AFD_POLL in the layout of the process's machine (server/sock.c). In a
+ * 64-bit process with 32-bit guests (pw_wow64_world) that is the 64-bit layout, while 32-bit ws2_32 sends the 32-bit
+ * one: every select() and WSAPoll() failed with WSAEINVAL (07.18: WinHTTP's connect, error 12029, so the Rockstar
+ * helper could not sign in). The request goes over in the 64-bit layout and the result comes back in the 32-bit one.
+ * Only for calls without an APC; the wait for a pending poll happens here, as ws2_32's own select() waits. */
+extern BOOL pw_wow64_world;  /* OrbisDesk B1, syscall.c */
+#define PW_IOCTL_AFD_POLL CTL_CODE(FILE_DEVICE_BEEP, 0x809, METHOD_BUFFERED, FILE_ANY_ACCESS)
+#include <pshpack4.h>
+struct pw_afd_poll32 { LONGLONG timeout; ULONG count; BOOLEAN exclusive; BOOLEAN padding[3];
+                       struct { ULONG socket; int flags; int status; } sockets[1]; };
+struct pw_afd_poll64 { LONGLONG timeout; ULONG count; BOOLEAN exclusive; BOOLEAN padding[3];
+                       struct { ULONGLONG socket; int flags; int status; } sockets[1]; };
+#include <poppack.h>
+
+static BOOL pw_afd_poll32( HANDLE handle, HANDLE event, IO_STATUS_BLOCK32 *io32, const void *in_buf, ULONG in_len,
+                           void *out_buf, ULONG out_len, NTSTATUS *ret )
+{
+    const struct pw_afd_poll32 *in32 = in_buf;
+    struct pw_afd_poll32 *out32 = out_buf;
+    struct pw_afd_poll64 *params;
+    IO_STATUS_BLOCK io;
+    HANDLE wait;
+    ULONG count, size, i;
+    NTSTATUS status;
+
+    if (!in32 || in_len < offsetof( struct pw_afd_poll32, sockets[0] )) return FALSE;
+    count = in32->count;
+    if (count > 0x10000 || in_len < offsetof( struct pw_afd_poll32, sockets[count] )) return FALSE;
+    size = offsetof( struct pw_afd_poll64, sockets[count] );
+    if (!(params = RtlAllocateHeap( GetProcessHeap(), HEAP_ZERO_MEMORY, max( size, sizeof(*params) ) )))
+    {
+        *ret = STATUS_NO_MEMORY;
+        return TRUE;
+    }
+    params->timeout = in32->timeout;
+    params->count = count;
+    params->exclusive = in32->exclusive;
+    for (i = 0; i < count; i++)
+    {
+        params->sockets[i].socket = in32->sockets[i].socket;
+        params->sockets[i].flags = in32->sockets[i].flags;
+        params->sockets[i].status = in32->sockets[i].status;
+    }
+    if ((status = NtCreateEvent( &wait, EVENT_ALL_ACCESS, NULL, NotificationEvent, FALSE )))
+    {
+        RtlFreeHeap( GetProcessHeap(), 0, params );
+        *ret = status;
+        return TRUE;
+    }
+    io.Status = STATUS_PENDING;
+    io.Information = 0;
+    status = NtDeviceIoControlFile( handle, wait, NULL, NULL, &io, PW_IOCTL_AFD_POLL, params, size, params, size );
+    if (status == STATUS_PENDING)
+    {
+        NtWaitForSingleObject( wait, FALSE, NULL );
+        status = io.Status;
+    }
+    NtClose( wait );
+    if (!status)
+    {
+        count = params->count;
+        if (!out32 || count > 0x10000 || out_len < offsetof( struct pw_afd_poll32, sockets[count] ))
+            status = STATUS_BUFFER_TOO_SMALL;
+        else
+        {
+            out32->timeout = params->timeout;
+            out32->count = count;
+            out32->exclusive = params->exclusive;
+            for (i = 0; i < count; i++)
+            {
+                out32->sockets[i].socket = (ULONG)params->sockets[i].socket;
+                out32->sockets[i].flags = params->sockets[i].flags;
+                out32->sockets[i].status = params->sockets[i].status;
+            }
+            io.Information = offsetof( struct pw_afd_poll32, sockets[count] );
+        }
+    }
+    RtlFreeHeap( GetProcessHeap(), 0, params );
+    io.Status = status;
+    if (io32) put_iosb( io32, &io );
+    if (event) NtSetEvent( event, NULL );
+    *ret = status;
+    return TRUE;
+}
+
+
+/**********************************************************************
+ *           wow64_NtDeviceIoControlFile
+ */'''
+adaptations.append(adapt(WINE/'dlls/wow64/file.c',file_c,[
+    ('''/**********************************************************************
+ *           wow64_NtDeviceIoControlFile
+ */''',afd_poll),
+    ('''    IO_STATUS_BLOCK io;
+    NTSTATUS status;
+
+    status = NtDeviceIoControlFile( handle, event, apc_32to64( apc ), apc_param_32to64( apc, apc_param ),''',
+     '''    IO_STATUS_BLOCK io;
+    NTSTATUS status;
+
+    if (pw_wow64_world && code == PW_IOCTL_AFD_POLL && !apc &&
+        pw_afd_poll32( handle, event, io32, in_buf, in_len, out_buf, out_len, &status ))
+        return status;
+    status = NtDeviceIoControlFile( handle, event, apc_32to64( apc ), apc_param_32to64( apc, apc_param ),''')]))
 recipe=subprocess.check_output(['make','-n','-W','../../source/dlls/wow64/syscall.c','-W','../../source/dlls/wow64/process.c',
                                 '-W','../../source/dlls/wow64/sync.c',
+                                '-W','../../source/dlls/wow64/file.c',
                                 '-W','../../source/dlls/wow64/system.c',
                                 'dlls/wow64/x86_64-windows/wow64.dll'],
                                cwd=HOST,text=True).replace('\\\n',' ').splitlines()
@@ -840,6 +947,9 @@ run([str(work/'pe/system.o') if arg=='dlls/wow64/x86_64-windows/system.o' else
 sync_line=next(line for line in recipe if 'dlls/wow64/x86_64-windows/sync.o' in line and ' -c ' in line)
 run([str(work/'pe/sync.o') if arg=='dlls/wow64/x86_64-windows/sync.o' else
      str(sync_c) if arg.endswith('dlls/wow64/sync.c') else arg for arg in shlex.split(sync_line)],cwd=HOST)
+file_line=next(line for line in recipe if 'dlls/wow64/x86_64-windows/file.o' in line and ' -c ' in line)
+run([str(work/'pe/file.o') if arg=='dlls/wow64/x86_64-windows/file.o' else
+     str(file_c) if arg.endswith('dlls/wow64/file.c') else arg for arg in shlex.split(file_line)],cwd=HOST)
 link_line=next(line for line in recipe if 'winegcc' in line and 'wow64.dll' in line)
 wow64=out/'x86_64-windows/wow64.dll'
 link_args=[str(wow64) if arg=='dlls/wow64/x86_64-windows/wow64.dll' else
@@ -847,6 +957,7 @@ link_args=[str(wow64) if arg=='dlls/wow64/x86_64-windows/wow64.dll' else
            str(work/'pe/process.o') if arg=='dlls/wow64/x86_64-windows/process.o' else
            str(work/'pe/system.o') if arg=='dlls/wow64/x86_64-windows/system.o' else arg for arg in shlex.split(link_line)]
 link_args=[str(work/'pe/sync.o') if arg=='dlls/wow64/x86_64-windows/sync.o' else arg for arg in link_args]
+link_args=[str(work/'pe/file.o') if arg=='dlls/wow64/x86_64-windows/file.o' else arg for arg in link_args]
 run(link_args,cwd=HOST)
 
 # B1 (pe32-en-explorer-plan.md P4): wow64win.dll leaves the 64-bit PEB's callback table to 64-bit user32 in a
