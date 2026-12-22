@@ -3637,7 +3637,54 @@ revise('kernelbase','process','''    if (!(guest = RtlAllocateHeap( GetProcessHe
             ERR( "PWGUEST launcher_identity app=%s pid=%lu image=%s\\n", debugstr_w(app_name),
                  guest->launcher_pid, debugstr_w(guest->launcher_image) );
         }
-    }''',
+    }
+#ifndef _WIN64
+    /* 07.17 (07.16 run-0842, GTA IV): MTLX.dll names the Rockstar launcher pipe after the process's main module, read
+     * from the loader rather than through an API: orbis32host.exe made it ORBIS32HOST_Pipe while the helper serves
+     * GTAIV_Pipe. A game started beside a launcher gets its own name as the 32-bit world's main module (the loader's
+     * first entry and the PEB image path); the next game started here gets orbis32host's names back. */
+    {
+        static UNICODE_STRING host_full, host_base, host_path;
+        static WCHAR *names;
+        PEB *peb = NtCurrentTeb()->Peb;
+        LDR_DATA_TABLE_ENTRY *main_module = CONTAINING_RECORD( peb->LdrData->InLoadOrderModuleList.Flink,
+                                                               LDR_DATA_TABLE_ENTRY, InLoadOrderLinks );
+        const WCHAR *base = app_name, *p;
+        size_t length = lstrlenW( app_name );
+        WCHAR *copy = NULL;
+        ULONG_PTR magic;
+
+        for (p = app_name; *p; p++) if (*p == '\\\\' || *p == '/') base = p + 1;
+        if (guest->launcher_pid && length < 0x7fff &&
+            (copy = RtlAllocateHeap( GetProcessHeap(), 0, (length + 1) * sizeof(WCHAR) )))
+            memcpy( copy, app_name, (length + 1) * sizeof(WCHAR) );
+        LdrLockLoaderLock( 0, NULL, &magic );
+        if (names)
+        {
+            main_module->FullDllName = host_full;
+            main_module->BaseDllName = host_base;
+            peb->ProcessParameters->ImagePathName = host_path;
+            RtlFreeHeap( GetProcessHeap(), 0, names );
+            names = NULL;
+        }
+        if (copy)
+        {
+            host_full = main_module->FullDllName;
+            host_base = main_module->BaseDllName;
+            host_path = peb->ProcessParameters->ImagePathName;
+            names = copy;
+            main_module->FullDllName.Buffer = copy;
+            main_module->FullDllName.Length = length * sizeof(WCHAR);
+            main_module->FullDllName.MaximumLength = (length + 1) * sizeof(WCHAR);
+            main_module->BaseDllName.Buffer = copy + (base - app_name);
+            main_module->BaseDllName.Length = (length - (base - app_name)) * sizeof(WCHAR);
+            main_module->BaseDllName.MaximumLength = main_module->BaseDllName.Length + sizeof(WCHAR);
+            peb->ProcessParameters->ImagePathName = main_module->FullDllName;
+        }
+        LdrUnlockLoaderLock( 0, magic );
+        if (copy) ERR( "PWGUEST main_module_name %s (beside launcher pid %lu)\\n", debugstr_w(copy), guest->launcher_pid );
+    }
+#endif''',
        'Copy the separate launcher identity into only the matching game guest.')
 revise('kernelbase','process','''    ps4_guest_note_modules( guest );  /* W208 */''','''    ps4_guest_note_modules( guest );  /* W208 */
     guest->ended = CreateEventW( NULL, TRUE, FALSE, NULL );  /* W210 */''','The end of a guest, as an event (W210).')
