@@ -112,6 +112,11 @@ static inline ULONG ps4_guest_memory_mark( struct ps4_guest *guest )
 }
 static inline void ps4_guest_set( TEB *teb, struct ps4_guest *guest )
 {
+    /* 07.15 (07.14 run-0838: launcher_probe slot=0): the slot changes only for a thread that has or had a guest. The
+     * 32-bit bridge thread has none and carries the PID its 64-bit side put there (ps4_world_launch); starting the
+     * overlay closer set its guest to NULL twice and cleared the PID before the launch read it. */
+    BOOL had_guest = *(struct ps4_guest **)teb->UserReserved != NULL;
+
     *(struct ps4_guest **)teb->UserReserved = guest;
     teb->UserReserved[4] = ps4_guest_memory_mark( guest );  /* 05.91 */
     /* The Unix NTDLL side cannot interpret the PE guest structure layout. Publish just the launcher PID, where
@@ -121,6 +126,7 @@ static inline void ps4_guest_set( TEB *teb, struct ps4_guest *guest )
      * thread's next system call jumps through; every guest launch and new 32-bit thread set it to the PID, 0
      * without a launcher, and GTAIV.exe's first NtQueryInformationProcess jumped to 0. 32-bit code writes the
      * 64-bit TEB of its thread, which the Unix side reads for its system calls. */
+    if (!guest && !had_guest) return;
 #ifdef _WIN64
     teb->UserReserved[5] = guest ? guest->launcher_pid : 0;
 #else
