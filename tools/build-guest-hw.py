@@ -4527,18 +4527,26 @@ static DWORD ps4_world_launch( const WCHAR *app_name, const WCHAR *cmd_line, con
             ERR( "PWWOW bridge console32 console=%#lx out=%#lx\\n", req->console, req->std_output );
         }
     }
-    status = NtCreateThreadEx( &thread, THREAD_ALL_ACCESS, NULL, GetCurrentProcess(), (void *)entry, req,
-                               PS4_THREAD_CREATE_WOW64 | (launcher_pid ? THREAD_CREATE_FLAGS_CREATE_SUSPENDED : 0),
-                               0, 0, 0x200000, NULL );
-    if (!status && launcher_pid)  /* 07.12 */
+    /* 07.13 (07.12 run-0836: teb=0): a thread that has not run yet has no TEB in the server, so
+     * ThreadBasicInformation cannot give it; NtCreateThreadEx returns it (PS_ATTRIBUTE_TEB_ADDRESS) */
     {
-        THREAD_BASIC_INFORMATION tbi;
+        PS_ATTRIBUTE_LIST attr;
+        TEB *bridge_teb = NULL;
 
-        tbi.TebBaseAddress = NULL;
-        if (!NtQueryInformationThread( thread, ThreadBasicInformation, &tbi, sizeof(tbi), NULL ) && tbi.TebBaseAddress)
-            ((TEB *)tbi.TebBaseAddress)->UserReserved[5] = launcher_pid;
-        ERR( "PWWOW bridge launcher pid=%lu teb=%p image=%s\\n", launcher_pid, tbi.TebBaseAddress, debugstr_w(app_name) );
-        NtResumeThread( thread, NULL );
+        attr.TotalLength = sizeof(attr);
+        attr.Attributes[0].Attribute = PS_ATTRIBUTE_TEB_ADDRESS;
+        attr.Attributes[0].Size = sizeof(bridge_teb);
+        attr.Attributes[0].ValuePtr = &bridge_teb;
+        attr.Attributes[0].ReturnLength = NULL;
+        status = NtCreateThreadEx( &thread, THREAD_ALL_ACCESS, NULL, GetCurrentProcess(), (void *)entry, req,
+                                   PS4_THREAD_CREATE_WOW64 | (launcher_pid ? THREAD_CREATE_FLAGS_CREATE_SUSPENDED : 0),
+                                   0, 0, 0x200000, launcher_pid ? &attr : NULL );
+        if (!status && launcher_pid)  /* 07.12 */
+        {
+            if (bridge_teb) bridge_teb->UserReserved[5] = launcher_pid;
+            ERR( "PWWOW bridge launcher pid=%lu teb=%p image=%s\\n", launcher_pid, bridge_teb, debugstr_w(app_name) );
+            NtResumeThread( thread, NULL );
+        }
     }
     if (status)
     {
