@@ -287,12 +287,14 @@ void WINAPI pw_native_trace_world_syscall_result( ULONG service, NTSTATUS status
     # OrbisDesk B1: restore the syscall thunk before every return to 32-bit code. The
     # world host's TEB can lose WOW32Reserved while a native syscall runs; without this,
     # the next guest syscall jumps through zero before BTCpuSimulate can repair it.
+    # The repair helper leaves its gate address in EAX, so restore the syscall's saved result.
     ('                   "syscall_32to64_return:\\n\\t"\n',
      '                   "syscall_32to64_return:\\n\\t"\n'
      '                   "movq %rsp,%r14\\n\\t"\n'
      '                   "subq $0x20,%rsp\\n\\t"\n'
      '                   "call " __ASM_NAME("pw_native_set_world_syscall_gate") "\\n\\t"\n'
      '                   "addq $0x20,%rsp\\n\\t"\n'
+     '                   "movl 0xb0(%r13),%eax\\n\\t"   /* restore syscall result after gate repair */\n'
      '                   "fxrstor64 0x30(%rsp)\\n\\t"   /* OrbisDesk W262: the guest\'s x87/SSE state */\n'),
     # PoP SoT / Far Cry 3 (W303 run-0085): winegstreamer ignores a failed __wine_init_unix_call() (no PS4
     # winegstreamer unixlib) and still calls function 0 with handle 0; the dispatcher then jumps through
