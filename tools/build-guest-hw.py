@@ -3598,6 +3598,28 @@ revise('kernelbase','process','''    if (!(guest = RtlAllocateHeap( GetProcessHe
         DWORD image_chars = GetEnvironmentVariableW( L"PW_LAUNCHER_IMAGE", image, ARRAY_SIZE(image) );
         ULONG_PTR pid = pid_chars && pid_chars < ARRAY_SIZE(pid_text) ? wcstoul( pid_text, &end, 10 ) : 0;
 
+#ifndef _WIN64
+        /* 07.12: a 32-bit game from the 64-bit side (ps4_world_launch) has the PID in this bridge thread's 64-bit
+         * TEB (UserReserved[5], see ps4_guest_set), and the image is the launcher process's own */
+        if (!pid_chars && NtCurrentTeb()->WowTebOffset)
+        {
+            HANDLE launcher;
+            DWORD chars = ARRAY_SIZE(image);
+
+            pid = ((ULONG *)((char *)NtCurrentTeb() + NtCurrentTeb()->WowTebOffset + 0xe8))[5];
+            pid_text[0] = '0';
+            pid_text[1] = 0;
+            end = pid_text + 1;
+            image_chars = 0;
+            if (pid && (launcher = OpenProcess( PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid )))
+            {
+                if (QueryFullProcessImageNameW( launcher, 0, image, &chars )) image_chars = chars;
+                CloseHandle( launcher );
+            }
+            if (pid) ERR( "PWGUEST launcher_from_bridge pid=%lu image=%s\\n", (DWORD)pid,
+                          image_chars ? debugstr_w(image) : "(none)" );
+        }
+#endif
         if (pid && pid <= MAXDWORD && end != pid_text && !*end && image_chars && image_chars < ARRAY_SIZE(image))
         {
             guest->launcher_pid = (DWORD)pid;
@@ -4239,8 +4261,6 @@ struct ps4_guest32_launch   /* fixtures/win32/orbis32host.c */
     DWORD std_output;
     DWORD std_error;
     DWORD process;          /* 04.76: the guest's process handle (its end event) from the 32-bit side, or 0 */
-    DWORD launcher_pid;     /* 07.12: PW_LAUNCHER_PID of the caller's environment block, or 0 */
-    WCHAR launcher_image[MAX_PATH];  /* 07.12: PW_LAUNCHER_IMAGE, or empty */
     WCHAR exe[MAX_PATH];
     WCHAR dir[MAX_PATH];
     WCHAR cmd[1];
@@ -4421,33 +4441,36 @@ done:
 /* a PE32 as a guest of the 32-bit world; 0 or why not. info as for a 64-bit guest: a handle to this
  * process and the guest's first thread */
 /* 07.12 (GTA IV, run-0835: "The Rockstar Games Launcher is required"): steam-open hands the Rockstar helper's
- * identity to GTAIV.exe in its CreateProcess environment block (PW_LAUNCHER_PID, PW_LAUNCHER_IMAGE). A 64-bit guest
- * reads it from the process environment; the 32-bit request carried only the command line, so a 32-bit game never
- * had a launcher. The caller's block, read here and passed in the request; orbis32host.c sets it for the 32-bit
- * CreateProcessW, where kernelbase's guest launch reads it. */
+ * identity to GTAIV.exe in its CreateProcess environment block (PW_LAUNCHER_PID, PW_LAUNCHER_IMAGE), which a 64-bit
+ * guest launch reads. The request to orbis32host carries only the command line, so a 32-bit game never had a
+ * launcher. The bridge thread now starts suspended with the PID in its 64-bit TEB (UserReserved[5], the ULONG at 0xfc
+ * that the Unix side reads for the parent), and the 32-bit guest launch takes it from there (launcher_identity). */
 static const WCHAR *ps4_world_launch_env;  /* the caller's CREATE_UNICODE_ENVIRONMENT block, or NULL */
 
-static DWORD ps4_world_env_value( const WCHAR *name, WCHAR *out, DWORD size )
+static DWORD ps4_world_launcher_pid(void)
 {
-    const WCHAR *entry;
-    UINT len = lstrlenW( name );
+    static const WCHAR name[] = L"PW_LAUNCHER_PID=";
+    WCHAR text[16], *end;
+    const WCHAR *entry, *value = NULL;
+    DWORD pid;
 
-    out[0] = 0;
-    if (!ps4_world_launch_env) return GetEnvironmentVariableW( name, out, size ) < size ? lstrlenW( out ) : 0;
-    for (entry = ps4_world_launch_env; *entry; entry += lstrlenW( entry ) + 1)
-        if (!wcsnicmp( entry, name, len ) && entry[len] == '=')
-        {
-            if (lstrlenW( entry + len + 1 ) >= size) return 0;
-            lstrcpyW( out, entry + len + 1 );
-            return lstrlenW( out );
-        }
-    return 0;
+    if (ps4_world_launch_env)
+    {
+        for (entry = ps4_world_launch_env; *entry && !value; entry += lstrlenW( entry ) + 1)
+            if (!wcsnicmp( entry, name, ARRAY_SIZE(name) - 1 )) value = entry + ARRAY_SIZE(name) - 1;
+    }
+    else if (GetEnvironmentVariableW( L"PW_LAUNCHER_PID", text, ARRAY_SIZE(text) ) - 1 < ARRAY_SIZE(text) - 1)
+        value = text;
+    if (!value || !*value) return 0;
+    pid = wcstoul( value, &end, 10 );
+    return *end ? 0 : pid;
 }
 
 static DWORD ps4_world_launch( const WCHAR *app_name, const WCHAR *cmd_line, const WCHAR *cur_dir, DWORD flags,
                                PROCESS_INFORMATION *info )
 {
     struct ps4_guest32_launch *req = NULL;
+    DWORD launcher_pid = ps4_world_launcher_pid();  /* 07.12 */
     ULONG_PTR host, entry;
     const WCHAR *slash;
     HANDLE thread;
@@ -4477,18 +4500,6 @@ static DWORD ps4_world_launch( const WCHAR *app_name, const WCHAR *cmd_line, con
         req->dir[len] = 0;
     }
     memcpy( req->cmd, cmd_line, (cmd_len + 1) * sizeof(WCHAR) );
-    {   /* 07.12: the launcher identity of the caller's environment */
-        WCHAR pid_text[16], *end;
-
-        if (ps4_world_env_value( L"PW_LAUNCHER_PID", pid_text, ARRAY_SIZE(pid_text) ) &&
-            ps4_world_env_value( L"PW_LAUNCHER_IMAGE", req->launcher_image, ARRAY_SIZE(req->launcher_image) ))
-        {
-            req->launcher_pid = wcstoul( pid_text, &end, 10 );
-            if (*end) req->launcher_pid = 0;
-            ERR( "PWWOW bridge launcher pid=%lu image=%s\n", req->launcher_pid, debugstr_w(req->launcher_image) );
-        }
-        if (!req->launcher_pid) req->launcher_image[0] = 0;
-    }
     /* W236 (W235: console32.exe asked the 32-bit side for conhost.exe, "not_a_guest", and relaunched): a
      * console program gets its console here, as a 64-bit guest does (AllocConsole starts conhost as a
      * 64-bit guest), and the 32-bit world copies of its handles (orbis32host.c puts them in the PEB32) */
@@ -4517,7 +4528,18 @@ static DWORD ps4_world_launch( const WCHAR *app_name, const WCHAR *cmd_line, con
         }
     }
     status = NtCreateThreadEx( &thread, THREAD_ALL_ACCESS, NULL, GetCurrentProcess(), (void *)entry, req,
-                               PS4_THREAD_CREATE_WOW64, 0, 0, 0x200000, NULL );
+                               PS4_THREAD_CREATE_WOW64 | (launcher_pid ? THREAD_CREATE_FLAGS_CREATE_SUSPENDED : 0),
+                               0, 0, 0x200000, NULL );
+    if (!status && launcher_pid)  /* 07.12 */
+    {
+        THREAD_BASIC_INFORMATION tbi;
+
+        tbi.TebBaseAddress = NULL;
+        if (!NtQueryInformationThread( thread, ThreadBasicInformation, &tbi, sizeof(tbi), NULL ) && tbi.TebBaseAddress)
+            ((TEB *)tbi.TebBaseAddress)->UserReserved[5] = launcher_pid;
+        ERR( "PWWOW bridge launcher pid=%lu teb=%p image=%s\\n", launcher_pid, tbi.TebBaseAddress, debugstr_w(app_name) );
+        NtResumeThread( thread, NULL );
+    }
     if (status)
     {
         ERR( "PWWOW bridge thread status=%#lx image=%s\\n", status, debugstr_w(app_name) );
