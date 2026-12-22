@@ -901,6 +901,14 @@ static BOOL pw_afd_poll32( HANDLE handle, HANDLE event, IO_STATUS_BLOCK32 *io32,
             io.Information = offsetof( struct pw_afd_poll32, sockets[count] );
         }
     }
+    {
+        /* 07.20 (07.19: the WinHTTP probe hung in WinHttpSendRequest, the Rockstar helper still had no ticket) */
+        static LONG logged;
+        if (status || InterlockedIncrement( &logged ) <= 40)
+            ERR( "PWAFD poll32 thread=%04lx sockets=%lu timeout=%s exclusive=%u -> status=%#lx signaled=%lu\\n",
+                 HandleToULong( NtCurrentTeb()->ClientId.UniqueThread ), in32->count,
+                 wine_dbgstr_longlong( in32->timeout ), in32->exclusive, status, status ? 0 : params->count );
+    }
     RtlFreeHeap( GetProcessHeap(), 0, params );
     io.Status = status;
     if (io32) put_iosb( io32, &io );

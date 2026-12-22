@@ -1028,39 +1028,51 @@ static void ps4_guest_unload( struct ps4_guest *guest )
 #ifndef _WIN64
 /* 07.17 (07.16 run-0842, GTA IV): MTLX.dll names the Rockstar launcher pipe after the process's main module, read from
  * the loader rather than through an API: orbis32host.exe made it ORBIS32HOST_Pipe while the helper serves GTAIV_Pipe.
- * A game started beside a launcher gets its own path as the 32-bit world's main module (the loader's first entry and
- * the PEB image path) once its image is loaded (07.18: 07.17 renamed before the load, and the loader then took
- * orbis32host for the game); the next game started here gets orbis32host's names back before its load. */
-static void ps4_main_module_name( const WCHAR *image )
+ * A game started beside a launcher becomes the 32-bit world's main module (the loader's first entry and the PEB) once
+ * its image is loaded (07.18: 07.17 renamed before the load, and the loader then took orbis32host for the game).
+ * 07.20 (07.19 run-0852): the name alone was not enough; MTLX read GTAIV.exe's data at orbis32host's base 0x30000000
+ * and faulted, so the base, size and entry go over too, and the PEB's image base. The next game started here gets
+ * orbis32host's entry back before its load. */
+static void ps4_main_module_name( const LDR_DATA_TABLE_ENTRY *game )
 {
-    static UNICODE_STRING host_full, host_base, host_path;
+    static LDR_DATA_TABLE_ENTRY host;
+    static void *host_image_base;
+    static UNICODE_STRING host_path;
     static WCHAR *names;
     PEB *peb = NtCurrentTeb()->Peb;
     LDR_DATA_TABLE_ENTRY *main_module = CONTAINING_RECORD( peb->LdrData->InLoadOrderModuleList.Flink,
                                                            LDR_DATA_TABLE_ENTRY, InLoadOrderLinks );
-    const WCHAR *base = image, *p;
-    size_t length = image ? lstrlenW( image ) : 0;
+    const WCHAR *image = game ? game->FullDllName.Buffer : NULL, *base = image, *p;
+    size_t length = image ? game->FullDllName.Length / sizeof(WCHAR) : 0;
     WCHAR *copy = NULL;
     ULONG_PTR magic;
 
-    for (p = image; p && *p; p++) if (*p == '\\\\' || *p == '/') base = p + 1;
+    if (game == main_module) return;
+    for (p = image; p && p < image + length; p++) if (*p == '\\\\' || *p == '/') base = p + 1;
     if (image && length < 0x7fff && (copy = RtlAllocateHeap( GetProcessHeap(), 0, (length + 1) * sizeof(WCHAR) )))
-        memcpy( copy, image, (length + 1) * sizeof(WCHAR) );
+    {
+        memcpy( copy, image, length * sizeof(WCHAR) );
+        copy[length] = 0;
+    }
     if (!names && !copy) return;
     LdrLockLoaderLock( 0, NULL, &magic );
     if (names)
     {
-        main_module->FullDllName = host_full;
-        main_module->BaseDllName = host_base;
+        main_module->FullDllName = host.FullDllName;
+        main_module->BaseDllName = host.BaseDllName;
+        main_module->DllBase = host.DllBase;
+        main_module->SizeOfImage = host.SizeOfImage;
+        main_module->EntryPoint = host.EntryPoint;
         peb->ProcessParameters->ImagePathName = host_path;
+        peb->ImageBaseAddress = host_image_base;
         RtlFreeHeap( GetProcessHeap(), 0, names );
         names = NULL;
     }
     if (copy)
     {
-        host_full = main_module->FullDllName;
-        host_base = main_module->BaseDllName;
+        host = *main_module;
         host_path = peb->ProcessParameters->ImagePathName;
+        host_image_base = peb->ImageBaseAddress;
         names = copy;
         main_module->FullDllName.Buffer = copy;
         main_module->FullDllName.Length = length * sizeof(WCHAR);
@@ -1068,10 +1080,15 @@ static void ps4_main_module_name( const WCHAR *image )
         main_module->BaseDllName.Buffer = copy + (base - image);
         main_module->BaseDllName.Length = (length - (base - image)) * sizeof(WCHAR);
         main_module->BaseDllName.MaximumLength = main_module->BaseDllName.Length + sizeof(WCHAR);
+        main_module->DllBase = game->DllBase;
+        main_module->SizeOfImage = game->SizeOfImage;
+        main_module->EntryPoint = game->EntryPoint;
         peb->ProcessParameters->ImagePathName = main_module->FullDllName;
+        peb->ImageBaseAddress = game->DllBase;
     }
     LdrUnlockLoaderLock( 0, magic );
-    ERR( "PWGUEST main_module_name %s\\n", copy ? debugstr_w(copy) : "back to the host" );
+    ERR( "PWGUEST main_module %s base=%p size=%#lx\\n", copy ? debugstr_w(copy) : "back to the host",
+         main_module->DllBase, main_module->SizeOfImage );
 }
 #endif
 
@@ -1085,7 +1102,7 @@ static DWORD WINAPI ps4_guest_start( void *param )
     {
         LDR_DATA_TABLE_ENTRY *mod;
         if (!LdrFindEntryForAddress( guest->module, &mod ) && mod->FullDllName.Buffer)
-            ps4_main_module_name( mod->FullDllName.Buffer );
+            ps4_main_module_name( mod );
     }
     /* W236 (W235: gui-window32's thread 0068 logged nothing): the program's entry is next */
     ERR( "PWWOW guest32 thread %04lx start: entry %p of module %p\\n", GetCurrentThreadId(), guest->entry, guest->module );
