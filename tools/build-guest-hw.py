@@ -1092,6 +1092,27 @@ static void ps4_main_module_name( const LDR_DATA_TABLE_ENTRY *game )
 }
 #endif
 
+#ifndef _WIN64
+/* 07.21 (07.20 run-0853): taking over the main module before the entry left GTA IV's SteamStub with its code still
+ * encrypted (c0000096 at 00401051). The game becomes the main module only when MTLX.dll, the reader, loads, after the
+ * stub has run. */
+static LDR_DATA_TABLE_ENTRY *ps4_main_pending;
+static void *ps4_main_cookie;
+
+static void CALLBACK ps4_main_notify( ULONG reason, LDR_DLL_NOTIFICATION_DATA *data, void *context )
+{
+    static const WCHAR mtlx[] = L"mtlx.dll";
+    LDR_DATA_TABLE_ENTRY *game = ps4_main_pending;
+    const UNICODE_STRING *name = data ? data->Loaded.BaseDllName : NULL;
+
+    if (reason != LDR_DLL_NOTIFICATION_REASON_LOADED || !game || !name || !name->Buffer ||
+        name->Length != (ARRAY_SIZE(mtlx) - 1) * sizeof(WCHAR) || wcsnicmp( name->Buffer, mtlx, ARRAY_SIZE(mtlx) - 1 ))
+        return;
+    ps4_main_pending = NULL;
+    ps4_main_module_name( game );
+}
+#endif
+
 static DWORD WINAPI ps4_guest_start( void *param )
 {
     struct ps4_guest *guest = param;
@@ -1102,7 +1123,11 @@ static DWORD WINAPI ps4_guest_start( void *param )
     {
         LDR_DATA_TABLE_ENTRY *mod;
         if (!LdrFindEntryForAddress( guest->module, &mod ) && mod->FullDllName.Buffer)
-            ps4_main_module_name( mod );
+        {
+            ps4_main_pending = mod;
+            if (!ps4_main_cookie) LdrRegisterDllNotification( 0, ps4_main_notify, NULL, &ps4_main_cookie );
+            ERR( "PWGUEST main_module armed for %s\\n", debugstr_w(mod->FullDllName.Buffer) );
+        }
     }
     /* W236 (W235: gui-window32's thread 0068 logged nothing): the program's entry is next */
     ERR( "PWWOW guest32 thread %04lx start: entry %p of module %p\\n", GetCurrentThreadId(), guest->entry, guest->module );
@@ -3712,6 +3737,7 @@ revise('kernelbase','process','''    if (!(guest = RtlAllocateHeap( GetProcessHe
         }
     }
 #ifndef _WIN64
+    ps4_main_pending = NULL;  /* 07.21 */
     ps4_main_module_name( NULL );  /* 07.18: orbis32host's names back before this load */
 #endif''',
        'Copy the separate launcher identity into only the matching game guest.')
