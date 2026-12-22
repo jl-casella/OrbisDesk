@@ -114,8 +114,19 @@ static inline void ps4_guest_set( TEB *teb, struct ps4_guest *guest )
 {
     *(struct ps4_guest **)teb->UserReserved = guest;
     teb->UserReserved[4] = ps4_guest_memory_mark( guest );  /* 05.91 */
-    /* The Unix NTDLL side cannot interpret the PE guest structure layout. Publish just the launcher PID. */
-    teb->UserReserved[5] = guest ? (void *)(ULONG_PTR)guest->launcher_pid : NULL;
+    /* The Unix NTDLL side cannot interpret the PE guest structure layout. Publish just the launcher PID, where
+     * tools/prepare-wine-boot.py reads it: the 64-bit TEB's UserReserved[5], the 4 bytes at 0xfc between the
+     * array and WOW32Reserved (0x100).
+     * 07.11 (GTA IV, run-0834): in a 32-bit TEB the same index is WOW32Reserved itself (0xc0), the gate the
+     * thread's next system call jumps through; every guest launch and new 32-bit thread set it to the PID, 0
+     * without a launcher, and GTAIV.exe's first NtQueryInformationProcess jumped to 0. 32-bit code writes the
+     * 64-bit TEB of its thread, which the Unix side reads for its system calls. */
+#ifdef _WIN64
+    teb->UserReserved[5] = guest ? guest->launcher_pid : 0;
+#else
+    if (teb->WowTebOffset)
+        ((ULONG *)((char *)teb + teb->WowTebOffset + 0xe8))[5] = guest ? guest->launcher_pid : 0;
+#endif
 }
 /* W274 (W273: Max Payne's rlmfc.dll takes its folder from GetCommandLineA in its DllMain, while the guest EXE
  * loads): kernelbase process.c; the guest whose image a thread is loading */
