@@ -861,10 +861,16 @@ static DWORD create_plan_process(const char *image, const char *command, const c
     memset(&pi, 0, sizeof(pi));
     WCHAR *environment = launcher_pid ? launcher_environment(launcher_pid, launcher_image) : NULL;
     if (launcher_pid && !environment) return ERROR_NOT_ENOUGH_MEMORY;
-    if (!CreateProcessW(wide_image, wide_command, NULL, NULL, FALSE,
-                        launcher_pid ? CREATE_UNICODE_ENVIRONMENT : 0, environment,
-                        wide_directory[0] ? wide_directory : NULL,
-                        &si, &pi)) {
+    /* A Big Picture Play already confirms this title launch. Keep that confirmation on the exact
+     * CreateProcess thread so a failed in-desktop WoW64 start returns to the UI instead of restarting
+     * OrbisDesk directly into the game, which loses the live Rockstar helper handoff. */
+    if (launcher_pid) pw_play_confirmed_set(TRUE);
+    const BOOL started = CreateProcessW(wide_image, wide_command, NULL, NULL, FALSE,
+                                        launcher_pid ? CREATE_UNICODE_ENVIRONMENT : 0, environment,
+                                        wide_directory[0] ? wide_directory : NULL,
+                                        &si, &pi);
+    if (launcher_pid) pw_play_confirmed_set(FALSE);
+    if (!started) {
         const DWORD error = GetLastError();
         if (environment) HeapFree(GetProcessHeap(), 0, environment);
         return error ? error : ERROR_GEN_FAILURE;

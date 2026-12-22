@@ -1871,6 +1871,19 @@ revise('kernelbase','process','''    info->hThread = info->hProcess = 0;
                 status = STATUS_SUCCESS;
                 goto done;
             }
+            /* A failed Big Picture Play must return to its launcher flow. Restarting OrbisDesk directly
+             * into this PE32 loses any live helper handoff (GTA IV's Rockstar launcher is one example). */
+            {
+                WCHAR play_thread[12] = {0};
+                if (GetEnvironmentVariableW( L"PW_PS4_PLAY_CONFIRMED_THREAD", play_thread, ARRAY_SIZE(play_thread) ) &&
+                    wcstoul( play_thread, NULL, 10 ) == GetCurrentThreadId())
+                {
+                    SetEnvironmentVariableW( L"PW_PS4_PLAY_CONFIRMED_THREAD", NULL );
+                    ERR( "PWOPEN play_failed_no_relaunch image=%s error=%lu\\n", debugstr_w(app_name), error );
+                    status = STATUS_NOT_SUPPORTED;
+                    goto done;
+                }
+            }
             swprintf( world_text, ARRAY_SIZE(world_text),
                       L"No se pudo abrir este programa de 32 bits dentro del escritorio (error %lu).\\n\\n"
                       L"Para abrirlo, OrbisDesk se reinicia y lo ejecuta solo; al cerrarlo vuelve al escritorio. "
