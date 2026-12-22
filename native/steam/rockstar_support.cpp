@@ -14,7 +14,10 @@
 #include <algorithm>
 #include <atomic>
 #include <cerrno>
+#include <dirent.h>
 #include <fcntl.h>
+#include <strings.h>
+#include <vector>
 #include <sys/stat.h>
 #include <stdio.h>
 #include <time.h>
@@ -151,6 +154,39 @@ bool SignOut(std::string* reason) {
   return runtime::SignOutPublisherAccount(kAccountRoot, runtime::Publisher::kRockstar, reason);
 }
 
+std::string TitleRoot(const std::string& install_root) {
+  // A direct entry of folder named title.rgl (without case), not a link or a folder.
+  const auto holds_rgl = [](const std::string& folder) {
+    DIR* dir = ::opendir(folder.c_str());
+    if (!dir) return false;
+    bool found = false;
+    while (const dirent* entry = ::readdir(dir)) {
+      if (::strcasecmp(entry->d_name, "title.rgl")) continue;
+      struct stat info {};
+      found = ::lstat((folder + "/" + entry->d_name).c_str(), &info) == 0 && S_ISREG(info.st_mode);
+      break;
+    }
+    ::closedir(dir);
+    return found;
+  };
+  if (holds_rgl(install_root)) return install_root;
+  std::vector<std::string> children;
+  if (DIR* dir = ::opendir(install_root.c_str())) {
+    while (const dirent* entry = ::readdir(dir)) {
+      if (entry->d_name[0] == '.') continue;  // hidden entries, as Playden skips them
+      struct stat info {};
+      if (::lstat((install_root + "/" + entry->d_name).c_str(), &info) == 0 && S_ISDIR(info.st_mode))
+        children.push_back(entry->d_name);
+    }
+    ::closedir(dir);
+  }
+  std::sort(children.begin(), children.end(),
+            [](const std::string& a, const std::string& b) { return ::strcasecmp(a.c_str(), b.c_str()) < 0; });
+  for (const auto& child : children)
+    if (holds_rgl(install_root + "/" + child)) return install_root + "/" + child;
+  return std::string();
+}
+
 bool CredentialPath(const std::string& title_root, std::string* path, std::string* reason) {
   const auto* release = runtime::PinnedPublisherRelease(runtime::Publisher::kRockstar);
   if (!release) return Fail(reason, "This OrbisDesk build has no pinned Rockstar pack.");
@@ -190,8 +226,8 @@ bool AcceptSignIn(const std::string& ca_bundle, const std::string& pack_dir, std
 }
 
 bool PrepareTitle(const std::string& ca_bundle, const std::string& pack_dir,
-                  const runtime::PublisherStageManifest& manifest, const std::string& title_root,
-                  std::string* reason) {
+                  const runtime::PublisherStageManifest& manifest, const std::string& install_root,
+                  const std::string& title_root, std::string* reason) {
   if (!RefreshIfNeeded(ca_bundle, manifest, reason)) return false;
   const auto title = runtime::PublisherTitleFor(manifest, "12210", runtime::PublisherChoice::kAuto, std::nullopt);
   if (!title) return Fail(reason, "The pinned publisher pack does not contain a GTA IV launch recipe.");
@@ -203,7 +239,7 @@ bool PrepareTitle(const std::string& ca_bundle, const std::string& pack_dir,
   std::string runtime_path;
   if (manifest.runtime) {
     const std::string runtime_root = title_root + "/.playden-rockstar/runtime";
-    const auto ensured = runtime::EnsurePublisherRuntime(*manifest.runtime, title_root, runtime_root);
+    const auto ensured = runtime::EnsurePublisherRuntime(*manifest.runtime, install_root, runtime_root);
     if (!ensured.ok) {
       credential_cleanup();
       return Fail(reason, "Social Club could not be extracted from this game's installer: " + ensured.reason);

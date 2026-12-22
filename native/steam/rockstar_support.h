@@ -22,9 +22,14 @@ bool AcceptSignIn(const std::string& ca_bundle, const std::string& pack_dir, std
 playden::runtime::PublisherAccount Account();
 bool RefreshAccount(const std::string& ca_bundle, const std::string& pack_dir, std::string* reason);
 bool SignOut(std::string* reason);
+// The game's title folder, below install_root, where Playden's pack paths are rooted: the root when it holds
+// title.rgl, else the first direct child that does (case-insensitive order), as Playden's DetectPublisher finds
+// Rockstar's games. GTA IV's is GTAIV\, beside GTAIV.exe. "" when none holds it.
+std::string TitleRoot(const std::string& install_root);
 bool CredentialPath(const std::string& title_root, std::string* path, std::string* reason);
+// title_root: TitleRoot(install_root). The Social Club runtime comes from the game's installer below install_root.
 bool PrepareTitle(const std::string& ca_bundle, const std::string& pack_dir,
-                  const playden::runtime::PublisherStageManifest& manifest, const std::string& title_root,
-                  std::string* reason);
+                  const playden::runtime::PublisherStageManifest& manifest, const std::string& install_root,
+                  const std::string& title_root, std::string* reason);
 
 }  // namespace orbisdesk::rockstar

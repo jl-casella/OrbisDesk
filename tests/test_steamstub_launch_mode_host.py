@@ -106,6 +106,7 @@ static bool record_readable=true;
 static bool ReadInstallRecord(const std::string&,InstalledRecord* r){if(!record_readable)return false;*r=installed_record;return true;}
 }
 namespace orbisdesk::rockstar {
+static std::string TitleRoot(const std::string& root) { return root; }  // no Rockstar title in these tests
 static bool CredentialPath(const std::string& root,std::string* path,std::string*) {
     *path=root+"/.playden-rockstar/test-credential";
     return true;

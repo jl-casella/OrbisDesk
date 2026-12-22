@@ -1549,24 +1549,29 @@ LaunchPlan PlanLaunch(std::uint32_t app, const orbisdesk::InstalledRecord& recor
   }
   const auto cold = ReadColdClient(root);
   const bool full_emulation = cold.on;  // the game's launch mode (LaunchModeMenu), SteamStub or not
-  const bool rockstar_staged = app == 12210 && orbisdesk::PathExists(root + "/.playden-rockstar/Launcher.exe") &&
-                               orbisdesk::PathExists(root + "/.playden-rockstar/helper");
+  // 07.16 (07.15 run-0839: the helper waited for a game that never connected): Playden's pack is rooted in the
+  // game's title folder, the one holding title.rgl (GTAIV\, beside GTAIV.exe), not the install root. Staged in the
+  // root, pdlaunch-sc.dll and pdstub-sc.ini were never beside the game.
+  const std::string rockstar_root = app == 12210 ? orbisdesk::rockstar::TitleRoot(root) : std::string();
+  const bool rockstar_staged = !rockstar_root.empty() &&
+                               orbisdesk::PathExists(rockstar_root + "/.playden-rockstar/Launcher.exe") &&
+                               orbisdesk::PathExists(rockstar_root + "/.playden-rockstar/helper");
   const auto set_rockstar_launch = [&] {
     plan.start.ok = true;
     plan.start.image = orbisdesk::UnixToWindows(root + "/GTAIV/GTAIV.exe");
     plan.start.arguments = "-skipPatcherCheck -useSteam -steamAppId=12210 -scCommerceProvider=4";
-    plan.start.directory = orbisdesk::UnixToWindows(root);
+    plan.start.directory = orbisdesk::UnixToWindows(rockstar_root);  // Playden's profile: C:\Games\GTAIV
     // The Steam entry for GTA IV is PlayGTAIV.exe, but Playden starts GTAIV.exe directly. Save
     // compatibility settings for the process that will actually run, rather than the unused stub.
     if (!ColdClientCompatibilityProfile(plan.start, full_emulation && cold.compatibility)) {
       plan.message = "The executable startup compatibility profile could not be saved.";
       return false;
     }
-    plan.helper_image = orbisdesk::UnixToWindows(root + "/.playden-rockstar/Launcher.exe");
-    plan.helper_directory = orbisdesk::UnixToWindows(root);
+    plan.helper_image = orbisdesk::UnixToWindows(rockstar_root + "/.playden-rockstar/Launcher.exe");
+    plan.helper_directory = orbisdesk::UnixToWindows(rockstar_root);
     plan.helper_ready = "C:\\playden\\rockstar-launcher.ready";
     std::string credential_error;
-    if (!orbisdesk::rockstar::CredentialPath(root, &plan.helper_credential, &credential_error)) {
+    if (!orbisdesk::rockstar::CredentialPath(rockstar_root, &plan.helper_credential, &credential_error)) {
       plan.message = credential_error;
       return false;
     }
@@ -2126,10 +2131,11 @@ bool PrepareOnline(Shell& shell, const Game& game, const orbisdesk::InstalledRec
   std::string rockstar_pack_dir;
   playden::runtime::PublisherStageManifest rockstar_manifest;
   bool rockstar_manifest_loaded = false;
+  const std::string rockstar_root = game.app == 12210 ? orbisdesk::rockstar::TitleRoot(root) : std::string();  // 07.16
   const auto remove_rockstar_credential = [&] {
     if (rockstar_manifest_loaded) {
       std::string ignored;
-      if (!playden::runtime::RemovePublisherCredential(rockstar_manifest, root, &ignored))
+      if (!playden::runtime::RemovePublisherCredential(rockstar_manifest, rockstar_root, &ignored))
         note("PWSTEAM rockstar credential cleanup failed app=%u reason=%s", game.app, ignored.c_str());
     }
   };
@@ -2141,8 +2147,13 @@ bool PrepareOnline(Shell& shell, const Game& game, const orbisdesk::InstalledRec
       StorageMessage("PLAY\n" + game.name + "\n" + Upper(reason.empty() ? "ROCKSTAR SUPPORT COULD NOT BE PREPARED." : reason));
       return false;
     }
+    if (rockstar_root.empty()) {
+      StorageMessage("PLAY\n" + game.name + "\nTHE GAME'S ROCKSTAR FILES (TITLE.RGL) WERE NOT FOUND. VERIFY THE GAME.");
+      return false;
+    }
     rockstar_manifest_loaded = true;
-    if (!orbisdesk::rockstar::PrepareTitle(shell.context.ca, rockstar_pack_dir, rockstar_manifest, root, &reason)) {
+    note("PWSTEAM rockstar title_root=%s app=%u", rockstar_root.c_str(), game.app);
+    if (!orbisdesk::rockstar::PrepareTitle(shell.context.ca, rockstar_pack_dir, rockstar_manifest, root, rockstar_root, &reason)) {
       remove_rockstar_credential();
       StorageMessage("PLAY\n" + game.name + "\n" + Upper(reason.empty() ? "ROCKSTAR SUPPORT COULD NOT BE PREPARED." : reason));
       return false;
