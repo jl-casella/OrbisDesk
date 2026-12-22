@@ -308,8 +308,8 @@ void RockstarAccountScreen(Shell& shell) {
         continue;
       }
       const std::string url = shell.rockstar_relay->Address();
-      // The address too, for a phone or computer that can't scan the code (any case: the relay compares the code
-      // upper-cased, and this font draws capitals)
+      // The address too, for a phone or computer that can't scan the code (typed in any case: the relay compares
+      // the code upper-cased)
       std::string text = "SIGN IN TO ROCKSTAR GAMES\nSCAN THIS CODE WITH YOUR PHONE AND SIGN IN ON ROCKSTAR'S PAGE,\n"
                          "OR OPEN " + url + " IN A BROWSER ON THE SAME NETWORK.\n"
                          "THE SIGN-IN IS SENT DIRECTLY TO THIS CONSOLE AND SAVED PRIVATELY." PAGE_FOOTER "O: CANCEL";
