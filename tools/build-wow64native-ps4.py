@@ -260,23 +260,7 @@ void WINAPI pw_native_trace_world_syscall_result( ULONG service, NTSTATUS status
      '                   "fninit\\n\\t"\n'
      '                   "fldcw 0x330(%rsp)\\n\\t"\n'
      '                   "ldmxcsr 0x334(%rsp)\\n\\t"\n'
-     '                   "pushq %r15\\n\\t"\n'
-     '                   "movq %rax,%r15\\n\\t"         /* preserve service across the trace calls */\n'
-     '                   "subq $0x28,%rsp\\n\\t"\n'
-     '                   "movl (%r14),%edx\\n\\t"        /* guest return EIP */\n'
-     '                   "movq %r14,%r8\\n\\t"           /* guest syscall stack */\n'
-     '                   "movq %rax,%rcx\\n\\t"          /* service */\n'
-     '                   "call " __ASM_NAME("pw_native_trace_world_syscall") "\\n\\t"\n'
-     '                   "movq %r15,%rcx\\n\\t"          /* syscall number */\n'
-     '                   "leaq 8(%r14),%rdx\\n\\t"      /* parameters */\n'
-     '                   "call " __ASM_NAME("Wow64SystemServiceEx") "\\n\\t"\n'
-     '                   "movl %eax,0xb0(%r13)\\n\\t"   /* context->Eax */\n'
-     '                   "movl %eax,%edx\\n\\t"          /* status */\n'
-     '                   "movl %r15d,%ecx\\n\\t"         /* syscall number */\n'
-     '                   "movl 0xb8(%r13),%r8d\\n\\t"    /* guest return EIP */\n'
-     '                   "call " __ASM_NAME("pw_native_trace_world_syscall_result") "\\n\\t"\n'
-     '                   "addq $0x28,%rsp\\n\\t"\n'
-     '                   "popq %r15\\n\\t"'),
+     '                   "movq %rax,%rcx\\n\\t"'),
     ('                   "call pw_native_restore_host_fs\\n\\t"\n                   "movq 4(%r14),%rcx\\n\\t"',
      '                   "call pw_native_restore_host_fs\\n\\t"\n'
      '                   "fxsave64 0x30(%rsp)\\n\\t"    /* OrbisDesk W262: the guest\'s x87/SSE state */\n'
@@ -284,17 +268,8 @@ void WINAPI pw_native_trace_world_syscall_result( ULONG service, NTSTATUS status
      '                   "fldcw 0x330(%rsp)\\n\\t"\n'
      '                   "ldmxcsr 0x334(%rsp)\\n\\t"\n'
      '                   "movq 4(%r14),%rcx\\n\\t"'),
-    # OrbisDesk B1: restore the syscall thunk before every return to 32-bit code. The
-    # world host's TEB can lose WOW32Reserved while a native syscall runs; without this,
-    # the next guest syscall jumps through zero before BTCpuSimulate can repair it.
-    # The repair helper leaves its gate address in EAX, so restore the syscall's saved result.
     ('                   "syscall_32to64_return:\\n\\t"\n',
      '                   "syscall_32to64_return:\\n\\t"\n'
-     '                   "movq %rsp,%r14\\n\\t"\n'
-     '                   "subq $0x20,%rsp\\n\\t"\n'
-     '                   "call " __ASM_NAME("pw_native_set_world_syscall_gate") "\\n\\t"\n'
-     '                   "addq $0x20,%rsp\\n\\t"\n'
-     '                   "movl 0xb0(%r13),%eax\\n\\t"   /* restore syscall result after gate repair */\n'
      '                   "fxrstor64 0x30(%rsp)\\n\\t"   /* OrbisDesk W262: the guest\'s x87/SSE state */\n'),
     # PoP SoT / Far Cry 3 (W303 run-0085): winegstreamer ignores a failed __wine_init_unix_call() (no PS4
     # winegstreamer unixlib) and still calls function 0 with handle 0; the dispatcher then jumps through
