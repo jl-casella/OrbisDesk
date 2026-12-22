@@ -189,9 +189,14 @@ void WINAPI pw_native_set_world_syscall_gate(void)
         TEB32 *guest_teb = (TEB32 *)((char *)teb + teb->WowTebOffset);
         ULONG previous = guest_teb->WOW32Reserved;
         ULONG gate = PtrToUlong( &((struct thunk_opcodes *)code_buffer)->syscall_thunk );
-        guest_teb->WOW32Reserved = gate;
-        WINE_MESSAGE( "PWNATIVE world_gate_final tid=%lu teb=%p gate=%08lx previous=%08lx\\n",
-                      HandleToULong( teb->ClientId.UniqueThread ), guest_teb, gate, previous );
+        static LONG logged;
+        if (previous != gate)
+        {
+            guest_teb->WOW32Reserved = gate;
+            if (InterlockedIncrement( &logged ) <= 8)
+                WINE_MESSAGE( "PWNATIVE world_gate_repaired tid=%lu teb=%p gate=%08lx previous=%08lx\\n",
+                              HandleToULong( teb->ClientId.UniqueThread ), guest_teb, gate, previous );
+        }
     }
 }'''),
     # NFS MW (06.26): a 32-bit thread's first x87/SSE state was the FXSAVE of whatever the 64-bit side had left
@@ -241,8 +246,15 @@ void WINAPI pw_native_set_world_syscall_gate(void)
      '                   "fldcw 0x330(%rsp)\\n\\t"\n'
      '                   "ldmxcsr 0x334(%rsp)\\n\\t"\n'
      '                   "movq 4(%r14),%rcx\\n\\t"'),
+    # OrbisDesk B1: restore the syscall thunk before every return to 32-bit code. The
+    # world host's TEB can lose WOW32Reserved while a native syscall runs; without this,
+    # the next guest syscall jumps through zero before BTCpuSimulate can repair it.
     ('                   "syscall_32to64_return:\\n\\t"\n',
      '                   "syscall_32to64_return:\\n\\t"\n'
+     '                   "movq %rsp,%r14\\n\\t"\n'
+     '                   "subq $0x20,%rsp\\n\\t"\n'
+     '                   "call " __ASM_NAME("pw_native_set_world_syscall_gate") "\\n\\t"\n'
+     '                   "addq $0x20,%rsp\\n\\t"\n'
      '                   "fxrstor64 0x30(%rsp)\\n\\t"   /* OrbisDesk W262: the guest\'s x87/SSE state */\n'),
     # PoP SoT / Far Cry 3 (W303 run-0085): winegstreamer ignores a failed __wine_init_unix_call() (no PS4
     # winegstreamer unixlib) and still calls function 0 with handle 0; the dispatcher then jumps through
