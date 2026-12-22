@@ -330,6 +330,14 @@ adaptations.append(adapt(WINE/'dlls/wow64/syscall.c',syscall_c,[
     else pBTCpuProcessInit();
 
     module = (HMODULE)(ULONG_PTR)pLdrSystemDllInitBlock->ntdll_handle;'''),
+    ('''    *p__wine_syscall_dispatcher = PtrToUlong( pBTCpuGetBopCode() );
+    *p__wine_unix_call_dispatcher = PtrToUlong( p__wine_get_unix_opcode() );''',
+     '''    *p__wine_syscall_dispatcher = PtrToUlong( pBTCpuGetBopCode() );
+    *p__wine_unix_call_dispatcher = PtrToUlong( p__wine_get_unix_opcode() );
+    /* OrbisDesk B1 launches its first 32-bit world thread directly instead of through
+     * Wow64LdrpInitialize(), so Wine's thread_init() never fills this syscall gate. Keep
+     * the custom world thread's TEB in sync with ntdll's dispatcher before guest code runs. */
+    if (pw_wow64_world) NtCurrentTeb32()->WOW32Reserved = *p__wine_syscall_dispatcher;'''),
     ('#undef GET_PTR\n','#undef GET_CPU_PTRS\n#undef GET_PTR\n'),
     # B1 (pe32-en-explorer-plan.md P4): 32-bit threads of a 64-bit process (explorer's 32-bit guests).
     # The process's machine is AMD64 there, so the emulated one is i386 for a WoW64 thread; a failure
