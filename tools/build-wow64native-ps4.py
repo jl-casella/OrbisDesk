@@ -198,6 +198,28 @@ void WINAPI pw_native_set_world_syscall_gate(void)
                               HandleToULong( teb->ClientId.UniqueThread ), guest_teb, gate, previous );
         }
     }
+}
+
+/* OrbisDesk GTA IV diagnostics: capture a bounded startup window from the
+ * native WoW64 service bridge, then keep reporting failures. */
+void WINAPI pw_native_trace_world_syscall( ULONG service, ULONG guest_eip, const ULONG *stack )
+{
+    static LONG logged;
+    LONG n;
+    n = InterlockedIncrement( &logged );
+    if (n <= 96)
+        WINE_MESSAGE( "PWNATIVE world_syscall n=%ld service=%#lx eip=%08lx stack=%08lx,%08lx,%08lx,%08lx system_call=%lu\\n",
+                      n, service, guest_eip, stack[0], stack[1], stack[2], stack[3],
+                      *(volatile ULONG *)(ULONG_PTR)0x7ffe0308 );
+}
+
+void WINAPI pw_native_trace_world_syscall_result( ULONG service, NTSTATUS status, ULONG guest_eip )
+{
+    static LONG logged;
+    if (status >= 0) return;
+    if (InterlockedIncrement( &logged ) <= 96)
+        WINE_MESSAGE( "PWNATIVE world_syscall_failed service=%#lx status=%#lx eip=%08lx\\n",
+                      service, status, guest_eip );
 }'''),
     # NFS MW (06.26): a 32-bit thread's first x87/SSE state was the FXSAVE of whatever the 64-bit side had left
     # in this thread (W262 "first state"), sticky exception flags included; NFS MW then unmasks exceptions with
@@ -238,7 +260,23 @@ void WINAPI pw_native_set_world_syscall_gate(void)
      '                   "fninit\\n\\t"\n'
      '                   "fldcw 0x330(%rsp)\\n\\t"\n'
      '                   "ldmxcsr 0x334(%rsp)\\n\\t"\n'
-     '                   "movq %rax,%rcx\\n\\t"'),
+     '                   "pushq %r15\\n\\t"\n'
+     '                   "movq %rax,%r15\\n\\t"         /* preserve service across the trace calls */\n'
+     '                   "subq $0x28,%rsp\\n\\t"\n'
+     '                   "movl (%r14),%edx\\n\\t"        /* guest return EIP */\n'
+     '                   "movq %r14,%r8\\n\\t"           /* guest syscall stack */\n'
+     '                   "movq %rax,%rcx\\n\\t"          /* service */\n'
+     '                   "call " __ASM_NAME("pw_native_trace_world_syscall") "\\n\\t"\n'
+     '                   "movq %r15,%rcx\\n\\t"          /* syscall number */\n'
+     '                   "leaq 8(%r14),%rdx\\n\\t"      /* parameters */\n'
+     '                   "call " __ASM_NAME("Wow64SystemServiceEx") "\\n\\t"\n'
+     '                   "movl %eax,0xb0(%r13)\\n\\t"   /* context->Eax */\n'
+     '                   "movl %eax,%edx\\n\\t"          /* status */\n'
+     '                   "movl %r15d,%ecx\\n\\t"         /* syscall number */\n'
+     '                   "movl 0xb8(%r13),%r8d\\n\\t"    /* guest return EIP */\n'
+     '                   "call " __ASM_NAME("pw_native_trace_world_syscall_result") "\\n\\t"\n'
+     '                   "addq $0x28,%rsp\\n\\t"\n'
+     '                   "popq %r15\\n\\t"'),
     ('                   "call pw_native_restore_host_fs\\n\\t"\n                   "movq 4(%r14),%rcx\\n\\t"',
      '                   "call pw_native_restore_host_fs\\n\\t"\n'
      '                   "fxsave64 0x30(%rsp)\\n\\t"    /* OrbisDesk W262: the guest\'s x87/SSE state */\n'
