@@ -676,6 +676,9 @@ static UINT console_count;
 static RTL_SRWLOCK console_lock = RTL_SRWLOCK_INIT;
 
 static void ps4_guest_unload( struct ps4_guest *guest );
+#ifndef _WIN64
+static void ps4_main_module_release( HMODULE module );
+#endif
 
 /* end another guest from this thread. W064: a guest with a message loop (conhost) is
  * asked to quit, and exits and unloads itself through ps4_guest_exit_process; W063:
@@ -1013,6 +1016,9 @@ static void ps4_guest_unload( struct ps4_guest *guest )
                     GetModuleHandleExW( GET_MODULE_HANDLE_EX_FLAG_PIN, resident[i], &pinned ))
                     ERR( "PWGUEST unload pinned %s at %p\\n", debugstr_w(resident[i]), pinned );
         }
+#ifndef _WIN64
+        ps4_main_module_release( guest->module );  /* 07.25 */
+#endif
         ERR( "PWGUEST unload_begin module=%p gl=%p gallium=%p hud=%p\\n", guest->module,
              GetModuleHandleW( L"opengl32.dll" ), GetModuleHandleW( L"libgallium_wgl.dll" ),
              GetModuleHandleW( L"libMangoHud.dll" ) );
@@ -1093,23 +1099,16 @@ static void ps4_main_module_name( const LDR_DATA_TABLE_ENTRY *game )
 #endif
 
 #ifndef _WIN64
-/* 07.21 (07.20 run-0853): taking over the main module before the entry left GTA IV's SteamStub with its code still
- * encrypted (c0000096 at 00401051). The game becomes the main module only when MTLX.dll, the reader, loads, after the
- * stub has run. */
-static LDR_DATA_TABLE_ENTRY *ps4_main_pending;
-static void *ps4_main_cookie;
-
-static void CALLBACK ps4_main_notify( ULONG reason, LDR_DLL_NOTIFICATION_DATA *data, void *context )
+/* 07.25 (07.23 run-0860, GTA IV): the game ends holding orbis32host's loader entry. The guest's cleanup then took that
+ * entry for one of the game's own modules (two "GTAIV.exe", refcount -1 and 1) and unloaded it, and the next start
+ * faulted copying TLS from the freed image, taking explorer with it. orbis32host gets its entry back first. */
+static void ps4_main_module_release( HMODULE module )
 {
-    static const WCHAR mtlx[] = L"mtlx.dll";
-    LDR_DATA_TABLE_ENTRY *game = ps4_main_pending;
-    const UNICODE_STRING *name = data ? data->Loaded.BaseDllName : NULL;
+    PEB *peb = NtCurrentTeb()->Peb;
+    LDR_DATA_TABLE_ENTRY *main_module = CONTAINING_RECORD( peb->LdrData->InLoadOrderModuleList.Flink,
+                                                           LDR_DATA_TABLE_ENTRY, InLoadOrderLinks );
 
-    if (reason != LDR_DLL_NOTIFICATION_REASON_LOADED || !game || !name || !name->Buffer ||
-        name->Length != (ARRAY_SIZE(mtlx) - 1) * sizeof(WCHAR) || wcsnicmp( name->Buffer, mtlx, ARRAY_SIZE(mtlx) - 1 ))
-        return;
-    ps4_main_pending = NULL;
-    ps4_main_module_name( game );
+    if (module && main_module->DllBase == module) ps4_main_module_name( NULL );
 }
 #endif
 
@@ -1124,9 +1123,11 @@ static DWORD WINAPI ps4_guest_start( void *param )
         LDR_DATA_TABLE_ENTRY *mod;
         if (!LdrFindEntryForAddress( guest->module, &mod ) && mod->FullDllName.Buffer)
         {
-            ps4_main_pending = mod;
-            if (!ps4_main_cookie) LdrRegisterDllNotification( 0, ps4_main_notify, NULL, &ps4_main_cookie );
-            ERR( "PWGUEST main_module armed for %s\\n", debugstr_w(mod->FullDllName.Buffer) );
+            /* 07.25 (07.23 run-0860): GTA IV's entry stub (.rkstr) reads the base from the loader's first entry at
+             * its first instruction and, after MTLX's hand-off, jumps to that base + 0x9f922b; taken over when MTLX
+             * loaded (07.21), the stub had kept orbis32host's 0x30000000. 07.20's fault at 00401051 with the takeover
+             * here was most likely the code still encrypted: the helper had no HTTPS then, so MTLX got no launch data. */
+            ps4_main_module_name( mod );
         }
     }
     /* W236 (W235: gui-window32's thread 0068 logged nothing): the program's entry is next */
@@ -3737,7 +3738,6 @@ revise('kernelbase','process','''    if (!(guest = RtlAllocateHeap( GetProcessHe
         }
     }
 #ifndef _WIN64
-    ps4_main_pending = NULL;  /* 07.21 */
     ps4_main_module_name( NULL );  /* 07.18: orbis32host's names back before this load */
 #endif''',
        'Copy the separate launcher identity into only the matching game guest.')
