@@ -1759,6 +1759,16 @@ for path in vcrt_files:
     vcrt_list+='%s %d %s\n'%(hashlib.sha256(body).hexdigest(),len(body),vcrt_fallback_path(path)[len(VCRT_FALLBACK_DIR):])
 (data/VCRT_FALLBACK_LIST).write_text(vcrt_list,encoding='utf-8',newline='\n')
 print(json.dumps({'vcrt_fallback_files':len(vcrt_files),'vcrt_fallback_mb':round(sum((data/p).stat().st_size for p in vcrt_files)/2**20,1)}))
+# W303: custom WoW64 provider modules are staged early so their exports and builtins can
+# participate in the later prefix setup. Re-stage them immediately before inventory as
+# later Wine closure staging can otherwise leave an older copy in the runtime pack.
+for e in native_cpu['modules'].values():
+    source=ROOT/'out/wow64native-ps4'/e['path']
+    for target in (data/'wine/lib/wine/x86_64-windows'/source.name,
+                   prefix/'drive_c/windows/system32'/source.name):
+        copy_verified(source,target,e['sha256'])
+        if sha(target)!=e['sha256']:
+            raise SystemExit('Final WoW64 provider staging mismatch: '+str(target))
 # The runtime's inventory (also the manifest's, below) and what the console must drop
 runtime_directories=[p.relative_to(data).as_posix() for p in sorted(data.rglob('*')) if p.is_dir()]
 runtime_files={p.relative_to(data).as_posix():{'sha256':sha(p),'bytes':p.stat().st_size} for p in sorted(data.rglob('*')) if p.is_file()}
