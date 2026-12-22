@@ -725,7 +725,14 @@ static void pw_wait_note( UINT num, const UINT *args, LONGLONG took, NTSTATUS st
  */'''),
     ('''    status = wow64_syscall( args, table->ServiceTable[id] );
     free_temp_data();
-    return status;''','''    /* alpha-1: two clock reads around every 32-bit system call, for W272's wait lines: traces only */
+    return status;''','''    /* GTA IV (run-0815, run-0828): in the 32-bit world the calling thread's TEB32->WOW32Reserved (the
+     * syscall gate its next system call jumps through) read 0 after some system calls. Say which call
+     * changed the gate, Self or Peb of this thread's TEB32, and put a cleared gate back. */
+    TEB32 *pw_teb32 = pw_wow64_world ? NtCurrentTeb32() : NULL;
+    ULONG pw_gate = pw_teb32 ? pw_teb32->WOW32Reserved : 0;
+    ULONG pw_self = pw_teb32 ? pw_teb32->Tib.Self : 0, pw_peb = pw_teb32 ? pw_teb32->Peb : 0;
+
+    /* alpha-1: two clock reads around every 32-bit system call, for W272's wait lines: traces only */
     if (!pw_traced()) status = wow64_syscall( args, table->ServiceTable[id] );
     else
     {
@@ -736,6 +743,18 @@ static void pw_wait_note( UINT num, const UINT *args, LONGLONG took, NTSTATUS st
         NtQueryPerformanceCounter( &pw_end, NULL );
         if (pw_end.QuadPart - pw_start.QuadPart > 1000000)
             pw_wait_note( num, args, pw_end.QuadPart - pw_start.QuadPart, status );
+    }
+    if (pw_teb32 && (pw_teb32->WOW32Reserved != pw_gate || pw_teb32->Tib.Self != pw_self || pw_teb32->Peb != pw_peb))
+    {
+        static LONG pw_gate_logged;
+
+        if (InterlockedIncrement( &pw_gate_logged ) <= 64)
+            ERR( "PWWOW teb32_changed thread=%04lx syscall=%#x status=%#lx args=%x,%x,%x,%x teb32=%p "
+                 "gate %#lx->%#lx self %#lx->%#lx peb %#lx->%#lx\\n",
+                 HandleToULong( NtCurrentTeb()->ClientId.UniqueThread ), num, status, args[0], args[1], args[2],
+                 args[3], pw_teb32, pw_gate, pw_teb32->WOW32Reserved, pw_self, pw_teb32->Tib.Self, pw_peb,
+                 pw_teb32->Peb );
+        if (pw_gate && !pw_teb32->WOW32Reserved) pw_teb32->WOW32Reserved = pw_gate;
     }
     free_temp_data();
     return status;'''),
