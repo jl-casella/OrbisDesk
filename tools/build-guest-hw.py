@@ -1025,12 +1025,68 @@ static void ps4_guest_unload( struct ps4_guest *guest )
     }
 }
 
+#ifndef _WIN64
+/* 07.17 (07.16 run-0842, GTA IV): MTLX.dll names the Rockstar launcher pipe after the process's main module, read from
+ * the loader rather than through an API: orbis32host.exe made it ORBIS32HOST_Pipe while the helper serves GTAIV_Pipe.
+ * A game started beside a launcher gets its own path as the 32-bit world's main module (the loader's first entry and
+ * the PEB image path) once its image is loaded (07.18: 07.17 renamed before the load, and the loader then took
+ * orbis32host for the game); the next game started here gets orbis32host's names back before its load. */
+static void ps4_main_module_name( const WCHAR *image )
+{
+    static UNICODE_STRING host_full, host_base, host_path;
+    static WCHAR *names;
+    PEB *peb = NtCurrentTeb()->Peb;
+    LDR_DATA_TABLE_ENTRY *main_module = CONTAINING_RECORD( peb->LdrData->InLoadOrderModuleList.Flink,
+                                                           LDR_DATA_TABLE_ENTRY, InLoadOrderLinks );
+    const WCHAR *base = image, *p;
+    size_t length = image ? lstrlenW( image ) : 0;
+    WCHAR *copy = NULL;
+    ULONG_PTR magic;
+
+    for (p = image; p && *p; p++) if (*p == '\\\\' || *p == '/') base = p + 1;
+    if (image && length < 0x7fff && (copy = RtlAllocateHeap( GetProcessHeap(), 0, (length + 1) * sizeof(WCHAR) )))
+        memcpy( copy, image, (length + 1) * sizeof(WCHAR) );
+    if (!names && !copy) return;
+    LdrLockLoaderLock( 0, NULL, &magic );
+    if (names)
+    {
+        main_module->FullDllName = host_full;
+        main_module->BaseDllName = host_base;
+        peb->ProcessParameters->ImagePathName = host_path;
+        RtlFreeHeap( GetProcessHeap(), 0, names );
+        names = NULL;
+    }
+    if (copy)
+    {
+        host_full = main_module->FullDllName;
+        host_base = main_module->BaseDllName;
+        host_path = peb->ProcessParameters->ImagePathName;
+        names = copy;
+        main_module->FullDllName.Buffer = copy;
+        main_module->FullDllName.Length = length * sizeof(WCHAR);
+        main_module->FullDllName.MaximumLength = (length + 1) * sizeof(WCHAR);
+        main_module->BaseDllName.Buffer = copy + (base - image);
+        main_module->BaseDllName.Length = (length - (base - image)) * sizeof(WCHAR);
+        main_module->BaseDllName.MaximumLength = main_module->BaseDllName.Length + sizeof(WCHAR);
+        peb->ProcessParameters->ImagePathName = main_module->FullDllName;
+    }
+    LdrUnlockLoaderLock( 0, magic );
+    ERR( "PWGUEST main_module_name %s\\n", copy ? debugstr_w(copy) : "back to the host" );
+}
+#endif
+
 static DWORD WINAPI ps4_guest_start( void *param )
 {
     struct ps4_guest *guest = param;
 
     ps4_guest_set( NtCurrentTeb(), guest );
 #ifndef _WIN64
+    if (guest->launcher_pid)
+    {
+        LDR_DATA_TABLE_ENTRY *mod;
+        if (!LdrFindEntryForAddress( guest->module, &mod ) && mod->FullDllName.Buffer)
+            ps4_main_module_name( mod->FullDllName.Buffer );
+    }
     /* W236 (W235: gui-window32's thread 0068 logged nothing): the program's entry is next */
     ERR( "PWWOW guest32 thread %04lx start: entry %p of module %p\\n", GetCurrentThreadId(), guest->entry, guest->module );
 #endif
@@ -3639,51 +3695,7 @@ revise('kernelbase','process','''    if (!(guest = RtlAllocateHeap( GetProcessHe
         }
     }
 #ifndef _WIN64
-    /* 07.17 (07.16 run-0842, GTA IV): MTLX.dll names the Rockstar launcher pipe after the process's main module, read
-     * from the loader rather than through an API: orbis32host.exe made it ORBIS32HOST_Pipe while the helper serves
-     * GTAIV_Pipe. A game started beside a launcher gets its own name as the 32-bit world's main module (the loader's
-     * first entry and the PEB image path); the next game started here gets orbis32host's names back. */
-    {
-        static UNICODE_STRING host_full, host_base, host_path;
-        static WCHAR *names;
-        PEB *peb = NtCurrentTeb()->Peb;
-        LDR_DATA_TABLE_ENTRY *main_module = CONTAINING_RECORD( peb->LdrData->InLoadOrderModuleList.Flink,
-                                                               LDR_DATA_TABLE_ENTRY, InLoadOrderLinks );
-        const WCHAR *base = app_name, *p;
-        size_t length = lstrlenW( app_name );
-        WCHAR *copy = NULL;
-        ULONG_PTR magic;
-
-        for (p = app_name; *p; p++) if (*p == '\\\\' || *p == '/') base = p + 1;
-        if (guest->launcher_pid && length < 0x7fff &&
-            (copy = RtlAllocateHeap( GetProcessHeap(), 0, (length + 1) * sizeof(WCHAR) )))
-            memcpy( copy, app_name, (length + 1) * sizeof(WCHAR) );
-        LdrLockLoaderLock( 0, NULL, &magic );
-        if (names)
-        {
-            main_module->FullDllName = host_full;
-            main_module->BaseDllName = host_base;
-            peb->ProcessParameters->ImagePathName = host_path;
-            RtlFreeHeap( GetProcessHeap(), 0, names );
-            names = NULL;
-        }
-        if (copy)
-        {
-            host_full = main_module->FullDllName;
-            host_base = main_module->BaseDllName;
-            host_path = peb->ProcessParameters->ImagePathName;
-            names = copy;
-            main_module->FullDllName.Buffer = copy;
-            main_module->FullDllName.Length = length * sizeof(WCHAR);
-            main_module->FullDllName.MaximumLength = (length + 1) * sizeof(WCHAR);
-            main_module->BaseDllName.Buffer = copy + (base - app_name);
-            main_module->BaseDllName.Length = (length - (base - app_name)) * sizeof(WCHAR);
-            main_module->BaseDllName.MaximumLength = main_module->BaseDllName.Length + sizeof(WCHAR);
-            peb->ProcessParameters->ImagePathName = main_module->FullDllName;
-        }
-        LdrUnlockLoaderLock( 0, magic );
-        if (copy) ERR( "PWGUEST main_module_name %s (beside launcher pid %lu)\\n", debugstr_w(copy), guest->launcher_pid );
-    }
+    ps4_main_module_name( NULL );  /* 07.18: orbis32host's names back before this load */
 #endif''',
        'Copy the separate launcher identity into only the matching game guest.')
 revise('kernelbase','process','''    ps4_guest_note_modules( guest );  /* W208 */''','''    ps4_guest_note_modules( guest );  /* W208 */
