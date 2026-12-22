@@ -281,6 +281,8 @@ struct guest32_launch      /* kernelbase (64-bit) ps4_world_launch, tools/build-
     DWORD std_output;
     DWORD std_error;
     DWORD process;         /* 04.76: out: the guest's process handle (its end event), now the caller's, or 0 */
+    DWORD launcher_pid;    /* 07.12: the caller's PW_LAUNCHER_PID, or 0 */
+    WCHAR launcher_image[MAX_PATH];  /* 07.12: its PW_LAUNCHER_IMAGE */
     WCHAR exe[MAX_PATH];
     WCHAR dir[MAX_PATH];   /* its current directory: the caller's, else the program's folder */
     WCHAR cmd[1];          /* the command line, as long as it is */
@@ -360,10 +362,24 @@ __declspec(dllexport) DWORD WINAPI ps4_guest32_launch( struct guest32_launch *re
         SetEnvironmentVariableW( L"MESA_EXTENSION_MAX_YEAR", cap ? L"2003" : NULL );
         if (cap) trace( "PWWOW guest32 launch exe=%s MESA_EXTENSION_MAX_YEAR=2003 (id Tech 3 extension buffer)\n", exe );
     }
+    /* 07.12 (GTA IV): the Rockstar helper's identity, which kernelbase's guest launch reads from the environment
+     * (tools/build-guest-hw.py, launcher_identity), only for this CreateProcessW */
+    if (req->launcher_pid && req->launcher_image[0])
+    {
+        WCHAR pid_text[16], *digit = pid_text + 15;  /* no user32 or C runtime here: the digits by hand */
+        DWORD pid = req->launcher_pid;
+
+        *digit = 0;
+        do *--digit = '0' + pid % 10; while ((pid /= 10));
+        SetEnvironmentVariableW( L"PW_LAUNCHER_PID", digit );
+        SetEnvironmentVariableW( L"PW_LAUNCHER_IMAGE", req->launcher_image );
+        trace( "PWWOW guest32 launch exe=%s launcher_pid=%lu\n", exe, req->launcher_pid );
+    }
     SetLastError( 0 );
     if (!CreateProcessW( req->exe, req->cmd, NULL, NULL, FALSE, req->flags, NULL, req->dir[0] ? req->dir : NULL,
                          &startup, &info ))
     {
+        if (req->launcher_pid) { SetEnvironmentVariableW( L"PW_LAUNCHER_PID", NULL ); SetEnvironmentVariableW( L"PW_LAUNCHER_IMAGE", NULL ); }
         req->error = GetLastError();
         if (!req->error) req->error = ERROR_GEN_FAILURE;
         if (req->console) set_console( 0, 0, 0, 0 );  /* explorer closes its copies */
@@ -379,6 +395,7 @@ __declspec(dllexport) DWORD WINAPI ps4_guest32_launch( struct guest32_launch *re
     /* W236: no thread is a second start of a running program (W217): its window came to the front, or
      * ERROR_ALREADY_EXISTS when none was found, for explorer to say so */
     if (!info.hThread) req->error = GetLastError() == ERROR_ALREADY_EXISTS ? ERROR_ALREADY_EXISTS : 0;
+    if (req->launcher_pid) { SetEnvironmentVariableW( L"PW_LAUNCHER_PID", NULL ); SetEnvironmentVariableW( L"PW_LAUNCHER_IMAGE", NULL ); }
     trace( "PWWOW guest32 launched exe=%s guest_thread=%04lx error=%lu\n", exe, info.dwThreadId, req->error );
     return 0;
 }

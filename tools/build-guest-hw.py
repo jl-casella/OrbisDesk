@@ -1875,7 +1875,11 @@ revise('kernelbase','process','''    info->hThread = info->hProcess = 0;
          * C:\\\\orbis\\\\pe32relaunch.txt exists, and when the world fails (the dialog says why) */
         if (pe32 && !ps4_runs_alone( app_name ) && !ps4_pe32_relaunch_forced())
         {
-            DWORD error = ps4_world_launch( app_name, tidy_cmdline, cur_dir, flags, info );
+            DWORD error;
+
+            ps4_world_launch_env = (flags & CREATE_UNICODE_ENVIRONMENT) ? env : NULL;  /* 07.12 */
+            error = ps4_world_launch( app_name, tidy_cmdline, cur_dir, flags, info );
+            ps4_world_launch_env = NULL;
 
             if (!error)
             {
@@ -4235,6 +4239,8 @@ struct ps4_guest32_launch   /* fixtures/win32/orbis32host.c */
     DWORD std_output;
     DWORD std_error;
     DWORD process;          /* 04.76: the guest's process handle (its end event) from the 32-bit side, or 0 */
+    DWORD launcher_pid;     /* 07.12: PW_LAUNCHER_PID of the caller's environment block, or 0 */
+    WCHAR launcher_image[MAX_PATH];  /* 07.12: PW_LAUNCHER_IMAGE, or empty */
     WCHAR exe[MAX_PATH];
     WCHAR dir[MAX_PATH];
     WCHAR cmd[1];
@@ -4414,6 +4420,30 @@ done:
 
 /* a PE32 as a guest of the 32-bit world; 0 or why not. info as for a 64-bit guest: a handle to this
  * process and the guest's first thread */
+/* 07.12 (GTA IV, run-0835: "The Rockstar Games Launcher is required"): steam-open hands the Rockstar helper's
+ * identity to GTAIV.exe in its CreateProcess environment block (PW_LAUNCHER_PID, PW_LAUNCHER_IMAGE). A 64-bit guest
+ * reads it from the process environment; the 32-bit request carried only the command line, so a 32-bit game never
+ * had a launcher. The caller's block, read here and passed in the request; orbis32host.c sets it for the 32-bit
+ * CreateProcessW, where kernelbase's guest launch reads it. */
+static const WCHAR *ps4_world_launch_env;  /* the caller's CREATE_UNICODE_ENVIRONMENT block, or NULL */
+
+static DWORD ps4_world_env_value( const WCHAR *name, WCHAR *out, DWORD size )
+{
+    const WCHAR *entry;
+    UINT len = lstrlenW( name );
+
+    out[0] = 0;
+    if (!ps4_world_launch_env) return GetEnvironmentVariableW( name, out, size ) < size ? lstrlenW( out ) : 0;
+    for (entry = ps4_world_launch_env; *entry; entry += lstrlenW( entry ) + 1)
+        if (!wcsnicmp( entry, name, len ) && entry[len] == '=')
+        {
+            if (lstrlenW( entry + len + 1 ) >= size) return 0;
+            lstrcpyW( out, entry + len + 1 );
+            return lstrlenW( out );
+        }
+    return 0;
+}
+
 static DWORD ps4_world_launch( const WCHAR *app_name, const WCHAR *cmd_line, const WCHAR *cur_dir, DWORD flags,
                                PROCESS_INFORMATION *info )
 {
@@ -4447,6 +4477,18 @@ static DWORD ps4_world_launch( const WCHAR *app_name, const WCHAR *cmd_line, con
         req->dir[len] = 0;
     }
     memcpy( req->cmd, cmd_line, (cmd_len + 1) * sizeof(WCHAR) );
+    {   /* 07.12: the launcher identity of the caller's environment */
+        WCHAR pid_text[16], *end;
+
+        if (ps4_world_env_value( L"PW_LAUNCHER_PID", pid_text, ARRAY_SIZE(pid_text) ) &&
+            ps4_world_env_value( L"PW_LAUNCHER_IMAGE", req->launcher_image, ARRAY_SIZE(req->launcher_image) ))
+        {
+            req->launcher_pid = wcstoul( pid_text, &end, 10 );
+            if (*end) req->launcher_pid = 0;
+            ERR( "PWWOW bridge launcher pid=%lu image=%s\n", req->launcher_pid, debugstr_w(req->launcher_image) );
+        }
+        if (!req->launcher_pid) req->launcher_image[0] = 0;
+    }
     /* W236 (W235: console32.exe asked the 32-bit side for conhost.exe, "not_a_guest", and relaunched): a
      * console program gets its console here, as a 64-bit guest does (AllocConsole starts conhost as a
      * 64-bit guest), and the 32-bit world copies of its handles (orbis32host.c puts them in the PEB32) */
