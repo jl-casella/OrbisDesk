@@ -3599,6 +3599,10 @@ revise('kernelbase','process','''    if (!(guest = RtlAllocateHeap( GetProcessHe
         ULONG_PTR pid = pid_chars && pid_chars < ARRAY_SIZE(pid_text) ? wcstoul( pid_text, &end, 10 ) : 0;
 
 #ifndef _WIN64
+        /* 07.14 (07.13 run-0837: no launcher_from_bridge although the bridge wrote pid=376): every input */
+        ERR( "PWGUEST launcher_probe app=%s env_pid=%lu env_image=%lu wow_offset=%ld slot=%lu\\n", debugstr_w(app_name),
+             pid_chars, image_chars, NtCurrentTeb()->WowTebOffset,
+             NtCurrentTeb()->WowTebOffset ? ((ULONG *)((char *)NtCurrentTeb() + NtCurrentTeb()->WowTebOffset + 0xe8))[5] : 0 );
         /* 07.12: a 32-bit game from the 64-bit side (ps4_world_launch) has the PID in this bridge thread's 64-bit
          * TEB (UserReserved[5], see ps4_guest_set), and the image is the launcher process's own */
         if (!pid_chars && NtCurrentTeb()->WowTebOffset)
