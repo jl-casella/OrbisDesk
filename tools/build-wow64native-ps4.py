@@ -200,8 +200,8 @@ void WINAPI pw_native_set_world_syscall_gate(void)
     # with a clean x87/SSE state (FCW 0x27f, FSW 0, empty stack, MXCSR 0x1f80), as Wine's initial context says.
     # Only the thread's first BTCpuSimulate: re-entries (after an exception, for callbacks) keep the live state.
     # The marker is the last dword of cpu->Context.ExtendedRegisters, which Wine leaves alone for this thread.
-    ('                   "movl %eax,0xc8(%r13)\\n\\t"   /* context->SegSs */\n                   "jmp syscall_32to64_return\\n" )\n',
-     '                   "movl %eax,0xc8(%r13)\\n\\t"   /* context->SegSs */\n'
+    ('                   "movl ss32_sel(%rip),%eax\\n\\t"\n                   "movl %eax,0xc8(%r13)\\n\\t"   /* context->SegSs */\n                   "jmp syscall_32to64_return\\n" )\n',
+     '                   "movl ss32_sel(%rip),%eax\\n\\t"\n                   "movl %eax,0xc8(%r13)\\n\\t"   /* context->SegSs */\n'
      '                   "btsl $0,0x2c8(%r13)\\n\\t"    /* OrbisDesk: this thread\'s first simulate? */\n'
      '                   "jc 1f\\n\\t"\n'
      '                   "movw $0x27f,0x30(%rsp)\\n\\t" /* FCW */\n'
