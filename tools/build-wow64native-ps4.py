@@ -181,7 +181,7 @@ void * WINAPI pw_native_prepare_simulate(void)
     return (void *)(ULONG_PTR)params.state;
 }
 
-static void pw_native_set_world_syscall_gate(void)
+void WINAPI pw_native_set_world_syscall_gate(void)
 {
     TEB *teb = NtCurrentTeb();
     if (teb->WowTebOffset)
@@ -194,13 +194,6 @@ static void pw_native_set_world_syscall_gate(void)
                       HandleToULong( teb->ClientId.UniqueThread ), guest_teb, gate, previous );
     }
 }'''),
-    # Reassert after the native context setup, immediately before entering guest compatibility mode.
-    ('                   "movl ss32_sel(%rip),%eax\\n\\t"   /* context->SegSs */\\n                   "jmp syscall_32to64_return\\n" )\\n',
-     '                   "movl ss32_sel(%rip),%eax\\n\\t"   /* context->SegSs */\\n'
-     '                   "subq $0x20,%rsp\\n\\t"\\n'
-     '                   "call " __ASM_NAME("pw_native_set_world_syscall_gate") "\\n\\t"\\n'
-     '                   "addq $0x20,%rsp\\n\\t"\\n'
-     '                   "jmp syscall_32to64_return\\n" )\\n'),
     # NFS MW (06.26): a 32-bit thread's first x87/SSE state was the FXSAVE of whatever the 64-bit side had left
     # in this thread (W262 "first state"), sticky exception flags included; NFS MW then unmasks exceptions with
     # _controlfp and its next x87 instruction traps on a stale invalid-operation flag. Windows starts a thread
@@ -218,7 +211,11 @@ static void pw_native_set_world_syscall_gate(void)
      '                   "movq $0,0x38(%rsp)\\n\\t"     /* FIP */\n'
      '                   "movq $0,0x40(%rsp)\\n\\t"     /* FDP */\n'
      '                   "movl $0x1f80,0x48(%rsp)\\n"   /* MXCSR */\n'
-     '                   "1:\\tjmp syscall_32to64_return\\n" )\n'),
+     '                   "1:\\n\\t"'
+     '                   "subq $0x20,%rsp\\n\\t"\n'
+     '                   "call " __ASM_NAME("pw_native_set_world_syscall_gate") "\\n\\t"\n'
+     '                   "addq $0x20,%rsp\\n\\t"\n'
+     '                   "jmp syscall_32to64_return\\n" )\n'),
     # W262 (W261: NFS Underground 2 and Most Wanted unmask x87 exceptions; a pending one fired at an FWAIT in musl's
     # malloc, in 64-bit code, c0000090 that nothing could dispatch): the guest's x87/SSE state is saved at each
     # 32->64 transition and restored at each 64->32 one; the 64-bit side runs with this thread's own control words.
