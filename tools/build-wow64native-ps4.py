@@ -159,14 +159,76 @@ void * WINAPI pw_native_prepare_simulate(void)
 '''),
     ('        NtTerminateProcess(GetCurrentProcess(), status);\n        RtlRaiseStatus(status);\n',
      '        pw_end_after_failure(status);\n        RtlRaiseStatus(status);\n'),
+    # OrbisDesk B1: the custom 32-bit world launch can allocate/reset the guest TEB after wow64.dll's
+    # process_init. Set the syscall gate at the last point before entering native 32-bit execution.
+    ('''    return (void *)(ULONG_PTR)params.state;
+}''',
+     '''    {
+        TEB *teb = NtCurrentTeb();
+        if (teb->WowTebOffset)
+        {
+            TEB32 *guest_teb = (TEB32 *)((char *)teb + teb->WowTebOffset);
+            ULONG previous = guest_teb->WOW32Reserved;
+            ULONG gate = PtrToUlong( &((struct thunk_opcodes *)code_buffer)->syscall_thunk );
+            static LONG logged;
+
+            guest_teb->WOW32Reserved = gate;
+            if (InterlockedIncrement( &logged ) <= 8)
+                WINE_MESSAGE( "PWNATIVE world_gate_ready tid=%lu teb=%p gate=%08lx previous=%08lx\\n",
+                              HandleToULong( teb->ClientId.UniqueThread ), guest_teb, gate, previous );
+        }
+    }
+    return (void *)(ULONG_PTR)params.state;
+}
+
+void WINAPI pw_native_set_world_syscall_gate(void)
+{
+    TEB *teb = NtCurrentTeb();
+    if (teb->WowTebOffset)
+    {
+        TEB32 *guest_teb = (TEB32 *)((char *)teb + teb->WowTebOffset);
+        ULONG previous = guest_teb->WOW32Reserved;
+        ULONG gate = PtrToUlong( &((struct thunk_opcodes *)code_buffer)->syscall_thunk );
+        static LONG logged;
+        if (previous != gate)
+        {
+            guest_teb->WOW32Reserved = gate;
+            if (InterlockedIncrement( &logged ) <= 8)
+                WINE_MESSAGE( "PWNATIVE world_gate_repaired tid=%lu teb=%p gate=%08lx previous=%08lx\\n",
+                              HandleToULong( teb->ClientId.UniqueThread ), guest_teb, gate, previous );
+        }
+    }
+}
+
+/* OrbisDesk GTA IV diagnostics: capture a bounded startup window from the
+ * native WoW64 service bridge, then keep reporting failures. */
+void WINAPI pw_native_trace_world_syscall( ULONG service, ULONG guest_eip, const ULONG *stack )
+{
+    static LONG logged;
+    LONG n;
+    n = InterlockedIncrement( &logged );
+    if (n <= 96)
+        WINE_MESSAGE( "PWNATIVE world_syscall n=%ld service=%#lx eip=%08lx stack=%08lx,%08lx,%08lx,%08lx system_call=%lu\\n",
+                      n, service, guest_eip, stack[0], stack[1], stack[2], stack[3],
+                      *(volatile ULONG *)(ULONG_PTR)0x7ffe0308 );
+}
+
+void WINAPI pw_native_trace_world_syscall_result( ULONG service, NTSTATUS status, ULONG guest_eip )
+{
+    static LONG logged;
+    if (status >= 0) return;
+    if (InterlockedIncrement( &logged ) <= 96)
+        WINE_MESSAGE( "PWNATIVE world_syscall_failed service=%#lx status=%#lx eip=%08lx\\n",
+                      service, status, guest_eip );
+}'''),
     # NFS MW (06.26): a 32-bit thread's first x87/SSE state was the FXSAVE of whatever the 64-bit side had left
     # in this thread (W262 "first state"), sticky exception flags included; NFS MW then unmasks exceptions with
     # _controlfp and its next x87 instruction traps on a stale invalid-operation flag. Windows starts a thread
     # with a clean x87/SSE state (FCW 0x27f, FSW 0, empty stack, MXCSR 0x1f80), as Wine's initial context says.
     # Only the thread's first BTCpuSimulate: re-entries (after an exception, for callbacks) keep the live state.
     # The marker is the last dword of cpu->Context.ExtendedRegisters, which Wine leaves alone for this thread.
-    ('                   "movl %eax,0xc8(%r13)\\n\\t"   /* context->SegSs */\n                   "jmp syscall_32to64_return\\n" )\n',
-     '                   "movl %eax,0xc8(%r13)\\n\\t"   /* context->SegSs */\n'
+    ('                   "movl ss32_sel(%rip),%eax\\n\\t"\n                   "movl %eax,0xc8(%r13)\\n\\t"   /* context->SegSs */\n                   "jmp syscall_32to64_return\\n" )\n',
+     '                   "movl ss32_sel(%rip),%eax\\n\\t"\n                   "movl %eax,0xc8(%r13)\\n\\t"   /* context->SegSs */\n'
      '                   "btsl $0,0x2c8(%r13)\\n\\t"    /* OrbisDesk: this thread\'s first simulate? */\n'
      '                   "jc 1f\\n\\t"\n'
      '                   "movw $0x27f,0x30(%rsp)\\n\\t" /* FCW */\n'
@@ -176,7 +238,11 @@ void * WINAPI pw_native_prepare_simulate(void)
      '                   "movq $0,0x38(%rsp)\\n\\t"     /* FIP */\n'
      '                   "movq $0,0x40(%rsp)\\n\\t"     /* FDP */\n'
      '                   "movl $0x1f80,0x48(%rsp)\\n"   /* MXCSR */\n'
-     '                   "1:\\tjmp syscall_32to64_return\\n" )\n'),
+     '                   "1:\\n\\t"'
+     '                   "subq $0x20,%rsp\\n\\t"\n'
+     '                   "call " __ASM_NAME("pw_native_set_world_syscall_gate") "\\n\\t"\n'
+     '                   "addq $0x20,%rsp\\n\\t"\n'
+     '                   "jmp syscall_32to64_return\\n" )\n'),
     # W262 (W261: NFS Underground 2 and Most Wanted unmask x87 exceptions; a pending one fired at an FWAIT in musl's
     # malloc, in 64-bit code, c0000090 that nothing could dispatch): the guest's x87/SSE state is saved at each
     # 32->64 transition and restored at each 64->32 one; the 64-bit side runs with this thread's own control words.
@@ -194,7 +260,23 @@ void * WINAPI pw_native_prepare_simulate(void)
      '                   "fninit\\n\\t"\n'
      '                   "fldcw 0x330(%rsp)\\n\\t"\n'
      '                   "ldmxcsr 0x334(%rsp)\\n\\t"\n'
-     '                   "movq %rax,%rcx\\n\\t"'),
+     '                   "pushq %r15\\n\\t"\n'
+     '                   "movq %rax,%r15\\n\\t"         /* preserve service across the trace calls */\n'
+     '                   "subq $0x28,%rsp\\n\\t"\n'
+     '                   "movl (%r14),%edx\\n\\t"        /* guest return EIP */\n'
+     '                   "movq %r14,%r8\\n\\t"           /* guest syscall stack */\n'
+     '                   "movq %rax,%rcx\\n\\t"          /* service */\n'
+     '                   "call " __ASM_NAME("pw_native_trace_world_syscall") "\\n\\t"\n'
+     '                   "movq %r15,%rcx\\n\\t"          /* syscall number */\n'
+     '                   "leaq 8(%r14),%rdx\\n\\t"      /* parameters */\n'
+     '                   "call " __ASM_NAME("Wow64SystemServiceEx") "\\n\\t"\n'
+     '                   "movl %eax,0xb0(%r13)\\n\\t"   /* context->Eax */\n'
+     '                   "movl %eax,%edx\\n\\t"          /* status */\n'
+     '                   "movl %r15d,%ecx\\n\\t"         /* syscall number */\n'
+     '                   "movl 0xb8(%r13),%r8d\\n\\t"    /* guest return EIP */\n'
+     '                   "call " __ASM_NAME("pw_native_trace_world_syscall_result") "\\n\\t"\n'
+     '                   "addq $0x28,%rsp\\n\\t"\n'
+     '                   "popq %r15\\n\\t"'),
     ('                   "call pw_native_restore_host_fs\\n\\t"\n                   "movq 4(%r14),%rcx\\n\\t"',
      '                   "call pw_native_restore_host_fs\\n\\t"\n'
      '                   "fxsave64 0x30(%rsp)\\n\\t"    /* OrbisDesk W262: the guest\'s x87/SSE state */\n'
@@ -202,8 +284,17 @@ void * WINAPI pw_native_prepare_simulate(void)
      '                   "fldcw 0x330(%rsp)\\n\\t"\n'
      '                   "ldmxcsr 0x334(%rsp)\\n\\t"\n'
      '                   "movq 4(%r14),%rcx\\n\\t"'),
+    # OrbisDesk B1: restore the syscall thunk before every return to 32-bit code. The
+    # world host's TEB can lose WOW32Reserved while a native syscall runs; without this,
+    # the next guest syscall jumps through zero before BTCpuSimulate can repair it.
+    # The repair helper leaves its gate address in EAX, so restore the syscall's saved result.
     ('                   "syscall_32to64_return:\\n\\t"\n',
      '                   "syscall_32to64_return:\\n\\t"\n'
+     '                   "movq %rsp,%r14\\n\\t"\n'
+     '                   "subq $0x20,%rsp\\n\\t"\n'
+     '                   "call " __ASM_NAME("pw_native_set_world_syscall_gate") "\\n\\t"\n'
+     '                   "addq $0x20,%rsp\\n\\t"\n'
+     '                   "movl 0xb0(%r13),%eax\\n\\t"   /* restore syscall result after gate repair */\n'
      '                   "fxrstor64 0x30(%rsp)\\n\\t"   /* OrbisDesk W262: the guest\'s x87/SSE state */\n'),
     # PoP SoT / Far Cry 3 (W303 run-0085): winegstreamer ignores a failed __wine_init_unix_call() (no PS4
     # winegstreamer unixlib) and still calls function 0 with handle 0; the dispatcher then jumps through
@@ -330,6 +421,20 @@ adaptations.append(adapt(WINE/'dlls/wow64/syscall.c',syscall_c,[
     else pBTCpuProcessInit();
 
     module = (HMODULE)(ULONG_PTR)pLdrSystemDllInitBlock->ntdll_handle;'''),
+    ('''    *p__wine_syscall_dispatcher = PtrToUlong( pBTCpuGetBopCode() );
+    *p__wine_unix_call_dispatcher = PtrToUlong( p__wine_get_unix_opcode() );''',
+     '''    *p__wine_syscall_dispatcher = PtrToUlong( pBTCpuGetBopCode() );
+    *p__wine_unix_call_dispatcher = PtrToUlong( p__wine_get_unix_opcode() );
+    /* OrbisDesk B1 launches its first 32-bit world thread directly instead of through
+     * Wow64LdrpInitialize(), so Wine's thread_init() never fills this syscall gate. Keep
+     * the custom world thread's TEB in sync with ntdll's dispatcher before guest code runs. */
+    if (pw_wow64_world)
+    {
+        NtCurrentTeb32()->WOW32Reserved = *p__wine_syscall_dispatcher;
+        ERR( "PWWOW world_gate_init thread=%04lx teb32=%p dispatcher=%08lx wow32=%08lx\\n",
+             HandleToULong( NtCurrentTeb()->ClientId.UniqueThread ), NtCurrentTeb32(),
+             *p__wine_syscall_dispatcher, NtCurrentTeb32()->WOW32Reserved );
+    }'''),
     ('#undef GET_PTR\n','#undef GET_CPU_PTRS\n#undef GET_PTR\n'),
     # B1 (pe32-en-explorer-plan.md P4): 32-bit threads of a 64-bit process (explorer's 32-bit guests).
     # The process's machine is AMD64 there, so the emulated one is i386 for a WoW64 thread; a failure
