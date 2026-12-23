@@ -1697,6 +1697,31 @@ static BOOL pw_world_class_unshadow32( HINSTANCE instance, UNICODE_STRING *name 
 /***********************************************************************
  *	     NtUserRegisterClassExWOW   (win32u.@)
  */''','A global class both worlds register runs its own proc in each (run-0221); its 32-bit registration succeeds as a shadow (04.65, run-0030).')
+# 07.28 (07.27 run-0873, GTA IV with Social Club signed in): the mirror of W238. The 32-bit imm32 (GTAIV.exe's)
+# registered the global "Wine IME" class first, with its 32-bit ime_ui_window_proc; the 64-bit conhost.exe started
+# for SocialClubHelper.exe then got that class for its default IME window and its 64-bit thread ran 32-bit code
+# (fault at 32-bit imm32+0xe2b9), which ended explorer. A 32-bit thread of explorer's world never has an IME window
+# (W240), so it doesn't register the class at all: the 64-bit imm32 registers it, with its own proc.
+revise('dlls/win32u/class.c','''    /* create the desktop window to trigger builtin class registration */
+    if (!fnid) get_desktop_window();
+
+    if (wc->cbSize != sizeof(*wc) || wc->cbClsExtra < 0 || wc->cbWndExtra < 0 ||''','''    /* create the desktop window to trigger builtin class registration */
+    if (!fnid) get_desktop_window();
+
+    /* 07.28: no "Wine IME" class from a 32-bit thread of explorer's world (W240: it has no IME window) */
+    if (have_procs32 && NtCurrentTeb()->WowTebOffset && name && name->Buffer && !IS_INTRESOURCE(name->Buffer) &&
+        name->Length == 8 * sizeof(WCHAR) && !memcmp( name->Buffer, L"Wine IME", 8 * sizeof(WCHAR) ))
+    {
+        static LONG logged;
+
+        if (!InterlockedExchange( &logged, 1 ))
+            ERR( "PWWOW win32u: 32-bit thread %04x: \\"Wine IME\\" not registered; the class stays the 64-bit side's\\n",
+                 (int)HandleToULong( NtCurrentTeb()->ClientId.UniqueThread ) );
+        RtlSetLastWin32Error( ERROR_CLASS_ALREADY_EXISTS );
+        return 0;
+    }
+
+    if (wc->cbSize != sizeof(*wc) || wc->cbClsExtra < 0 || wc->cbWndExtra < 0 ||''','A 32-bit thread of explorer\'s world does not register the global "Wine IME" class (07.28).')
 revise('dlls/win32u/class.c','''failed:
     user_unlock();
     NtUserDestroyCursor( icon_internal, 0 );
