@@ -107,6 +107,33 @@ Pasa bajo ThreadSanitizer. En WSL2, `SetEvent` cuesta 0,02 µs y una espera sobr
 2. GTA IV y los otros juegos con más esperas (Alice, GTA VC, Portal 2, THAW). Comparar contra `/data/orbisdesk/inproc-sync.txt` con `0` en el mismo build.
 3. Un programa que corra con proceso separado, por ejemplo un launcher en proceso aparte. También el escritorio, Explorer, WFM, Steam y programas de 32 y 64 bits.
 
+## Experimentos opcionales de sincronización de CPU
+
+Wine lee `/data/orbisdesk/cpu-sync-experiments.txt` antes de arrancar. Sin archivo activa el lock atómico y la postergación de señales (máscara 3); la aceleración PE queda apagada. Son independientes de los flags GPU y del diagnóstico:
+
+```ini
+version=1
+atomic_lock=1
+defer_signals=1
+pe_fast_sync=0
+```
+
+Cerrá el título completo antes de cambiarlo. Filas inválidas/desconocidas/duplicadas o dependencias incompatibles rechazan toda la solicitud y dejan todo apagado. `PWCPUSYNC` registra flags solicitados/efectivos. Las máscaras válidas son **0** (original), **1** (lock atómico), **3** (suma diferimiento) y **7** (suma PE). El diferimiento requiere el propietario atómico; PE requiere ambos. Ceros explícitos permiten volver a la máscara 0. La máscara PE 7 no se puede combinar con `object_lanes`: apagá primero ese control paralelo. La integración conjunta queda pendiente. Ver [experimentos paralelos](PARALLEL_EXPERIMENTS-es.md). Comparar 0/1/0, 1/3/1 y 3/7/3.
+
+El lock atómico recursivo usa PAUSE/yield acotados antes de dormir. El diferimiento se aplica sólo al propietario y reenvía al liberar, componiéndose con el hook del allocator. Los que esperan siguen siendo interrumpibles.
+
+La aceleración PE se limita al **arranque directo PE32 nativo**, excluyendo invitados mixtos del escritorio, el traductor y clientes de procesos separados. Resuelve esperas infinitas no alertables ya satisfechas y cambios sin salida de valor previo sobre eventos/mutexes/semáforos sin esperadores. Las esperas finitas/de timeout cero, alertables, faltantes de caché, permisos insuficientes, wait-all con objetos duplicados, abandono, overflow y esperadores encolados/del server conservan la ruta normal de Wine.
+
+La ruta PE toma referencias de la caché existente. La limpieza de la última referencia y el reenvío de señales usan la frontera normal con FS del host. La función nativa rápida no puede usar TLS, libc, pthread, asignación, salida ni llamadas al kernel. Se comprueban tamaños ABI; el slot 17 reservado a WoW64 guarda el contexto por hilo, sin usar TLS de la aplicación. `PWCPUSYNC pe_gate` registra elegibilidad; `PWPEFAST` cuenta llamadas, aciertos, fallbacks y limpieza. Cero aciertos no valida una ruta.
+
+Las pruebas host cubren configuración, recursión, señales, permisos, vida útil, wait-any/all, fallback, abandono, overflow, reutilización de handles/IDs y contención mixta nativa/PE con ASan/UBSan y TSAN. Esto no es aceptación física ni resultados de FPS. La [suite de benchmark CPU](PERFORMANCE_BENCHMARK-es.md#suite-de-sincronización-cpu-para-la-candidata-0704) separada ya prepara las cuatro máscaras válidas, con aceptación física pendiente. Los resultados Vulkan no validan estos controles.
+
+```sh
+python3 tests/test_sync_perf_host.py
+python3 tests/test_sync_perf_host.py --tsan
+python3 tests/test_inproc_sync_host.py --perf-mask 3
+```
+
 ## Lo que no cubre
 
 - Los keyed events, los archivos, los sockets y otros objetos sin inproc sync siguen usando el server (como upstream).

@@ -1,0 +1,61 @@
+# Controles de rendimiento
+
+[English](PERFORMANCE_EXPERIMENTS.md) | [Español](PERFORMANCE_EXPERIMENTS-es.md)
+
+Nueve controles quedan activos por defecto: los cinco de GPU descritos aquí, `atomic_lock` y `defer_signals` en [sincronización interna](INPROC_SYNC-es.md), y `object_lanes` y `cs_wake` en [experimentos paralelos](PARALLEL_EXPERIMENTS-es.md). `pe_fast_sync` permanece implementado pero apagado. La combinación predeterminada requiere validación en consola; activarla no demuestra una mejora de FPS.
+
+## Configuración GPU
+
+El título y el helper Wine separado leen `/data/orbisdesk/perf-experiments.txt` al arrancar, antes de crear su primer dispositivo RADV. Cerrá el título completo de PS4 antes de cambiar controles. Sin archivo se usan estos valores:
+
+```ini
+run=product
+trace=0
+limit=keep
+fg=keep
+submit_batch=1
+copy_coalesce=1
+stream_updates=1
+upload_onion=1
+wait_spin=1
+```
+
+Cada optimización acepta `0` o `1`. Los controles GPU omitidos heredan los valores anteriores. Un cero explícito desactiva un control. Claves desconocidas o duplicadas, valores inválidos, líneas largas y errores de lectura rechazan toda la configuración y apagan estos cinco experimentos. Se permiten líneas vacías y comentarios con `#`. `run` admite hasta 48 letras ASCII, dígitos, guiones o guiones bajos.
+
+`limit` admite `keep`, `off`, `30` o `60`; `fg` admite `keep`, `0` o `1`. Por defecto conservan las preferencias de presentación guardadas. Para comparar sin límite, indicá `limit=off` y `fg=0`; el juego puede imponer su propio límite o vsync. El helper no implementa limitador ni generación de cuadros. Los valores predeterminados no modifican preferencias guardadas.
+
+| Flag | Cambio | Límite |
+| --- | --- | --- |
+| `submit_batch` | Agrupa envíos GNM ya encolados. | Hasta 8 trabajos y 64 IB; nunca espera para acumular ni cruza límites de dispositivo/flip. Conserva fences y manejo de fallos por trabajo lógico. |
+| `copy_coalesce` | Une regiones adyacentes dentro de una copia de buffer. | Conserva orden y bytes; rechaza huecos, desbordes, copias sobre el mismo buffer y cadenas de extensiones. Conserva barreras. |
+| `stream_updates` | Usa asignación de upload RADV y copias GPU para actualizaciones pequeñas. | Conserva vida útil y sincronización; las copias extra pueden empeorar el rendimiento. |
+| `upload_onion` | Usa Onion coherente con caché CPU para asignaciones GTT explícitamente USWC de hasta 256 KiB. | VRAM, asignaciones mayores y las ya cacheadas conservan su ruta. El beneficio depende de la carga. |
+| `wait_spin` | Gira con PAUSE hasta 20 microsegundos antes de dormir. | Conserva comprobaciones de estado y vencimiento; el giro puede competir con otros hilos. |
+
+Se conservan el worker de envío asíncrono, la identidad/protección de ventana de caché de shaders, la política de descriptores, los controles Neo y la sincronización interna existente. No se omite ningún dibujo, instrucción, espera ni fence. Los flags no debilitan la identidad de fuentes/caché gráfica.
+
+## Diagnóstico y benchmarks
+
+Trazas, perfiles y contadores de investigación quedan apagados por defecto. `trace=1` activa explícitamente resúmenes acotados de rendimiento/backend. Los controles explícitos de trazas verbosas siguen separados. `trace=0` conserva errores y marcadores mínimos de arranque/configuración. El modo silencioso evita relojes de diagnóstico e incrementos de contadores compartidos de investigación.
+
+`PWEXPERIMENT` identifica controles solicitados y `PWEXPBACKEND` los efectivos y la identidad de fuentes compiladas. El diagnóstico incluye `PWEXPWINDOW`/`PWEXPWORK`, `PWPERF`, `PWPRESENT`, `PWQUEUE` y `PWTHREADPERF`. Los contadores son acumulativos: restá instantáneas. Tiempo de pared CPU no es tiempo de ejecución GPU, y resúmenes de cinco segundos no dan percentiles por cuadro.
+
+`/data/orbisdesk/cpu-profile.txt` contiene un nombre de ejecutable, como `GTAIV.exe`, para perfilar PE32 nativo directo. También requiere trazas de rendimiento activadas: el nombre guardado solo no activa perfiles. Se excluye el traductor. `/data/orbisdesk/cpu-detail.txt` acepta exactamente `1` con LF/CRLF opcional y además requiere trazado de operaciones. Activa informes acotados de identidad de hilos, esperas y muestras del lock (`PWTIDENT`, `PWWAITDIAG`, `PWWAITSAMPLE`, `PWLOCKDIAG`). Cerrá el título entre configuraciones. Los intervalos nativos incluyen bloqueos y no representan costo CPU.
+
+El [benchmark Vulkan](PERFORMANCE_BENCHMARK-es.md) y la [campaña paralela automática](PARALLEL_EXPERIMENTS-es.md) siguen requiriendo activación explícita. Ninguna campaña arranca por defecto. Compará trabajo fijo e identidades equivalentes, repetí controles alrededor de candidatos, conservá evidencia fallida y evaluá deriva. Validá juegos por separado con la misma partida, recorrido, calentamiento, resolución y presentación, comprobando el escritorio al salir.
+
+```sh
+python3 tests/test_perf_product_defaults.py
+python3 tests/test_perf_experiments.py --archive /path/to/mesa-26.0.8.tar.xz --crema /path/to/Crema/port/mesa/ac_ps4_drm.c
+python3 tests/test_cpu_profile.py
+python3 tests/test_cpu_detail_host.py
+python3 tools/perf-experiments.py --help
+```
+
+Los controles host usan funciones transformadas reales bajo sanitizers. `tools/check-perf-experiments-build.py` compila privadamente tres unidades Mesa y cuatro nativas con recetas fijadas existentes. Ninguno demuestra aceptación en consola ni FPS de juegos.
+
+## Integración de compilación
+
+Las transformaciones canónicas Mesa, adaptadores nativos y valores predeterminados forman parte de las identidades de productores/caché. La inicialización interna usa el adaptador once Wine de cuatro bytes y almacenamiento de atributos de mutex del tamaño de puntero, en lugar del almacenamiento SDK incompatible. Los productores rechazan imports once directos; pruebas ABI positivas y negativas conservan la reproducción del fallo.
+
+Para paquetes pequeños de desarrollo usá `--package-name OrbisDesk-dev-perf-build.pkg --runtime-outside-package`. El paquete normal sigue siendo `OrbisDesk.pkg`. El empaquetado Linux aislado puede usar `ORBIS_PACKAGE_STAGE` y `ORBIS_PACKAGE_BRIDGE` con `tools/package-windows-bridge.ps1`; sigue requiriendo validación real del paquete. Transferí el runtime requerido además del paquete.

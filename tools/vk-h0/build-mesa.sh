@@ -84,6 +84,7 @@ if [ "${VARIANT:-}" = wine ]; then
   python3 ${ORBISDESK_ROOT}/tools/vk-h0/patch-mesa-gs-ring-min.py "$MESA"
   # #354: in Neo mode on a PS4 Pro, 4 shader engines and the 4-SE draw fixes (docs/PS4_PRO_NEO.md)
   python3 ${ORBISDESK_ROOT}/tools/vk-h0/patch-crema-neo.py "$MESA"
+  python3 ${ORBISDESK_ROOT}/tools/vk-h0/patch-mesa-perf-experiments.py "$MESA"
   shader_cache="-Dshader-cache=enabled -Dshader-cache-max-size=256M"
 fi
 # alpha-4 (VF3 GFX7 textures): libc++ must not reach the SDK libc's 16-bit wmemchr/wmemcmp/wcslen behind std::find,
@@ -170,6 +171,9 @@ libs=(src/amd/vulkan/libvulkan_radeon.a src/amd/addrlib/libaddrlib.a
     src/vulkan/runtime/libvulkan_runtime.a src/vulkan/util/libvulkan_util.a
     src/vulkan/wsi/libvulkan_wsi.a)
 ninja -C $build -k 0 "${libs[@]}" > $build.log 2>&1
+if [ "${VARIANT:-}" = wine ]; then
+  python3 ${ORBISDESK_ROOT}/tools/vk-h0/patch-mesa-perf-experiments.py "$MESA" --proof "$build"
+fi
 # the SDK libc's wide-character functions use 16-bit units, libc++'s wchar_t has 32 (patch-libcxx-wchar32.py)
 if (cd $build && llvm-nm-19 -A "${libs[@]}" 2>/dev/null) | grep -E ' U (wmem|wcs)[a-z]*$'; then
   echo "Mesa calls the SDK libc's 16-bit wide-character functions (see patch-libcxx-wchar32.py)" >&2

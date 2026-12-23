@@ -44,9 +44,9 @@ def package_app(root,app,out,title,title_id,content_id,version='01.00',filename=
     sdk=root/'.deps/sdk/OpenOrbis/PS4Toolchain';env=dict(os.environ,OO_PS4_TOOLCHAIN=str(sdk))
     app.mkdir(parents=True,exist_ok=True);out.mkdir(parents=True,exist_ok=True)
     log=app.parent/'package.log'
-    def run(command):
+    def run(command,cwd=None):
         with log.open('a') as stream:
-            subprocess.run(list(map(str,command)),cwd=app,env=env,stdout=stream,stderr=subprocess.STDOUT,check=True)
+            subprocess.run(list(map(str,command)),cwd=cwd or app,env=env,stdout=stream,stderr=subprocess.STDOUT,check=True)
     tool=sdk/'bin/linux/PkgTool.Core';sys=app/'sce_sys';sys.mkdir(exist_ok=True);sfo=sys/'param.sfo'
     pkg_command=['dotnet','--roll-forward','Major',sdk/'bin/windows/PkgTool.Core.dll'] if shutil.which('dotnet') else [tool]
     run([*pkg_command,'sfo_new',sfo])
@@ -76,15 +76,55 @@ def package_app(root,app,out,title,title_id,content_id,version='01.00',filename=
     write_gp4(app/'pkg.gp4',content_id,files,directories,
               datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%d %H:%M:%S'))
     dotnet=pathlib.Path('/mnt/c/Program Files/dotnet/dotnet.exe')
+    # An explicit Windows-visible staging root lets .NET read a private Linux mount namespace's
+    # inputs. Never expose an unmounted UNC path or reuse a staging directory from another build.
+    stage_root=os.environ.get('ORBIS_PACKAGE_STAGE')
+    crypto_app=app;crypto_sdk=sdk/'bin/windows';crypto_out=out
+    if stage_root and dotnet.is_file():
+        stage=pathlib.Path(stage_root)
+        if not stage.is_absolute():raise ValueError('ORBIS_PACKAGE_STAGE must be absolute')
+        stage.mkdir(parents=True,exist_ok=False)
+        crypto_app=stage/'app';crypto_app.mkdir()
+        crypto_out=stage/'out';crypto_out.mkdir()
+        crypto_sdk=stage/'tool';shutil.copytree(sdk/'bin/windows',crypto_sdk)
+        staged_files=[]
+        for index,(target,original) in enumerate(files):
+            source=(app/original).resolve()
+            relative=pathlib.Path('sources')/str(index)/source.name
+            dest=crypto_app/relative;dest.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(source,dest)
+            staged_files.append((target,relative.as_posix()))
+        write_gp4(crypto_app/'pkg.gp4',content_id,staged_files,directories,
+                  datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%d %H:%M:%S'))
     def crypto(verb,*args):
         if dotnet.is_file():
             win=lambda p:subprocess.check_output(['wslpath','-w',str(p.resolve())],text=True).strip()
-            run([dotnet,'--roll-forward','Major',win(sdk/'bin/windows/PkgTool.Core.dll'),verb,*[win(p) for p in args]])
+            mapped=[crypto_app/'pkg.gp4' if p==app/'pkg.gp4' else crypto_out if p==out else
+                    crypto_out/p.name if p.parent==out else p for p in args]
+            bridge=os.environ.get('ORBIS_PACKAGE_BRIDGE')
+            if bridge:
+                if not stage_root:raise ValueError('A Windows package bridge requires Windows-visible staging')
+                import json,time,uuid
+                folder=pathlib.Path(bridge);folder.mkdir(parents=True,exist_ok=True)
+                token=uuid.uuid4().hex
+                request=folder/(token+'.request.json');result=folder/(token+'.result.json')
+                temporary=request.with_suffix('.tmp')
+                temporary.write_text(json.dumps({'tool':win(crypto_sdk/'PkgTool.Core.dll'),'verb':verb,
+                    'args':[win(p) for p in mapped],'cwd':win(crypto_app)}))
+                temporary.replace(request)
+                deadline=time.monotonic()+300
+                while not result.is_file():
+                    if time.monotonic()>=deadline:raise TimeoutError('Windows package bridge did not answer '+token)
+                    time.sleep(.2)
+                answer=json.loads(result.read_text(encoding='utf-8-sig'))
+                if answer['exit_code']:raise RuntimeError('Windows PkgTool failed; see '+str(folder/(token+'.log')))
+            else:
+                run([dotnet,'--roll-forward','Major',win(crypto_sdk/'PkgTool.Core.dll'),verb,*[win(p) for p in mapped]],cwd=crypto_app)
         elif shutil.which('dotnet'):
             run(['dotnet','--roll-forward','Major',sdk/'bin/windows/PkgTool.Core.dll',verb,*args])
         else:run([tool,verb,*args])
     crypto('pkg_build',app/'pkg.gp4',out)
     package=out/(content_id+'.pkg');crypto('pkg_validate',package)
+    if crypto_out!=out:shutil.copyfile(crypto_out/package.name,package)
     if title.startswith('OrbisDesk'):
         stem=re.sub(r'[^A-Za-z0-9._-]+','-',title).strip('-')
         if filename is not None and (pathlib.Path(filename).name!=filename or not filename.endswith('.pkg')):

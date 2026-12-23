@@ -241,6 +241,9 @@ Regenerate both languages: `python3 tools/build-doc-index.py`.
 - [MANGOJUICE.md](MANGOJUICE.md) — MangoJuice: the MangoHud settings program
 - [OBLIVION_MP3.md](OBLIVION_MP3.md) — Oblivion MP3 music without GStreamer
 - [OVERLAY_MENU.md](OVERLAY_MENU.md) — The L3+R3 overlay menu (04.31)
+- [PARALLEL_EXPERIMENTS.md](PARALLEL_EXPERIMENTS.md) — Opt-in Wine and D3D9 parallel experiments
+- [PERFORMANCE_BENCHMARK.md](PERFORMANCE_BENCHMARK.md) — Controlled Vulkan performance benchmark
+- [PERFORMANCE_EXPERIMENTS.md](PERFORMANCE_EXPERIMENTS.md) — Performance controls
 - [POP_SEPARATE_PROCESS.md](POP_SEPARATE_PROCESS.md) — Separate Windows processes (PoP phases B–D)
 - [PROCESS_FAMILY_PROBES.md](PROCESS_FAMILY_PROBES.md) — Process-family probes for fixed-base launchers
 - [PS4_PRO_NEO.md](PS4_PRO_NEO.md) — PS4 Pro (Neo) mode
