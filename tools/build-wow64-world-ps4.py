@@ -827,6 +827,18 @@ replace('signal_x86_64','''static void segv_handler( int signal, siginfo_t *sigi
     EXCEPTION_RECORD rec = { .ExceptionAddress = (void *)RIP_sig(sigcontext) };
 ''','''extern char pw_xrstor_at[], pw_fxrstor_at[];
 
+/* 07.42: "<label>0x<hex>" into a line, without the C library's or Wine's formatting */
+static void pw_put( char *line, unsigned int *n, const char *label, UINT64 value )
+{
+    char digits[16];
+    int d = 0;
+
+    while (*label && *n < 360) line[(*n)++] = *label++;
+    line[(*n)++] = '0'; line[(*n)++] = 'x';
+    do { digits[d++] = "0123456789abcdef"[value & 15]; value >>= 4; } while (value);
+    while (d) line[(*n)++] = digits[--d];
+}
+
 /* 07.41: a fault restoring a thread's saved registers as a system call returns */
 static BOOL pw_restore_fault( int signal, ucontext_t *sigcontext )
 {
@@ -846,12 +858,30 @@ static BOOL pw_restore_fault( int signal, ucontext_t *sigcontext )
         xcr0 = ((UINT64)hi << 32) | lo;
     }
     if (InterlockedIncrement( &reports ) <= 8)
-        ERR( "PWXRSTOR sig=%d trap=%ld err=%lx at=%s area=%p mxcsr=%08x mxcsr_mask=%08x mask=%I64x compaction=%I64x "
-             "reserved=%I64x,%I64x enabled=%I64x compact=%u xcr0=%I64x again=%u\\n",
-             signal, (long)TRAP_sig(sigcontext), (unsigned long)ERROR_sig(sigcontext), xrstor ? "xrstor" : "fxrstor",
-             area, (unsigned int)area->MxCsr, (unsigned int)area->MxCsr_Mask, xrstor ? header->Mask : 0,
-             xrstor ? header->CompactionMask : 0, xrstor ? header->Reserved2[0] : 0, xrstor ? header->Reserved2[1] : 0,
-             enabled, user_shared_data->XState.CompactionEnabled, xcr0, again );
+    {
+        /* 07.42: written directly; Wine's debug output is not safe on this path (07.41 run-0894) */
+        char line[400];
+        unsigned int n = 0;
+        pw_put( line, &n, "PWXRSTOR sig=", signal );
+        pw_put( line, &n, " trap=", TRAP_sig(sigcontext) );
+        pw_put( line, &n, " err=", ERROR_sig(sigcontext) );
+        pw_put( line, &n, xrstor ? " at=xrstor area=" : " at=fxrstor area=", (ULONG_PTR)area );
+        pw_put( line, &n, " mxcsr=", area->MxCsr );
+        pw_put( line, &n, " mxcsr_mask=", area->MxCsr_Mask );
+        if (xrstor)
+        {
+            pw_put( line, &n, " mask=", header->Mask );
+            pw_put( line, &n, " compaction=", header->CompactionMask );
+            pw_put( line, &n, " reserved0=", header->Reserved2[0] );
+            pw_put( line, &n, " reserved1=", header->Reserved2[1] );
+        }
+        pw_put( line, &n, " enabled=", enabled );
+        pw_put( line, &n, " compact=", user_shared_data->XState.CompactionEnabled );
+        pw_put( line, &n, " xcr0=", xcr0 );
+        pw_put( line, &n, " again=", again );
+        line[n++] = '\\n';
+        write( 2, line, n );
+    }
     if (((ULONG_PTR)area & (xrstor ? 63 : 15)) || (again && !xrstor)) return FALSE;  /* cannot be repaired here */
     last_area = (ULONG_PTR)area;
     area->MxCsr &= 0xffff;  /* MXCSR's reserved bits stay clear */
