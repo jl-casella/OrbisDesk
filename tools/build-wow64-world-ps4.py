@@ -801,6 +801,93 @@ replace('registry','''    attributes = attr->Attributes | OBJ_CASE_INSENSITIVE;
 #endif
 ''')
 
+# 07.41 (07.40 run-0893, GTA IV's SocialClubHelper.exe, CEF): every helper died at the dispatcher's xrstor64, the
+# restore of a thread's extended register state as a system call returns (control at the PRX's
+# __wine_syscall_dispatcher+0x26a). The fault is taken on the kernel stack, so it reached the PE side as an empty
+# exception that no handler could walk ("invalid frame") and the process ended. A fault at that restore (or at the
+# fxrstor64 beside it) now names what the saved area holds, makes the area one this CPU accepts (MXCSR's reserved
+# bits, a feature mask outside the enabled features, a compaction mask without compaction, the header's reserved
+# words) and restores again; a second fault on the same area takes the legacy x87/SSE restore instead.
+replace('signal_x86_64','''                   "xrstor64 0xc0(%rcx)\\n\\t"
+                   "movq %r11,%rax\\n\\t"''','''                   ".globl " __ASM_NAME("pw_xrstor_at") "\\n\\t"
+                   ".hidden " __ASM_NAME("pw_xrstor_at") "\\n"
+                   __ASM_NAME("pw_xrstor_at") ":\\n\\t"
+                   "xrstor64 0xc0(%rcx)\\n\\t"
+                   "movq %r11,%rax\\n\\t"''')
+replace('signal_x86_64','''                   "3:\\tfxrstor64 0xc0(%rcx)\\n"''','''                   "3:\\n"
+                   ".globl " __ASM_NAME("pw_fxrstor_at") "\\n\\t"
+                   ".hidden " __ASM_NAME("pw_fxrstor_at") "\\n"
+                   __ASM_NAME("pw_fxrstor_at") ":\\n\\t"
+                   "fxrstor64 0xc0(%rcx)\\n"''')
+replace('signal_x86_64','''static void segv_handler( int signal, siginfo_t *siginfo, void *_sigcontext )
+{
+    ucontext_t *sigcontext = _sigcontext;
+    struct thread_data *data = init_handler( sigcontext );
+    struct xcontext context;
+    EXCEPTION_RECORD rec = { .ExceptionAddress = (void *)RIP_sig(sigcontext) };
+''','''extern char pw_xrstor_at[], pw_fxrstor_at[];
+
+/* 07.41: a fault restoring a thread's saved registers as a system call returns */
+static BOOL pw_restore_fault( int signal, ucontext_t *sigcontext )
+{
+    static ULONG_PTR last_area;
+    static LONG reports;
+    char *rip = (char *)RIP_sig(sigcontext);
+    XSAVE_FORMAT *area = (XSAVE_FORMAT *)(RCX_sig(sigcontext) + 0xc0);
+    XSAVE_AREA_HEADER *header = (XSAVE_AREA_HEADER *)(area + 1);
+    UINT64 enabled = user_shared_data->XState.EnabledFeatures, xcr0 = 0;
+    BOOL again = (ULONG_PTR)area == last_area, xrstor = rip == pw_xrstor_at;
+    unsigned int lo, hi;
+
+    if (!xrstor && rip != pw_fxrstor_at) return FALSE;
+    if (xrstor)
+    {
+        __asm__ __volatile__( "xgetbv" : "=a" (lo), "=d" (hi) : "c" (0) );
+        xcr0 = ((UINT64)hi << 32) | lo;
+    }
+    if (InterlockedIncrement( &reports ) <= 8)
+        ERR( "PWXRSTOR sig=%d trap=%ld err=%lx at=%s area=%p mxcsr=%08x mxcsr_mask=%08x mask=%I64x compaction=%I64x "
+             "reserved=%I64x,%I64x enabled=%I64x compact=%u xcr0=%I64x again=%u\\n",
+             signal, (long)TRAP_sig(sigcontext), (unsigned long)ERROR_sig(sigcontext), xrstor ? "xrstor" : "fxrstor",
+             area, (unsigned int)area->MxCsr, (unsigned int)area->MxCsr_Mask, xrstor ? header->Mask : 0,
+             xrstor ? header->CompactionMask : 0, xrstor ? header->Reserved2[0] : 0, xrstor ? header->Reserved2[1] : 0,
+             enabled, user_shared_data->XState.CompactionEnabled, xcr0, again );
+    if (((ULONG_PTR)area & (xrstor ? 63 : 15)) || (again && !xrstor)) return FALSE;  /* cannot be repaired here */
+    last_area = (ULONG_PTR)area;
+    area->MxCsr &= 0xffff;  /* MXCSR's reserved bits stay clear */
+    if (again)
+    {
+        RIP_sig(sigcontext) = (ULONG_PTR)pw_fxrstor_at;  /* x87/SSE only; the upper halves of the YMM registers clear */
+        return TRUE;
+    }
+    if (xrstor)
+    {
+        header->Mask &= enabled & xcr0;
+        if (!user_shared_data->XState.CompactionEnabled) header->CompactionMask = 0;
+        else
+        {
+            header->CompactionMask = 0x8000000000000000ULL | (header->CompactionMask & enabled & xcr0);
+            header->Mask &= header->CompactionMask;
+        }
+        memset( header->Reserved2, 0, sizeof(header->Reserved2) );
+    }
+    return TRUE;  /* the restore runs again */
+}
+
+static void segv_handler( int signal, siginfo_t *siginfo, void *_sigcontext )
+{
+    ucontext_t *sigcontext = _sigcontext;
+    struct thread_data *data = init_handler( sigcontext );
+    struct xcontext context;
+    EXCEPTION_RECORD rec = { .ExceptionAddress = (void *)RIP_sig(sigcontext) };
+
+    if (pw_restore_fault( signal, sigcontext ))  /* 07.41 */
+    {
+        leave_handler( data, sigcontext );
+        return;
+    }
+''')
+
 # 07.35 (07.33 run-0881: the headless Steam host, 64-bit steam.exe in its own process, ended with "invalid frame" in
 # call_seh_handlers and status 0x80000101, EXCEPTION_WINE_ASSERTION: abort() on Wine's Unix side. Its context is
 # Unix code, so the PE unwinder walks onto the kernel stack (the frame sat 0xe40 below a kernel stack's top) and the
