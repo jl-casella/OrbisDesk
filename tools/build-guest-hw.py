@@ -1504,7 +1504,26 @@ revise('kernelbase','process','''    info->hThread = info->hProcess = 0;
         len = WideCharToMultiByte( CP_UTF8, 0, app_name, -1, text + n, sizeof(text) - n - 4, NULL, NULL );
         n += len > 0 ? len - 1 : 0; text[n++] = '\\n';
         len = WideCharToMultiByte( CP_UTF8, 0, tidy_cmdline ? tidy_cmdline : app_name, -1, text + n, sizeof(text) - n - 4, NULL, NULL );
-        n += len > 0 ? len - 1 : 0; text[n++] = '\\n';
+        n += len > 0 ? len - 1 : 0;
+        /* 07.30 (07.29 run-0877): a separate process has no 3D, and the GPU process of GTA IV's Social Club browser
+         * (SocialClubHelper.exe --type=gpu-process) ended on a Chromium check (0x80000003) each time it started;
+         * the browser was restarted every minute and the in-game sign-in never completed. Its browser process
+         * (no --type) draws in software instead. */
+        {
+            static const WCHAR helper[] = L"\\\\SocialClubHelper.exe";
+            static const char software[] = " --disable-gpu --disable-gpu-compositing";
+            size_t name = lstrlenW( app_name ), tail = ARRAY_SIZE(helper) - 1;
+            const WCHAR *cmd = tidy_cmdline ? tidy_cmdline : app_name;
+
+            if (name >= tail && !lstrcmpiW( app_name + name - tail, helper ) && !wcsstr( cmd, L"--type=" ) &&
+                n + sizeof(software) < sizeof(text) - 4)
+            {
+                memcpy( text + n, software, sizeof(software) - 1 );
+                n += sizeof(software) - 1;
+                ERR( "PWSEP cef_software image=%s: browser process started with%s\\n", debugstr_w(app_name), software );
+            }
+        }
+        text[n++] = '\\n';
         len = WideCharToMultiByte( CP_UTF8, 0, dir, -1, text + n, sizeof(text) - n - 2, NULL, NULL );
         n += len > 0 ? len - 1 : 0; text[n++] = '\\n';
 
