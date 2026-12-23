@@ -1667,6 +1667,14 @@ UNIXLIB_STEMS={n.lower() for n in re.findall(r'\{"([A-Za-z0-9_]+)\.so"',(ROOT/'p
 if 'win32u' not in UNIXLIB_STEMS: raise SystemExit('pw_wine_unixlibs.c: no static Unix library table')
 def keep_library_copy(name):
     name=name.lower();return name in KEEP_LIBRARY_COPY or name.rsplit('.',1)[0] in UNIXLIB_STEMS
+# 07.29 (07.28 run-0875): no stage put a 32-bit secur32.dll in the i386 builtin folder, so a 32-bit program loaded
+# the syswow64 copy, which Wine gives no Unix side ("SECUR32_initSchannelSP no schannel support"). GTA IV's 32-bit
+# Social Club could not sign in over HTTPS, and saving needs that sign-in. From the builtin folder the static Unix
+# table above links it to the mbedTLS Schannel (platform/ps4/pw_schannel_mbedtls.c) through its WoW64 thunks.
+for name in ('secur32.dll',):
+    twin=prefix/'drive_c/windows/syswow64'/name;target=data/'wine/lib/wine/i386-windows'/name
+    if not twin.is_file() or b'Wine builtin DLL' not in twin.read_bytes():raise SystemExit('syswow64/'+name+': no Wine builtin')
+    if not target.is_file():shutil.copyfile(twin,target)
 library_copies_removed=[]
 for arch,windows in (('x86_64-windows','system32'),('i386-windows','syswow64')):
     for module in sorted((data/'wine/lib/wine'/arch).iterdir()):
