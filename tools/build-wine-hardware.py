@@ -1948,7 +1948,7 @@ manifest['performance_benchmark']={**benchmark_build,'campaign_controller_sha256
 manifest['source_hashes'].update(benchmark_build['source_hashes'])
 manifest['source_hashes']['native/hw_perf_benchmark.h']=sha(ROOT/'native/hw_perf_benchmark.h')
 manifest['parallel_experiments']={'schema':1,'default_flags':3,'flags':['object_lanes','cs_wake'],'object_lanes_requires_cpu_flags':[3,7],'dxvk':parallel_dxvk,'benchmark':parallel_benchmark,'automatic_title_restarts':True,'campaign_armed_by_default':False,'stages':27,'physical_validation':'pending'}
-manifest['cs_experiments']={'schema':1,'default_flags':0,'default_trace':0,'flags':['codec_fixed','format_cache','weak_flush'],'benchmark':cs_benchmark,'stages_per_repeat':48,'max_repeats':3,'pe_with_object_lanes':True,'campaign_armed_by_default':False,'hardware_validation':'pending'}
+manifest['cs_experiments']={'schema':1,'default_flags':7,'default_trace':0,'flags':['codec_fixed','format_cache','weak_flush'],'benchmark':cs_benchmark,'stages_per_repeat':48,'max_repeats':3,'pe_with_object_lanes':True,'campaign_armed_by_default':False,'hardware_validation':'pending'}
 for source in experiment_sources:manifest['source_hashes'][source]=sha(ROOT/source)
 manifest['source_hashes']['tools/make-start-menu.py']=sha(ROOT/'tools/make-start-menu.py')
 for source in ('platform/ps4/pw_overlay_profiles.h','native/hw_overlay_profiles.inc.c','native/hw_overlay_profiles_draw.inc.c','native/hw_pad_remap.h'):
@@ -1998,7 +1998,7 @@ if 'incremental_cpu_relink' in base:
         raise SystemExit('CPU relink producer changed after linking')
     manifest['incremental_cpu_relink']=base['incremental_cpu_relink']
     manifest['source_hashes']['tools/relink-wine-boot-cpu.py']=sha(ROOT/'tools/relink-wine-boot-cpu.py')
-manifest['cpu_sync_experiments']={'schema':1,'default_flags':3,'control_file':'/data/orbisdesk/cpu-sync-experiments.txt',
+manifest['cpu_sync_experiments']={'schema':1,'default_flags':7,'control_file':'/data/orbisdesk/cpu-sync-experiments.txt',
     'flags':['atomic_lock','defer_signals','pe_fast_sync'],'valid_masks':[0,1,3,7],
     'pe_scope':'nonalertable infinite immediate waits; null-output updates; no queued/server waiters',
     'proof':['PWCPUSYNC','PWPEFAST'],'physical_validation':'pending'}
