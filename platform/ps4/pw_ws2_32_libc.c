@@ -23,6 +23,7 @@
 #include <netdb.h>
 #include <netinet/in.h>
 #include <pthread.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -122,21 +123,37 @@ static int prefix_hosts_resolve(const char *name,int family,struct address answe
  * of answering (as with AAAA before 05.64). A lookup now waits for the one before it; each ends within 15 s. */
 static pthread_mutex_t resolver_lock=PTHREAD_MUTEX_INITIALIZER;
 
+/* 07.43 (07.42 run-0895: the Steam host aborted in sceNetResolverStartNtoa again with 07.39's lock in place; the
+ * thread had just had a certificate fetch time out): Wine signals its threads (suspension, wineserver calls) while
+ * they block in the console's resolver, and libSceNet ends the process on an interrupted wait. The resolver runs
+ * with every signal blocked but the faults; the thread's signals arrive when it returns. */
+static void resolver_signals(sigset_t *saved)
+{
+    sigset_t all;
+    sigfillset(&all);
+    sigdelset(&all,SIGSEGV);sigdelset(&all,SIGBUS);sigdelset(&all,SIGILL);sigdelset(&all,SIGFPE);sigdelset(&all,SIGABRT);
+    pthread_sigmask(SIG_BLOCK,&all,saved);
+}
+
 static int console_resolve(const char *name,int family,struct address answers[2],int *count)
 {
     int pool,resolver,found=0,rc4=0,rc6=0;
+    sigset_t saved;
     *count=0;
     /* the prefix's hosts file before the console's resolver, and before libSceNet is started */
     if(!prefix_hosts_resolve(name,family,answers,count)) return 0;
+    resolver_signals(&saved);
     pthread_mutex_lock(&resolver_lock);
     sceNetInit();   /* once is enough; later calls return an error that changes nothing */
     if((pool=sceNetPoolCreate("orbisdesk-dns",0x4000,0))<0) {
         pthread_mutex_unlock(&resolver_lock);
+        pthread_sigmask(SIG_SETMASK,&saved,NULL);
         fprintf(stderr,"PWNET resolver pool_create rc=0x%08x\n",(unsigned)pool);return EAI_FAIL;
     }
     if((resolver=sceNetResolverCreate("orbisdesk-dns",pool,0))<0) {
         sceNetPoolDestroy(pool);
         pthread_mutex_unlock(&resolver_lock);
+        pthread_sigmask(SIG_SETMASK,&saved,NULL);
         fprintf(stderr,"PWNET resolver create rc=0x%08x\n",(unsigned)resolver);
         return EAI_FAIL;
     }
@@ -154,6 +171,7 @@ static int console_resolve(const char *name,int family,struct address answers[2]
     if(family==AF_INET6 && !found) rc6=(int)0x804101e1;
     sceNetResolverDestroy(resolver);sceNetPoolDestroy(pool);
     pthread_mutex_unlock(&resolver_lock);
+    pthread_sigmask(SIG_SETMASK,&saved,NULL);
     /* alpha-1: a line per lookup (browsers, Steam); failures always, the rest with traces (pw_trace.h) */
     if(!found || pw_trace_on()) fprintf(stderr,"PWNET resolve name=%s family=%d found=%d rc4=0x%08x rc6=0x%08x\n",name,family,found,(unsigned)rc4,(unsigned)rc6);
     *count=found;
