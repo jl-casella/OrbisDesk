@@ -22,7 +22,7 @@ int main(void){
  put(HW_PERF_EXPERIMENTS_FILE,"copy_coalesce=0\ntrace=0\n");g=hw_perf_experiments_load();assert(g.flags==29&&!g.trace); /* omitted paths retain defaults */
  put(HW_PERF_EXPERIMENTS_FILE,"submit_batch=0\ncopy_coalesce=0\nstream_updates=0\nupload_onion=0\nwait_spin=0\ntrace=0\n");g=hw_perf_experiments_load();assert(g.flags==0&&!g.trace);
  put(PW_SYNC_PERF_FILE,"version=1\natomic_lock=0\ndefer_signals=0\npe_fast_sync=0\n");put(PW_PARALLEL_FILE,"version=1\nobject_lanes=0\ncs_wake=0\n");boot();assert(!pw_sync_perf_flags()&&!pw_parallel_flags());
- put(PW_SYNC_PERF_FILE,"version=1\natomic_lock=1\ndefer_signals=1\npe_fast_sync=1\n");put(PW_PARALLEL_FILE,"version=1\nobject_lanes=1\ncs_wake=1\n");boot();assert(pw_sync_perf_flags()==7&&!pw_parallel_flags()); /* do not silently combine PE and lanes */
+ put(PW_SYNC_PERF_FILE,"version=1\natomic_lock=1\ndefer_signals=1\npe_fast_sync=1\n");put(PW_PARALLEL_FILE,"version=1\nobject_lanes=1\ncs_wake=1\n");boot();assert(pw_sync_perf_flags()==7&&pw_parallel_flags()==3); /* explicit PE and lanes share lifetime gate */
  put(PW_PARALLEL_FILE,"version=1\nobject_lanes=0\ncs_wake=1\n");boot();assert(pw_sync_perf_flags()==7&&pw_parallel_flags()==2);
  put(HW_PERF_EXPERIMENTS_FILE,"trace=1\ntrace=0\n");g=hw_perf_experiments_load();assert(!g.flags&&!g.trace&&!g.active);
  put(PW_SYNC_PERF_FILE,"invalid\n");put(PW_PARALLEL_FILE,"invalid\n");boot();assert(!pw_sync_perf_flags()&&!pw_parallel_flags());

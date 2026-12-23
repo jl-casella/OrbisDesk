@@ -38,7 +38,7 @@ int host_cleanup(void *r){return pw_sync_pe_cleanup(r);}
 void host_fail(void){abort();}
 extern __attribute__((ms_abi)) int guest_check(void);
 int main(void){
- pw_sync_flags=7;pw_sync_configured=1;struct ntsync_event_args args={1,1};
+ pw_sync_flags=7;pw_sync_configured=1;pw_parallel_settings=getenv("TEST_PE_LANES")?1:0;struct ntsync_event_args args={1,1};
  int id=pw_ntsync_ioctl_server(PW_NTSYNC_DEVICE_ID,NTSYNC_IOC_CREATE_EVENT,&args);assert(id>=0);
  assert(pw_ntsync_dup(id)==id);cache[1]=(struct inproc_sync){.refcount=1,.fd=id,.access=0xffffffffu};
  assert(guest_check()==1);assert(pw_pe_context.hits==3&&pw_pe_context.fallbacks==1);
@@ -93,3 +93,5 @@ with tempfile.TemporaryDirectory() as directory:
     subprocess.run([*common, '-fsanitize=address,undefined', '-fno-omit-frame-pointer',
                     str(p/'native.c'), str(p/'guest.o'), '-pthread', '-o', str(p/'check')], check=True)
     subprocess.run([str(p/'check')], check=True)
+    import os
+    subprocess.run([str(p/'check')],check=True,env=dict(os.environ,TEST_PE_LANES="1"))

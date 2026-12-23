@@ -47,11 +47,11 @@ void pw_parallel_configure(void)
     else if(errno!=ENOENT){present=1;failed=1;}
 #endif
     int parsed=!present||(!failed&&pw_parallel_parse(data,used,&requested));
-    int accepted=parsed&&(!(requested&PW_PARALLEL_OBJECTS)||pw_sync_flags==3);
+    int accepted=parsed&&(!(requested&PW_PARALLEL_OBJECTS)||(pw_sync_flags==3||pw_sync_flags==7));
     pw_parallel_settings=accepted?requested:0;pw_parallel_configured=1;
     const char *trace=getenv("ORBIS_PERF_TRACE");pw_parallel_trace=trace&&!strcmp(trace,"1");
     char value[16];snprintf(value,sizeof(value),"%u",pw_parallel_settings);setenv("PW_PARALLEL_FLAGS",value,1);
-    fprintf(stderr,"PWPARALLEL version=1 present=%d parsed=%d accepted=%d requested=%u flags=%u object_lanes=%u cs_wake=%u cpu_flags=%u object_requires_cpu3=1\n",present,parsed,accepted,requested,pw_parallel_settings,!!(pw_parallel_settings&1),!!(pw_parallel_settings&2),pw_sync_flags);
+    fprintf(stderr,"PWPARALLEL version=1 present=%d parsed=%d accepted=%d requested=%u flags=%u object_lanes=%u cs_wake=%u cpu_flags=%u pe_lifetime_gate=exclusive_try\n",present,parsed,accepted,requested,pw_parallel_settings,!!(pw_parallel_settings&1),!!(pw_parallel_settings&2),pw_sync_flags);
 }
 unsigned pw_parallel_flags(void){return pw_parallel_settings;}
 static void pw_parallel_writer_enter(void)

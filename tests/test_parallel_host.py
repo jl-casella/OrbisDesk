@@ -22,7 +22,7 @@ int main(void){
  assert(!pw_parallel_parse(valid,strlen(valid)+1,&v));
  for(unsigned cpu=0;cpu<8;cpu++)for(unsigned mask=0;mask<4;mask++){
    FILE *f=fopen(PW_PARALLEL_FILE,"w");assert(f);fprintf(f,"version=1\nobject_lanes=%u\ncs_wake=%u\n",!!(mask&1),!!(mask&2));fclose(f);
-   pw_sync_flags=cpu;pw_parallel_configured=0;pw_parallel_configure();assert(pw_parallel_flags()==((mask&1)&&cpu!=3?0:mask));
+   pw_sync_flags=cpu;pw_parallel_configured=0;pw_parallel_configure();assert(pw_parallel_flags()==((mask&1)&&cpu!=3&&cpu!=7?0:mask));
  }
  pw_sync_flags=3;pw_parallel_settings=1;struct ntsync_event_args e={1,1};id=pw_ntsync_ioctl_server(PW_NTSYNC_DEVICE_ID,NTSYNC_IOC_CREATE_EVENT,&e);assert(id>0);
  unsigned a,b;assert(pw_parallel_read_try(1,1,&a,&b));pthread_t t;assert(!pthread_create(&t,NULL,reader,NULL));while(__atomic_load_n(&phase,__ATOMIC_ACQUIRE)!=3)sched_yield();
