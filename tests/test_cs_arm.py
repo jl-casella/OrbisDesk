@@ -25,8 +25,8 @@ def reject(fn):
     raise AssertionError('Invalid arming accepted')
 with tempfile.TemporaryDirectory() as directory:
     root=Path(directory);runtime={};ftp=FTP()
-    for path in ('orbis/csbench32.exe','windows/syswow64/d3d9.dll','windows/syswow64/winevulkan.dll','windows/system32/wow64.dll'):
-        name='wine-prefix/drive_c/'+path;ftp.files['/data/'+name]=path.encode();runtime[name]=dict(sha256=m.sha(path.encode()))
+    for path in ('wine-prefix/drive_c/orbis/csbench32.exe','wine-prefix/drive_c/windows/syswow64/d3d9.dll','wine-prefix/drive_c/windows/syswow64/winevulkan.dll','wine/lib/wine/x86_64-windows/wow64.dll'):
+        name=path;ftp.files['/data/'+name]=path.encode();runtime[name]=dict(sha256=m.sha(path.encode()))
     manifest=dict(cs_experiments=dict(benchmark=dict(stages_per_repeat=48),pe_with_object_lanes=True),app_version='00.00',performance_experiments=dict(compiled_code_hash='test'),runtime_files=runtime)
     (root/'manifest.json').write_text(json.dumps(manifest));prepared=root/'prepared'
     m.prepare(SimpleNamespace(manifest=root/'manifest.json',out=prepared,session='armtest',repeats=1))

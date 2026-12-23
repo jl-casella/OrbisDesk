@@ -23,8 +23,11 @@ def prepare(a):
     if not gpu.session_valid(session) or not b or b.get('stages_per_repeat')!=48 or not m['cs_experiments'].get('pe_with_object_lanes'):raise ValueError('Unsupported manifest/session')
     a.out.mkdir(parents=True,exist_ok=False);request=f'session={session}\nrepeats={a.repeats}\n'.encode();(a.out/'request.txt').write_bytes(request)
     identities={}
-    for key,path in (('benchmark','orbis/csbench32.exe'),('d3d9','windows/syswow64/d3d9.dll'),('winevulkan','windows/syswow64/winevulkan.dll'),('wow64','windows/system32/wow64.dll')):
-        remote='wine-prefix/drive_c/'+path;identities['/data/'+remote]=m['runtime_files'][remote]['sha256']
+    for relative in ('wine-prefix/drive_c/orbis/csbench32.exe',
+                     'wine-prefix/drive_c/windows/syswow64/d3d9.dll',
+                     'wine-prefix/drive_c/windows/syswow64/winevulkan.dll',
+                     'wine/lib/wine/x86_64-windows/wow64.dll'):
+        identities['/data/'+relative]=m['runtime_files'][relative]['sha256']
     write(a.out/'plan.json',dict(schema=1,session=session,repeats=a.repeats,stages=stages(session,a.repeats),app_version=m['app_version'],compiled_code_hash=m['performance_experiments']['compiled_code_hash'],package_manifest_sha256=sha(a.manifest.read_bytes()),request_sha256=sha(request),runtime_hashes=identities,warmup_ms=100,measure_ms=500,gpu_flags=31,limit=0,fg=0,driver_sha256=sha(Path(__file__).read_bytes())))
     print('PREPARED',48*a.repeats,'automatic stages; no console changes:',a.out)
 
