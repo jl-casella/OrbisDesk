@@ -109,13 +109,13 @@ Pasa bajo ThreadSanitizer. En WSL2, `SetEvent` cuesta 0,02 µs y una espera sobr
 
 ## Experimentos opcionales de sincronización de CPU
 
-Wine lee `/data/orbisdesk/cpu-sync-experiments.txt` antes de arrancar. Sin archivo activa el lock atómico y la postergación de señales (máscara 3); la aceleración PE queda apagada. Son independientes de los flags GPU y del diagnóstico:
+Wine lee `/data/orbisdesk/cpu-sync-experiments.txt` antes de arrancar. Sin archivo activa el lock atómico, la postergación de señales y la aceleración PE (máscara 7). Son independientes de los flags GPU y del diagnóstico:
 
 ```ini
 version=1
 atomic_lock=1
 defer_signals=1
-pe_fast_sync=0
+pe_fast_sync=1
 ```
 
 Cerrá el título completo antes de cambiarlo. Filas inválidas/desconocidas/duplicadas o dependencias incompatibles rechazan toda la solicitud y dejan todo apagado. `PWCPUSYNC` registra flags solicitados/efectivos. Las máscaras válidas son **0** (original), **1** (lock atómico), **3** (suma diferimiento) y **7** (suma PE). El diferimiento requiere el propietario atómico; PE requiere ambos. Ceros explícitos permiten volver a la máscara 0. La máscara PE 7 ahora puede combinarse con `object_lanes` mediante la barrera de vida útil compartida; ver [experimentos CS](CS_EXPERIMENTS-es.md). Ver [experimentos paralelos](PARALLEL_EXPERIMENTS-es.md). Comparar 0/1/0, 1/3/1 y 3/7/3.

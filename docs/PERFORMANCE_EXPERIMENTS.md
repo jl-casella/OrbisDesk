@@ -2,7 +2,7 @@
 
 [English](PERFORMANCE_EXPERIMENTS.md) | [Español](PERFORMANCE_EXPERIMENTS-es.md)
 
-Nine performance controls default on: five GPU controls described here, `atomic_lock` and `defer_signals` in [in-process synchronization](INPROC_SYNC.md), and `object_lanes` and `cs_wake` in [parallel experiments](PARALLEL_EXPERIMENTS.md). `pe_fast_sync` remains implemented but off. Their combined default configuration requires console validation; enabling them is not evidence of an FPS improvement.
+Thirteen performance controls default on: the five GPU controls described here, atomic_lock, defer_signals and pe_fast_sync in [in-process synchronization](INPROC_SYNC.md), object_lanes and cs_wake in [parallel experiments](PARALLEL_EXPERIMENTS.md), and codec_fixed, format_cache and weak_flush in [CS controls](CS_EXPERIMENTS.md). All retain rollback flags. See CS controls for measured results and validation limits; enablement does not establish a general FPS gain.
 
 ## GPU configuration
 

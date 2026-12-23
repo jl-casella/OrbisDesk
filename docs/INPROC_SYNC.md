@@ -109,13 +109,13 @@ It passes under ThreadSanitizer. On WSL2, `SetEvent` costs 0.02 µs and an alrea
 
 ## Optional CPU synchronization experiments
 
-Wine reads `/data/orbisdesk/cpu-sync-experiments.txt` before startup. A missing file enables atomic locking and signal deferral (mask 3); PE acceleration remains off. These controls are independent of GPU flags and diagnostics:
+Wine reads `/data/orbisdesk/cpu-sync-experiments.txt` before startup. A missing file enables atomic locking, signal deferral and PE acceleration (mask 7). These controls are independent of GPU flags and diagnostics:
 
 ```ini
 version=1
 atomic_lock=1
 defer_signals=1
-pe_fast_sync=0
+pe_fast_sync=1
 ```
 
 Close the complete title before changes. Invalid/unknown/duplicate rows or incompatible dependencies reject the entire request and use all-off. `PWCPUSYNC` records requested/effective flags. Valid masks are **0** (legacy), **1** (atomic lock), **3** (plus signal deferral) and **7** (plus PE). Deferral requires the atomic owner word; PE requires both. Explicit zeros provide rollback to mask 0. PE mask 7 can now coexist with `object_lanes` through the shared lifetime gate; see [CS experiments](CS_EXPERIMENTS.md). See [parallel experiments](PARALLEL_EXPERIMENTS.md). Compare 0/1/0, 1/3/1 and 3/7/3.

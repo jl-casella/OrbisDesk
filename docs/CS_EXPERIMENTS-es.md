@@ -2,7 +2,22 @@
 
 [English](CS_EXPERIMENTS.md) | [Español](CS_EXPERIMENTS-es.md)
 
-Estos experimentos amplían los [controles de rendimiento](PERFORMANCE_EXPERIMENTS-es.md). Los valores del producto siguen siendo GPU 31, CPU 3 y paralelismo 3. La aceleración PE, las tres optimizaciones nuevas y sus diagnósticos quedan apagados hasta solicitarlos explícitamente. La instalación no arma campañas.
+Estos controles amplían los [controles de rendimiento](PERFORMANCE_EXPERIMENTS-es.md). Los valores del producto son GPU 31, CPU 7, paralelismo 3 y CS 7: PE, codec_fixed, format_cache y weak_flush quedan activos por defecto junto con las nueve optimizaciones anteriores. Los flags individuales permiten desactivarlos sin recompilar. Trazas y perfiles siguen apagados por defecto; se conservan límite/FG guardados. La instalación no arma campañas.
+
+## Evidencia observada y motivo de activación
+
+Validación física: candidato de desarrollo 07.06 en PS4 Pro Baikal, firmware 12.50; campaña automática de 48 etapas completada, con 20 casos CPU y cinco cargas D3D9 por etapa y verificación de píxeles. Una repetición por combinación. Tres mediciones CPU inferiores a 500 ms se excluyeron de sus contrastes completos; los originales se conservaron. Las comparaciones de optimización usaron trazas CS para verificar las rutas, por lo que no equivalen a rendimiento sin instrumentación.
+
+| Control | Motivo y resultado medido | Alcance y límites |
+| --- | --- | --- |
+| `format_cache` | Mejora acotada medida: creación de texturas, tiempo completo −5,98% y encolado −27,35%. | GTA IV individual: sin mejora consistente de FPS (35,21 → 34,98 en ~155 s igualados). No se promete beneficio en todos los juegos. |
+| `pe_fast_sync` | Mejora acotada medida: varias esperas listas aceleraron aproximadamente 17–28%. Integración con object_lanes ejercitada con hits reales. | También hubo costos: access_denied +9,40%, semaphore_overflow +11,28% y mutex contendido +1,52–2,64%. GTA IV dio +4,10% en ~155 s, pero −0,30%/+0,49% en ~100/120 s; no hay ganancia causal confirmada ni alivio de 0058. |
+| `codec_fixed` | Incorporado por ausencia de regresión clara en las cargas gráficas medidas y corrección verificada; sin mejora amplia demostrada. | Tiempo completo −1,46% a +0,25% en una repetición. Sin prueba individual en GTA IV. |
+| `weak_flush` | Incorporado por ausencia de regresión clara en las cargas gráficas medidas y corrección verificada; sin mejora amplia demostrada. | Tiempo completo −0,48% a +0,46% en una repetición. Sin prueba individual en GTA IV. |
+
+Las 15 combinaciones no nulas se ejercitaron en la campaña. Todo activo produjo cambios de tiempo completo entre −6,22% y +0,37% en sus cinco cargas gráficas con trazas. El conjunto todavía no se probó en GTA IV sin trazas CS. Las corridas individuales de GTA con caché y PE terminaron con escritorio e Inicio responsivos, según el usuario. Esto no valida otros juegos ni todas las rutas gráficas.
+
+Las trazas CS aumentaron el tiempo completo de las cargas gráficas entre 2,47 y 4,09 veces en el contraste apagado/activo/apagado. Permanecen apagadas en el producto y en comparaciones de FPS. La activación predeterminada es una decisión incremental y reversible, no evidencia de ausencia universal de regresiones ni de ganancia general de FPS. Los datos originales y análisis permanecen como evidencia local ignorada bajo `reports/cs/0706-screen-results/` y `reports/gta0706/`.
 
 ## PE y bloqueos por objeto
 
@@ -16,13 +31,13 @@ Cerrá el título completo antes de editar `/data/orbisdesk/cs-experiments.txt`:
 
 ```ini
 version=1
-codec_fixed=0
-format_cache=0
-weak_flush=0
+codec_fixed=1
+format_cache=1
+weak_flush=1
 trace=0
 ```
 
-Sin archivo queda todo apagado. Un archivo presente debe tener cada clave exactamente una vez; valores inválidos, claves faltantes/desconocidas/duplicadas, bytes nulos, longitud excesiva y errores de lectura rechazan el archivo completo. Los controles aceptan solamente 0/1. Se fijan antes de arrancar dispositivos y mundos Wine. No modifican los cinco flags GPU, límite, FG ni preferencias guardadas.
+Sin archivo se activan las tres optimizaciones y trace=0. Para desactivar una, conservá el archivo completo y cambiá solamente su valor a 0. Un archivo inválido apaga las tres y sus trazas. Un archivo presente debe tener cada clave exactamente una vez; valores inválidos, claves faltantes/desconocidas/duplicadas, bytes nulos, longitud excesiva y errores de lectura rechazan el archivo completo. Los controles aceptan solamente 0/1. Se fijan antes de arrancar dispositivos y mundos Wine. No modifican los cinco flags GPU, límite, FG ni preferencias guardadas.
 
 | Control | Implementación | Límites |
 | --- | --- | --- |
@@ -66,6 +81,6 @@ La recolección exige finalización durable, identidad exacta de build/configura
 
 Usá la campaña para elegir candidatos y compará GTA IV en la misma build con flags nuevos apagados, candidatos individuales y combinación seleccionada. Conservá partida, duración jugable, recorrido, calentamiento/caché, renderer, resolución, Neo y presentación comparables. Repetí controles alrededor de candidatos. Compará FPS fuente, CPU por hilo identificado, evidencia de cuadros y eventos sobre 50/100 ms; resúmenes de cinco segundos no reconstruyen percentiles exactos de cuadros. Incluí una corrida equivalente sin diagnóstico para evaluar costo.
 
-Comprobá escritorio/Inicio al salir, otro juego D3D9 PE32, rutas escritorio/Steam Big Picture/Home y procesos separados cuando corresponda. Cambios compartidos Wine también requieren PE64, wined3d/OpenGL y ciclos de cierre gráfico. Sanitizers host, píxeles de referencia Windows y módulos PS4 compilados son evidencias separadas; no demuestran aceptación PS4 ni más FPS. Esta implementación por sí sola no acepta un paquete completo nuevo ni una campaña física.
+Comprobá escritorio/Inicio al salir, otro juego D3D9 PE32, rutas escritorio/Steam Big Picture/Home y procesos separados cuando corresponda. Cambios compartidos Wine también requieren PE64, wined3d/OpenGL y ciclos de cierre gráfico. Sanitizers host, píxeles de referencia Windows y módulos PS4 compilados son evidencias separadas; no demuestran aceptación PS4 ni más FPS. La evidencia física 07.06 anterior corresponde al código e5ca6fd, previo a este cambio de valores predeterminados. El producto completo recompilado con estos valores todavía requiere build y validación propios.
 
 Para resumir scopes por hilo de una corrida completa: `python3 tools/analyse-cs-profile.py reports/run.log --out reports/cs-profile.json`. Conserva reinicios; no recorta el recorrido jugable ni convierte tiempos inclusivos en CPU exclusiva. Para CPU e intervalos de juego usá `tools/analyse-cpu-profile.py`; para FPS y tirones, `tools/perf-experiments.py`, con evidencia de presentación coincidente.

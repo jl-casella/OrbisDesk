@@ -22,7 +22,7 @@ static int hw_cs_parse(const char *data,size_t size,struct hw_cs_config *out)
 }
 static struct hw_cs_config hw_cs_load(void)
 {
-    struct hw_cs_config c={0,0};char data[256];size_t used=0;int present=0,failed=0;
+    struct hw_cs_config c={PW_DEFAULT_CS_FLAGS,0};char data[256];size_t used=0;int present=0,failed=0;
 #ifdef __ORBIS__
     int fd=sceKernelOpen(HW_CS_FILE,0,0);
     if(fd>=0){present=1;while(used<sizeof(data)){int64_t n=(int64_t)sceKernelRead(fd,data+used,sizeof(data)-used);if(n<0||(uint64_t)n>sizeof(data)-used){failed=1;break;}if(!n)break;used+=(size_t)n;}sceKernelClose(fd);}

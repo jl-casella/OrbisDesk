@@ -2,7 +2,22 @@
 
 [English](CS_EXPERIMENTS.md) | [Español](CS_EXPERIMENTS-es.md)
 
-These experiments extend the [performance controls](PERFORMANCE_EXPERIMENTS.md). Product defaults stay GPU 31, CPU 3 and parallel 3. PE acceleration, the three new optimizations and the new diagnostics remain off until explicitly requested. No campaign is armed by installation.
+These controls extend the [performance controls](PERFORMANCE_EXPERIMENTS.md). Product defaults are GPU 31, CPU 7, parallel 3 and CS 7: PE, codec_fixed, format_cache and weak_flush default on alongside the previous nine optimizations. Individual flags allow rollback without rebuilding. Tracing and profiling remain off by default; saved limiter/FG preferences are preserved. Installation does not arm a campaign.
+
+## Observed evidence and enablement rationale
+
+Physical validation: development candidate 07.06 on PS4 Pro Baikal, firmware 12.50; a 48-stage automatic campaign completed, with 20 CPU cases and five D3D9 workloads per stage and pixel verification. One repetition per combination. Three CPU measurements below 500 ms were excluded from their complete contrasts; originals were preserved. Optimization contrasts used CS tracing to verify paths, so they do not establish uninstrumented performance.
+
+| Control | Rationale and measured result | Scope and limitations |
+| --- | --- | --- |
+| `format_cache` | Measured workload-specific gain: texture creation completion time −5.98%, enqueue time −27.35%. | Individual GTA IV test: no consistent FPS improvement (35.21 → 34.98 over ~155 matched seconds). No benefit promised for every game. |
+| `pe_fast_sync` | Measured workload-specific gain: several ready waits accelerated by approximately 17–28%. Integration with object_lanes exercised with actual hits. | Costs also observed: access_denied +9.40%, semaphore_overflow +11.28%, contended mutex +1.52–2.64%. GTA IV showed +4.10% over ~155 s, but −0.30%/+0.49% over ~100/120 s; no causal FPS gain or relief of 0058 established. |
+| `codec_fixed` | Included for no clear regression in measured graphics workloads and verified correctness; no broad improvement demonstrated. | Completion time −1.46% to +0.25% in one repetition. No individual GTA IV test. |
+| `weak_flush` | Included for no clear regression in measured graphics workloads and verified correctness; no broad improvement demonstrated. | Completion time −0.48% to +0.46% in one repetition. No individual GTA IV test. |
+
+All 15 nonzero combinations were exercised in the campaign. All-on completion-time changes ranged from −6.22% to +0.37% across its five traced graphics workloads. The full combination has not yet been tested in GTA IV with CS tracing off. Individual GTA cache and PE runs ended with responsive desktop and Start, as reported by the user. This does not validate other games or all graphics routes.
+
+CS tracing increased graphics workload completion time by 2.47–4.09 times in the off/on/off contrast. It remains off in the product and FPS comparisons. Default enablement is an incremental, reversible decision, not evidence of universally absent regressions or general FPS gains. Original data and analyses remain ignored local evidence under `reports/cs/0706-screen-results/` and `reports/gta0706/`.
 
 ## PE and object lanes
 
@@ -16,13 +31,13 @@ Close the entire title before editing `/data/orbisdesk/cs-experiments.txt`:
 
 ```ini
 version=1
-codec_fixed=0
-format_cache=0
-weak_flush=0
+codec_fixed=1
+format_cache=1
+weak_flush=1
 trace=0
 ```
 
-A missing file selects all-off. A present file must contain each key exactly once; invalid values, missing/unknown/duplicate keys, NUL bytes, excess length and read errors reject the complete file. Controls accept only 0/1. They are frozen before devices and Wine worlds start. They do not change the five GPU flags, limiter, FG or saved presentation preferences.
+A missing file enables the three optimizations with trace=0. To disable one, keep the complete file and change only its value to 0. An invalid file disables all three and their traces. A present file must contain each key exactly once; invalid values, missing/unknown/duplicate keys, NUL bytes, excess length and read errors reject the complete file. Controls accept only 0/1. They are frozen before devices and Wine worlds start. They do not change the five GPU flags, limiter, FG or saved presentation preferences.
 
 | Control | Implementation | Limits |
 | --- | --- | --- |
@@ -66,6 +81,6 @@ Collection requires durable completion, exact build/configuration/workload ident
 
 Use the campaign to select candidates, then compare the same build in GTA IV with new flags off, candidates individually and the selected combination. Keep save, playable duration, route, warm-up/cache, renderer, resolution, Neo and pacing settings comparable. Repeat controls around candidates. Compare source FPS, CPU per identified thread, frame-time evidence and events over 50/100 ms; five-second summaries cannot reconstruct exact frame percentiles. Include a matching diagnostic-off game run to assess overhead.
 
-Check desktop/Start after exit, a second D3D9 PE32 game, desktop/Steam Big Picture/Home paths, and separate-process clients where applicable. Shared Wine changes also require PE64, wined3d/OpenGL and graphics teardown cycles. Host sanitizers, Windows reference pixels and compiled PS4 modules are separate evidence; they establish neither PS4 runtime acceptance nor an FPS gain. No new complete product package or physical campaign is accepted by this implementation alone.
+Check desktop/Start after exit, a second D3D9 PE32 game, desktop/Steam Big Picture/Home paths, and separate-process clients where applicable. Shared Wine changes also require PE64, wined3d/OpenGL and graphics teardown cycles. Host sanitizers, Windows reference pixels and compiled PS4 modules are separate evidence; they establish neither PS4 runtime acceptance nor an FPS gain. The 07.06 physical evidence above covers code e5ca6fd, before this default-policy change. A complete product rebuilt with these defaults still needs its own build and acceptance.
 
 For a full-run per-thread scope summary: `python3 tools/analyse-cs-profile.py reports/run.log --out reports/cs-profile.json`. It preserves resets; it does not slice gameplay or convert inclusive scopes into exclusive CPU. Use `tools/analyse-cpu-profile.py` for CPU and gameplay intervals and `tools/perf-experiments.py` for FPS/hitches from matching presentation evidence.

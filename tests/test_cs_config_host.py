@@ -9,7 +9,8 @@ CODE=r'''
 #include "native/hw_perf_experiments.h"
 #include "native/hw_cs_experiments.h"
 int main(void){
- struct hw_cs_config c=hw_cs_load();assert(!c.flags&&!c.trace&&!strcmp(getenv("PW_CS_TRACE"),"0"));
+ struct hw_cs_config c=hw_cs_load();assert(c.flags==7&&!c.trace&&!strcmp(getenv("PW_CS_TRACE"),"0"));
+ assert(!strcmp(getenv("PW_CS_CODEC_FIXED"),"1")&&!strcmp(getenv("PW_CS_FORMAT_CACHE"),"1")&&!strcmp(getenv("PW_CS_WEAK_FLUSH"),"1"));
  for(unsigned mask=0;mask<8;mask++)for(unsigned trace=0;trace<2;trace++){
   char text[256];int n=snprintf(text,sizeof(text),"version=1\ncodec_fixed=%u\nformat_cache=%u\nweak_flush=%u\ntrace=%u\n",!!(mask&1),!!(mask&2),!!(mask&4),trace);
   assert(hw_cs_parse(text,n,&c)&&c.flags==mask&&c.trace==trace);
@@ -18,7 +19,7 @@ int main(void){
  }
  const char *bad[]={"version=1\n", "version=1\ncodec_fixed=1\nformat_cache=1\nweak_flush=1\ntrace=1\ntrace=0\n", "version=1\ncodec_fixed=1\nformat_cache=1\nweak_flush=2\ntrace=1\n"};
  for(unsigned i=0;i<3;i++){FILE *f=fopen(HW_CS_FILE,"w");assert(f);assert(fputs(bad[i],f)>=0&&!fclose(f));c=hw_cs_load();assert(!c.flags&&!c.trace);}
- puts("PASS: CS defaults quiet/off, all flags and trace combinations, NUL/duplicate/dependency rejection and real file export");
+ puts("PASS: CS optimization defaults on, diagnostics off, all flags and trace combinations, NUL/duplicate/dependency rejection and real file export");
 }
 '''
 with tempfile.TemporaryDirectory() as directory:
