@@ -115,19 +115,30 @@ static int prefix_hosts_resolve(const char *name,int family,struct address answe
     return EAI_NONAME;
 }
 
+/* 07.39 (07.38 run-0890: the Valve Steam host's separate process aborted inside sceNetResolverStartNtoa, called
+ * from console_resolve, rdx 0x804101e9, before signing in; 07.33 run-0881 the same, and Steam asks several names at
+ * once): libSceNet's resolver is used by one lookup at a time. Each lookup made its own pool and resolver under
+ * the same name, from as many threads as asked, and the console's resolver now and then ended the process instead
+ * of answering (as with AAAA before 05.64). A lookup now waits for the one before it; each ends within 15 s. */
+static pthread_mutex_t resolver_lock=PTHREAD_MUTEX_INITIALIZER;
+
 static int console_resolve(const char *name,int family,struct address answers[2],int *count)
 {
     int pool,resolver,found=0,rc4=0,rc6=0;
     *count=0;
     /* the prefix's hosts file before the console's resolver, and before libSceNet is started */
     if(!prefix_hosts_resolve(name,family,answers,count)) return 0;
+    pthread_mutex_lock(&resolver_lock);
     sceNetInit();   /* once is enough; later calls return an error that changes nothing */
     if((pool=sceNetPoolCreate("orbisdesk-dns",0x4000,0))<0) {
+        pthread_mutex_unlock(&resolver_lock);
         fprintf(stderr,"PWNET resolver pool_create rc=0x%08x\n",(unsigned)pool);return EAI_FAIL;
     }
     if((resolver=sceNetResolverCreate("orbisdesk-dns",pool,0))<0) {
+        sceNetPoolDestroy(pool);
+        pthread_mutex_unlock(&resolver_lock);
         fprintf(stderr,"PWNET resolver create rc=0x%08x\n",(unsigned)resolver);
-        sceNetPoolDestroy(pool);return EAI_FAIL;
+        return EAI_FAIL;
     }
     if(family!=AF_INET6) {
         struct in_addr address;
@@ -142,6 +153,7 @@ static int console_resolve(const char *name,int family,struct address answers[2]
      * as it was in effect; IPv4 answers are unchanged. */
     if(family==AF_INET6 && !found) rc6=(int)0x804101e1;
     sceNetResolverDestroy(resolver);sceNetPoolDestroy(pool);
+    pthread_mutex_unlock(&resolver_lock);
     /* alpha-1: a line per lookup (browsers, Steam); failures always, the rest with traces (pw_trace.h) */
     if(!found || pw_trace_on()) fprintf(stderr,"PWNET resolve name=%s family=%d found=%d rc4=0x%08x rc6=0x%08x\n",name,family,found,(unsigned)rc4,(unsigned)rc6);
     *count=found;
