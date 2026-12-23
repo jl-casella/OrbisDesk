@@ -1505,13 +1505,15 @@ revise('kernelbase','process','''    info->hThread = info->hProcess = 0;
         n += len > 0 ? len - 1 : 0; text[n++] = '\\n';
         len = WideCharToMultiByte( CP_UTF8, 0, tidy_cmdline ? tidy_cmdline : app_name, -1, text + n, sizeof(text) - n - 4, NULL, NULL );
         n += len > 0 ? len - 1 : 0;
-        /* 07.30 (07.29 run-0877): a separate process has no 3D, and the GPU process of GTA IV's Social Club browser
-         * (SocialClubHelper.exe --type=gpu-process) ended on a Chromium check (0x80000003) each time it started;
-         * the browser was restarted every minute and the in-game sign-in never completed. Its browser process
-         * (no --type) draws in software instead. */
+        /* 07.30 (07.29 run-0877): the GPU process of GTA IV's Social Club browser (SocialClubHelper.exe
+         * --type=gpu-process) ended on a Chromium check (0x80000003) each time it started; the browser was restarted
+         * every minute and the in-game sign-in never completed. 07.31 (07.30 run-0878): with the GPU off, its network
+         * and utility processes ended on the same check at the same address. A separate process inherits no handles,
+         * so a Chromium child never gets the IPC pipe its parent passes it (--mojo-platform-channel-handle). Its
+         * browser process (no --type) runs those parts as threads (--single-process), drawing in software. */
         {
             static const WCHAR helper[] = L"\\\\SocialClubHelper.exe";
-            static const char software[] = " --disable-gpu --disable-gpu-compositing";
+            static const char software[] = " --single-process --disable-gpu --disable-gpu-compositing";
             size_t name = lstrlenW( app_name ), tail = ARRAY_SIZE(helper) - 1;
             const WCHAR *cmd = tidy_cmdline ? tidy_cmdline : app_name;
 
