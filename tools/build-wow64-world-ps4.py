@@ -873,6 +873,36 @@ replace('signal_x86_64','''static void setup_raise_exception( struct thread_data
 static void setup_raise_exception( struct thread_data *data, ucontext_t *sigcontext,
 ''')
 
+# 07.38 (07.37 run-0889: SocialClubHelper.exe ended with "invalid frame" on its kernel stack and no PWUNIXEXC, so
+# the exception came from Windows code, and the PE unwinder walked from it onto the kernel stack): before the
+# process ends, the exception's code, address and parameters, the context's registers and the words at its stack
+# pointer, inside the thread's stack limits.
+replace('thread','''    if (rec->ExceptionFlags & EXCEPTION_STACK_INVALID)
+        ERR_(seh)("Exception frame is not in stack limits => unable to dispatch exception.\\n");
+''','''    if (rec->ExceptionFlags & EXCEPTION_STACK_INVALID)
+    {
+        TEB *teb = NtCurrentTeb();
+        ULONG_PTR *sp = (ULONG_PTR *)(context->Rsp & ~(ULONG_PTR)7), *limit = teb->Tib.StackLimit, *base = teb->Tib.StackBase;
+        unsigned int i;
+
+        ERR_(seh)("Exception frame is not in stack limits => unable to dispatch exception.\\n");
+        /* OrbisDesk 07.38 */
+        ERR_(seh)("PWSTACKINV code=%#x flags=%#x addr=%p params=%u info0=%p info1=%p info2=%p\\n",
+                  (unsigned)rec->ExceptionCode, (unsigned)rec->ExceptionFlags, rec->ExceptionAddress,
+                  (unsigned)rec->NumberParameters, (void *)rec->ExceptionInformation[0],
+                  (void *)rec->ExceptionInformation[1], (void *)rec->ExceptionInformation[2]);
+        ERR_(seh)("PWSTACKINV rip=%p rsp=%p rbp=%p rax=%p rcx=%p rdx=%p r8=%p r9=%p stack=%p-%p\\n",
+                  (void *)context->Rip, (void *)context->Rsp, (void *)context->Rbp, (void *)context->Rax,
+                  (void *)context->Rcx, (void *)context->Rdx, (void *)context->R8, (void *)context->R9,
+                  (void *)limit, (void *)base);
+        if (sp >= limit && sp < base)
+            for (i = 0; i < 48 && sp + i < base; i += 4)
+                ERR_(seh)("PWSTACKINV sp+%#x %p %p %p %p\\n", i * 8, (void *)sp[i],
+                          sp + i + 1 < base ? (void *)sp[i + 1] : NULL, sp + i + 2 < base ? (void *)sp[i + 2] : NULL,
+                          sp + i + 3 < base ? (void *)sp[i + 3] : NULL);
+    }
+''')
+
 # W244: in a 64-bit process wineserver has no i386 context (P2); a WoW64 thread's own i386 debug registers
 # come from its cache. W242: call_user_exception_dispatcher asked CONTEXT_I386_ALL, went to the server, failed,
 # and dispatched a zeroed context (esp=0 ss=0).
