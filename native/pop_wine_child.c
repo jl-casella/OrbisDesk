@@ -26,6 +26,9 @@
 #include <string.h>
 #include <strings.h>
 #include <unistd.h>
+#include "hw_perf_experiments.h"
+#include "../platform/ps4/pw_sync_perf.h"
+#include "../platform/ps4/pw_parallel_perf.h"
 
 extern void __wine_main(int, char **);
 extern void pw_wine_resource_snapshot(const char *);
@@ -731,6 +734,12 @@ __attribute__((visibility("default"))) int pop_wine_child_run(int server_fd, con
          (int)getpid(), (int)getuid(), server_fd, exe);
     /* Wine's own stderr (ERR/FIXME/WARN lines) goes to the same log */
     if(child_log >= 0) dup2(child_log, 2);
+    struct hw_perf_experiments experiments=hw_perf_experiments_load();
+    hw_perf_experiments_export(&experiments);
+    pw_sync_perf_configure();
+    pw_parallel_configure();
+    if(pw_sync_perf_flags()&PW_SYNC_PE)setenv("PW_CPU_SYNC_FLAGS","3",1); /* separate clients retain server synchronization */
+    if(experiments.active) {extern int pw_perf_level;pw_perf_level=experiments.trace;}
     clog("{\"build\":\"P031\",\"event\":\"request_transport\",\"max_chunk\":%d}", _POSIX_PIPE_BUF);
     /* PoP D.7 (same hangs): this process yields to the system's own; the heartbeat thread starts with every
      * signal blocked, so none of Wine's signals lands on a thread Wine does not know */

@@ -695,9 +695,35 @@ adaptations.append(adapt(WINE/'dlls/wow64/system.c',system_c,[
 sync_c=work/'src/wow64-sync.c'
 qpc_source=ROOT/'platform/ps4/pw_wow64_qpc.inc.c'
 sync_c.with_name(qpc_source.name).write_bytes(qpc_source.read_bytes())
+for header in ('pw_sync_perf.h','pw_pe_sync_guest.inc.c'):
+    sync_c.with_name(header).write_bytes((ROOT/'platform/ps4'/header).read_bytes())
 adaptations.append(adapt(WINE/'dlls/wow64/sync.c',sync_c,[
+    ('    return NtWaitForSingleObject( handle, alertable, timeout );',
+     '    NTSTATUS fast_status;\n'
+     '    if (!alertable && !timeout && pw_pe_sync_try(PW_PE_WAIT,1,&handle,0,0,&fast_status)) return fast_status;\n'
+     '    return NtWaitForSingleObject( handle, alertable, timeout );'),
+    ('    return NtWaitForMultipleObjects( count, handles, type, alertable, timeout );',
+     '    NTSTATUS fast_status;\n'
+     '    if (!alertable && !timeout && (type==WaitAny||type==WaitAll) && count<=MAXIMUM_WAIT_OBJECTS && pw_pe_sync_try(PW_PE_WAIT,count,handles,type==WaitAll,0,&fast_status)) return fast_status;\n'
+     '    return NtWaitForMultipleObjects( count, handles, type, alertable, timeout );'),
+    ('    return NtReleaseMutant( handle, prev_count );',
+     '    NTSTATUS fast_status;\n'
+     '    if (!prev_count && pw_pe_sync_try(PW_PE_MUTEX_RELEASE,1,&handle,0,0,&fast_status)) return fast_status;\n'
+     '    return NtReleaseMutant( handle, prev_count );'),
+    ('    return NtReleaseSemaphore( handle, count, previous );',
+     '    NTSTATUS fast_status;\n'
+     '    if (!previous && count && pw_pe_sync_try(PW_PE_SEM_RELEASE,1,&handle,0,count,&fast_status)) return fast_status;\n'
+     '    return NtReleaseSemaphore( handle, count, previous );'),
+    ('    return NtSetEvent( handle, prev_state );',
+     '    NTSTATUS fast_status;\n'
+     '    if (!prev_state && pw_pe_sync_try(PW_PE_EVENT_SET,1,&handle,0,0,&fast_status)) return fast_status;\n'
+     '    return NtSetEvent( handle, prev_state );'),
+    ('    return NtResetEvent( handle, prev_state );',
+     '    NTSTATUS fast_status;\n'
+     '    if (!prev_state && pw_pe_sync_try(PW_PE_EVENT_RESET,1,&handle,0,0,&fast_status)) return fast_status;\n'
+     '    return NtResetEvent( handle, prev_state );'),
     ('WINE_DEFAULT_DEBUG_CHANNEL(wow);\n',
-     'WINE_DEFAULT_DEBUG_CHANNEL(wow);\n\n#include "pw_wow64_qpc.inc.c"\n'),
+     'WINE_DEFAULT_DEBUG_CHANNEL(wow);\n\n#include "pw_wow64_qpc.inc.c"\n#include "pw_pe_sync_guest.inc.c"\n'),
     ('    return NtQueryPerformanceCounter( counter, frequency );',
      '    if (pw_wow64_qpc( counter, frequency )) return STATUS_SUCCESS;\n'
      '    return NtQueryPerformanceCounter( counter, frequency );'),
@@ -769,6 +795,7 @@ run([str(wow64win) if arg=='dlls/wow64win/x86_64-windows/wow64win.dll' else
 manifest={'schema_version':1,'wine_commit':commit,'prospero_win_revision':
           subprocess.check_output(['git','-C',str(UP),'rev-parse','HEAD'],text=True).strip(),
           'qpc_source_sha256':sha(qpc_source),
+          'sync_perf_sources':{name:sha(ROOT/name) for name in ('platform/ps4/pw_sync_perf.h','platform/ps4/pw_pe_sync_guest.inc.c')},
           'adaptations':adaptations,'derived_from':['upstream/prospero-win/wine/wow64native (LGPL-2.1-or-later)',
           'upstream/prospero-win/wine/patches/0611-wow64-ps5-take-the-cpu-from-the-environment.patch',
           'upstream/prospero-win/wine/patches/0614-wow64-ps5-translator-when-the-native-cpu-does-not-start.patch'],
