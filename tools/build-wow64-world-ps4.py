@@ -846,6 +846,33 @@ static void abrt_handler( int signal, siginfo_t *siginfo, void *_sigcontext )
     pw_abort_trace( data, siginfo, sigcontext );
 ''')
 
+# 07.37 (07.35 run-0888: SocialClubHelper.exe, seven starts on GTA IV's third launch, each ended with "invalid frame"
+# on its kernel stack and no PWABRT line, so not SIGABRT: another exception raised with a Unix context, inside a
+# system call; Playden's own reports give the helper's code as 0x80000003, a breakpoint). Every exception raised
+# from inside a system call logs its code and address, then the same stack scan as an abort (shared limit of 4).
+replace('signal_x86_64','''    XSAVE_AREA_HEADER *src_xs;
+    void *callback;
+
+    status = send_debug_event( data, rec, context, TRUE, TRUE );
+''','''    XSAVE_AREA_HEADER *src_xs;
+    void *callback;
+
+    if (is_inside_syscall( data, RSP_sig(sigcontext) ))  /* OrbisDesk 07.37 */
+    {
+        ERR_(seh)( "PWUNIXEXC code=%#x flags=%#x addr=%p params=%u info0=%p info1=%p\\n",
+                   (unsigned)rec->ExceptionCode, (unsigned)rec->ExceptionFlags, rec->ExceptionAddress,
+                   (unsigned)rec->NumberParameters, (void *)rec->ExceptionInformation[0],
+                   (void *)rec->ExceptionInformation[1] );
+        pw_abort_trace( data, NULL, sigcontext );
+    }
+    status = send_debug_event( data, rec, context, TRUE, TRUE );
+''')
+replace('signal_x86_64','''static void setup_raise_exception( struct thread_data *data, ucontext_t *sigcontext,
+''','''static void pw_abort_trace( struct thread_data *data, siginfo_t *siginfo, ucontext_t *sigcontext );  /* 07.35 */
+
+static void setup_raise_exception( struct thread_data *data, ucontext_t *sigcontext,
+''')
+
 # W244: in a 64-bit process wineserver has no i386 context (P2); a WoW64 thread's own i386 debug registers
 # come from its cache. W242: call_user_exception_dispatcher asked CONTEXT_I386_ALL, went to the server, failed,
 # and dispatched a zeroed context (esp=0 ss=0).
