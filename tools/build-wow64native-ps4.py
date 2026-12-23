@@ -877,7 +877,10 @@ static BOOL pw_afd_poll32( HANDLE handle, HANDLE event, IO_STATUS_BLOCK32 *io32,
     /* 07.33 (07.32 run-0880: GTA IV's Social Club waited in select() for its connect to Rockstar and the thread died on
      * a write to 0x107, "fault in a fault handler" in set_async_iosb): in a WoW64 call ntdll completes a pending request
      * through io.Pointer, as a 32-bit status block (iosb_32to64), and io.Pointer shares its union with io.Status, which
-     * held STATUS_PENDING (0x103). It points at a status block of ours; a request done at once fills io itself. */
+     * held STATUS_PENDING (0x103). It points at a status block of ours; a request done at once fills io itself.
+     * 07.34 (07.33: the headless Steam host, 32-bit steam.exe in its own process, exited before sign-in on every
+     * start): outside a WoW64 call ntdll completes into io itself, as a 64-bit block, and done32 stays pending;
+     * the result is read from whichever block was written. */
     done32.Status = STATUS_PENDING;
     done32.Information = 0;
     io.Pointer = &done32;
@@ -886,8 +889,12 @@ static BOOL pw_afd_poll32( HANDLE handle, HANDLE event, IO_STATUS_BLOCK32 *io32,
     if (status == STATUS_PENDING)
     {
         NtWaitForSingleObject( wait, FALSE, NULL );
-        status = done32.Status;
-        io.Information = done32.Information;
+        if (done32.Status != STATUS_PENDING)
+        {
+            status = done32.Status;
+            io.Information = done32.Information;
+        }
+        else status = io.Status;
     }
     NtClose( wait );
     if (!status)
