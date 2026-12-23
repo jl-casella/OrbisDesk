@@ -91,6 +91,7 @@ int main(int argc,char **argv) {
  FILE *control=fopen(PW_SYNC_PERF_FILE,"wb");assert(control);
  fprintf(control,"version=1\natomic_lock=%u\ndefer_signals=%u\npe_fast_sync=%u\n",!!(configured&1),!!(configured&2),!!(configured&4));fclose(control);
  pw_sync_perf_configure();assert(pw_sync_perf_flags()==mode);
+ if(getenv("TEST_PE_LANES"))pw_parallel_settings=1;
  control=fopen(PW_SYNC_PERF_FILE,"wb");assert(control);fputs("version=1\natomic_lock=1\ndefer_signals=1\npe_fast_sync=1\n",control);fclose(control);
  pw_sync_perf_configure();assert(pw_sync_perf_flags()==mode); /* immutable until restart */
  struct sigaction sa={0};sa.sa_handler=handler;sigemptyset(&sa.sa_mask);assert(!sigaction(SIGUSR1,&sa,NULL));assert(!sigaction(SIGQUIT,&sa,NULL));
@@ -104,6 +105,13 @@ int main(int argc,char **argv) {
  int e=event(1,1),a=event(0,1),s=semaphore(2,3),m=mutex();assert(e>=0&&a>=0&&s>=0&&m>=0);
  bind(4,e);bind(8,a);bind(12,s);bind(16,m);
  struct pw_pe_sync_request r;unsigned hs[2]={4,8};
+ if(pw_parallel_settings){
+  unsigned first,second;assert(pw_parallel_read_try((unsigned)e,(unsigned)e,&first,&second));
+  r=(struct pw_pe_sync_request){.op=PW_PE_WAIT,.count=1,.owner=42,.handles={4}};
+  assert(!pw_pe_sync_leaf(&pw_pe_context,&r)&&!pw_sync_guard&&pw_parallel_gate==1);
+  pw_parallel_read_leave(first,second,0);
+ }
+
  assert(call(PW_PE_WAIT,2,hs,0,42,0,&r)&&r.status==0);
  hs[0]=8;assert(call(PW_PE_WAIT,1,hs,0,42,0,&r)&&!pw_get(a)->signaled);
  assert(!call(PW_PE_WAIT,1,hs,0,42,0,&r)); /* would block */
@@ -149,5 +157,8 @@ with tempfile.TemporaryDirectory() as directory:
     command=(['setarch','x86_64','-R'] if '--tsan' in sys.argv else [])+[str(p/'test')]
     for mode in (0, 1, 3, 7):
         subprocess.run([*command, str(mode)], check=True, timeout=90)
+    if '--lanes' in sys.argv:
+        import os
+        subprocess.run([*command,'7'],check=True,timeout=90,env=dict(os.environ,TEST_PE_LANES='1'))
     for invalid in (2, 4, 5, 6):
         subprocess.run([*command, '0', str(invalid)], check=True, timeout=90)

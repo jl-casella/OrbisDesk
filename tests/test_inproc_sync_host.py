@@ -15,7 +15,7 @@ parser=argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--perf-mask',type=int,choices=(0,1,3,7),default=0)
 parser.add_argument('--parallel-lanes',action='store_true')
 options=parser.parse_args()
-if options.parallel_lanes and options.perf_mask!=3:parser.error('--parallel-lanes requires --perf-mask 3')
+if options.parallel_lanes and options.perf_mask not in (3,7):parser.error('--parallel-lanes requires --perf-mask 3 or 7')
 
 def configured_fixture(text):
     if not options.perf_mask:return text

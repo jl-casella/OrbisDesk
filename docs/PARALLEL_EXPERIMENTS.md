@@ -14,7 +14,7 @@ object_lanes=1
 cs_wake=1
 ```
 
-Absence enables both controls. Explicit zeros disable them. Unknown, duplicate, missing or malformed keys reject the file. `object_lanes=1` requires exactly CPU mask 3 in `cpu-sync-experiments.txt`: atomic lock and deferred signals on, PE fast synchronization off. An incompatible combination rejects the complete parallel configuration. Flags cannot change inside a running Wine world.
+Absence enables both controls. Explicit zeros disable them. Unknown, duplicate, missing or malformed keys reject the file. `object_lanes=1` requires CPU mask 3 or 7 in `cpu-sync-experiments.txt`: atomic lock and deferred signals on, PE synchronization optional through the lifetime gate. See [CS experiments](CS_EXPERIMENTS.md). An incompatible combination rejects the complete parallel configuration. Flags cannot change inside a running Wine world.
 
 | Mask | Object lanes | CS wake coordination |
 | --- | --- | --- |

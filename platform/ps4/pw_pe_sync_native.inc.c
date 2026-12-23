@@ -31,12 +31,22 @@ static struct inproc_sync *pw_pe_cache_get(uint64_t handle,struct pw_pe_sync_req
 static int pw_pe_sync_leaf(struct pw_pe_sync_context *context,struct pw_pe_sync_request *request)
 {
     struct inproc_sync *cache[PW_SYNC_MAX];struct pw_obj *objects[PW_SYNC_MAX];
-    unsigned held=0,handled=0;uint64_t expected=0;
+    unsigned held=0,handled=0,gate_held=0;uint64_t expected=0;
     request->cleanup_count=0;request->deferred=0;request->status=0xc0000002u;
     if(context->magic!=PW_SYNC_MAGIC||context->abi!=PW_SYNC_ABI||context->flags!=7||pw_sync_flags!=7||inproc_device_fd<0)return 0;
     context->calls++;
     if(!context->cookie||!__atomic_compare_exchange_n(&pw_sync_guard,&expected,context->cookie,0,__ATOMIC_ACQUIRE,__ATOMIC_RELAXED)) {
         context->fallbacks++;return 0;
+    }
+    /* Guest FS leaf: no TLS or host helpers. Match native lock ordering:
+     * owner word first, then lifetime gate. Never wait for an active stripe.
+     * A miss releases the owner and uses the regular Wine path. This preserves
+     * multi-object atomicity and excludes close/queue/table mutation while PE
+     * borrows cache entries. PE does not bypass the stripes' lifetime gate. */
+    if(pw_parallel_settings&PW_PARALLEL_OBJECTS) {
+        unsigned empty=0;
+        if(!__atomic_compare_exchange_n(&pw_parallel_gate,&empty,PW_PAR_WRITER,0,__ATOMIC_ACQUIRE,__ATOMIC_RELAXED))goto done;
+        gate_held=1;
     }
     unsigned count=request->op==PW_PE_WAIT?request->count:1;
     if(!count||count>PW_SYNC_MAX||!request->owner)goto done;
@@ -86,6 +96,7 @@ static int pw_pe_sync_leaf(struct pw_pe_sync_context *context,struct pw_pe_sync_
     }
 done:
     while(held)pw_pe_cache_put(cache[--held],request);
+    if(gate_held)__atomic_store_n(&pw_parallel_gate,0,__ATOMIC_RELEASE);
     request->deferred=__atomic_exchange_n(&pw_sync_guard,0,__ATOMIC_RELEASE)&3;
     context->hits+=handled;context->fallbacks+=!handled;
     return handled;

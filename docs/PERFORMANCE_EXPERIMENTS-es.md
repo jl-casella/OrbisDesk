@@ -2,7 +2,7 @@
 
 [English](PERFORMANCE_EXPERIMENTS.md) | [Español](PERFORMANCE_EXPERIMENTS-es.md)
 
-Nueve controles quedan activos por defecto: los cinco de GPU descritos aquí, `atomic_lock` y `defer_signals` en [sincronización interna](INPROC_SYNC-es.md), y `object_lanes` y `cs_wake` en [experimentos paralelos](PARALLEL_EXPERIMENTS-es.md). `pe_fast_sync` permanece implementado pero apagado. La combinación predeterminada requiere validación en consola; activarla no demuestra una mejora de FPS.
+Trece controles quedan activos por defecto: los cinco de GPU descritos aquí, atomic_lock, defer_signals y pe_fast_sync en [sincronización interna](INPROC_SYNC-es.md), object_lanes y cs_wake en [experimentos paralelos](PARALLEL_EXPERIMENTS-es.md), y codec_fixed, format_cache y weak_flush en [controles CS](CS_EXPERIMENTS-es.md). Todos conservan flags de desactivación. Ver los resultados medidos y límites de validación en controles CS; activarlos no demuestra una mejora general de FPS.
 
 ## Configuración GPU
 
