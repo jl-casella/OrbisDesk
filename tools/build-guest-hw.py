@@ -4362,6 +4362,72 @@ revise('ntdll','signal_x86_64','''                   "movq %gs:0x60,%rax\\n\\t" 
                    "7:\\tcall *(%rax,%r8,8)\\n\\t"  /* KernelCallbackTable[id] */''',
        "A WoW64 thread of a 64-bit process gets wow64win's callback table (B1).")
 
+# 07.40 (07.39 run-0892, GTA IV's SocialClubHelper.exe): the CEF helper dies after "call_seh_handlers invalid frame"
+# with nothing else in its log; the 07.38 trace in the Unix NtRaiseException never runs, so the process ends before
+# a second chance. This records, where the walk gives up, the exception, the module and offset it was raised in,
+# and every return address the walk passed (the last good one is where the stack stops making sense).
+revise('ntdll','signal_x86_64','''NTSTATUS call_seh_handlers( EXCEPTION_RECORD *rec, CONTEXT *orig_context )
+{''','''static void pw_seh_where( const char *what, ULONG_PTR pc )
+{
+    LDR_DATA_TABLE_ENTRY *mod;
+
+    if (!LdrFindEntryForAddress( (void *)pc, &mod ) && mod->BaseDllName.Buffer)
+        ERR( "PWSEHINV %s %p %s+0x%Ix\\n", what, (void *)pc, debugstr_w(mod->BaseDllName.Buffer),
+             pc - (ULONG_PTR)mod->DllBase );
+    else ERR( "PWSEHINV %s %p (no module)\\n", what, (void *)pc );
+}
+
+/* 07.40: the exception and the walk that left the stack (at most 4 reports a process) */
+static void pw_seh_invalid( const EXCEPTION_RECORD *rec, const CONTEXT *orig, const CONTEXT *at,
+                            const DISPATCHER_CONTEXT *dispatch, const ULONG_PTR *pcs, unsigned int count )
+{
+    static LONG reports;
+    unsigned int i;
+
+    if (InterlockedIncrement( &reports ) > 4) return;
+    ERR( "PWSEHINV code=%08lx flags=%lx addr=%p params=%lu info0=%Ix info1=%Ix info2=%Ix\\n",
+         rec->ExceptionCode, rec->ExceptionFlags, rec->ExceptionAddress, rec->NumberParameters,
+         rec->NumberParameters > 0 ? rec->ExceptionInformation[0] : 0,
+         rec->NumberParameters > 1 ? rec->ExceptionInformation[1] : 0,
+         rec->NumberParameters > 2 ? rec->ExceptionInformation[2] : 0 );
+    ERR( "PWSEHINV raised rsp=%I64x rbp=%I64x; walk stopped at rsp=%I64x frame=%Ix control=%Ix image=%Ix steps=%u\\n",
+         orig->Rsp, orig->Rbp, at->Rsp, (ULONG_PTR)dispatch->EstablisherFrame, (ULONG_PTR)dispatch->ControlPc,
+         (ULONG_PTR)dispatch->ImageBase, count );
+    pw_seh_where( "rip", orig->Rip );
+    for (i = 0; i < count && i < 24; i++)
+    {
+        char what[16];
+        what[0] = 'p'; what[1] = 'c'; what[2] = '0' + i / 10; what[3] = '0' + i % 10; what[4] = 0;
+        pw_seh_where( what, pcs[i] );
+    }
+    pw_seh_where( "at", at->Rip );
+}
+
+NTSTATUS call_seh_handlers( EXCEPTION_RECORD *rec, CONTEXT *orig_context )
+{
+    ULONG_PTR pw_pcs[24];
+    unsigned int pw_count = 0;''',"The CEF helper's exception and walk are recorded where the walk leaves the stack (07.40).")
+revise('ntdll','signal_x86_64','''        if (status != STATUS_SUCCESS) return status;
+
+    unwind_done:
+        if (!dispatch.EstablisherFrame) break;
+
+        if (!is_valid_frame( dispatch.EstablisherFrame ))
+        {
+            ERR( "invalid frame %p (%p-%p)\\n", (void *)dispatch.EstablisherFrame,
+                 NtCurrentTeb()->Tib.StackLimit, NtCurrentTeb()->Tib.StackBase );''','''        if (status != STATUS_SUCCESS) return status;
+        if (pw_count < 24) pw_pcs[pw_count] = dispatch.ControlPc;
+        pw_count++;
+
+    unwind_done:
+        if (!dispatch.EstablisherFrame) break;
+
+        if (!is_valid_frame( dispatch.EstablisherFrame ))
+        {
+            ERR( "invalid frame %p (%p-%p)\\n", (void *)dispatch.EstablisherFrame,
+                 NtCurrentTeb()->Tib.StackLimit, NtCurrentTeb()->Tib.StackBase );
+            pw_seh_invalid( rec, orig_context, &context, &dispatch, pw_pcs, pw_count );''','The walk keeps its return addresses for that record (07.40).')
+
 # W235 (pe32-en-explorer-plan.md P7): the bridge from explorer's 64-bit kernelbase to its 32-bit world.
 revise('kernelbase','process','''/**********************************************************************
  *           CreateProcessInternalW   (kernelbase.@)
