@@ -27,6 +27,7 @@
 #include <strings.h>
 #include <unistd.h>
 #include "hw_perf_experiments.h"
+#include "hw_cs_experiments.h"
 #include "../platform/ps4/pw_sync_perf.h"
 #include "../platform/ps4/pw_parallel_perf.h"
 
@@ -736,6 +737,8 @@ __attribute__((visibility("default"))) int pop_wine_child_run(int server_fd, con
     if(child_log >= 0) dup2(child_log, 2);
     struct hw_perf_experiments experiments=hw_perf_experiments_load();
     hw_perf_experiments_export(&experiments);
+    struct hw_cs_config cs_experiments=hw_cs_load();
+    (void)cs_experiments;
     pw_sync_perf_configure();
     pw_parallel_configure();
     if(pw_sync_perf_flags()&PW_SYNC_PE)setenv("PW_CPU_SYNC_FLAGS","3",1); /* separate clients retain server synchronization */

@@ -118,7 +118,7 @@ defer_signals=1
 pe_fast_sync=0
 ```
 
-Close the complete title before changes. Invalid/unknown/duplicate rows or incompatible dependencies reject the entire request and use all-off. `PWCPUSYNC` records requested/effective flags. Valid masks are **0** (legacy), **1** (atomic lock), **3** (plus signal deferral) and **7** (plus PE). Deferral requires the atomic owner word; PE requires both. Explicit zeros provide rollback to mask 0. PE mask 7 cannot be combined with `object_lanes`; disable that parallel control first. Their combined integration is deferred. See [parallel experiments](PARALLEL_EXPERIMENTS.md). Compare 0/1/0, 1/3/1 and 3/7/3.
+Close the complete title before changes. Invalid/unknown/duplicate rows or incompatible dependencies reject the entire request and use all-off. `PWCPUSYNC` records requested/effective flags. Valid masks are **0** (legacy), **1** (atomic lock), **3** (plus signal deferral) and **7** (plus PE). Deferral requires the atomic owner word; PE requires both. Explicit zeros provide rollback to mask 0. PE mask 7 can now coexist with `object_lanes` through the shared lifetime gate; see [CS experiments](CS_EXPERIMENTS.md). See [parallel experiments](PARALLEL_EXPERIMENTS.md). Compare 0/1/0, 1/3/1 and 3/7/3.
 
 The recursive atomic lock uses bounded PAUSE/yield before sleeping. Signal deferral applies only to its owner and redelivers after unlock, composing with the allocator hook. Waiters remain interruptible.
 

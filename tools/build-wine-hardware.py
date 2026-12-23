@@ -56,11 +56,12 @@ sha=lambda p:hashlib.sha256(p.read_bytes()).hexdigest()
 for name,digest in base['object_hashes'].items():
     if sha(ROOT/name)!=digest:raise SystemExit('Wine object differs from proven link: '+name)
 flags=base['helper_compile_flags']
-experiment_sources=('native/wine_hardware.c','native/hw_perf_experiments.h','native/hw_cpu_profile.h','platform/ps4/pw_sync_perf.h','platform/ps4/pw_sync_perf.inc.c','platform/ps4/pw_pe_sync_native.inc.c','platform/ps4/pw_pe_sync_guest.inc.c','platform/ps4/pw_wine_signals.c','tools/build-wow64native-ps4.py','platform/ps4/pw_cpu_diag.h','platform/ps4/pw_cpu_diag.inc.c','platform/ps4/pw_cpu_identity.inc.c','platform/ps4/pw_optrace.h','platform/ps4/pw_optrace.inc.c','platform/ps4/pw_ntsync.inc.c','tools/build-wine-optrace.py','native/hw_perf_benchmark.h','native/wine_vk_runtime.c',
+experiment_sources=('native/wine_hardware.c','native/hw_perf_experiments.h','native/hw_cs_experiments.h','native/hw_cpu_profile.h','platform/ps4/pw_sync_perf.h','platform/ps4/pw_sync_perf.inc.c','platform/ps4/pw_pe_sync_native.inc.c','platform/ps4/pw_pe_sync_guest.inc.c','platform/ps4/pw_wine_signals.c','tools/build-wow64native-ps4.py','platform/ps4/pw_cpu_diag.h','platform/ps4/pw_cpu_diag.inc.c','platform/ps4/pw_cpu_identity.inc.c','platform/ps4/pw_optrace.h','platform/ps4/pw_optrace.inc.c','platform/ps4/pw_ntsync.inc.c','tools/build-wine-optrace.py','native/hw_perf_benchmark.h','native/wine_vk_runtime.c',
     'platform/ps4/pw_perf_experiments.h','platform/ps4/pw_perf_experiments.inc.c',
     'platform/ps4/pw_wine_sink_ps4.c','tools/vk-h0/patch-mesa-perf-experiments.py')
 experiment_source_rev=subprocess.check_output(['git','-C',str(ROOT),'rev-parse','HEAD'],text=True).strip()
 experiment_sources+=('platform/ps4/pw_parallel_perf.h','platform/ps4/pw_parallel_perf.inc.c','platform/ps4/pw_parallel_objects.inc.c','platform/ps4/pw_perf_defaults.h','native/hw_parallel_benchmark.h','tools/dxvk_parallel.py','tools/build-dxvk-parallel.py','fixtures/win32/parallelbench32.c','tools/build-parallelbench.py')
+experiment_sources+=('native/hw_cs_benchmark.h','tools/dxvk_cs_experiments.py','platform/ps4/pw_cs_format_cache.h','platform/ps4/pw_cs_dxvk_trace.h','tools/wine_vk_cs_experiments.py','fixtures/win32/csbench32.c','tools/build-csbench.py','fixtures/win32/syncbench_cpu.h')
 experiment_code_hash=hashlib.sha256(b''.join((ROOT/n).read_bytes() for n in experiment_sources)).hexdigest()
 flags=[*flags,'-DPW_EXP_SOURCE_REV="'+experiment_source_rev+'"','-DPW_EXP_CODE_HASH="'+experiment_code_hash+'"']
 flags=[*flags,'-DPW_IMAGE_VIEW_FD_RELEASE='+str(int(args.image_view_fd_release))]
@@ -551,6 +552,7 @@ for target in (data/'wine/lib/wine/i386-windows/ddraw.dll',prefix/'drive_c/windo
 # over the staged one; its Unix side is in the ELF from the same tree (tools/build-winevulkan-ps4.py).
 vk_batch=json.loads((ROOT/'out/winevulkan-batch/manifest.json').read_text())
 if vk_batch['builder_sha256']!=sha(ROOT/'tools/build-winevulkan-batch.py'):raise SystemExit('winevulkan batch differs from its builder')
+if vk_batch.get('cs_patch_sha256')!=sha(ROOT/'tools/wine_vk_cs_experiments.py'):raise SystemExit('winevulkan CS experiments differ from their build')
 if vk_batch.get('hotpath_patch_sha256')!=sha(ROOT/'tools/wine_vk_batch_hotpath.py'):raise SystemExit('winevulkan hotpath patch differs from its build')
 for name in ('tools/wine_vk_descriptor_cache.py','platform/ps4/pw_vk_descriptor_cache.h','platform/ps4/pw_vk_descriptor_cache_pe.inc.c'):
     if vk_batch.get('descriptor_sources',{}).get(name)!=sha(ROOT/name):raise SystemExit('winevulkan descriptor cache differs from its build: '+name)
@@ -991,12 +993,17 @@ benchmark_build=json.loads((ROOT/'build/perfbench/manifest.json').read_text())
 for name,digest in benchmark_build['source_hashes'].items():
     if sha(ROOT/name)!=digest:raise SystemExit('Benchmark producer source mismatch: '+name)
 copy_verified(ROOT/'out/perfbench64.exe',prefix/'drive_c/orbis/perfbench64.exe',benchmark_build['sha256'])
+cs_benchmark=None
 parallel_benchmark=None
 if args.parallel_experiments:
     parallel_benchmark=json.loads((ROOT/'out/parallelbench/manifest.json').read_text())
     for name,digest in parallel_benchmark['source_hashes'].items():
         if sha(ROOT/name)!=digest:raise SystemExit('Parallel benchmark producer changed: '+name)
     copy_verified(ROOT/'out/parallelbench/parallelbench32.exe',prefix/'drive_c/orbis/parallelbench32.exe',parallel_benchmark['sha256'])
+    cs_benchmark=json.loads((ROOT/'out/csbench/manifest.json').read_text())
+    for name,digest in cs_benchmark['source_hashes'].items():
+        if sha(ROOT/name)!=digest:raise SystemExit('CS benchmark producer changed: '+name)
+    copy_verified(ROOT/'out/csbench/csbench32.exe',prefix/'drive_c/orbis/csbench32.exe',cs_benchmark['sha256'])
 for name in ('vkprobe64.exe','vkspin64.exe','vklayers64.exe'):  # W091: vklayers64.exe (fixtures/win32/vklayers64.c) reports the loader's layers
     vulkan_files[name]=sha(ROOT/'out'/name)
     copy_verified(ROOT/'out'/name,prefix/'drive_c/orbis'/name,vulkan_files[name])
@@ -1926,7 +1933,7 @@ manifest['performance_diagnostics']={'enabled':args.performance_diagnostics,
     'wow64native_builder_sha256':sha(ROOT/'tools/build-wow64native-ps4.py'),
     'mesa_async_patch_sha256':sha(ROOT/'tools/vk-h0/patch-mesa-async-empty-submit.py')}
 manifest['source_hashes']['native/wine_vk_runtime.c']=sha(ROOT/'native/wine_vk_runtime.c')
-for source in ('native/hw_perf_experiments.h','native/hw_cpu_profile.h','platform/ps4/pw_perf_experiments.h',
+for source in ('native/hw_perf_experiments.h','native/hw_cs_experiments.h','native/hw_cpu_profile.h','platform/ps4/pw_perf_experiments.h',
                'platform/ps4/pw_perf_experiments.inc.c','tools/vk-h0/patch-mesa-perf-experiments.py'):
     manifest['source_hashes'][source]=sha(ROOT/source)
 manifest['performance_experiments']={'schema':1,'default_flags':31,'default_trace':0,
@@ -1940,7 +1947,8 @@ manifest['performance_benchmark']={**benchmark_build,'campaign_controller_sha256
     'automatic_title_restarts':True,'physical_validation':'pending'}
 manifest['source_hashes'].update(benchmark_build['source_hashes'])
 manifest['source_hashes']['native/hw_perf_benchmark.h']=sha(ROOT/'native/hw_perf_benchmark.h')
-manifest['parallel_experiments']={'schema':1,'default_flags':3,'flags':['object_lanes','cs_wake'],'object_lanes_requires_cpu_flags':3,'dxvk':parallel_dxvk,'benchmark':parallel_benchmark,'automatic_title_restarts':True,'campaign_armed_by_default':False,'stages':27,'physical_validation':'pending'}
+manifest['parallel_experiments']={'schema':1,'default_flags':3,'flags':['object_lanes','cs_wake'],'object_lanes_requires_cpu_flags':[3,7],'dxvk':parallel_dxvk,'benchmark':parallel_benchmark,'automatic_title_restarts':True,'campaign_armed_by_default':False,'stages':27,'physical_validation':'pending'}
+manifest['cs_experiments']={'schema':1,'default_flags':0,'default_trace':0,'flags':['codec_fixed','format_cache','weak_flush'],'benchmark':cs_benchmark,'stages_per_repeat':48,'max_repeats':3,'pe_with_object_lanes':True,'campaign_armed_by_default':False,'hardware_validation':'pending'}
 for source in experiment_sources:manifest['source_hashes'][source]=sha(ROOT/source)
 manifest['source_hashes']['tools/make-start-menu.py']=sha(ROOT/'tools/make-start-menu.py')
 for source in ('platform/ps4/pw_overlay_profiles.h','native/hw_overlay_profiles.inc.c','native/hw_overlay_profiles_draw.inc.c','native/hw_pad_remap.h'):

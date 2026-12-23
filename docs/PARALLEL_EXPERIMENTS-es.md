@@ -14,7 +14,7 @@ object_lanes=1
 cs_wake=1
 ```
 
-Sin archivo se activan ambos controles. Ceros explícitos los desactivan. Claves desconocidas, duplicadas, faltantes o mal formadas rechazan el archivo. `object_lanes=1` requiere exactamente la máscara CPU 3 en `cpu-sync-experiments.txt`: lock atómico y señales diferidas activos, sincronización rápida PE apagada. Una combinación incompatible rechaza toda la configuración de paralelismo. Los flags no pueden cambiar dentro de un mundo Wine en ejecución.
+Sin archivo se activan ambos controles. Ceros explícitos los desactivan. Claves desconocidas, duplicadas, faltantes o mal formadas rechazan el archivo. `object_lanes=1` requiere máscara CPU 3 o 7 en `cpu-sync-experiments.txt`: lock atómico y señales diferidas activos, sincronización PE optativa mediante la barrera de vida útil. Ver [experimentos CS](CS_EXPERIMENTS-es.md). Una combinación incompatible rechaza toda la configuración de paralelismo. Los flags no pueden cambiar dentro de un mundo Wine en ejecución.
 
 | Máscara | Bloqueos por objeto | Coordinación de despertares CS |
 | --- | --- | --- |

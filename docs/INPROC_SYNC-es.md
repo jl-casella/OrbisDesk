@@ -118,7 +118,7 @@ defer_signals=1
 pe_fast_sync=0
 ```
 
-Cerrá el título completo antes de cambiarlo. Filas inválidas/desconocidas/duplicadas o dependencias incompatibles rechazan toda la solicitud y dejan todo apagado. `PWCPUSYNC` registra flags solicitados/efectivos. Las máscaras válidas son **0** (original), **1** (lock atómico), **3** (suma diferimiento) y **7** (suma PE). El diferimiento requiere el propietario atómico; PE requiere ambos. Ceros explícitos permiten volver a la máscara 0. La máscara PE 7 no se puede combinar con `object_lanes`: apagá primero ese control paralelo. La integración conjunta queda pendiente. Ver [experimentos paralelos](PARALLEL_EXPERIMENTS-es.md). Comparar 0/1/0, 1/3/1 y 3/7/3.
+Cerrá el título completo antes de cambiarlo. Filas inválidas/desconocidas/duplicadas o dependencias incompatibles rechazan toda la solicitud y dejan todo apagado. `PWCPUSYNC` registra flags solicitados/efectivos. Las máscaras válidas son **0** (original), **1** (lock atómico), **3** (suma diferimiento) y **7** (suma PE). El diferimiento requiere el propietario atómico; PE requiere ambos. Ceros explícitos permiten volver a la máscara 0. La máscara PE 7 ahora puede combinarse con `object_lanes` mediante la barrera de vida útil compartida; ver [experimentos CS](CS_EXPERIMENTS-es.md). Ver [experimentos paralelos](PARALLEL_EXPERIMENTS-es.md). Comparar 0/1/0, 1/3/1 y 3/7/3.
 
 El lock atómico recursivo usa PAUSE/yield acotados antes de dormir. El diferimiento se aplica sólo al propietario y reenvía al liberar, componiéndose con el hook del allocator. Los que esperan siguen siendo interrumpibles.
 

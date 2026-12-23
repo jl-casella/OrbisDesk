@@ -32,11 +32,13 @@
 #include "pw_wine_net.h"
 #include "pw_trace.h"
 #include "hw_perf_experiments.h"
+#include "hw_cs_experiments.h"
 #include "../platform/ps4/pw_sync_perf.h"
 #include "../platform/ps4/pw_parallel_perf.h"
 #include "hw_cpu_profile.h"
 #include "hw_perf_benchmark.h"
 #include "hw_parallel_benchmark.h"
+#include "hw_cs_benchmark.h"
 #include "pop_loader_spawn.h"
 #include "hw_gpu_env.h"  /* 05.09: RADV/ACO/DXVK switches without a rebuild */
 #include "hw_dxvk_defaults.h"  /* 05.18: DXVK options for every program in the title */
@@ -1620,10 +1622,11 @@ int main(void)
     hang_start();
     trace_setup();
     /* An explicitly armed benchmark advances only across fresh title boots. */
-    if(!xb_campaign_boot())pb_campaign_boot();
+    if(!cb_campaign_boot()&&!xb_campaign_boot())pb_campaign_boot();
     /* A frozen experiment manifest precedes the first RADV device and every guest. */
     struct hw_perf_experiments experiments=hw_perf_experiments_load();
     hw_perf_experiments_export(&experiments);
+    struct hw_cs_config cs_experiments=hw_cs_load();
     pw_sync_perf_configure();
     pw_parallel_configure();
     /* Deliberately independent of trace.txt: bounded performance summaries, no verbose Wine channels. */
@@ -1710,7 +1713,7 @@ int main(void)
      * with controller input (native/hw_pad.c); explorer runs until the app closes. */
     enum {MAX_LAUNCH_ARGS=16};  /* W265 (W263: PoP, Worms 3D): was 6, as the switch's */
     static char exe_arg[300],wine_args[MAX_LAUNCH_ARGS][300];
-    char *args[33+MAX_LAUNCH_ARGS+MAX_SWITCH_ENV+HW_GPU_ENV_MAX]={"wine-" HW_BUILD,"--prepared-prefix",exe_arg,"--env=WINE_PS5_DESKTOP=1280x720"};
+    char *args[37+MAX_LAUNCH_ARGS+MAX_SWITCH_ENV+HW_GPU_ENV_MAX]={"wine-" HW_BUILD,"--prepared-prefix",exe_arg,"--env=WINE_PS5_DESKTOP=1280x720"};
     int argc=4;
     snprintf(exe_arg,sizeof(exe_arg),"--wine-exe=" HW_EXE);
     /* W043: a program started from the desktop (HW_NEXT) comes first, once */
@@ -1851,7 +1854,7 @@ int main(void)
     dxvk_worker_trace=pw_perf_on();
 #endif
     args[argc++]=dxvk_path;
-    args[argc++]=dxvk_worker_trace?dxvk_info:pw_trace_on()?dxvk_warn:dxvk_error;
+    args[argc++]=(dxvk_worker_trace||cs_experiments.trace)?dxvk_info:pw_trace_on()?dxvk_warn:dxvk_error;
     if(dxvk_worker_trace)args[argc++]=dxvk_workers;
     /* W086: the MangoHud Vulkan layer (implicit, registered in the prefix) is on for every
      * Vulkan and OpenGL (Zink) program */
@@ -2041,6 +2044,12 @@ int main(void)
     snprintf(cpu_sync_arg,sizeof(cpu_sync_arg),"--env=PW_CPU_SYNC_FLAGS=%u",cpu_sync_effective);
     note(HW_BUILD " PWCPUSYNC pe_gate enabled=%u effective_env=%u scope=native_direct_pe32_only\n",!!(cpu_sync_effective&PW_SYNC_PE),cpu_sync_effective);
     args[argc++]=cpu_sync_arg;
+    static char cs_args[4][64];
+    const char *cs_env[]={"PW_CS_CODEC_FIXED","PW_CS_FORMAT_CACHE","PW_CS_WEAK_FLUSH","PW_CS_TRACE"};
+    for(unsigned i=0;i<4;i++){
+        snprintf(cs_args[i],sizeof(cs_args[i]),"--env=%s=%u",cs_env[i],i==3?cs_experiments.trace:!!(cs_experiments.flags&(1u<<i)));
+        args[argc++]=cs_args[i];
+    }
     static char parallel_arg[48];snprintf(parallel_arg,sizeof(parallel_arg),"--env=PW_PARALLEL_FLAGS=%u",pw_parallel_flags());args[argc++]=parallel_arg;
     /* W256: C:\orbis\winedebug.txt adds Wine debug channels to this run (W254: Vice City's second filter
      * graph, "trace+quartz,trace+devenum"); its first line, letters, digits and "+-,_" only */

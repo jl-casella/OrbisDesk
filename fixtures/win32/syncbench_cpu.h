@@ -122,7 +122,7 @@ static int csb_main(int argc,char **argv)
         if(!strcmp(argv[i],"--reference")){reference=1;continue;}
         if(i+1>=argc)return 2;const char *key=argv[i],*v=argv[++i];
         if(!strcmp(key,"--session")){if(!csb_id(v))return 2;session=v;}
-        else if(!strcmp(key,"--step")){if(!csb_uint(v,&step,99))return 2;}
+        else if(!strcmp(key,"--step")){if(!csb_uint(v,&step,143))return 2;}
         else if(!strcmp(key,"--expected-flags")){if(!csb_uint(v,&flags,7))return 2;}
         else if(!strcmp(key,"--warmup-ms")){if(!csb_uint(v,&warmup,5000)||warmup<100)return 2;}
         else if(!strcmp(key,"--measure-ms")){if(!csb_uint(v,&measure,5000)||measure<100)return 2;}
