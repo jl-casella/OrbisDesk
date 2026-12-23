@@ -801,6 +801,51 @@ replace('registry','''    attributes = attr->Attributes | OBJ_CASE_INSENSITIVE;
 #endif
 ''')
 
+# 07.35 (07.33 run-0881: the headless Steam host, 64-bit steam.exe in its own process, ended with "invalid frame" in
+# call_seh_handlers and status 0x80000101, EXCEPTION_WINE_ASSERTION: abort() on Wine's Unix side. Its context is
+# Unix code, so the PE unwinder walks onto the kernel stack (the frame sat 0xe40 below a kernel stack's top) and the
+# process ends without saying who aborted; 07.32 run-0883: SocialClubHelper.exe the same way). The first aborts of a
+# process name their sender and the return addresses on the stack, with this function's own address for the module's
+# base (the separate-process PRX loads anywhere). Only on this fatal path.
+replace('signal_x86_64','''static void abrt_handler( int signal, siginfo_t *siginfo, void *_sigcontext )
+{
+    ucontext_t *sigcontext = _sigcontext;
+    struct thread_data *data = init_handler( sigcontext );
+    struct xcontext context;
+''','''static void pw_abort_trace( struct thread_data *data, siginfo_t *siginfo, ucontext_t *sigcontext )
+{
+    static LONG traced;
+    ULONG_PTR anchor = (ULONG_PTR)pw_abort_trace, rsp = RSP_sig(sigcontext);
+    ULONG_PTR *sp = (ULONG_PTR *)(rsp & ~(ULONG_PTR)7), *end = sp + 2048;
+    BOOL syscall = is_inside_syscall( data, rsp );
+    unsigned int found = 0;
+
+    if (InterlockedIncrement( &traced ) > 4) return;
+    if (syscall) end = (ULONG_PTR *)get_syscall_frame( data );
+    else if (data->teb && (ULONG_PTR *)data->teb->Tib.StackBase > sp && (ULONG_PTR *)data->teb->Tib.StackBase < end)
+        end = (ULONG_PTR *)data->teb->Tib.StackBase;
+    if (end > sp + 2048) end = sp + 2048;
+    ERR_(seh)( "PWABRT abort si_code=%d si_pid=%d rip=%p rsp=%p rbp=%p in_syscall=%d anchor=%p\\n",
+               siginfo ? siginfo->si_code : -1, siginfo ? (int)siginfo->si_pid : -1, (void *)RIP_sig(sigcontext),
+               (void *)rsp, (void *)RBP_sig(sigcontext), syscall, (void *)anchor );
+    for (; sp < end && found < 32; sp++)
+    {
+        ULONG_PTR value = *sp;
+        if (value - anchor + 0x3000000 >= 0x6000000) continue;  /* within 48 MiB of this text */
+        ERR_(seh)( "PWABRT ret[%u] at=%p value=%p anchor%+ld\\n", found++, (void *)sp, (void *)value,
+                   (long)(value - anchor) );
+    }
+}
+
+static void abrt_handler( int signal, siginfo_t *siginfo, void *_sigcontext )
+{
+    ucontext_t *sigcontext = _sigcontext;
+    struct thread_data *data = init_handler( sigcontext );
+    struct xcontext context;
+
+    pw_abort_trace( data, siginfo, sigcontext );
+''')
+
 # W244: in a 64-bit process wineserver has no i386 context (P2); a WoW64 thread's own i386 debug registers
 # come from its cache. W242: call_user_exception_dispatcher asked CONTEXT_I386_ALL, went to the server, failed,
 # and dispatched a zeroed context (esp=0 ss=0).
