@@ -845,6 +845,7 @@ static BOOL pw_afd_poll32( HANDLE handle, HANDLE event, IO_STATUS_BLOCK32 *io32,
     struct pw_afd_poll32 *out32 = out_buf;
     struct pw_afd_poll64 *params;
     IO_STATUS_BLOCK io;
+    IO_STATUS_BLOCK32 done32;
     HANDLE wait;
     ULONG count, size, i;
     NTSTATUS status;
@@ -873,13 +874,20 @@ static BOOL pw_afd_poll32( HANDLE handle, HANDLE event, IO_STATUS_BLOCK32 *io32,
         *ret = status;
         return TRUE;
     }
-    io.Status = STATUS_PENDING;
+    /* 07.33 (07.32 run-0880: GTA IV's Social Club waited in select() for its connect to Rockstar and the thread died on
+     * a write to 0x107, "fault in a fault handler" in set_async_iosb): in a WoW64 call ntdll completes a pending request
+     * through io.Pointer, as a 32-bit status block (iosb_32to64), and io.Pointer shares its union with io.Status, which
+     * held STATUS_PENDING (0x103). It points at a status block of ours; a request done at once fills io itself. */
+    done32.Status = STATUS_PENDING;
+    done32.Information = 0;
+    io.Pointer = &done32;
     io.Information = 0;
     status = NtDeviceIoControlFile( handle, wait, NULL, NULL, &io, PW_IOCTL_AFD_POLL, params, size, params, size );
     if (status == STATUS_PENDING)
     {
         NtWaitForSingleObject( wait, FALSE, NULL );
-        status = io.Status;
+        status = done32.Status;
+        io.Information = done32.Information;
     }
     NtClose( wait );
     if (!status)
