@@ -35,6 +35,9 @@ def build(version, cache_mode='reuse'):
     python('probe-wine-unix', '--configure-only')
     python('build-wine-ps4', '--boot', '--all-unix')
     python('build-wine-ps4', '--boot', '--server')
+    # Schannel's Unix side links a private Mbed TLS copy. Build its headers and
+    # archive before build-unixlibs-ps4 and the bootstrap link consume them.
+    python('build-steam-deps', '--target', 'ps4')
     # These entries are ordered by their input manifests, not alphabetically.
     for name in ('stage-wine-pe64', 'stage-wine-gui', 'stage-wine-programs', 'stage-wine-i386',
                  'stage-wine-extras', 'build-bcrypt-x64', 'build-dmsynth-i386', 'stage-mshtml-hw',
@@ -56,9 +59,8 @@ def build(version, cache_mode='reuse'):
     # MangoJuice: its pinned MSYS2 GTK4 runtime and Ubuntu host tools are downloaded here (mangojuice.lock.json)
     python('build-mangojuice-hw', '--fetch')
     step('product-assets', [sys.executable, ROOT / 'tools/ci/product-fixtures.py'])
-    # The Steam client inside the title: its TLS/HTTP libraries, then the hosted object, checked against
-    # the bootstrap ELF link-wine-boot made (pinned downloads: product-assets.lock.json, steam-*)
-    python('build-steam-deps', '--target', 'ps4')
+    # The Steam client inside the title uses the libraries built before the Unix
+    # adapters; check its hosted object against the bootstrap ELF link-wine-boot made.
     python('build-steam-hosted')
     # W292: the extra desktop wallpapers build-wine-hardware stages (generated, no download)
     python('make-wallpaper-set')
