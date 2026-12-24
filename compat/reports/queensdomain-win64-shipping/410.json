@@ -1,0 +1,33 @@
+{
+  "schema": 1,
+  "game": "Queen's Domain",
+  "exe": "queensdomain-win64-shipping.exe",
+  "source": "other",
+  "bits": "64",
+  "status": "does-not-start",
+  "orbisdesk": {
+    "version": "04.68",
+    "release": "BETA-2"
+  },
+  "console": {
+    "model": "ps4-pro",
+    "firmware": "9.00"
+  },
+  "execution_mode": "guest",
+  "overlay": {
+    "fps_limit": "off",
+    "renderer": "default",
+    "controller": "dualsense",
+    "cursor": "game",
+    "key_mapping": "none",
+    "frame_gen": false,
+    "stretch": false,
+    "swap_sticks": false,
+    "swap_buttons": false,
+    "right_stick_mouse": false
+  },
+  "comment": "The game launches into a black screen and stay for a moment then crashes after sometime before anything appears on the screen\n\n\nLogs:\n[run-0276.log](https://github.com/user-attachments/files/36622473/run-0276.log)",
+  "date": "2026-12-20",
+  "source_issue": 410,
+  "exported": true
+}
