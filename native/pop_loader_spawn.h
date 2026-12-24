@@ -16,6 +16,7 @@
 #include <string.h>
 #include <unistd.h>
 #include <pthread.h>
+#include <signal.h>
 #include <time.h>
 #include <sys/stat.h>
 #include <sys/socket.h>
@@ -98,8 +99,97 @@ static int pop_loader_send_all(int fd,const unsigned char *buf,size_t n){
     return 0;
 }
 
-/* send the bundled child ELF to the loader's socksrv (raw ELF bytes -> elfldr_spawn). Returns bytes sent, or <0 */
-static long pop_loader_spawn_elf(const char *elf_path,FILE *log){
+/* 06.71: a separate process counts as an open program for Big Picture (pw_hw_separate_open, native/hw_overlay.c
+ * pw_hw_open_programs) from its start request until its first window connects (at most POP_SEP_STARTING_S), and
+ * while a window is connected. GOG Diablo's launcher, separate: Big Picture came back over it after 1-5 s, and each
+ * Play then started another launcher.
+ * 06.93: the Steam client (steam.exe under orbisdesk/steam-client, started for a -steam game such as Black Mesa) is
+ * not a program of the game: counted, it raised Big Picture's baseline at Play, and when its 30 s ran out the game
+ * alone was "no more than before", so Big Picture ended play over a running game (run-0532, 06.91).
+ * Kept per process: the Steam client's start does not hide a launcher already open, and a program that ends before
+ * its first window stops counting then, not 30 s later. The child's first line on the loader's stream names its
+ * native pid (native/process_p014_child.c). ESRCH means it ended only when an earlier look found that pid: one the
+ * title could never see keeps the 30 s. */
+enum {POP_SEP_STARTING_S=30,POP_SEP_PROGRAMS=8};
+struct pop_sep_program {
+    int used,steam_client,starting,seen;   /* seen: the pid was found alive once */
+    long pid,until;                        /* 0: not known yet; CLOCK_MONOTONIC seconds */
+};
+static pthread_mutex_t pop_sep_programs_lock=PTHREAD_MUTEX_INITIALIZER;
+static struct pop_sep_program pop_sep_programs[POP_SEP_PROGRAMS];
+static int pop_sep_program_next,pop_sep_connected;
+static int pop_sep_is_steam_client(const char *request){
+    /* the request is token, image, command line and folder, one a line (kernelbase, tools/build-guest-hw.py) */
+    const char *image=strchr(request,'\n');char low[600];size_t n=0;
+    if(!image)return 0;
+    for(image++;*image&&*image!='\n'&&n<sizeof(low)-1;image++)
+        low[n++]=(char)((*image>='A'&&*image<='Z')?*image+32:(*image=='/'?'\\':*image));
+    low[n]=0;
+    return strstr(low,"\\orbisdesk\\steam-client\\")!=NULL;
+}
+static long pop_sep_now_s(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return (long)t.tv_sec;}
+/* with pop_sep_programs_lock held: forgets a program whose process ended */
+static void pop_sep_program_look(struct pop_sep_program *p){
+    if(!p->used||p->pid<=0)return;
+    if(!kill((pid_t)p->pid,0)||errno==EPERM)p->seen=1;
+    else if(errno==ESRCH&&p->seen)p->used=0;
+}
+/* a start request: its record, for pop_sep_program_pid and pop_sep_program_failed (a full table reuses the oldest) */
+static struct pop_sep_program *pop_sep_program_add(const char *request){
+    struct pop_sep_program *p=NULL;
+    pthread_mutex_lock(&pop_sep_programs_lock);
+    for(int i=0;i<POP_SEP_PROGRAMS&&!p;i++){
+        pop_sep_program_look(&pop_sep_programs[i]);
+        if(!pop_sep_programs[i].used)p=&pop_sep_programs[i];
+    }
+    if(!p){p=&pop_sep_programs[pop_sep_program_next];pop_sep_program_next=(pop_sep_program_next+1)%POP_SEP_PROGRAMS;}
+    *p=(struct pop_sep_program){.used=1,.starting=1,.steam_client=pop_sep_is_steam_client(request),
+                                .until=pop_sep_now_s()+POP_SEP_STARTING_S};
+    pthread_mutex_unlock(&pop_sep_programs_lock);
+    return p;
+}
+/* the pid in the start of the child's stream; 0 until its whole line is there */
+static long pop_sep_stream_pid(const char *text){
+    static const char key[]="P014 child pid=";
+    const char *at=strstr(text,key);char *end;
+    if(!at)return 0;
+    long pid=strtol(at+sizeof(key)-1,&end,10);
+    return *end==' '&&pid>0?pid:0;
+}
+static int pop_sep_program_pid(struct pop_sep_program *p,long pid){
+    pthread_mutex_lock(&pop_sep_programs_lock);
+    p->pid=pid;pop_sep_program_look(p);
+    int seen=p->seen;
+    pthread_mutex_unlock(&pop_sep_programs_lock);
+    return seen;
+}
+static void pop_sep_program_failed(struct pop_sep_program *p){
+    pthread_mutex_lock(&pop_sep_programs_lock);p->used=0;pthread_mutex_unlock(&pop_sep_programs_lock);
+}
+/* a window connected (the programs starting have shown one; the Steam client's host has none) or went away */
+static void pop_sep_window(int connected){
+    pthread_mutex_lock(&pop_sep_programs_lock);
+    pop_sep_connected=connected;
+    if(connected)for(int i=0;i<POP_SEP_PROGRAMS;i++)pop_sep_programs[i].starting=0;
+    pthread_mutex_unlock(&pop_sep_programs_lock);
+}
+int pw_hw_separate_open(void);
+int pw_hw_separate_open(void){
+    const long now=pop_sep_now_s();
+    int open=0;
+    pthread_mutex_lock(&pop_sep_programs_lock);
+    for(int i=0;i<POP_SEP_PROGRAMS;i++){
+        struct pop_sep_program *p=&pop_sep_programs[i];
+        pop_sep_program_look(p);
+        if(p->used&&!p->steam_client&&(pop_sep_connected||(p->starting&&now<p->until)))open=1;
+    }
+    pthread_mutex_unlock(&pop_sep_programs_lock);
+    return open;
+}
+
+/* send the bundled child ELF to the loader's socksrv (raw ELF bytes -> elfldr_spawn). Returns bytes sent, or <0.
+ * program: its record, given the child's pid as soon as the stream names it (NULL: none) */
+static long pop_loader_spawn_elf(const char *elf_path,struct pop_sep_program *program,FILE *log){
     int sock=pop_loader_socket(9021,log,"loader_socket_begin");
     if(sock<0){long e=-(long)errno;pop_sep_log(log,"loader_unavailable",e);return e?e:-1;}
     long result=-1;FILE *elf=NULL;long rc;
@@ -115,6 +205,7 @@ static long pop_loader_spawn_elf(const char *elf_path,FILE *log){
     result=(long)total;
     /* drain the child's stdout stream for a short while (evidence of the loader actually running it) */
     char path[224];snprintf(path,sizeof(path),POP_SEP_DIR "/loader-stream.log");FILE *stream=fopen(path,"wb");
+    char head[512];size_t head_len=0;
     for(unsigned k=0;k<40;k++){
         struct pollfd pfd={sock,POLLIN,0};
         rc=poll(&pfd,1,200);if(rc==0||(rc<0&&errno==EINTR))continue;
@@ -123,6 +214,16 @@ static long pop_loader_spawn_elf(const char *elf_path,FILE *log){
         if(!rc){pop_sep_log(log,"loader_stream_eof",0);break;}
         if(rc<0){if(errno==EINTR||errno==EAGAIN)continue;pop_sep_log(log,"loader_stream_error",-(long)errno);break;}
         if(stream){fwrite(buf,1,(size_t)rc,stream);fflush(stream);}
+        if(program&&head_len<sizeof(head)-1){
+            size_t take=sizeof(head)-1-head_len;if(take>(size_t)rc)take=(size_t)rc;
+            memcpy(head+head_len,buf,take);head_len+=take;head[head_len]=0;
+            const long pid=pop_sep_stream_pid(head);
+            if(pid){
+                pop_sep_log(log,"child_pid",pid);
+                pop_sep_log(log,"child_pid_seen",pop_sep_program_pid(program,pid));
+                program=NULL;
+            }
+        }
     }
     if(stream){fsync(fileno(stream));fclose(stream);}
 done:
@@ -229,33 +330,6 @@ static int pop_sep_cover_get(int *left,int *top,int *right,int *bottom){
     pthread_mutex_unlock(&pop_sep_cover_lock);
     return covered;
 }
-/* 06.71: a separate process counts as an open program for Big Picture (pw_hw_separate_open, native/hw_overlay.c
- * pw_hw_open_programs) from its start request until its first window connects (at most POP_SEP_STARTING_S), and
- * while its windows are connected. GOG Diablo's launcher, separate: Big Picture came back over it after 1-5 s, and
- * each Play then started another launcher. */
-enum {POP_SEP_STARTING_S=30};
-static volatile int pop_sep_connected;
-static volatile long pop_sep_starting_until;   /* CLOCK_MONOTONIC seconds, 0 for none */
-/* 06.93: the Steam client (steam.exe under orbisdesk/steam-client, started for a -steam game such as Black Mesa) is
- * not a program of the game: counted, it raised Big Picture's baseline at Play, and when its 30 s ran out the game
- * alone was "no more than before", so Big Picture ended play over a running game (run-0532, 06.91) */
-static volatile int pop_sep_steam_client;
-static int pop_sep_is_steam_client(const char *request){
-    /* the request is token, image, command line and folder, one a line (kernelbase, tools/build-guest-hw.py) */
-    const char *image=strchr(request,'\n');char low[600];size_t n=0;
-    if(!image)return 0;
-    for(image++;*image&&*image!='\n'&&n<sizeof(low)-1;image++)
-        low[n++]=(char)((*image>='A'&&*image<='Z')?*image+32:(*image=='/'?'\\':*image));
-    low[n]=0;
-    return strstr(low,"\\orbisdesk\\steam-client\\")!=NULL;
-}
-static long pop_sep_now_s(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return (long)t.tv_sec;}
-int pw_hw_separate_open(void);
-int pw_hw_separate_open(void){
-    const long until=pop_sep_starting_until;
-    if(pop_sep_steam_client)return 0;
-    return pop_sep_connected || (until && pop_sep_now_s()<until);
-}
 extern void pw_hw_cursor_moved(void);           /* platform/ps4/pw_wine_sink_ps4.c: re-show the output */
 
 static int pop_sep_read_all(int fd,void *buf,size_t len){
@@ -278,7 +352,7 @@ static void *pop_sep_surface_thread(void *arg){
         int client=accept(fd,NULL,NULL);
         if(client<0){if(errno!=EINTR){pop_sep_log(log,"surface_accept_errno",errno);usleep(100000);}continue;}
         pop_sep_log(log,"surface_connected",client);
-        pop_sep_connected=1;pop_sep_starting_until=0;
+        pop_sep_window(1);
         unsigned long frames=0;
         for(;;){
             struct pop_sep_frame hdr;
@@ -304,7 +378,7 @@ static void *pop_sep_surface_thread(void *arg){
         }
         pthread_mutex_lock(&pop_sep_surface_lock);pop_sep_visible=0;pthread_mutex_unlock(&pop_sep_surface_lock);
         __atomic_store_n(&pop_sep_current,0ull,__ATOMIC_RELEASE);   /* 06.29 */
-        pop_sep_connected=0;
+        pop_sep_window(0);
         pw_hw_cursor_moved();
         pop_sep_log(log,"surface_closed_frames",(long)frames);
         close(client);
@@ -409,7 +483,7 @@ static void *pop_separate_watch(void *arg){
             }
             pop_sep_log(log,"selftest_spawn",0);
             const char *elf=pop_pick_child_elf(log);
-            long sent=elf?pop_loader_spawn_elf(elf,log):-1;
+            long sent=elf?pop_loader_spawn_elf(elf,NULL,log):-1;
             pop_sep_log(log,"selftest_spawn_done",sent);
         }
     }
@@ -419,9 +493,8 @@ static void *pop_separate_watch(void *arg){
             char app[8192];size_t got=fread(app,1,sizeof(app)-1,req);app[got]=0;fclose(req);
             unlink(POP_SEP_REQUEST);
             pop_sep_log(log,"spawn_requested",(long)got);
-            pop_sep_steam_client=pop_sep_is_steam_client(app);
-            pop_sep_log(log,"spawn_steam_client",pop_sep_steam_client);
-            pop_sep_starting_until=pop_sep_now_s()+POP_SEP_STARTING_S;
+            struct pop_sep_program *program=pop_sep_program_add(app);
+            pop_sep_log(log,"spawn_steam_client",program->steam_client);
 #if PW_IMAGE_VIEW_FD_RELEASE
             {
                 extern void pw_wine_resource_snapshot(const char *);
@@ -440,10 +513,10 @@ static void *pop_separate_watch(void *arg){
             if(job_ok){chmod(POP_SEP_JOB ".tmp",0666);job_ok=!rename(POP_SEP_JOB ".tmp",POP_SEP_JOB);}
             pop_sep_log(log,"job_written",job_ok?(long)got:-(long)errno);
             const char *elf=pop_pick_child_elf(log);
-            long sent=elf?pop_loader_spawn_elf(elf,log):-1;
+            long sent=elf?pop_loader_spawn_elf(elf,program,log):-1;
             /* PoP D.7: no resident loader (a console reboot): send it, then try again while it starts */
             if(sent<0&&elf&&pop_loader_bootstrap(log)>0)
-                for(int attempt=0;attempt<10&&sent<0;attempt++){sleep(1);sent=pop_loader_spawn_elf(elf,log);}
+                for(int attempt=0;attempt<10&&sent<0;attempt++){sleep(1);sent=pop_loader_spawn_elf(elf,program,log);}
             pop_sep_log(log,"spawn_done",sent);
 #if PW_IMAGE_VIEW_FD_RELEASE
             {
@@ -459,7 +532,7 @@ static void *pop_separate_watch(void *arg){
                 unlink(POP_SEP_JOB);   /* no stale job for the next start */
                 snprintf(failed,sizeof(failed),POP_SEP_DIR "/desktop-%lu",token);unlink(failed);   /* 06.29: kernelbase's */
                 pop_sep_log(log,"spawn_failed_reported",(long)token);
-                pop_sep_starting_until=0;
+                pop_sep_program_failed(program);
             }
         }
         usleep(200000);
