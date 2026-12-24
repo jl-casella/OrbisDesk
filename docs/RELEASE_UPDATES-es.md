@@ -38,8 +38,13 @@ cambian entre dos canales:
 | Dev | `DEV BUILDS` | Publicaciones preliminares `orbisdesk-dev-NN.NN-<12-hex-SHA>` hechas desde `dev` | `/data/pkg/OrbisDesk-dev-NN.NN-<sha>.pkg` |
 
 La elección se guarda en la consola como `/data/orbisdesk/update-channel.txt` (`channel=dev` o `channel=default`).
-Si el archivo no existe o tiene un valor no reconocido, se usa el canal predeterminado, así que una consola que nunca cambia la opción se comporta
-exactamente como antes. El archivo es de la consola: ni los paquetes ni `tools/upload-hardware.py` lo escriben, así
+Si el archivo no existe o tiene un valor no reconocido, el usuario todavía no eligió: se usa el canal del paquete
+instalado, `DEV BUILDS` para un build de dev y `RELEASES` para cualquier otro. Así, quien instala por primera vez un
+build de dev bajado de GitHub sigue recibiendo builds de dev, y una consola con versiones publicadas se comporta
+exactamente como antes. El constructor compila el canal dentro del paquete (`HW_DEV_BUILD`, a partir de
+`ORBISDESK_RELEASE_CHANNEL`; los builds locales cuentan como versiones publicadas) y no se escribe nada hasta que el
+usuario cambia la opción. Una elección guardada siempre tiene prioridad. **OrbisDesk updates** muestra la versión
+instalada, con `(dev build)` si es un build de dev. El archivo es de la consola: ni los paquetes ni `tools/upload-hardware.py` lo escriben, así
 que se conserva entre actualizaciones y subidas. No se puede cambiar mientras hay una comprobación o descarga en
 curso. Un cambio borra el último resultado y comprueba enseguida el canal nuevo. La barra superior muestra
 `DEV UPDATE NN.NN` para un build de dev. Cada canal ignora las etiquetas del otro.
@@ -65,7 +70,7 @@ bloques de dependencias precompilados y el otro canal. La comprobación conserva
 
 Los dos canales comparten el contador de versión SFO, que es el número de ejecución del workflow. Por eso las
 versiones se pueden comparar entre canales. Al volver desde un build de dev más nuevo, el canal predeterminado
-informa que está al día hasta que se publique una versión más nueva.
+no encuentra una versión más nueva hasta que se publique.
 
 ## Cuándo comprueba
 
@@ -81,4 +86,4 @@ python3 -m unittest discover -s tools/ci -p 'test_*.py'
 
 La prueba host compila las funciones reales del actualizador con el parser JSON fijado, ASan/UBSan y respuestas HTTP/almacenamiento simuladas. Comprueba separación de canales, borradores/paquetes inválidos, preferencias ausentes o inválidas, escritura fallida, bloqueo durante operaciones, versiones entre páginas, errores de páginas y transferencia de propiedad del worker que termina inmediatamente. No publica ni descarga paquetes reales ni demuestra funcionamiento en PS4.
 
-Pendiente en consola: abrir Settings, comprobar RELEASES por defecto, cambiar a DEV BUILDS y verificar que persiste al reiniciar; comprobar que cada canal ofrece solamente sus publicaciones y que no cambia mientras comprueba/descarga. Con una publicación adecuada disponible, verificar descarga a /data/pkg, errores visibles y ausencia de instalación automática; volver a RELEASES y comprobar que escritorio y Big Picture siguen respondiendo.
+Pendiente en consola: abrir Settings, comprobar RELEASES por defecto (DEV BUILDS y `(dev build)` con un paquete de dev y sin elección guardada), cambiar a DEV BUILDS y verificar que persiste al reiniciar; comprobar que cada canal ofrece solamente sus publicaciones y que no cambia mientras comprueba/descarga. Con una publicación adecuada disponible, verificar descarga a /data/pkg, errores visibles y ausencia de instalación automática; volver a RELEASES y comprobar que escritorio y Big Picture siguen respondiendo.

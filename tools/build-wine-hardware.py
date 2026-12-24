@@ -47,6 +47,9 @@ def require_host_targets(targets):
                          result.stdout+result.stderr if args.reuse_built_host_tree else result.stdout+result.stderr)
 if not __import__('re').fullmatch(r'[0-9]{2}\.[0-9]{2}',args.app_version):
     parser.error('app-version must be NN.NN')
+# the update channel this package is built for (docs/RELEASE_UPDATES.md); product-release.yml sets dev on that branch
+release_channel=os.environ.get('ORBISDESK_RELEASE_CHANNEL','main')
+if release_channel not in ('main','dev'):raise SystemExit('ORBISDESK_RELEASE_CHANNEL must be main or dev')
 mangohud_enabled=args.mangohud=='enabled'
 work=ROOT/'build/wine-hardware-w303';app=work/'app';out=ROOT/'out/wine-hardware-w303'
 HW_BUILD_ID=work.name.rsplit('-',1)[1].upper()  # W303: the build this script makes (its work folder's name)
@@ -81,7 +84,7 @@ renamed=work/'wine_boot_entry.o'
 run([*flags,'-Dmain=pw_wine_boot_main','-c',ROOT/'native/wine_boot.c','-o',renamed])
 wrapper=work/'wine_hardware.o';run([*flags,'-DPW_MANGOHUD_LAYER_ENABLED='+str(int(mangohud_enabled)),
     '-DPW_PERF_DIAGNOSTICS='+str(int(args.performance_diagnostics)),
-    '-DHW_VERSION="'+args.app_version+'"',
+    '-DHW_VERSION="'+args.app_version+'"','-DHW_DEV_BUILD='+str(int(release_channel=='dev')),
     '-I'+str(ROOT/'native'),'-c',ROOT/'native/wine_hardware.c','-o',wrapper])
 heap=work/'native_heap.o';run([*flags,'-c',ROOT/'native/native_heap.c','-o',heap])
 telemetry=work/'telemetry.o';run([*flags,'-I'+str(ROOT/'platform/ps4'),'-c',ROOT/'native/telemetry.c','-o',telemetry])
@@ -1480,9 +1483,7 @@ head=subprocess.run(['git','-C',str(ROOT),'rev-parse','HEAD'],capture_output=Tru
 dirty=bool(subprocess.run(['git','-C',str(ROOT),'status','--porcelain','--untracked-files=no'],
                           capture_output=True,text=True,check=True).stdout.strip())
 # the tag and asset names tools/ci/release.py publishes: orbisdesk-<version>-<commit[:12]>, or for a build of
-# dev (ORBISDESK_RELEASE_CHANNEL=dev, set by product-release.yml) orbisdesk-dev-<version>-<commit[:12]>
-release_channel=os.environ.get('ORBISDESK_RELEASE_CHANNEL','main')
-if release_channel not in ('main','dev'):raise SystemExit('ORBISDESK_RELEASE_CHANNEL must be main or dev')
+# dev (release_channel above) orbisdesk-dev-<version>-<commit[:12]>
 release_tag=('orbisdesk-dev-' if release_channel=='dev' else 'orbisdesk-')+args.app_version+'-'+head[:12]
 (licenses/'SOURCE.txt').write_text(
     'OrbisDesk W303 ('+args.app_version+'): corresponding source\r\n\r\n'
