@@ -26,7 +26,7 @@ Cada optimización acepta `0` o `1`. Los controles GPU omitidos heredan los valo
 
 | Flag | Cambio | Límite |
 | --- | --- | --- |
-| `submit_batch` | Agrupa envíos GNM ya encolados. | Hasta 8 trabajos y 64 IB; nunca espera para acumular ni cruza límites de dispositivo/flip. Conserva fences y manejo de fallos por trabajo lógico. |
+| `submit_batch` | Agrupa envíos GNM ya encolados. | Hasta 8 trabajos y 64 IB; nunca espera para acumular ni cruza límites de dispositivo/contexto/flip. Conserva fences y manejo de fallos por trabajo lógico. |
 | `copy_coalesce` | Une regiones adyacentes dentro de una copia de buffer. | Conserva orden y bytes; rechaza huecos, desbordes, copias sobre el mismo buffer y cadenas de extensiones. Conserva barreras. |
 | `stream_updates` | Usa asignación de upload RADV y copias GPU para actualizaciones pequeñas. | Conserva vida útil y sincronización; las copias extra pueden empeorar el rendimiento. |
 | `upload_onion` | Usa Onion coherente con caché CPU para asignaciones GTT explícitamente USWC de hasta 256 KiB. | VRAM, asignaciones mayores y las ya cacheadas conservan su ruta. El beneficio depende de la carga. |

@@ -157,7 +157,7 @@ typedef struct device {
  int (*submit_done)(void);uint64_t last_seq,fence;
 } ac_drm_device;
 #define PS4_JOB_RING 128
-struct ps4_job {ac_drm_device *dev;bool flip;unsigned num_ibs;void *dcb[68];uint32_t dcb_sizes[68];uint64_t seq,queued_ns;int video;unsigned buffer,mode;int64_t arg;};
+struct ps4_job {ac_drm_device *dev;bool flip;unsigned num_ibs;void *dcb[68];uint32_t dcb_sizes[68];uint64_t seq,queued_ns;uint32_t ctx_id;int video;unsigned buffer,mode;int64_t arg;};
 static struct ps4_job ps4_jobs[PS4_JOB_RING];static unsigned ps4_job_head,ps4_job_tail;
 static int ps4_job_lock,ps4_job_ready,ps4_job_space;
 static void pthread_mutex_lock(int *p){(void)p;}static void pthread_mutex_unlock(int *p){(void)p;}
@@ -190,6 +190,8 @@ int main(void){
   reset();mask=on;enqueue(&a,1,2,0);enqueue(&a,2,2,0);enqueue(&a,3,2,0);run();assert(calls==(on&PW_EXP_SUBMIT_BATCH?1u:3u)&&seen==6&&recorded==3);
   reset();enqueue(&a,1,2,0);enqueue(&a,2,2,1);enqueue(&a,3,2,0);run();assert(calls==3&&flips==1&&recorded==2);
   reset();enqueue(&a,1,2,0);enqueue(&b,2,2,0);run();assert(calls==2);
+  /* one shared device: another context may be another program */
+  reset();enqueue(&a,1,2,0);enqueue(&a,2,2,0);enqueue(&a,3,2,0);ps4_jobs[(ps4_job_tail-1)%PS4_JOB_RING].ctx_id=1;run();assert(calls==(on&PW_EXP_SUBMIT_BATCH?2u:3u)&&seen==6&&recorded==3);
   reset();enqueue(&a,1,40,0);enqueue(&a,2,40,0);run();assert(calls==2&&seen==80);
   reset();for(unsigned seq=1;seq<=9;seq++)enqueue(&a,seq,1,0);run();assert(calls==(on&PW_EXP_SUBMIT_BATCH?2u:9u)&&recorded==9);
   reset();enqueue(&a,1,2,0);enqueue(&a,2,2,0);error=-5;a.fence=0;run();assert(a.fence==2&&recorded==2);
@@ -197,7 +199,7 @@ int main(void){
   clock_ns=0;ready_at=500000;completed=1;sleeps=0;assert(!ps4_wait_seq(&a,1,10000));assert(clock_ns>=10000&&!sleeps);
   clock_ns=0;ready_at=0;completed=1;sleeps=0;assert(ps4_wait_seq(&a,1,INT64_MAX)&&!sleeps);
  }
- puts("PASS: actual submit/wait functions, FIFO, wrap, flip/device boundaries, capacity, errors and deadlines");
+ puts("PASS: actual submit/wait functions, FIFO, wrap, flip/device/context boundaries, capacity, errors and deadlines");
 }
 '''
 

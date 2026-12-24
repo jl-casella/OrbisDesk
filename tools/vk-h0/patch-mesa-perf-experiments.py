@@ -33,7 +33,8 @@ ps4_submit_thread(void *arg)
          pthread_cond_wait(&ps4_job_ready, &ps4_job_lock);
       struct ps4_job *job = &ps4_jobs[ps4_job_head % PS4_JOB_RING];
       /* Opportunistic only: no timer and no delay to collect more work. Every original IB,
-       * timestamp, EOP and user fence remains in order. Never cross a flip or device. */
+       * timestamp, EOP and user fence remains in order. Never cross a flip, a device or a
+       * context: every program shares one device (patch-crema-shared-device.py). */
       unsigned jobs = 1, ibs = job->num_ibs;
       void *dcb[68]; uint32_t sizes[68];
       void **commands = job->dcb; uint32_t *command_sizes = job->dcb_sizes;
@@ -43,7 +44,7 @@ ps4_submit_thread(void *arg)
          commands = dcb; command_sizes = sizes;
          while (jobs < 8 && jobs < ps4_job_tail - ps4_job_head) {
             const struct ps4_job *next = &ps4_jobs[(ps4_job_head + jobs) % PS4_JOB_RING];
-            if (next->flip || next->dev != job->dev || next->num_ibs > 64 || ibs > 64 - next->num_ibs)
+            if (next->flip || next->dev != job->dev || next->ctx_id != job->ctx_id || next->num_ibs > 64 || ibs > 64 - next->num_ibs)
                break;
             memcpy(dcb + ibs, next->dcb, next->num_ibs * sizeof(dcb[0]));
             memcpy(sizes + ibs, next->dcb_sizes, next->num_ibs * sizeof(sizes[0]));
@@ -96,7 +97,8 @@ def patch_winsys(text):
     if MARK in text:
         return text
     text = '#include "pw_perf_experiments.h"\n/* ' + MARK + ' */\n' + text
-    text = replace(text, '   uint64_t seq;\n   int video;', '   uint64_t seq;\n   uint64_t queued_ns;\n   int video;')
+    text = replace(text, '   uint64_t seq;\n   int video;', '   uint64_t seq;\n   uint64_t queued_ns;\n   uint32_t ctx_id;\n   int video;')
+    text = replace(text, '   job.flip = false;\n', '   job.flip = false;\n   job.ctx_id = ctx_id;\n')
     start = text.index('static void *\nps4_submit_thread(void *arg)')
     end = text.index('/* Queues a submission', start)
     original = text[start:end]
