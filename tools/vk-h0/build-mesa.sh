@@ -73,6 +73,8 @@ if [ "${VARIANT:-}" = wine ]; then
   python3 ${ORBISDESK_ROOT}/tools/vk-h0/patch-mesa-ps4-indirect-single.py "$MESA"
   # 07.54: RADV_PS4_TRACE's flight recorder stops reading a destroyed device's trace id (Queen's Domain)
   python3 ${ORBISDESK_ROOT}/tools/vk-h0/patch-mesa-ps4-trace-safe.py "$MESA"
+  # 07.63: memory behind GNM's fixed tessellation factor ring (Queen's Domain, first tessellated draw)
+  python3 ${ORBISDESK_ROOT}/tools/vk-h0/patch-mesa-ps4-tf-ring.py "$MESA"
   # 04.27 (docs/SHADER_CACHE.md): each pipeline create's time and cache hit, for the sink's PWPERF line
   python3 ${ORBISDESK_ROOT}/tools/vk-h0/patch-mesa-pipeline-trace.py "$MESA"
   # 04.27: Mesa's disk shader cache (zlib from the sysroot), its index allowed in memory on the PS4
