@@ -22,9 +22,11 @@ code = r'''
 #include <atomic>
 #include <cassert>
 #include <cctype>
+#include <cerrno>
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
+#include <fcntl.h>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -33,6 +35,8 @@ code = r'''
 #include <optional>
 #include <pthread.h>
 #include <string>
+#include <sys/stat.h>
+#include <unistd.h>
 #include <vector>
 #include "steam/backend/json.h"
 #define ORBIS_DIR "."
@@ -62,6 +66,15 @@ void DownloadOrbisDeskRelease(steam::HttpClient&,const OrbisDeskReleaseAsset&) {
 int ImmediateWorker(pthread_t*,const pthread_attr_t*,void*(*worker)(void*),void* job) {worker(job);return 0;}
 #define pthread_create ImmediateWorker
 '''
+# The real download function, in the test's folder, for a package that is already there. Any transfer is a failure.
+code += r'''
+std::string Sha256Hex(const std::string&,bool* ok) {*ok=true;return std::string(64,'a');}
+steam::HttpResponse ReleaseGet(steam::HttpClient&,const std::string&,const std::string&,std::size_t) {assert(!"no transfer expected");return {};}
+std::optional<std::string> ResolveReleaseAssetUrl(steam::HttpClient&,const OrbisDeskReleaseAsset&,std::string*) {assert(!"no transfer expected");return std::nullopt;}
+namespace orbisdesk {struct FreeSpace {bool ok=false;std::uint64_t bytes=0;std::string detail;};FreeSpace MeasureFreeSpace(const char*) {return {};}}
+'''
+code += section('void DownloadOrbisDeskRelease(', 'void* ReleaseUpdateWorker(').replace(
+    'void DownloadOrbisDeskRelease(', 'void RealDownload(').replace('"/data/pkg', '"./pkg')
 code += section('void* ReleaseUpdateWorker(', 'bool InOrbisDesk()')
 code += section('bool DevUpdateChannel() {', 'bool SaveStartupMode(')
 code += r'''
@@ -97,7 +110,17 @@ int main() {
  reset(true);steam::pages={page(entry(true,"07.01"),100),"[]"};steam::fail_page=2;assert(StartReleaseUpdateJob("",false));assert(ReleaseUpdateStatus().phase==ReleaseUpdatePhase::kFailed&&!release_update.busy);
  reset(true);steam::pages={page(entry(true,"07.01"),100),"not json"};assert(StartReleaseUpdateJob("",false));assert(ReleaseUpdateStatus().phase==ReleaseUpdatePhase::kFailed&&!release_update.busy);
  reset(true);steam::pages=std::vector<std::string>(5,page(entry(false,"07.01"),100));assert(StartReleaseUpdateJob("",false));assert(steam::requests.size()==5&&!release_update.busy);
- puts("PASS: actual channel parser, strict saved preference, busy/write failure, pagination, stale download rejection and immediate worker ownership under ASan/UBSan");
+ // A package already in /data/pkg is reused; the updater is free again and the channel can change.
+ {
+  reset(true);steam::HttpClient http("");
+  OrbisDeskReleaseAsset asset;asset.version="07.01";asset.tag="orbisdesk-dev-07.01-0123456789ab";asset.sha256=std::string(64,'a');asset.size=10;
+  assert(mkdir("./pkg",0777)==0);int fd=open("./pkg/OrbisDesk-dev-07.01-0123456789ab.pkg",O_CREAT|O_WRONLY,0666);
+  assert(fd>=0&&write(fd,"0123456789",10)==10);close(fd);
+  release_update.busy=true;RealDownload(http,asset);
+  assert(ReleaseUpdateStatus().phase==ReleaseUpdatePhase::kDownloaded&&!release_update.busy);
+  assert(SaveUpdateChannel(false)&&!DevUpdateChannel());
+ }
+ puts("PASS: actual channel parser, strict saved preference, busy/write failure, pagination, stale download rejection, package reuse and immediate worker ownership under ASan/UBSan");
 }
 '''
 if a.case == 'ownership':
@@ -117,4 +140,4 @@ with tempfile.TemporaryDirectory(prefix='orbisdesk-update-channel-') as director
                     '-Wno-pointer-bool-conversion', '-fsanitize=address,undefined', '-fno-omit-frame-pointer',
                     '-no-pie', '-pthread', '-I'+str(a.playden_source / 'src'), str(work / 'test.cpp'),
                     str(a.playden_source / 'src/steam/backend/json.cpp'), '-o', str(work / 'test')], check=True)
-    subprocess.run([str(work / 'test')], check=True, timeout=30)
+    subprocess.run([str(work / 'test')], check=True, timeout=30, cwd=work)

@@ -273,6 +273,7 @@ void DownloadOrbisDeskRelease(steam::HttpClient& http, const OrbisDeskReleaseAss
       SetReleaseUpdate([&](ReleaseUpdateSnapshot& s) {
         s.phase = ReleaseUpdatePhase::kDownloaded; s.path = path; s.size = release.size; s.done = release.size;
       });
+      release_update.busy = false;  // as after a download: the channel can change and a new check can start
       steam_ui_poke();
       return;
     }
