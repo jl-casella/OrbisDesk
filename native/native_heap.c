@@ -254,11 +254,13 @@ static int heap_direct_pieces(size_t size, int prot, void **result)
     void *range = NULL;
     unsigned first = heap_direct_count;
     size_t done = 0, piece = (size / 2) & ~(size_t)(HEAP_DIRECT_PAGE - 1);
-    int rc = sceKernelReserveVirtualRange(&range, size, 0, HEAP_DIRECT_PAGE);
+    int rc;
 
-    if (rc)  /* as the map below: past Wine's high reservations */
+    range = (void *)0x10000000000ULL;  /* as heap_mmap: from 1 TiB, out of Wine's low range */
+    rc = sceKernelReserveVirtualRange(&range, size, 0, HEAP_DIRECT_PAGE);
+    if (rc)
     {
-        range = (void *)0x10000000000ULL;
+        range = NULL;
         rc = sceKernelReserveVirtualRange(&range, size, 0, HEAP_DIRECT_PAGE);
     }
     if (rc) return rc;
@@ -339,7 +341,12 @@ void *__wrap___mmap(void *addr, size_t len, int prot, int flags, int fd, long of
     else if (!(rc = sceKernelAllocateDirectMemory(0, (long)sceKernelGetDirectMemorySize(), size, HEAP_DIRECT_PAGE,
                                                   0 /* WB_ONION */, &offset)))
     {
+        /* Queen's Domain (runs 0951, 0953): left to the kernel, a 32 MiB block landed at 0x23e590000, in the low
+         * range where Wine places the Windows program's memory, and the console went down within 150 ms. Asked
+         * from 1 TiB first; the kernel's own pick only when that fails. */
+        at = (void *)0x10000000000ULL;
         rc = sceKernelMapDirectMemory(&at, size, prot, 0, offset, HEAP_DIRECT_PAGE);
+        if (rc) {at = NULL;rc = sceKernelMapDirectMemory(&at, size, prot, 0, offset, HEAP_DIRECT_PAGE);}
         /* Cyberpunk 2077 (run-0123): the game's reservations filled the range the
          * kernel picks addresses from, and this map failed with ENOMEM although direct memory was free.
          * Then it is asked once more with an address hint of 1 TiB, not fixed: the kernel searches upward
