@@ -24,6 +24,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "syncbench_cpu.h"
 
 static double seconds_per_test = 2.0;
 static FILE *out_file;
@@ -180,6 +181,7 @@ static int wanted( const char *only, const char *name )
 
 int main( int argc, char **argv )
 {
+    if (argc > 1 && !strcmp(argv[1], "--cpu-suite")) return csb_main(argc - 1, argv + 1);
     const char *out_path = "syncbench.txt", *only = NULL;
     int threads = 0, pipes = 0, i, repeat = 1, r;
     HANDLE park_event, *parked = NULL, *pipe_handles = NULL;

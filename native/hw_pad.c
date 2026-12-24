@@ -103,6 +103,14 @@ static uint32_t hid_to_vk(unsigned usage)
     if(usage==0x39) return VK_CAPITAL;
     if(usage>=0x3a && usage<=0x45) return 0x70+(usage-0x3a);  /* F1-F12 */
     if(usage>=0x49 && usage<=0x52) return navigation[usage-0x49];
+    if(usage==0x53) return 0x90;  /* Num Lock */
+    if(usage>=0x54 && usage<=0x58) {
+        static const uint8_t keypad_ops[]={0x6f,0x6a,0x6d,0x6b,VK_RETURN};
+        return keypad_ops[usage-0x54];  /* divide, multiply, subtract, add, keypad Enter */
+    }
+    if(usage>=0x59 && usage<=0x61) return 0x61+(usage-0x59);  /* keypad 1-9 */
+    if(usage==0x62) return 0x60;
+    if(usage==0x63) return 0x6e;  /* decimal/delete, interpreted using Num Lock */
     return 0;
 }
 static pthread_once_t once=PTHREAD_ONCE_INIT;
@@ -122,6 +130,8 @@ extern int pw_hw_overlay_pad(const OrbisPadData *data);
 /* The Steam client inside the title (native/steam/steam_ui.c, STEAM_UI_HOSTED): its screen takes the pad
  * while open, and "<steam-open>" (C:\orbis\steam-open.exe) opens it (native/steam/steam_client.cpp) */
 extern int pw_hw_steam_pad(const OrbisPadData *data);
+extern int pw_hw_steam_active(void);
+extern int pw_hw_steam_keyboard(uint32_t vk,uint32_t modifiers,uint32_t locks,int down);
 extern const char *pw_hw_steam_open(void);
 /* an Online-mode game's shortcut, tile or steam://run: "<steam-online> <app> <token>" hands its start to the client
  * (native/steam/orbis_steam_open.c, docs/STEAM_ONLINE.md); "<steam-online-end> <token>" is no longer sent, and
@@ -979,14 +989,48 @@ static int poll_mouse(uint32_t *previous,int *moved)
     if(rel_x || rel_y) {push_relative(rel_x,rel_y,"usb");changed=1;}
     return changed;
 }
-static int poll_keyboard(uint16_t *held,unsigned *held_count,uint32_t *mods)
+static int poll_keyboard(uint16_t *held,uint8_t *held_steam,unsigned *held_count,uint32_t *mods,uint32_t *forwarded_mods)
 {
+    static unsigned steam_keyboard_probe_events;
+    static unsigned steam_keyboard_state_samples;
+    static unsigned steam_keyboard_polls;
+    const int trace=pw_trace_on();
+    if(trace) ++steam_keyboard_polls;
     OrbisKeyboardData data;memset(&data,0,sizeof(data));
-    if(keyboard_read(keyboard,&data)) return 0;
-    int changed=0;unsigned n=data.nkeys>32?32:(unsigned)data.nkeys;
+    const int read_rc=keyboard_read(keyboard,&data);
+    const int steam_active=pw_hw_steam_active();
+    if(read_rc) {
+        if(trace && steam_active && steam_keyboard_state_samples<20 &&
+           (!steam_keyboard_state_samples || steam_keyboard_polls%60==1)) {
+            fprintf(stderr,"PWSTEAM keyboard_state sample=%u active=1 read=error rc=%d\n",
+                    steam_keyboard_state_samples+1,read_rc);
+            ++steam_keyboard_state_samples;
+        }
+        return 0;
+    }
+    const unsigned raw_n=data.nkeys>32?32:data.nkeys>0?(unsigned)data.nkeys:0;
+    unsigned n=raw_n;
+    /* OpenOrbis's keyboard sample explicitly drops a trailing zero from keycodes. */
+    while(n && !data.keycodes[n-1]) --n;
+    if(trace && steam_active && steam_keyboard_state_samples<20 &&
+       (!steam_keyboard_state_samples || steam_keyboard_polls%60==1)) {
+        fprintf(stderr,"PWSTEAM keyboard_state sample=%u active=1 read=ok nkeys=%u keys=%u zero_tail=%u modifiers=%u\n",
+                steam_keyboard_state_samples+1,raw_n,n,raw_n-n,data.mods!=0);
+        ++steam_keyboard_state_samples;
+    }
+    int changed=0;
     for(unsigned bit=0;bit<8;bit++) {
-        uint32_t now=data.mods&(1u<<bit),before=*mods&(1u<<bit);
-        if(now!=before) {push(1,modifier_vk[bit],now!=0,"keyboard");changed=1;}
+        const uint32_t now=data.mods&(1u<<bit),forwarded=*forwarded_mods&(1u<<bit);
+        if(steam_active && forwarded) {
+            push(1,modifier_vk[bit],0,"keyboard");
+            *forwarded_mods&=~(1u<<bit);
+            changed=1;
+        } else if(!steam_active && now!=forwarded) {
+            push(1,modifier_vk[bit],now!=0,"keyboard");
+            if(now) *forwarded_mods|=1u<<bit;
+            else *forwarded_mods&=~(1u<<bit);
+            changed=1;
+        }
     }
     *mods=data.mods;
     /* W165: F12 (HID 0x45) shows or hides the sink's frame counter, as MangoHud's toggle, and
@@ -998,15 +1042,34 @@ static int poll_keyboard(uint16_t *held,unsigned *held_count,uint32_t *mods)
         unsigned j=0;while(j<n && data.keycodes[j]!=held[i]) ++j;
         uint32_t vk=hid_to_vk(held[i]);
         if(j==n && held[i]==HID_F12 && f12_taken) {f12_taken=0;continue;}
-        if(j==n && vk) {push(1,vk,0,"keyboard");changed=1;}
+        if(j==n && vk) {
+            if(held_steam[i]) pw_hw_steam_keyboard(vk,*mods,data.locks,0);
+            else push(1,vk,0,"keyboard");
+            changed=1;
+        }
     }
+    uint8_t next_steam[32]={0};
     for(unsigned j=0;j<n;j++) {  /* pressed */
         unsigned i=0;while(i<*held_count && held[i]!=data.keycodes[j]) ++i;
         uint32_t vk=hid_to_vk(data.keycodes[j]);
         if(i==*held_count && data.keycodes[j]==HID_F12 && pw_hw_fps_toggle()) f12_taken=1;
-        else if(i==*held_count && vk) {push(1,vk,1,"keyboard");changed=1;}
+        else if(i==*held_count && vk) {
+            next_steam[j]=(uint8_t)pw_hw_steam_keyboard(vk,data.mods,data.locks,1);
+            if(!next_steam[j]) push(1,vk,1,"keyboard");
+            if(trace && steam_keyboard_probe_events<16) {
+                fprintf(stderr,"PWSTEAM keyboard_probe event=%u active=%d mapped=1 routed=%d modifiers=%u\n",
+                        steam_keyboard_probe_events+1,steam_active,next_steam[j],data.mods!=0);
+                ++steam_keyboard_probe_events;
+            }
+            changed=1;
+        } else if(i==*held_count && trace && steam_active && steam_keyboard_probe_events<16) {
+            /* Report unmapped physical key activity without logging key values or typed text. */
+            fprintf(stderr,"PWSTEAM keyboard_probe event=%u active=1 mapped=0 routed=0 modifiers=%u\n",
+                    steam_keyboard_probe_events+1,data.mods!=0);
+            ++steam_keyboard_probe_events;
+        } else if(i<*held_count) next_steam[j]=held_steam[i];
     }
-    memcpy(held,data.keycodes,n*sizeof(*held));*held_count=n;
+    memcpy(held,data.keycodes,n*sizeof(*held));memcpy(held_steam,next_steam,n);*held_count=n;
     return changed;
 }
 /* Mouse and keyboard, opened by the input thread on its first poll (W031 showed that
@@ -1118,7 +1181,7 @@ void pw_wine_set_lightbar(unsigned int r,unsigned int g,unsigned int b)
 static void *poll_input(void *unused)
 {
     (void)unused;
-    uint32_t pad_buttons=0,mouse_buttons=0,mods=0;uint16_t held[32];unsigned held_count=0,reads=0;
+    uint32_t pad_buttons=0,mouse_buttons=0,mods=0,forwarded_mods=0;uint16_t held[32];uint8_t held_steam[32]={0};unsigned held_count=0,reads=0;
     for(;;) {
         int moved=0,changed=0;
         ++reads;
@@ -1131,7 +1194,7 @@ static void *poll_input(void *unused)
         if(reads%USER_SCAN_READS==1) scan_users();
         if(extra_count) {extern unsigned pw_hw_overlay_input_options(void);poll_extra(pw_hw_overlay_input_options());}
         if(mouse>=0) changed|=poll_mouse(&mouse_buttons,&moved);
-        if(keyboard>=0) changed|=poll_keyboard(held,&held_count,&mods);
+        if(keyboard>=0) changed|=poll_keyboard(held,held_steam,&held_count,&mods,&forwarded_mods);
         if(moved) {flush_moves();pw_hw_cursor_moved();}  /* 04.26: relative motion, not the position */
         if(moved || changed) wake_all();
         {extern void pw_hw_hang_input(int changed);pw_hw_hang_input(moved || changed);}  /* issue 284 */
