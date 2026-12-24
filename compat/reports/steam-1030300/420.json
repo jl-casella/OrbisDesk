@@ -1,0 +1,38 @@
+{
+  "schema": 1,
+  "game": "Hollow Knight: Silksong",
+  "exe": "hollow knight silksong.exe",
+  "steam_app_id": 1030300,
+  "source": "other",
+  "bits": "64",
+  "status": "works",
+  "orbisdesk": {
+    "version": "04.68",
+    "release": "BETA-2"
+  },
+  "console": {
+    "model": "ps4-slim",
+    "firmware": "9.00"
+  },
+  "execution_mode": "exclusive",
+  "steam": {
+    "launch_mode": "direct",
+    "launch_exe": "Hollow knight silksong\\SilkSong.exe"
+  },
+  "overlay": {
+    "fps_limit": "60",
+    "renderer": "dxvk-vulkan",
+    "controller": "generic",
+    "cursor": "game",
+    "key_mapping": "none",
+    "frame_gen": false,
+    "stretch": false,
+    "swap_sticks": false,
+    "swap_buttons": false,
+    "right_stick_mouse": false
+  },
+  "comment": "the game works fine \nI even tested some mods and some mods are insanely unoptimized but some work well",
+  "date": "2026-12-22",
+  "source_issue": 420,
+  "exported": false
+}
