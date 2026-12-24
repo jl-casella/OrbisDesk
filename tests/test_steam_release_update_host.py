@@ -94,6 +94,11 @@ int main() {
  auto normal=ParseOrbisDeskReleases(mixed,false,&error);assert(normal&&normal->version=="07.02");
  assert(!ParseOrbisDeskReleases(page(entry(true,"07.04")),false,&error));
  assert(!ParseOrbisDeskReleases(page(entry(false,"07.04")),true,&error));
+ // GitHub's prerelease mark decides nothing: main's release is Latest without it, older ones and dev's have it
+ for(const char* mark:{"true","false"}) for(bool channel:{false,true}) {
+  std::string marked=entry(channel,"07.05");marked.insert(1,"\"prerelease\":"+std::string(mark)+",");
+  auto found=ParseOrbisDeskReleases(page(marked),channel,&error);assert(found&&found->version=="07.05");
+ }
  assert(!ParseOrbisDeskReleases("not json",true,&error));
  assert(!ParseOrbisDeskReleases(page(entry(true,"07.99",true)),true,&error));
  assert(!ParseOrbisDeskReleases(page(entry(true,"07.99",false,false)),true,&error));
