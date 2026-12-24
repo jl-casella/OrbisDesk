@@ -302,10 +302,31 @@ static int heap_direct_pieces(size_t size, int prot, void **result)
     *result = range;
     return 0;
 }
+/* 07.58 (Queen's Domain, runs 0932-0941): native threads faulted on fresh musl heap pages ("not present", nothing
+ * unmapped them: 07.57's map ring saw no clash), or the title ended without a line, with the flexible pool at
+ * ~63 MB and falling. W174 (tools/build-audio-ps4.py) saw the kernel accept a flexible map with ~1 MB left whose
+ * pages were then never there. The heap now leaves the last HEAP_FLEXIBLE_FLOOR of the pool alone: below it an
+ * anonymous map takes direct memory at once, by the same path as a map the pool refuses. The first 24 such
+ * decisions write a PWHEAP flexible_floor line with the pool's level. */
+#define HEAP_FLEXIBLE_FLOOR (48u << 20)
+extern int sceKernelAvailableFlexibleMemorySize(size_t *size);
+static unsigned heap_floor_lines;
+static int heap_flexible_low(size_t len)
+{
+    size_t flexible = 0;
+    if (sceKernelAvailableFlexibleMemorySize(&flexible) || flexible >= HEAP_FLEXIBLE_FLOOR + len) return 0;
+    if (__atomic_add_fetch(&heap_floor_lines, 1, __ATOMIC_RELAXED) <= 24) {
+        static const char *const names[] = {"available", "len"};
+        const uint64_t values[] = {flexible, len};
+        heap_line("PWHEAP flexible_floor (direct memory instead)", names, values, 2);
+    }
+    return 1;
+}
 void *__wrap___mmap(void *addr, size_t len, int prot, int flags, int fd, long off)
 {
-    void *result = __real___mmap(addr, len, prot, flags, fd, off);
-    int error = errno;
+    int floor = !addr && fd == -1 && (flags & HEAP_MAP_ANONYMOUS) && len && heap_flexible_low(len);
+    void *result = floor ? (void *)-1 : __real___mmap(addr, len, prot, flags, fd, off);
+    int error = floor ? ENOMEM : errno;
     size_t size = (len + HEAP_DIRECT_PAGE - 1) & ~(size_t)(HEAP_DIRECT_PAGE - 1);
     long offset = 0;
     void *at = NULL;
@@ -339,6 +360,7 @@ void *__wrap___mmap(void *addr, size_t len, int prot, int flags, int fd, long of
     unsigned count = heap_direct_count;
     heap_direct_leave();
     heap_direct_line(size, error, rc, rc ? 0 : (uintptr_t)at, total, count);
+    if (rc && floor) return __real___mmap(addr, len, prot, flags, fd, off);  /* no direct memory: the pool after all */
     if (rc)
     {
         errno = error;
