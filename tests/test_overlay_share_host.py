@@ -168,10 +168,12 @@ OVERLAY_DRIVER = r'''
 #include <assert.h>
 #define CONFIG_FILE "overlay.ini"
 #define TYPE_FILE "padtype.txt"
+#define HW_INSTALL_SHARED_FILE "launchers.txt"
 #define PADMAP_DIR "padmaps"
 #define PADMAP_DEFAULT_DIR "padmaps-default"
 #define COMPAT_DIR "compat"
 #define STEAM_LAUNCH_DIR "steam-launch"
+#define STEAM_LAYOUT_DIR "steam-layouts"
 #define WINE_DLL_ROOT "wine-dlls"
 #define WINE_WINDOWS_DIR "wine-windows"
 #include <stdio.h>
@@ -182,9 +184,13 @@ uint64_t sceKernelGetProcessTime(void){return now_us;}
 void pw_hw_pad_key(uint32_t vk,int down){}
 void pw_hw_pad_set_mouse(int on){}
 void pw_hw_cursor_moved(void){}
+static int cpu_profile_clears;
+void pw_cpu_profile_set_active(const struct pw_cpu_profile *p){if(!p) cpu_profile_clears++;}
 int pw_hw_overlay_exit_title(int ask){return 0;}
 unsigned int pw_wine_vk_presents(void){return 0;}
-void pw_hw_pad_profile_reload(const char *exe){}
+static char reloaded[128];
+void pw_hw_pad_profile_reload(const char *exe){snprintf(reloaded,sizeof(reloaded),"%s",exe);}
+static void started(const char *path,char *id){hw_install_note(path);pw_hw_overlay_program_path(path);pw_hw_overlay_program_identity(path,1,id,HW_INSTALL_KEY_MAX);}
 const char *pw_hw_app_version(void){return "05.73";}
 const char *pw_hw_app_release(void){return "ALPHA-2";}
 static void reply_get(void){char b[128],c[128];pw_hw_overlay_render_poll(b,sizeof(b));assert(!strncmp(b,"get ",4));snprintf(c,sizeof(c),"get 0 0 %s",b+4);pw_hw_overlay_render_result(c);}
@@ -208,15 +214,21 @@ int main(int argc,char **argv){
  assert(wine_known && wine_mode==4 && wine_preset_count==3 && wine_preset==2 && !strcmp(wine_presets[2],"custom"));
  assert(dll_count==2 && !strcmp(dll_rows[0].name,"ddraw") && !dll_rows[0].saved[0] && !strcmp(dll_rows[1].saved,"builtin"));
  {char v[96];lang=LANG_EN;dll_summary(v,sizeof(v),400);assert(!strcmp(v,"CUSTOM"));}  /* nothing native */
- /* SYSTEM: EXECUTION MODE, DLL OVERRIDES, SNAP TO DIALOG BUTTON, SHARE SETTINGS, then LANGUAGE at the foot; EXIT alone. 05.86: STEAM BIG
-  * PICTURE only in STEAM */
- assert(section_items[SEC_SYSTEM][0]==IT_EXECMODE && section_items[SEC_SYSTEM][1]==IT_DLLPRESET);
- assert(section_items[SEC_SYSTEM][2]==IT_SNAP && section_items[SEC_SYSTEM][3]==IT_SHARE && section_items[SEC_SYSTEM][4]==IT_LANG &&
-        section_items[SEC_SYSTEM][5]<0);  /* #215: SNAP TO DIALOG BUTTON */
+ /* SYSTEM: EXECUTION MODE, DLL OVERRIDES, SNAP TO DIALOG BUTTON, PS4 PRO MODE, SHARE SETTINGS, then LANGUAGE at the foot; EXIT
+  * alone. 05.86: STEAM BIG PICTURE only in STEAM */
+ assert(section_items[SEC_SYSTEM][0]==IT_EXECMODE && section_items[SEC_SYSTEM][1]==IT_CPUPROFILE && section_items[SEC_SYSTEM][2]==IT_DLLPRESET);
+ assert(section_items[SEC_SYSTEM][3]==IT_SNAP && section_items[SEC_SYSTEM][4]==IT_NEO && section_items[SEC_SYSTEM][5]==IT_SHARE &&
+        section_items[SEC_SYSTEM][6]==IT_LANG && section_count(SEC_SYSTEM)==7);  /* #215, #354, #314 */
+ /* #354: PS4 PRO MODE is locked off until the launcher reports a Pro in Neo mode: X does not change it */
+ assert(pw_neo_pro==-1 && !NEO_USABLE);
+ view=VIEW_PANEL;focus=FOCUS_ITEMS;section=SEC_SYSTEM;item=4;neo_off=0;
+ panel_input(ORBIS_PAD_BUTTON_CROSS,0);assert(!neo_off);
+ pw_neo_pro=1;pw_neo_active=1;panel_input(ORBIS_PAD_BUTTON_CROSS,0);assert(neo_off);  /* a Pro in Neo mode: off */
+ panel_input(ORBIS_PAD_BUTTON_CROSS,0);assert(!neo_off);pw_neo_pro=pw_neo_active=-1;
  assert(section_items[SEC_EXIT][0]==IT_EXIT && section_items[SEC_EXIT][1]<0);
  for(int sec=0;sec<SECTIONS;sec++) for(int i=0;i<SECTION_ITEMS;i++) assert(sec==SEC_STEAM || section_items[sec][i]!=IT_STEAM);
  /* X on DLL OVERRIDES opens its screen and reads the program again */
- view=VIEW_PANEL;focus=FOCUS_ITEMS;section=SEC_SYSTEM;item=1;
+ view=VIEW_PANEL;focus=FOCUS_ITEMS;section=SEC_SYSTEM;item=2;
  panel_input(ORBIS_PAD_BUTTON_CROSS,0);assert(view==VIEW_DLLS && wine_request==WINE_GET && !wine_known);
  dlls_input(0,NAV_DOWN);assert(!dll_cursor);  /* nothing moves before the answer */
  pw_hw_overlay_wine_poll(req,sizeof(req));assert(!strcmp(req,"get MDK.exe\tD:\\Games\\MDK\\MDK.exe"));
@@ -237,7 +249,7 @@ int main(int argc,char **argv){
  dlls_input(0,NAV_RIGHT);assert(!strcmp(dll_rows[1].chosen,"native,builtin"));  /* arrows do nothing there */
  dlls_input(0,NAV_DOWN);assert(!dll_cursor);  /* past + ADD DLL: the preset again */
  if(argc>1){enum {PW=1280,PH=720};uint32_t *px=calloc(PW*PH,sizeof(*px));struct surface ps={px,PW,PW,PH};
-  for(int l=0;l<LANGS;l++){lang=l;dll_cursor=2;draw_dlls(&ps);ppm(l==LANG_EN?"dlls-en.ppm":"dlls-es.ppm",&ps);}
+  for(int l=0;l<LANGS;l++){char f[32];snprintf(f,sizeof(f),"dlls-%s.ppm",lang_words[l]);lang=l;dll_cursor=2;draw_dlls(&ps);ppm(f,&ps);}
   lang=LANG_EN;dll_cursor=0;free(px);}
  /* X saves the whole list; the answer brings SYSTEM back with the mode the worker left */
  dlls_input(ORBIS_PAD_BUTTON_CROSS,0);assert(wine_request==WINE_SAVE);
@@ -259,7 +271,7 @@ int main(int argc,char **argv){
  pw_hw_overlay_wine_result("mode 13 2 ddraw 0 MDK.exe\twine,ddraw\tddraw=native;dinput=");
  assert(wine_mode==2 && !wine_request);  /* refused */
  /* 05.82: a program with only WINE DEFAULTS and no DLL rows has nothing to change: no arrows, O: BACK alone */
- view=VIEW_PANEL;focus=FOCUS_ITEMS;section=SEC_SYSTEM;item=1;
+ view=VIEW_PANEL;focus=FOCUS_ITEMS;section=SEC_SYSTEM;item=2;
  panel_input(ORBIS_PAD_BUTTON_CROSS,0);pw_hw_overlay_wine_poll(req,sizeof(req));
  pw_hw_overlay_wine_result("get 0 0 wine 0 MDK.exe\twine\t\tdinput8,xinput1_3");
  assert(view==VIEW_DLLS && !dll_count && dll_offered()==1 && dll_preset_now()==0 && dll_suggest_count==2);
@@ -285,7 +297,7 @@ int main(int argc,char **argv){
         !strcmp(dll_entries[3],"xinput1_4"));
  dll_add_input(0,NAV_RIGHT);assert(dll_add_row==4);dll_add_input(0,NAV_LEFT);assert(dll_add_row==0);  /* pages */
  if(argc>1){enum {PW=1280,PH=720};uint32_t *px=calloc(PW*PH,sizeof(*px));struct surface ps={px,PW,PW,PH};
-  for(int l=0;l<LANGS;l++){lang=l;draw_dlls(&ps);draw_dll_add(&ps);ppm(l==LANG_EN?"dll-add-en.ppm":"dll-add-es.ppm",&ps);}
+  for(int l=0;l<LANGS;l++){char f[32];snprintf(f,sizeof(f),"dll-add-%s.ppm",lang_words[l]);lang=l;draw_dlls(&ps);draw_dll_add(&ps);ppm(f,&ps);}
   lang=LANG_EN;free(px);}
  dll_add_input(0,NAV_DOWN);dll_add_input(0,NAV_DOWN);dll_add_input(ORBIS_PAD_BUTTON_CROSS,0);
  assert(view==VIEW_DLLS && dll_count==1 && !strcmp(dll_rows[0].name,"xinput1_3") && !strcmp(dll_rows[0].chosen,"native,builtin"));
@@ -306,7 +318,7 @@ int main(int argc,char **argv){
  {const char *k[]={"D","I","N","P","U","T",".","D","L","L"};for(int i=0;i<10;i++) dll_name_key(0,k[i]);}
  assert(!strcmp(dll_name,"dinput.dll"));
  if(argc>1){enum {PW=1280,PH=720};uint32_t *px=calloc(PW*PH,sizeof(*px));struct surface ps={px,PW,PW,PH};
-  for(int l=0;l<LANGS;l++){lang=l;draw_dlls(&ps);draw_keyboard(&ps);ppm(l==LANG_EN?"dll-name-en.ppm":"dll-name-es.ppm",&ps);}
+  for(int l=0;l<LANGS;l++){char f[32];snprintf(f,sizeof(f),"dll-name-%s.ppm",lang_words[l]);lang=l;draw_dlls(&ps);draw_keyboard(&ps);ppm(f,&ps);}
   lang=LANG_EN;free(px);}
  dll_name_key(VK_RETURN,"");assert(view==VIEW_DLLS && dll_count==2 && !strcmp(dll_rows[1].name,"dinput") && dll_cursor==2);
  if(argc>1){enum {PW=1280,PH=720};uint32_t *px=calloc(PW*PH,sizeof(*px));struct surface ps={px,PW,PW,PH};
@@ -337,7 +349,7 @@ int main(int argc,char **argv){
   assert(dll_preset_now()==1 && !strcmp(dll_rows[0].chosen,"native,builtin") && !dll_rows[1].chosen[0]);
   assert(dll_mode_wanted()==3 && dll_dirty() && !dll_to_separate());  /* exclusive, which honors dxgi */
   if(argc>1){enum {PW=1280,PH=720};uint32_t *px=calloc(PW*PH,sizeof(*px));struct surface ps={px,PW,PW,PH};
-   for(int l=0;l<LANGS;l++){lang=l;draw_dlls(&ps);ppm(l==LANG_EN?"dlls-known-en.ppm":"dlls-known-es.ppm",&ps);}
+   for(int l=0;l<LANGS;l++){char f[32];snprintf(f,sizeof(f),"dlls-known-%s.ppm",lang_words[l]);lang=l;draw_dlls(&ps);ppm(f,&ps);}
    lang=LANG_EN;free(px);}
   dlls_input(0,NAV_RIGHT);assert(dll_preset_now()==2 && dll_mode_wanted()<0);
   dlls_input(0,NAV_RIGHT);assert(dll_preset_now()==3 && dll_mode_wanted()==4);  /* MDK's: the same DLLs, translator */
@@ -348,7 +360,7 @@ int main(int argc,char **argv){
   assert(view==VIEW_DLL_PRESET && dll_pick_rows()==5 && dll_pick_row==2 && dll_pick_preset(0)==1 && dll_pick_preset(1)==3);
   assert(dll_pick_preset(2)==0 && dll_pick_preset(3)==2 && dll_pick_preset(4)<0 && !wine_request);
   if(argc>1){enum {PW=1280,PH=720};uint32_t *px=calloc(PW*PH,sizeof(*px));struct surface ps={px,PW,PW,PH};
-   for(int l=0;l<LANGS;l++){lang=l;draw_dlls(&ps);draw_dll_pick(&ps);ppm(l==LANG_EN?"dll-pick-en.ppm":"dll-pick-es.ppm",&ps);}
+   for(int l=0;l<LANGS;l++){char f[32];snprintf(f,sizeof(f),"dll-pick-%s.ppm",lang_words[l]);lang=l;draw_dlls(&ps);draw_dll_pick(&ps);ppm(f,&ps);}
    lang=LANG_EN;free(px);}
   dll_pick_input(0,NAV_DOWN);dll_pick_input(ORBIS_PAD_BUTTON_CIRCLE,0);assert(view==VIEW_DLLS && dll_preset_now()==0);
   dlls_input(ORBIS_PAD_BUTTON_CROSS,0);dll_pick_input(0,NAV_UP);dll_pick_input(0,NAV_UP);
@@ -391,8 +403,8 @@ int main(int argc,char **argv){
  panel_input(0,NAV_RIGHT);assert(steam_mode_choice==4);  /* COLDCLIENT + STEAMSTUB: not for this game, skipped */
  panel_input(0,NAV_RIGHT);assert(steam_mode_choice==4);
  if(argc>1){enum {PW=1280,PH=720};uint32_t *px=calloc(PW*PH,sizeof(*px));struct surface ps={px,PW,PW,PH};
-  for(int l=0;l<LANGS;l++){lang=l;for(int i=0;i<PW*PH;i++)px[i]=0xff303640;draw_panel(&ps,0,0);
-   ppm(l==LANG_EN?"panel-steam-en.ppm":"panel-steam-es.ppm",&ps);}
+  for(int l=0;l<LANGS;l++){char f[32];snprintf(f,sizeof(f),"panel-steam-%s.ppm",lang_words[l]);lang=l;for(int i=0;i<PW*PH;i++)px[i]=0xff303640;draw_panel(&ps,0,0);
+   ppm(f,&ps);}
   lang=LANG_EN;free(px);}
  panel_input(ORBIS_PAD_BUTTON_CROSS,0);assert(steam_mode_next==4 && toast_until_us);
  assert(pw_hw_steam_mode_take(570)<0 && pw_hw_steam_mode_take(33230)==4 && pw_hw_steam_mode_take(33230)<0);
@@ -444,11 +456,18 @@ int main(int argc,char **argv){
  reset_choices();
  fps_choice=2;fps_choose();framegen_toggle();type_choice=TYPE_X360;pad_choose();profile_store(IT_SWAPBUTTONS,1);
  mkdir(PADMAP_DIR,0777);FILE *keys=fopen(PADMAP_DIR "/MDK.exe.ini","w");fputs("cross = space\n",keys);fclose(keys);
- /* SYSTEM's fifth item opens the screen and asks the registry worker once */
+ /* SYSTEM's sixth item opens the screen and asks the registry worker once */
  enum {W=1280,H=720};uint32_t *pixels=calloc(W*H,sizeof(*pixels));struct surface s={pixels,W,W,H};
- focus=FOCUS_ITEMS;section=SEC_SYSTEM;item=3;assert(section_items[SEC_SYSTEM][3]==IT_SHARE);
- if(argc>1)for(int l=0;l<LANGS;l++){lang=l;for(int i=0;i<W*H;i++)pixels[i]=0xff303640;draw_panel(&s,0,0);ppm(l==LANG_EN?"panel-system-en.ppm":"panel-system-es.ppm",&s);}
- lang=LANG_EN;
+ focus=FOCUS_ITEMS;section=SEC_SYSTEM;item=5;assert(section_items[SEC_SYSTEM][5]==IT_SHARE);
+ if(argc>1)for(int l=0;l<LANGS;l++){char f[32];snprintf(f,sizeof(f),"panel-system-%s.ppm",lang_words[l]);lang=l;for(int i=0;i<W*H;i++)pixels[i]=0xff303640;draw_panel(&s,0,0);ppm(f,&s);}
+ /* LANGUAGE at SYSTEM's foot: the slider's codes, one per language, and the pending language's full name */
+ assert(section_items[SEC_SYSTEM][6]==IT_LANG);
+ {const char *names[8]={0};choice_names(IT_LANG,names);
+  for(int l=0;l<LANGS;l++){char code[3]={(char)(lang_words[l][0]-32),(char)(lang_words[l][1]-32),0};
+   assert(!strcmp(names[l],code) && !strcmp(choice_value(IT_LANG,l),lang_names[l]));}}
+ if(argc>1)for(int l=0;l<LANGS;l++){char f[32];snprintf(f,sizeof(f),"panel-lang-%s.ppm",lang_words[l]);lang=l;lang_choice=l;item=6;
+  for(int i=0;i<W*H;i++)pixels[i]=0xff303640;draw_panel(&s,0,0);ppm(f,&s);}
+ lang=lang_choice=LANG_EN;item=5;
  panel_input(ORBIS_PAD_BUTTON_CROSS,0);assert(view==VIEW_SHARE && share_state==SHARE_WAITING);
  pw_hw_overlay_share_poll(req,sizeof(req));assert(!strcmp(req,"get MDK.exe"));
  pw_hw_overlay_share_poll(req,sizeof(req));assert(!strcmp(req,"-"));
@@ -461,7 +480,7 @@ int main(int argc,char **argv){
  assert(strstr(text,"Swap A/B and X/Y: on\r\n") && strstr(text,"Key mapping: custom\r\n") && strstr(text,"Renderer: default\r\n"));
  assert(strstr(text,"OrbisDesk version: 05.73 ALPHA-2\r\n") && strstr(text,share_snippet) && strstr(text,share_url));
  dump_qr("qr-answered.txt");
- if(argc>1){lang=LANG_EN;draw_share(&s);ppm("share-en.ppm",&s);lang=LANG_ES;draw_share(&s);ppm("share-es.ppm",&s);lang=LANG_EN;}
+ if(argc>1){for(int l=0;l<LANGS;l++){char f[32];snprintf(f,sizeof(f),"share-%s.ppm",lang_words[l]);lang=l;draw_share(&s);ppm(f,&s);}lang=LANG_EN;}
  /* X reads again; without an answer the screen still shows the overlay's own settings */
  share_input(ORBIS_PAD_BUTTON_CROSS);assert(share_state==SHARE_WAITING);
  now_us+=RENDER_ANSWER_US-1;assert(!share_expire(now_us));now_us+=1;assert(share_expire(now_us));
@@ -475,6 +494,109 @@ int main(int argc,char **argv){
  pw_profiles_note(&profile_history,"Unity64.exe",64,0);assert(profile_select("Unity64.exe"));reply_get();
  share_open();pw_hw_overlay_share_poll(req,sizeof(req));pw_hw_overlay_share_result("0 exclusive 2 Unity64.exe\t");
  assert(share.bits==64 && !share.render && !strcmp(share.mode,"exclusive") && strstr(share_snippet,"bits=64;mode=exclusive;fps="));
+ /* issue 386: an install of a shared launcher has its own overlay settings, its launcher's until it saves one; the
+  * settings Wine reads by the EXE's name (DXVK here) stay the launcher's */
+ {
+  char kept[HW_INSTALL_KEY_MAX];snprintf(kept,sizeof(kept),"%s",edit_program);
+  assert(pw_profile_allowed("DOSBox.exe@gog-1207658730") && !pw_profile_allowed("DOSBox.exe@GOG") &&
+         !pw_profile_allowed("@gog-1") && !pw_profile_allowed("explorer.exe@x") && !pw_profile_allowed("DOSBox.exe@"));
+  snprintf(edit_program,sizeof(edit_program),"DOSBox.exe");
+  assert(profile_store(IT_FPS,60) && profile_store(IT_STRETCH,1));
+  snprintf(edit_program,sizeof(edit_program),"DOSBox.exe@gog-1207658730");
+  assert(profile_value(IT_FPS)==60 && profile_value(IT_STRETCH)==1 && cursor_slot(edit_program,0)<0);
+  assert(profile_store(IT_FPS,30) && profile_value(IT_FPS)==30 && profile_value(IT_STRETCH)==1);
+  assert(profile_value_of("DOSBox.exe",IT_FPS)==60 && profile_value_of("DOSBox.exe@gog-1207658901",IT_FPS)==60);
+  assert(profile_store(IT_DXVK,1) && profile_value_of("DOSBox.exe",IT_DXVK)==1 && profile_value(IT_DXVK)==1);
+  const char *config=slurp(CONFIG_FILE);
+  assert(strstr(config,"cursor.DOSBox.exe@gog-1207658730=") && strstr(config,"stretch.DOSBox.exe@gog-1207658730=on"));
+  assert(strstr(config,"dxvk.DOSBox.exe=") && !strstr(config,"dxvk.DOSBox.exe@"));
+  /* the program list names it by the key of the path it started from, and applies its own values */
+  pw_hw_overlay_program("Z:\\orbisdesk\\gog-games\\1207658730\\DOSBOX\\DOSBox.exe",1);
+  assert(program_count && !strcmp(programs[program_count-1],"DOSBox.exe@gog-1207658730") && fps_limit==30 && stretch_on);
+  assert(!strcmp(program_path("DOSBox.exe@gog-1207658730"),"-") || strstr(program_path("DOSBox.exe@gog-1207658730"),"1207658730"));
+  pw_hw_overlay_program("Z:\\orbisdesk\\gog-games\\1207658901\\DOSBOX\\DOSBox.exe",1);
+  assert(!strcmp(programs[program_count-1],"DOSBox.exe@gog-1207658901") && fps_limit==60);
+  pw_hw_overlay_program("Z:\\orbisdesk\\gog-games\\1207658901\\DOSBOX\\DOSBox.exe",0);
+  pw_hw_overlay_program("Z:\\orbisdesk\\gog-games\\1207658730\\DOSBOX\\DOSBox.exe",0);
+  assert(profile_select("DOSBox.exe@gog-1207658730") && !strcmp(render_program,"DOSBox.exe"));
+  reply_get();
+  snprintf(edit_program,sizeof(edit_program),"%s",kept);
+ }
+ /* Discovery must not change the identity used for an already running program's exit. */
+ {
+  program_count=0;memset(program_launch_paths,0,sizeof(program_launch_paths));
+  const char *a="D:\\Games\\One\\Game.exe",*b="D:\\Games\\Two\\Game.exe";
+  char first[HW_INSTALL_KEY_MAX],second[HW_INSTALL_KEY_MAX],ended[HW_INSTALL_KEY_MAX];
+  remove(HW_INSTALL_SHARED_FILE);
+  assert(!hw_install_note(a));pw_hw_overlay_program_path(a);
+  pw_hw_overlay_program_identity(a,1,first,sizeof(first));assert(!strcmp(first,"Game.exe"));
+  assert(hw_install_note(b));pw_hw_overlay_program_path(b);
+  pw_hw_overlay_program_identity(b,1,second,sizeof(second));assert(strchr(second,'@') && program_count==2);
+  int clears=cpu_profile_clears;
+  pw_hw_overlay_program_identity("d:/games/one/game.EXE",0,ended,sizeof(ended));
+  assert(!strcmp(ended,first) && program_count==1 && cpu_profile_clears==clears);
+  pw_hw_overlay_program_identity(b,0,ended,sizeof(ended));
+  assert(!strcmp(ended,second) && !program_count && !fps_limit && cpu_profile_clears==clears+1);
+  /* Same paths, reverse close order, and a fresh launch after discovery. */
+  pw_hw_overlay_program_identity(a,1,first,sizeof(first));assert(strchr(first,'@'));
+  pw_hw_overlay_program_identity(b,1,second,sizeof(second));
+  pw_hw_overlay_program_identity(b,0,ended,sizeof(ended));assert(!strcmp(ended,second));
+  pw_hw_overlay_program_identity(a,0,ended,sizeof(ended));assert(!strcmp(ended,first) && !program_count && !fps_limit);
+ }
+ /* An EXE shared by a Steam game and another folder: the STEAM tab and the XInput mark know it by its EXE; a key map
+  * saved while it became shared is the one its exit clears; an exit's plain path ends a program started by another */
+ {
+  const char *a="D:\\Steam\\One\\Tab.exe",*b="D:\\Other\\Two\\Tab.exe";
+  char ia[HW_INSTALL_KEY_MAX],ib[HW_INSTALL_KEY_MAX],ended[HW_INSTALL_KEY_MAX];
+  program_count=0;mkdir("steam-launch",0777);mkdir("steam-layouts",0777);mkdir("padmaps",0777);
+  FILE *f=fopen("steam-launch/220.modes","w");assert(f);fputs("current=0\nrecommended=1\nunavailable=0\nexe=tab.exe\n",f);fclose(f);
+  f=fopen("steam-layouts/tab.exe.xinput","w");assert(f);fputs("odxinput 1\n",f);fclose(f);
+  started(a,ia);started(b,ib);assert(!strcmp(ia,"Tab.exe") && strchr(ib,'@'));
+  pw_hw_overlay_program_identity(b,0,ended,sizeof(ended));
+  render_request=wine_request=0;assert(profile_select(ia));reply_get();
+  map_open();snprintf(map_key[0],sizeof(map_key[0]),"space");reloaded[0]=0;assert(map_save());
+  pw_hw_overlay_program_identity(a,0,ended,sizeof(ended));assert(!strcmp(ended,reloaded) && !program_count);
+  started(a,ia);assert(strchr(ia,'@'));
+  render_request=wine_request=0;assert(profile_select(ia));reply_get();
+  steam_tab_refresh();assert(steam_tab.app==220 && steam_tab.live);
+  map_open();toast[0]=0;map_steam(0);assert(!strcmp(toast,str(S_T_KM_XINPUT)));
+  pw_hw_overlay_program_identity(a,0,ended,sizeof(ended));assert(!program_count);
+  started("D:\\Steam\\One\\bin\\..\\Tab.exe",ib);assert(!strcmp(ib,ia));
+  pw_hw_overlay_program_identity(a,0,ended,sizeof(ended));assert(!program_count && !fps_limit && !strcmp(ended,ia));
+  started("..\\Tab.exe",ib);started(b,ib);
+  pw_hw_overlay_program_identity(a,0,ended,sizeof(ended));assert(program_count==1 && !strcmp(programs[0],ib));
+  pw_hw_overlay_program_identity(a,0,ended,sizeof(ended));assert(program_count==1);
+  pw_hw_overlay_program_identity(b,0,ended,sizeof(ended));assert(!program_count);
+  assert(pw_profile_allowed("a@b.exe") && pw_profile_allowed("a@b.exe@gog-1") && !pw_profile_allowed("explorer.exe@gog-1"));
+ }
+ /* Long install keys remain independent in live state, paths, editor, maps and persisted history. */
+ {
+  const char *a="D:\\Epic Games\\1234567890123456789012345678901234567890\\LongSharedLauncher-Win64-Shipping.exe";
+  const char *b="D:\\Epic Games\\2234567890123456789012345678901234567890\\LongSharedLauncher-Win64-Shipping.exe";
+  char ka[HW_INSTALL_KEY_MAX],kb[HW_INSTALL_KEY_MAX],ended[HW_INSTALL_KEY_MAX];
+  assert(!hw_install_note(a));assert(hw_install_note(b));
+  assert(hw_install_key(a,ka,sizeof(ka)) && hw_install_key(b,kb,sizeof(kb)));
+  assert(strlen(ka)>63 && strcmp(ka,kb) && pw_profile_allowed(ka));
+  pw_hw_overlay_program_path(a);pw_hw_overlay_program_path(b);
+  assert(!strcmp(program_path(ka),a) && !strcmp(program_path(kb),b));
+  pw_hw_overlay_program_identity(a,1,ended,sizeof(ended));assert(!strcmp(ended,ka));
+  assert(pw_hw_steam_exe_running("LongSharedLauncher-Win64-Shipping.exe"));
+  render_request=wine_request=0;assert(profile_select(ka));reply_get();
+  assert(profile_store(IT_FPS,60) && profile_store(IT_STRETCH,1));
+  assert(!strcmp(edit_program,ka) && !strcmp(render_program,"LongSharedLauncher-Win64-Shipping.exe"));
+  map_open();assert(!strcmp(map_program,ka) && !strcmp(map_key_name,ka));
+  pw_hw_overlay_program_identity(b,1,ended,sizeof(ended));assert(!strcmp(ended,kb) && fps_limit==30 && !stretch_on);
+  assert(profile_value_of(ka,IT_FPS)==60 && profile_value_of(kb,IT_FPS)==FPS_DEFAULT);
+  const char *config=slurp(CONFIG_FILE);char line[192];snprintf(line,sizeof(line),"fpslimit.%s=60",ka);
+  assert(strstr(config,line));
+  struct pw_profiles saved={0};assert(pw_profiles_note(&saved,ka,32,0) && !strcmp(saved.rows[0].name,ka));
+  pw_hw_overlay_program_identity(b,0,ended,sizeof(ended));assert(fps_limit==60 && stretch_on);
+  pw_hw_overlay_program_identity(a,0,ended,sizeof(ended));assert(!program_count && !fps_limit);
+  cursor_saved_count=0;profile_history.count=0;init();
+  assert(profile_value_of(ka,IT_FPS)==60 && profile_value_of(ka,IT_STRETCH)==1);
+  int found=0;for(int i=0;i<profile_history.count;i++) if(!strcmp(profile_history.rows[i].name,ka)) found=1;
+  assert(found);
+ }
  view=VIEW_PANEL;edit_program[0]=0;share_open();assert(view==VIEW_PANEL && toast_until_us);
  for(int l=0;l<LANGS;l++)for(int i=0;i<STRINGS;i++)assert(strings[l][i]);
  free(pixels);

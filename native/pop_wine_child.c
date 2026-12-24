@@ -14,6 +14,7 @@
 #include "pw_wine_platform.h"
 #include "pw_wine_fs.h"
 #include "pw_compiler_policy.h"
+#include "../platform/ps4/pw_cpu_profiles.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -23,7 +24,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <unistd.h>
+#include "hw_perf_experiments.h"
+#include "hw_cs_experiments.h"
+#include "../platform/ps4/pw_sync_perf.h"
+#include "../platform/ps4/pw_parallel_perf.h"
 
 extern void __wine_main(int, char **);
 extern void pw_wine_resource_snapshot(const char *);
@@ -41,6 +47,9 @@ extern void __real_exit(int) __attribute__((noreturn));
 extern int __real_sceKernelDebugOutText(int, const char *);
 
 static int child_log = -1;
+
+/* The separate Wine child links the shared PE loader, which reads the overlay's per-EXE CPU profile itself
+ * (pw_cpu_profile_for_exe in platform/ps4/pw_cpu_profiles.h). */
 
 static void clog(const char *fmt, ...){
     char line[600];
@@ -466,7 +475,11 @@ static void job_prepare(const char *image){
     job_read_desktop(job_token);   /* 06.29: the caller's desktop, before ntdll fills the process parameters */
     char unix_image[1024];
     unsigned machine = dos_to_unix(image, unix_image, sizeof(unix_image)) ? pe_machine(unix_image) : 0;
-    if(machine == 0x14c){ setenv("WINE_PS4_WOW64_CPU", "wow64native.dll", 1); setenv("PW_NATIVE_SIGNALS", "1", 1); }
+    if(machine == 0x14c){
+        extern void pw_cpu_profile_set_backend(int native_wow64);
+        setenv("WINE_PS4_WOW64_CPU", "wow64native.dll", 1); setenv("PW_NATIVE_SIGNALS", "1", 1);
+        pw_cpu_profile_set_backend(1);   /* native WoW64: the loader marks CPUID sites for a selected CPU profile */
+    }
     int cd = job_cwd[0] ? pw_wine_chdir(0, job_cwd) : -2;
     clog("{\"build\":\"P019\",\"event\":\"job_prepared\",\"machine\":\"%04x\",\"cwd\":\"%s\",\"chdir\":%d,\"argc\":%d}",
          machine, job_cwd, cd, job_argc);
@@ -685,8 +698,38 @@ ssize_t __wrap_write(int fd, const void *buffer, size_t size){
     return result;
 }
 
+/* 07.36 (07.35 run-0886: SocialClubHelper.exe, three starts on GTA IV's second launch, each vanished about 2 s
+ * after its renderer opened its cache, at the first descriptor >= 128: no exception, no PWEXIT, no abort trace, as
+ * if the kernel ended it): for the first 2 minutes, every 500 ms, the flexible and direct memory left and the
+ * highest open descriptor, logged when one moved (16 MiB, or any descriptor change), so the last line before a
+ * process disappears shows what was running out. Symbols by assembler name: no SDK header declares them here. */
+extern int pw_child_flexible_left(size_t *) __asm__("sceKernelAvailableFlexibleMemorySize");
+extern size_t pw_child_direct_size(void) __asm__("sceKernelGetDirectMemorySize");
+extern int32_t pw_child_direct_left(off_t, off_t, size_t, off_t *, size_t *) __asm__("sceKernelAvailableDirectMemorySize");
+static void child_resources(unsigned tick){
+    static size_t last_flexible = (size_t)-1, last_direct = (size_t)-1;
+    static int last_high = -2;
+    size_t flexible = 0, direct = 0;
+    off_t found = 0, total = (off_t)pw_child_direct_size();
+    int flex_rc = pw_child_flexible_left(&flexible), direct_rc = total > 0 ? pw_child_direct_left(0, total, 0, &found, &direct) : -1;
+    int high = -1, open_fds = 0;
+    for(int fd = 0; fd < 1024; fd++) if(fcntl(fd, F_GETFD) != -1){ high = fd; open_fds++; }
+    if(tick > 4 && high == last_high &&
+       (flexible > last_flexible ? flexible - last_flexible : last_flexible - flexible) < (16u << 20) &&
+       (direct > last_direct ? direct - last_direct : last_direct - direct) < (16u << 20)) return;
+    last_flexible = flexible; last_direct = direct; last_high = high;
+    clog("{\"build\":\"P036\",\"event\":\"resources\",\"tick\":%u,\"flexible_left_mib\":%zu,\"flex_rc\":%d,"
+         "\"direct_free_mib\":%zu,\"direct_rc\":%d,\"fds\":%d,\"highest_fd\":%d}",
+         tick, flexible >> 20, flex_rc, direct >> 20, direct_rc, open_fds, high);
+    fsync(child_log);
+}
+
 static void *child_heartbeat(void *arg){
     (void)arg;
+    for(unsigned tick = 1; tick <= 240; tick++){
+        child_resources(tick);
+        usleep(500000);
+    }
     for(unsigned beat = 1;; beat++){
         usleep(2000000);
         unsigned active = __atomic_load_n(&writes_active, __ATOMIC_RELAXED);
@@ -722,6 +765,14 @@ __attribute__((visibility("default"))) int pop_wine_child_run(int server_fd, con
          (int)getpid(), (int)getuid(), server_fd, exe);
     /* Wine's own stderr (ERR/FIXME/WARN lines) goes to the same log */
     if(child_log >= 0) dup2(child_log, 2);
+    struct hw_perf_experiments experiments=hw_perf_experiments_load();
+    hw_perf_experiments_export(&experiments);
+    struct hw_cs_config cs_experiments=hw_cs_load();
+    (void)cs_experiments;
+    pw_sync_perf_configure();
+    pw_parallel_configure();
+    if(pw_sync_perf_flags()&PW_SYNC_PE)setenv("PW_CPU_SYNC_FLAGS","3",1); /* separate clients retain server synchronization */
+    if(experiments.active) {extern int pw_perf_level;pw_perf_level=experiments.trace;}
     clog("{\"build\":\"P031\",\"event\":\"request_transport\",\"max_chunk\":%d}", _POSIX_PIPE_BUF);
     /* PoP D.7 (same hangs): this process yields to the system's own; the heartbeat thread starts with every
      * signal blocked, so none of Wine's signals lands on a thread Wine does not know */

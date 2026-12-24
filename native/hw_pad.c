@@ -16,6 +16,7 @@
  * W181: a program with a key profile (C:\orbis\padmaps\<exe>.ini) gets keys from the buttons and
  * the left stick instead (pw_hw_pad_profile), for games that read only the keyboard.
  * The sink draws the pointer, since the driver has no cursor of its own. */
+#include <ctype.h>
 #include <errno.h>
 #include <pthread.h>
 #include <stdbool.h>
@@ -32,6 +33,7 @@
 #include <orbis/Pad.h>
 #include "hw_pad_remap.h"
 #include "hw_winpath.h"
+#include "hw_install_key.h"  /* issue 386: one map per install for DOSBox and the like */
 #include <sys/stat.h>
 #include <orbis/_types/keyboard.h>
 #include <orbis/Sysmodule.h>
@@ -101,6 +103,14 @@ static uint32_t hid_to_vk(unsigned usage)
     if(usage==0x39) return VK_CAPITAL;
     if(usage>=0x3a && usage<=0x45) return 0x70+(usage-0x3a);  /* F1-F12 */
     if(usage>=0x49 && usage<=0x52) return navigation[usage-0x49];
+    if(usage==0x53) return 0x90;  /* Num Lock */
+    if(usage>=0x54 && usage<=0x58) {
+        static const uint8_t keypad_ops[]={0x6f,0x6a,0x6d,0x6b,VK_RETURN};
+        return keypad_ops[usage-0x54];  /* divide, multiply, subtract, add, keypad Enter */
+    }
+    if(usage>=0x59 && usage<=0x61) return 0x61+(usage-0x59);  /* keypad 1-9 */
+    if(usage==0x62) return 0x60;
+    if(usage==0x63) return 0x6e;  /* decimal/delete, interpreted using Num Lock */
     return 0;
 }
 static pthread_once_t once=PTHREAD_ONCE_INIT;
@@ -120,6 +130,8 @@ extern int pw_hw_overlay_pad(const OrbisPadData *data);
 /* The Steam client inside the title (native/steam/steam_ui.c, STEAM_UI_HOSTED): its screen takes the pad
  * while open, and "<steam-open>" (C:\orbis\steam-open.exe) opens it (native/steam/steam_client.cpp) */
 extern int pw_hw_steam_pad(const OrbisPadData *data);
+extern int pw_hw_steam_active(void);
+extern int pw_hw_steam_keyboard(uint32_t vk,uint32_t modifiers,uint32_t locks,int down);
 extern const char *pw_hw_steam_open(void);
 /* an Online-mode game's shortcut, tile or steam://run: "<steam-online> <app> <token>" hands its start to the client
  * (native/steam/orbis_steam_open.c, docs/STEAM_ONLINE.md); "<steam-online-end> <token>" is no longer sent, and
@@ -211,6 +223,18 @@ static OrbisPadData pad_last;
 static uint32_t pad_packet,touch_press_code;
 static uint64_t xinput_read_us;
 static int game_mode;
+/* Steam layouts skip XInput games: a program that keeps reading XInput for XINPUT_GAME_US plays the pad itself, and a
+ * Steam Input community layout (keyboard and mouse) would only take its buttons and sticks from it (Titan Quest, 06.57).
+ * It gets <exe name, lower case>.xinput in the Steam layouts folder, which Play's layout fetch
+ * (native/steam/steam_layouts.inc.cpp) and KEY MAPPING's READ FROM STEAM (native/hw_overlay.c map_steam) read. A game
+ * that reads XInput once at start and then only the keyboard (SuperMarioKart, W181) leaves game mode within a second. */
+enum {XINPUT_GAME_US=30000000};
+#ifndef XINPUT_GAME_DIR  /* a host test points it elsewhere */
+#define XINPUT_GAME_DIR "/data/wine-prefix/drive_c/orbis/steam-layouts"
+#endif
+static uint64_t game_mode_since;
+static int xinput_game_checked;  /* this stretch of game mode was looked at */
+static char title_program[64];   /* the program the launcher runs (pw_hw_pad_profile), by name */
 static int mouse_off;  /* W236: the overlay turned the pad as mouse off */
 static const struct {uint32_t orbis;uint16_t xinput;} xinput_map[]={
     {ORBIS_PAD_BUTTON_UP,0x0001},{ORBIS_PAD_BUTTON_DOWN,0x0002},{ORBIS_PAD_BUTTON_LEFT,0x0004},
@@ -380,7 +404,8 @@ static uint32_t stick_keys_down,profile_buttons,profile_sticks,profile_sticks_na
 /* 04.36: and the mouse targets above the 256 virtual keys (PROFILE_MOUSE_LEFT..PROFILE_WHEEL_DOWN) */
 enum {PROFILE_MOUSE_LEFT=0x100,PROFILE_MOUSE_RIGHT,PROFILE_MOUSE_MIDDLE,PROFILE_WHEEL_UP,PROFILE_WHEEL_DOWN,PROFILE_TARGETS};
 static uint8_t profile_held[PROFILE_TARGETS];
-static char profile_name[96];  /* W213: the program whose profile is active */
+static char profile_name[HW_INSTALL_KEY_MAX]; /* W213: the program whose profile is active */
+static int profile_caps_toggled;  /* CAPS presses the active profile sent, odd or even */
 /* W248: "rstick = mouse": the right stick as relative mouse motion, also in game mode */
 enum {RSTICK_SPEED=900};
 static int rstick_mouse,rstick_speed=RSTICK_SPEED,rstick_deadzone=DEADZONE;
@@ -397,7 +422,16 @@ static int profile_key(uint32_t vk,int down)
 {
     if(vk>=PROFILE_TARGETS) return 0;
     if(down? profile_held[vk]++ : (!profile_held[vk] || --profile_held[vk])) return 0;
+    if(vk==VK_CAPITAL && down) profile_caps_toggled^=1;
     profile_send(vk,down);return 1;
+}
+/* A game's map that pressed CAPS an odd number of times leaves Caps Lock on in Wine's key state, so the desktop typed
+ * in capitals after Duke Nukem 3D's autorun. When the game's profile goes, one more press puts it back. */
+static void profile_restore_caps(void)
+{
+    if(!profile_caps_toggled) return;
+    profile_caps_toggled=0;profile_send(VK_CAPITAL,1);profile_send(VK_CAPITAL,0);
+    fprintf(stderr,"PWPAD profile caps lock restored\n");
 }
 static const struct {const char *name;uint32_t button,stick;} profile_sources[]={
     {"cross",ORBIS_PAD_BUTTON_CROSS,0},{"circle",ORBIS_PAD_BUTTON_CIRCLE,0},{"square",ORBIS_PAD_BUTTON_SQUARE,0},
@@ -414,10 +448,18 @@ static uint32_t profile_vk(const char *name)
         {"up",VK_UP},{"down",VK_DOWN},{"left",VK_LEFT},{"right",VK_RIGHT},{"space",VK_SPACE},{"enter",VK_RETURN},
         {"escape",VK_ESCAPE},{"tab",VK_TAB},{"backspace",VK_BACK},{"shift",VK_SHIFT},{"ctrl",VK_CONTROL},
         {"alt",VK_MENU},{"home",0x24},{"end",0x23},{"pageup",0x21},{"pagedown",0x22},{"insert",0x2d},{"delete",0x2e},
+        /* punctuation, US layout, the codes the USB keyboard sends (hid_to_vk); Duke Nukem 3D's ,.[];'` */
+        {"grave",0xc0},{"minus",0xbd},{"equals",0xbb},{"bracket_left",0xdb},{"bracket_right",0xdd},{"backslash",0xdc},
+        {"semicolon",0xba},{"quote",0xde},{"comma",0xbc},{"period",0xbe},{"slash",0xbf},{"capslock",0x14},
+        /* one side's modifier (Duke Nukem 3D's LCtrl/RCtrl); ctrl, shift and alt are either */
+        {"lctrl",0xa2},{"rctrl",0xa3},{"lshift",0xa0},{"rshift",0xa1},{"lalt",0xa4},{"ralt",0xa5},
         /* 04.36: mouse buttons and wheel notches (profile_send) */
         {"mouse_left",PROFILE_MOUSE_LEFT},{"mouse_right",PROFILE_MOUSE_RIGHT},{"mouse_middle",PROFILE_MOUSE_MIDDLE},
         {"wheel_up",PROFILE_WHEEL_UP},{"wheel_down",PROFILE_WHEEL_DOWN}};
+    static const char punctuation[]="`-=[]\\;',./";
+    static const uint8_t punctuation_vk[]={0xc0,0xbd,0xbb,0xdb,0xdd,0xdc,0xba,0xde,0xbc,0xbe,0xbf};
     for(unsigned i=0;i<sizeof(keys)/sizeof(keys[0]);i++) if(!strcasecmp(name,keys[i].name)) return keys[i].vk;
+    if(strlen(name)==1 && strchr(punctuation,name[0])) return punctuation_vk[strchr(punctuation,name[0])-punctuation];
     if(strlen(name)==1 && ((name[0]|0x20)>='a' && (name[0]|0x20)<='z')) return (uint32_t)((name[0]|0x20)-'a'+'A');
     if(strlen(name)==1 && name[0]>='0' && name[0]<='9') return (uint32_t)name[0];
     if((name[0]=='f' || name[0]=='F') && atoi(name+1)>=1 && atoi(name+1)<=12) return 0x6f+(uint32_t)atoi(name+1);
@@ -425,7 +467,8 @@ static uint32_t profile_vk(const char *name)
 }
 /* Issue 278: a pad map kept with the game, <name>.padmap.ini beside its EXE (FalloutNV.padmap.ini for FalloutNV.exe),
  * becomes the program's map when it has none yet: copied into C:\orbis\padmaps\<exe>.ini at its start, where KEY
- * MAPPING shows and edits it. A map already there (made on KEY MAPPING, or copied before) is never replaced. */
+ * MAPPING shows and edits it. A map already there (made on KEY MAPPING, or copied before) is never replaced, nor hidden:
+ * once an EXE becomes shared (issue 386), <exe>.ini is still the map of the first game folder it was seen in. */
 static void padmap_from_folder(const char *exe)
 {
     enum {PADMAP_FILE_MAX=8192};
@@ -434,8 +477,13 @@ static void padmap_from_folder(const char *exe)
     const char *base=exe;
     struct stat info;
     for(const char *at=exe;at && *at;at++) if(*at=='\\' || *at=='/') base=at+1;
+    char key[HW_INSTALL_KEY_MAX];
     if(!exe || base==exe || !base[0] || !hw_windows_program_folder(exe,folder,sizeof(folder),stem,sizeof(stem))) return;
-    if(snprintf(to,sizeof(to),"%s/%s.ini",dir,base)>=(int)sizeof(to) || !stat(to,&info)) return;
+    hw_install_key(exe,key,sizeof(key));  /* issue 386: a shared launcher's goes to its install's name */
+    if(snprintf(to,sizeof(to),"%s/%s.ini",dir,key)>=(int)sizeof(to) || !stat(to,&info)) return;
+    char shared[HW_INSTALL_KEY_MAX],theirs[256];
+    if(hw_install_shared_of(key,shared,sizeof(shared)) && hw_install_first(exe) &&
+       snprintf(theirs,sizeof(theirs),"%s/%s.ini",dir,shared)<(int)sizeof(theirs) && !stat(theirs,&info)) return;
     if(snprintf(from,sizeof(from),"%s/%s.padmap.ini",folder,stem)>=(int)sizeof(from)) return;
     FILE *in=fopen(from,"r");
     if(!in) return;
@@ -450,20 +498,36 @@ static void padmap_from_folder(const char *exe)
     if(out && fclose(out)) ok=0;
     if(ok && rename(temporary,to)) ok=0;
     if(!ok) unlink(temporary);
-    fprintf(stderr,"PWPAD padmap_from_folder program=%s file=%s.padmap.ini bytes=%zu copied=%d errno=%d\n",base,stem,got,ok,
+    fprintf(stderr,"PWPAD padmap_from_folder program=%s file=%s.padmap.ini bytes=%zu copied=%d errno=%d\n",key,stem,got,ok,
             ok?0:errno);
 }
+/* issue 386: a program's profile file: its install's (<exe>@<install>.ini) first, then its EXE's; `used`: the name
+ * of the one opened */
+static FILE *padmap_open(const char *key,char *used,size_t size)
+{
+    char file[256],shared[HW_INSTALL_KEY_MAX];
+    snprintf(file,sizeof(file),"/data/wine-prefix/drive_c/orbis/padmaps/%s.ini",key);
+    FILE *ini=fopen(file,"r");
+    if(used) snprintf(used,size,"%s",key);
+    if(ini || !hw_install_shared_of(key,shared,sizeof(shared))) return ini;
+    snprintf(file,sizeof(file),"/data/wine-prefix/drive_c/orbis/padmaps/%s.ini",shared);
+    if(used) snprintf(used,size,"%s",shared);
+    return fopen(file,"r");
+}
 /* the launcher (native/wine_hardware.c) names the program it runs, by its Windows path, before
- * the input thread starts */
+ * the input thread starts; a guest's request (below) by its key */
 void pw_hw_pad_profile(const char *exe)
 {
     const char *base=exe;
     for(const char *at=exe;at && *at;at++) if(*at=='\\' || *at=='/') base=at+1;
+    if(base!=exe && hw_install_note(exe)) fprintf(stderr,"PWPAD %s runs from a second game folder: shared launcher\n",base);
     if(base!=exe) padmap_from_folder(exe);  /* issue 278 */
-    char file[256],line[160];
-    snprintf(file,sizeof(file),"/data/wine-prefix/drive_c/orbis/padmaps/%s.ini",base?base:"");
-    FILE *ini=fopen(file,"r");
-    if(!ini) {fprintf(stderr,"PWPAD profile=%s none errno=%d\n",base?base:"-",errno);return;}
+    if(base!=exe) snprintf(title_program,sizeof(title_program),"%s",base);
+    char key[HW_INSTALL_KEY_MAX],used[HW_INSTALL_KEY_MAX],line[160];
+    if(base!=exe) hw_install_key(exe,key,sizeof(key));
+    else snprintf(key,sizeof(key),"%s",base?base:"");
+    FILE *ini=padmap_open(key,used,sizeof(used));
+    if(!ini) {fprintf(stderr,"PWPAD profile=%s none errno=%d\n",key[0]?key:"-",errno);return;}
     int stick_set=0;
     while(fgets(line,sizeof(line),ini)) {
         char source[32],key[32];
@@ -507,9 +571,10 @@ void pw_hw_pad_profile(const char *exe)
     /* 05.23: the buttons that send keys, which games then read released */
     profile_buttons=0;profile_sticks=0;
     for(unsigned i=0;i<profile_count;i++) profile_buttons|=profile_keys[i].button,profile_sticks|=profile_keys[i].stick;
-    if(profile_active || rstick_mouse) snprintf(profile_name,sizeof(profile_name),"%s",base);
-    fprintf(stderr,"PWPAD profile=%s keys=%u stick=%s rstick=%s speed=%d deadzone=%d\n",base,profile_count,
-            profile_stick_mouse?"mouse":"keys",rstick_mouse?"mouse":"-",rstick_speed,rstick_deadzone);
+    if(profile_active || rstick_mouse) snprintf(profile_name,sizeof(profile_name),"%s",key);
+    fprintf(stderr,"PWPAD profile=%s keys=%u stick=%s rstick=%s speed=%d deadzone=%d%s%s\n",key,profile_count,
+            profile_stick_mouse?"mouse":"keys",rstick_mouse?"mouse":"-",rstick_speed,rstick_deadzone,
+            strcmp(used,key)?" file=":"",strcmp(used,key)?used:"");
 }
 
 /* W213: profiles for guests. A 64-bit program runs as a guest in this process, so the profile of
@@ -519,16 +584,30 @@ void pw_hw_pad_profile(const char *exe)
  * without a profile file leaves the active one (The Lost Forest starts UnityCrashHandler64.exe as
  * another guest); a guest's exit clears only its own profile. */
 static pthread_mutex_t profile_request_lock=PTHREAD_MUTEX_INITIALIZER;
-static char profile_request[96];
-static int profile_request_kind;  /* 0 none, 1 load, 2 clear, 3 reload (04.36) */
+/* 06.99: a queue, applied in order. With one slot a launcher's exit (a clear of its own, ignored) replaced the load its
+ * game had just asked for: GOG's Play (steam-open.exe --play, then DOSBox.exe as a 32-bit guest) left Duke Nukem 3D
+ * without its map (run-0584). Full, the oldest goes: the latest of each program is what counts. */
+enum {PROFILE_REQUESTS=8};
+static struct {char name[HW_INSTALL_KEY_MAX];int kind;} profile_requests[PROFILE_REQUESTS]; /* kind: 1 load, 2 clear, 3 reload */
+static int profile_request_count;
+/* lock held */
+static void profile_request_add(const char *name,int kind)
+{
+    if(profile_request_count==PROFILE_REQUESTS) {
+        fprintf(stderr,"PWPAD profile request queue full: %s (kind %d) dropped\n",profile_requests[0].name,profile_requests[0].kind);
+        memmove(&profile_requests[0],&profile_requests[1],sizeof(profile_requests[0])*(PROFILE_REQUESTS-1));
+        profile_request_count--;
+    }
+    snprintf(profile_requests[profile_request_count].name,sizeof(profile_requests[0].name),"%s",name?name:"");
+    profile_requests[profile_request_count++].kind=kind;
+}
 /* 04.36: the overlay's KEY MAPPING saved <exe>.ini, or removed it: the pad thread loads it again (poll_input), or,
  * with no file left, clears the profile when it is that program's */
 void pw_hw_pad_profile_reload(const char *exe);
 void pw_hw_pad_profile_reload(const char *exe)
 {
     pthread_mutex_lock(&profile_request_lock);
-    snprintf(profile_request,sizeof(profile_request),"%s",exe?exe:"");
-    profile_request_kind=3;
+    profile_request_add(exe,3);
     pthread_mutex_unlock(&profile_request_lock);
 }
 /* W238: kernelbase's overlay closer reports MangoHud through this call ("<mangohud>", which no file
@@ -542,10 +621,30 @@ extern int pw_hw_overlay_exit_poll(void);
 extern void pw_hw_overlay_exit_result(const char *result);
 /* W261: and which program the overlay's cursor mode is for */
 extern void pw_hw_overlay_program(const char *exe,int load);
+extern void pw_hw_overlay_program_identity(const char *exe,int load,char *identity,size_t size);
 static char guest_program[64];
 const char *pw_hw_pad_program(void)
 {
     return guest_program;
+}
+/* XINPUT_GAME_DIR/<program, lower case>.xinput: the program reads the pad as XInput itself. 1 written, 0 there already,
+ * -1 not written. */
+static int xinput_game_mark(const char *program)
+{
+    char lower[64],path[192];
+    size_t i=0;
+    struct stat st;
+    for(;program && program[i] && i<sizeof(lower)-1;i++) lower[i]=(char)tolower((unsigned char)program[i]);
+    lower[i]=0;
+    if(!lower[0] || strchr(lower,'/') || snprintf(path,sizeof(path),"%s/%s.xinput",XINPUT_GAME_DIR,lower)>=(int)sizeof(path))
+        return -1;
+    if(!stat(path,&st)) return 0;
+    mkdir(XINPUT_GAME_DIR,0777);
+    FILE *file=fopen(path,"w");
+    int ok=file && fputs("odxinput 1\n",file)>=0;
+    if(file && fclose(file)) ok=0;
+    fprintf(stderr,"PWPAD xinput_game program=%s marked=%d errno=%d\n",program,ok,ok?0:errno);
+    return ok?1:-1;
 }
 void pw_wine_pad_profile(const char *exe,int load)
 {
@@ -631,15 +730,18 @@ void pw_wine_pad_profile(const char *exe,int load)
     if(exe && !strncmp(exe,"<overlay-result>",16)) {pw_hw_overlay_exit_result(exe+16);return;}
     const char *base=exe;
     for(const char *at=exe;at && *at;at++) if(*at=='\\' || *at=='/') base=at+1;
+    /* issue 386: a second game folder for an EXE makes it a shared launcher, before anything names it below */
+    if(load && base!=exe && hw_install_note(exe)) fprintf(stderr,"PWPAD %s runs from a second game folder: shared launcher\n",base);
     if(load && base!=exe) {extern void pw_hw_overlay_program_path(const char *path);pw_hw_overlay_program_path(exe);}
     if(load && base!=exe) padmap_from_folder(exe);  /* issue 278: before the profile request below reads padmaps */
-    pw_hw_overlay_program(base,load);
+    char key[HW_INSTALL_KEY_MAX];
+    pw_hw_overlay_program_identity(exe,load,key,sizeof(key));
     /* issue 284: the freeze report's program (the name only) */
     if(base && *base && load) snprintf(guest_program,sizeof(guest_program),"%s",base);
     else if(base && *base && !strcmp(guest_program,base)) guest_program[0]=0;  /* it ended: the desktop's freeze */
+    if(!key[0]) return; /* background hosts have no foreground profile to queue */
     pthread_mutex_lock(&profile_request_lock);
-    snprintf(profile_request,sizeof(profile_request),"%s",base?base:"");
-    profile_request_kind=load?1:2;
+    profile_request_add(key,load?1:2);
     pthread_mutex_unlock(&profile_request_lock);
 }
 static void profile_reset(uint32_t *previous)
@@ -652,26 +754,34 @@ static void profile_reset(uint32_t *previous)
     stick_keys_down=0;profile_buttons=0;profile_sticks=0;profile_sticks_named=0;profile_count=0;profile_active=0;profile_stick_mouse=0;profile_touchpad=0;profile_name[0]=0;
     rstick_mouse=0;rstick_speed=RSTICK_SPEED;rstick_deadzone=DEADZONE;rstick_fx=rstick_fy=0;  /* W248 */
 }
+static void profile_apply_one(uint32_t *previous,const char *name,int kind);
 static void profile_apply_request(uint32_t *previous)
 {
-    char name[96],file[256];int kind;
-    pthread_mutex_lock(&profile_request_lock);
-    kind=profile_request_kind;profile_request_kind=0;
-    snprintf(name,sizeof(name),"%s",profile_request);
-    pthread_mutex_unlock(&profile_request_lock);
+    for(;;) {
+        char name[HW_INSTALL_KEY_MAX];int kind;
+        pthread_mutex_lock(&profile_request_lock);
+        if(!profile_request_count) {pthread_mutex_unlock(&profile_request_lock);return;}
+        kind=profile_requests[0].kind;
+        snprintf(name,sizeof(name),"%s",profile_requests[0].name);
+        memmove(&profile_requests[0],&profile_requests[1],sizeof(profile_requests[0])*(PROFILE_REQUESTS-1));
+        profile_request_count--;
+        pthread_mutex_unlock(&profile_request_lock);
+        profile_apply_one(previous,name,kind);
+    }
+}
+static void profile_apply_one(uint32_t *previous,const char *name,int kind)
+{
     if(kind==1) {
-        snprintf(file,sizeof(file),"/data/wine-prefix/drive_c/orbis/padmaps/%s.ini",name);
-        FILE *ini=fopen(file,"r");
+        FILE *ini=padmap_open(name,NULL,0);
         if(!ini) {fprintf(stderr,"PWPAD guest profile=%s none, keeps %s\n",name,profile_name[0]?profile_name:"-");return;}
         fclose(ini);
-        profile_reset(previous);
+        profile_reset(previous);profile_restore_caps();
         pw_hw_pad_profile(name);
     } else if(kind==2 && profile_name[0] && !strcasecmp(name,profile_name)) {
-        profile_reset(previous);
+        profile_reset(previous);profile_restore_caps();
         fprintf(stderr,"PWPAD guest profile=%s cleared\n",name);
     } else if(kind==3) {  /* 04.36 */
-        snprintf(file,sizeof(file),"/data/wine-prefix/drive_c/orbis/padmaps/%s.ini",name);
-        FILE *ini=fopen(file,"r");
+        FILE *ini=padmap_open(name,NULL,0);
         if(ini) {
             fclose(ini);
             profile_reset(previous);
@@ -747,6 +857,7 @@ static int poll_controller(unsigned reads,uint32_t *previous,int *moved)
     int gaming=read_us && sceKernelGetProcessTime()-read_us<GAME_MODE_US,changed=0;
     if(gaming!=game_mode) {
         game_mode=gaming;
+        game_mode_since=sceKernelGetProcessTime();xinput_game_checked=0;
         fprintf(stderr,"PWPAD game_mode=%d\n",gaming);
         /* what the emulation holds is released, or it would stay down during the game */
         for(unsigned i=0;gaming && i<sizeof(pad_map)/sizeof(pad_map[0]);i++)
@@ -755,6 +866,12 @@ static int poll_controller(unsigned reads,uint32_t *previous,int *moved)
         /* the profile's button keys (05.23) and the stick keys its lines name go on in game mode (below), so they
          * stay held; the default WASD is released there (W181), below, and the game has the stick. Hardware 06.19:
          * Prince of Persia, which polls XInput, lost the WASD its Steam layout names for the left stick */
+    }
+    if(game_mode && !xinput_game_checked && sceKernelGetProcessTime()-game_mode_since>=XINPUT_GAME_US) {
+        char program[64];
+        xinput_game_checked=1;
+        snprintf(program,sizeof(program),"%s",guest_program[0]?guest_program:title_program);
+        xinput_game_mark(program);
     }
     if(hang_raw && (hang_taken || game_mode)) {extern void pw_hw_hang_input(int changed);pw_hw_hang_input(1);}
     int dx=(int)data.leftStick.x-128,dy=(int)data.leftStick.y-128;
@@ -879,14 +996,48 @@ static int poll_mouse(uint32_t *previous,int *moved)
     if(rel_x || rel_y) {push_relative(rel_x,rel_y,"usb");changed=1;}
     return changed;
 }
-static int poll_keyboard(uint16_t *held,unsigned *held_count,uint32_t *mods)
+static int poll_keyboard(uint16_t *held,uint8_t *held_steam,unsigned *held_count,uint32_t *mods,uint32_t *forwarded_mods)
 {
+    static unsigned steam_keyboard_probe_events;
+    static unsigned steam_keyboard_state_samples;
+    static unsigned steam_keyboard_polls;
+    const int trace=pw_trace_on();
+    if(trace) ++steam_keyboard_polls;
     OrbisKeyboardData data;memset(&data,0,sizeof(data));
-    if(keyboard_read(keyboard,&data)) return 0;
-    int changed=0;unsigned n=data.nkeys>32?32:(unsigned)data.nkeys;
+    const int read_rc=keyboard_read(keyboard,&data);
+    const int steam_active=pw_hw_steam_active();
+    if(read_rc) {
+        if(trace && steam_active && steam_keyboard_state_samples<20 &&
+           (!steam_keyboard_state_samples || steam_keyboard_polls%60==1)) {
+            fprintf(stderr,"PWSTEAM keyboard_state sample=%u active=1 read=error rc=%d\n",
+                    steam_keyboard_state_samples+1,read_rc);
+            ++steam_keyboard_state_samples;
+        }
+        return 0;
+    }
+    const unsigned raw_n=data.nkeys>32?32:data.nkeys>0?(unsigned)data.nkeys:0;
+    unsigned n=raw_n;
+    /* OpenOrbis's keyboard sample explicitly drops a trailing zero from keycodes. */
+    while(n && !data.keycodes[n-1]) --n;
+    if(trace && steam_active && steam_keyboard_state_samples<20 &&
+       (!steam_keyboard_state_samples || steam_keyboard_polls%60==1)) {
+        fprintf(stderr,"PWSTEAM keyboard_state sample=%u active=1 read=ok nkeys=%u keys=%u zero_tail=%u modifiers=%u\n",
+                steam_keyboard_state_samples+1,raw_n,n,raw_n-n,data.mods!=0);
+        ++steam_keyboard_state_samples;
+    }
+    int changed=0;
     for(unsigned bit=0;bit<8;bit++) {
-        uint32_t now=data.mods&(1u<<bit),before=*mods&(1u<<bit);
-        if(now!=before) {push(1,modifier_vk[bit],now!=0,"keyboard");changed=1;}
+        const uint32_t now=data.mods&(1u<<bit),forwarded=*forwarded_mods&(1u<<bit);
+        if(steam_active && forwarded) {
+            push(1,modifier_vk[bit],0,"keyboard");
+            *forwarded_mods&=~(1u<<bit);
+            changed=1;
+        } else if(!steam_active && now!=forwarded) {
+            push(1,modifier_vk[bit],now!=0,"keyboard");
+            if(now) *forwarded_mods|=1u<<bit;
+            else *forwarded_mods&=~(1u<<bit);
+            changed=1;
+        }
     }
     *mods=data.mods;
     /* W165: F12 (HID 0x45) shows or hides the sink's frame counter, as MangoHud's toggle, and
@@ -898,15 +1049,34 @@ static int poll_keyboard(uint16_t *held,unsigned *held_count,uint32_t *mods)
         unsigned j=0;while(j<n && data.keycodes[j]!=held[i]) ++j;
         uint32_t vk=hid_to_vk(held[i]);
         if(j==n && held[i]==HID_F12 && f12_taken) {f12_taken=0;continue;}
-        if(j==n && vk) {push(1,vk,0,"keyboard");changed=1;}
+        if(j==n && vk) {
+            if(held_steam[i]) pw_hw_steam_keyboard(vk,*mods,data.locks,0);
+            else push(1,vk,0,"keyboard");
+            changed=1;
+        }
     }
+    uint8_t next_steam[32]={0};
     for(unsigned j=0;j<n;j++) {  /* pressed */
         unsigned i=0;while(i<*held_count && held[i]!=data.keycodes[j]) ++i;
         uint32_t vk=hid_to_vk(data.keycodes[j]);
         if(i==*held_count && data.keycodes[j]==HID_F12 && pw_hw_fps_toggle()) f12_taken=1;
-        else if(i==*held_count && vk) {push(1,vk,1,"keyboard");changed=1;}
+        else if(i==*held_count && vk) {
+            next_steam[j]=(uint8_t)pw_hw_steam_keyboard(vk,data.mods,data.locks,1);
+            if(!next_steam[j]) push(1,vk,1,"keyboard");
+            if(trace && steam_keyboard_probe_events<16) {
+                fprintf(stderr,"PWSTEAM keyboard_probe event=%u active=%d mapped=1 routed=%d modifiers=%u\n",
+                        steam_keyboard_probe_events+1,steam_active,next_steam[j],data.mods!=0);
+                ++steam_keyboard_probe_events;
+            }
+            changed=1;
+        } else if(i==*held_count && trace && steam_active && steam_keyboard_probe_events<16) {
+            /* Report unmapped physical key activity without logging key values or typed text. */
+            fprintf(stderr,"PWSTEAM keyboard_probe event=%u active=1 mapped=0 routed=0 modifiers=%u\n",
+                    steam_keyboard_probe_events+1,data.mods!=0);
+            ++steam_keyboard_probe_events;
+        } else if(i<*held_count) next_steam[j]=held_steam[i];
     }
-    memcpy(held,data.keycodes,n*sizeof(*held));*held_count=n;
+    memcpy(held,data.keycodes,n*sizeof(*held));memcpy(held_steam,next_steam,n);*held_count=n;
     return changed;
 }
 /* Mouse and keyboard, opened by the input thread on its first poll (W031 showed that
@@ -1018,20 +1188,20 @@ void pw_wine_set_lightbar(unsigned int r,unsigned int g,unsigned int b)
 static void *poll_input(void *unused)
 {
     (void)unused;
-    uint32_t pad_buttons=0,mouse_buttons=0,mods=0;uint16_t held[32];unsigned held_count=0,reads=0;
+    uint32_t pad_buttons=0,mouse_buttons=0,mods=0,forwarded_mods=0;uint16_t held[32];uint8_t held_steam[32]={0};unsigned held_count=0,reads=0;
     for(;;) {
         int moved=0,changed=0;
         ++reads;
         /* W031 showed the USB modules do not disturb the controller: open them at once. */
         if(reads==1) open_usb_devices();
-        if(profile_request_kind) profile_apply_request(&pad_buttons);  /* W213: guest profiles */
+        if(profile_request_count) profile_apply_request(&pad_buttons);  /* W213: guest profiles */
         take_pointer();  /* 04.26: the stick and touchpad move from where the cursor is */
         if(pad>=0) changed|=poll_controller(reads,&pad_buttons,&moved);
         /* issue 283: the other signed-in users' pads, looked for about once a second */
         if(reads%USER_SCAN_READS==1) scan_users();
         if(extra_count) {extern unsigned pw_hw_overlay_input_options(void);poll_extra(pw_hw_overlay_input_options());}
         if(mouse>=0) changed|=poll_mouse(&mouse_buttons,&moved);
-        if(keyboard>=0) changed|=poll_keyboard(held,&held_count,&mods);
+        if(keyboard>=0) changed|=poll_keyboard(held,held_steam,&held_count,&mods,&forwarded_mods);
         if(moved) {flush_moves();pw_hw_cursor_moved();}  /* 04.26: relative motion, not the position */
         if(moved || changed) wake_all();
         {extern void pw_hw_hang_input(int changed);pw_hw_hang_input(moved || changed);}  /* issue 284 */

@@ -116,6 +116,8 @@ En 04.31, abrir GTA San Andreas (32 bits, DXVK) reinició la consola entera dos 
 
 Una mejora posterior sería una sola ventana de 32 bits por proceso, compartida por todos los dispositivos. Así los aciertos no dependerían del orden en que se abren los dispositivos. Es un cambio en las ventanas de direcciones de Crema y no forma parte de esta corrección.
 
+**Cambio posterior.** Crema tiene ahora [un solo dispositivo compartido por proceso](../tools/vk-h0/patch-crema-shared-device.py), así que todos los dispositivos tienen la misma ventana y el mismo `address32_hi`. El valor todavía puede variar entre ejecuciones del proceso de la consola, por lo que sigue en el UUID.
+
 ## 04.33: el agrupamiento de llamadas Vulkan de 32 bits nunca funcionó en el mundo de explorer
 
 El perfil de 04.30, recalculado con la frecuencia de TSC de la consola (1,594 GHz), pone cifras a las tres etapas del cuadro de Alan Wake durante el juego:

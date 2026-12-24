@@ -26,7 +26,7 @@ DOWNLOAD_STATUS = RESULTS / 'product-download-cache.json'
 BLOCKS = ('graphics', 'wine')
 # Repository files outside tools/vk-h0 that the graphics recipes read (patch-mangohud-orbis-metrics.py,
 # and project_brand.py imported by the patch scripts).
-GRAPHICS_REPOSITORY_INPUTS = ('platform/ps4/pw_telemetry.h', 'tools/project_brand.py')
+GRAPHICS_REPOSITORY_INPUTS = ('platform/ps4/pw_telemetry.h', 'platform/ps4/pw_perf_experiments.h', 'tools/project_brand.py')
 # Everything the Wine block's recipe reads besides the pinned sources: the complete host tree and its
 # closures, the staging declarations they select from, and the fixture, producer and packager of the prefix.
 WINE_RECIPE_INPUTS = ('tools/build-wine.py', 'tools/build-host-wine-closure.py', 'tools/build-host-wine-unix.py',
