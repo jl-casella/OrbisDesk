@@ -20,11 +20,14 @@ parser = argparse.ArgumentParser(); parser.add_argument('mesa', type=pathlib.Pat
 mesa = parser.parse_args().mesa
 marker = '/* OrbisDesk 07.63: fixed TF ring */'
 
+touched = set()
+
 def patch(rel, old, new):
     path = mesa / rel
     text = path.read_text()
-    if marker in text and new in text:
-        return
+    if new in text or (path not in touched and 'fixed TF ring */' in text):
+        return  # this run's own edit, or a file an earlier run patched
+    touched.add(path)
     if text.count(old) != 1:
         sys.exit('patch-mesa-ps4-tf-ring: unexpected context in %s: %s' % (rel, old[:60]))
     path.write_text(text.replace(old, new, 1))
@@ -96,3 +99,31 @@ patch(F, '''      const int64_t now = os_time_get_nano();
          }
       }
       if (done == last_done && trace == last_trace)''')
+
+# 07.64: when the fixed ring is mapped, RADV uses it as its factor ring too: VGT_TF_MEMORY_BASE in the
+# command stream and the ring descriptor the hull shaders write through both name it, so the factors are
+# written and read in the same place whichever address the hardware honours.
+marker = '/* OrbisDesk 07.64: RADV uses the fixed TF ring */'
+patch(F, '''static volatile const uint32_t *ps4_tf_ring; /* OrbisDesk 07.63: fixed TF ring */
+''', '''static volatile const uint32_t *ps4_tf_ring; /* OrbisDesk 07.63: fixed TF ring */
+uint64_t ac_ps4_tf_ring_va; ''' + marker + '''
+''')
+patch(F, '''      ps4_tf_ring = (volatile const uint32_t *)addr;
+      ps4_tf_ring_size = sizes[i];
+''', '''      ps4_tf_ring = (volatile const uint32_t *)addr;
+      ps4_tf_ring_size = sizes[i];
+      ac_ps4_tf_ring_va = (uint64_t)(uintptr_t)addr; ''' + marker + '''
+''')
+patch('src/amd/common/ac_cmdbuf_cp.c', '''   const uint64_t va = attr_ring_va + info->tess_offchip_ring_size;
+   uint32_t tf_ring_size = info->tess_factor_ring_size / 4;
+''', '''   extern uint64_t ac_ps4_tf_ring_va; ''' + marker + '''
+   const uint64_t va = ac_ps4_tf_ring_va && info->tess_factor_ring_size <= 0x20000
+                          ? ac_ps4_tf_ring_va : attr_ring_va + info->tess_offchip_ring_size;
+   uint32_t tf_ring_size = info->tess_factor_ring_size / 4;
+''')
+patch('src/amd/vulkan/radv_queue.c', '''   const uint64_t va = radv_buffer_get_va(bo) + offset;
+   const struct ac_buffer_state ac_state = {''', '''   extern uint64_t ac_ps4_tf_ring_va; ''' + marker + '''
+   const uint64_t va = ac_ps4_tf_ring_va && pdev->info.tess_factor_ring_size <= 0x20000 && offset &&
+                             offset == pdev->info.tess_offchip_ring_size && ring_size == pdev->info.tess_factor_ring_size
+                          ? ac_ps4_tf_ring_va : radv_buffer_get_va(bo) + offset;
+   const struct ac_buffer_state ac_state = {''')
