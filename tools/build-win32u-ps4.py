@@ -3979,6 +3979,9 @@ revise('dlls/win32u/window.c','''    case NtUserCallHwndParam_GetWindowRect:
 # input; that is a separate stall (the wrapper's present thread waits up to 30 s), not this. One cache for the
 # process behind a mutex, not thread-local: 768 more bytes of TLS in pop-wine-child.prx (the same win32u, loaded
 # with dlopen) stopped the separate-process child as its first thread started (06.78, run-0485/0486).
+# The mutex is only ever tried: every program of the title shares it, and a program's exit ends its other threads
+# wherever they are (tools/build-guest-hw.py), so a thread can end holding it. A caller that cannot take it asks the
+# server, as without the cache; a wait would hang every later GetProp in the title (tests/test_getprop_cache_host.py).
 revise('dlls/win32u/window.c','''/***********************************************************************
  *           NtUserGetProp   (win32u.@)
  *
@@ -4072,9 +4075,12 @@ HANDLE WINAPI NtUserGetProp( HWND hwnd, const WCHAR *str )
     if (full)
     {
         now = NtGetTickCount();
-        pthread_mutex_lock( &pw_prop_lock );
-        kept = pw_prop_find( full, str, generation, now, &ret );
-        pthread_mutex_unlock( &pw_prop_lock );
+        /* never wait for the lock: a thread ended while it held it leaves it taken for good */
+        if (!pthread_mutex_trylock( &pw_prop_lock ))
+        {
+            kept = pw_prop_find( full, str, generation, now, &ret );
+            pthread_mutex_unlock( &pw_prop_lock );
+        }
         if (kept) return (HANDLE)ret;
     }
 
@@ -4086,9 +4092,8 @@ HANDLE WINAPI NtUserGetProp( HWND hwnd, const WCHAR *str )
         if ((ok = !wine_server_call_err( req ))) ret = reply->data;
     }
     SERVER_END_REQ;
-    if (ok && full)
+    if (ok && full && !pthread_mutex_trylock( &pw_prop_lock ))
     {
-        pthread_mutex_lock( &pw_prop_lock );
         pw_prop_keep( full, str, ret, generation, now );
         pthread_mutex_unlock( &pw_prop_lock );
     }
