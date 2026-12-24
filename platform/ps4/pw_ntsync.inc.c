@@ -28,6 +28,33 @@
 #include <orbis/libkernel.h>
 #endif
 #include "pw_ntsync.h"
+#ifdef __ORBIS__
+#include "pw_cpu_diag.h"
+#define PW_CPU_DIAG(call) do {if(diag) call;} while(0)
+/* The CPU detail recorder lives in the operation trace object (pw_cpu_diag.inc.c, built by
+ * tools/build-wine-optrace.py), which only the hardware link has. Links without it (link-wine-boot.py)
+ * get these weak stand-ins: detail off, nothing recorded. The hardware link's strong definitions win. */
+__attribute__((weak)) int pw_cpu_diag_enabled(void) {return 0;}
+__attribute__((weak)) void pw_cpu_diag_lock_begin(void) {}
+__attribute__((weak)) void pw_cpu_diag_lock_masked(void) {}
+__attribute__((weak)) void pw_cpu_diag_lock_waiting(void) {}
+__attribute__((weak)) void pw_cpu_diag_lock_acquired(void) {}
+__attribute__((weak)) void pw_cpu_diag_lock_releasing(void) {}
+__attribute__((weak)) void pw_cpu_diag_lock_done(void) {}
+#else
+#define PW_CPU_DIAG(call) ((void)0)
+#endif
+
+/* OpenOrbis declares a four-byte once state; libkernel's pthread_once expects
+ * sixteen bytes. In 06.97 run-0271 Wine server startup faulted in that kernel
+ * call from pw_ntsync_lock; its state is adjacent to a live mutex handle. Use the
+ * existing four-byte Wine adapter for every use of both states, as Unix libs do. */
+#ifdef __ORBIS__
+extern int pw_wine_pthread_once( pthread_once_t *, void (*)(void) );
+#define PW_NTSYNC_ONCE pw_wine_pthread_once
+#else
+#define PW_NTSYNC_ONCE pthread_once
+#endif
 
 #define PW_MAX_WAIT 65   /* 64 objects and the alert */
 
@@ -106,7 +133,7 @@ static void pw_parker_key_init( void ) { pthread_key_create( &pw_parker_key, pw_
 static struct pw_thread *pw_thread_self( void )
 {
     struct pw_thread *self;
-    pthread_once( &pw_parker_once, pw_parker_key_init );
+    PW_NTSYNC_ONCE( &pw_parker_once, pw_parker_key_init );
     if ((self = pthread_getspecific( pw_parker_key ))) return self;
     if (!(self = calloc( 1, sizeof(*self) ))) return NULL;
     if (pw_parker_create( &self->parker )) { free( self ); return NULL; }
@@ -163,11 +190,21 @@ static unsigned int pw_lock_depth;
 
 static void pw_lock_init( void )
 {
-    pthread_mutexattr_t attr;
-    pthread_mutexattr_init( &attr );
-    pthread_mutexattr_settype( &attr, PTHREAD_MUTEX_RECURSIVE );
-    pthread_mutex_init( &pw_lock, &attr );
-    pthread_mutexattr_destroy( &attr );
+#ifdef __ORBIS__
+    /* SDK mutex attributes are four bytes, but libkernel stores an eight-byte
+     * opaque handle. A four-byte stack local overlaps the saved RBX in this
+     * function: run-0273 restored 0x1100000000 instead of the once-state pointer.
+     * Keep native pointer size/alignment while retaining the SDK call types. */
+    union { pthread_mutexattr_t sdk; void *kernel_handle; } storage = {0};
+    pthread_mutexattr_t *attr = &storage.sdk;
+#else
+    pthread_mutexattr_t storage;
+    pthread_mutexattr_t *attr = &storage;
+#endif
+    pthread_mutexattr_init( attr );
+    pthread_mutexattr_settype( attr, PTHREAD_MUTEX_RECURSIVE );
+    pthread_mutex_init( &pw_lock, attr );
+    pthread_mutexattr_destroy( attr );
 }
 
 /* 05.24 (The Lost Forest, W303 05.24 run-0026: "PWSERVER stuck ... req=29 rstage=1d03", the server inside select's
@@ -183,6 +220,8 @@ extern int pw_wine_pthread_sigmask( int how, const sigset_t *set, sigset_t *old 
 #define PW_LOCK_SIGMASK pthread_sigmask
 #endif
 static sigset_t pw_lock_saved_mask;
+#include "pw_sync_perf.inc.c"
+#include "pw_parallel_perf.inc.c"
 
 void pw_ntsync_lock( void )
 {
@@ -192,14 +231,24 @@ void pw_ntsync_lock( void )
     sigemptyset( &block );
     sigaddset( &block, SIGUSR1 );
     sigaddset( &block, SIGQUIT );
-    masked = !PW_LOCK_SIGMASK( SIG_BLOCK, &block, &previous );
-    pthread_once( &pw_lock_once, pw_lock_init );
-    pthread_mutex_lock( &pw_lock );
+#ifdef __ORBIS__
+    int diag=pw_cpu_diag_enabled();
+#endif
+    PW_CPU_DIAG(pw_cpu_diag_lock_begin());
+    masked = 0;
+    if (!(pw_sync_flags & PW_SYNC_DEFER)) masked = !PW_LOCK_SIGMASK( SIG_BLOCK, &block, &previous );
+    PW_CPU_DIAG(pw_cpu_diag_lock_masked());
+    PW_NTSYNC_ONCE( &pw_lock_once, pw_lock_init );
+    PW_CPU_DIAG(pw_cpu_diag_lock_waiting());
+    if (pw_sync_flags & PW_SYNC_ATOMIC) pw_sync_atomic_enter(pw_sync_cookie());
+    else pthread_mutex_lock( &pw_lock );
+    PW_CPU_DIAG(pw_cpu_diag_lock_acquired());
     if (!pw_lock_depth++)
     {
         pw_lock_owner = pthread_self();
+        pw_parallel_writer_enter();
         if (masked) pw_lock_saved_mask = previous;
-        else PW_LOCK_SIGMASK( SIG_BLOCK, NULL, &pw_lock_saved_mask );   /* nothing to restore but the current mask */
+        else if (!(pw_sync_flags & PW_SYNC_DEFER)) PW_LOCK_SIGMASK( SIG_BLOCK, NULL, &pw_lock_saved_mask );   /* nothing to restore but the current mask */
     }
 }
 
@@ -208,9 +257,18 @@ void pw_ntsync_unlock( void )
     sigset_t restore;
     int outermost = !--pw_lock_depth;
 
-    if (outermost) restore = pw_lock_saved_mask;
-    pthread_mutex_unlock( &pw_lock );
-    if (outermost) PW_LOCK_SIGMASK( SIG_SETMASK, &restore, NULL );
+#ifdef __ORBIS__
+    int diag=pw_cpu_diag_enabled();
+#endif
+    unsigned deferred=0;
+    if (outermost && !(pw_sync_flags & PW_SYNC_DEFER)) restore = pw_lock_saved_mask;
+    PW_CPU_DIAG(pw_cpu_diag_lock_releasing());
+    if(outermost)pw_parallel_writer_leave();
+    if (pw_sync_flags & PW_SYNC_ATOMIC) {if (outermost) deferred=pw_sync_atomic_leave();}
+    else pthread_mutex_unlock( &pw_lock );
+    if (outermost && !(pw_sync_flags & PW_SYNC_DEFER)) PW_LOCK_SIGMASK( SIG_SETMASK, &restore, NULL );
+    pw_sync_redeliver(deferred);
+    PW_CPU_DIAG(pw_cpu_diag_lock_done());
 }
 
 int pw_ntsync_is_id( int fd )
@@ -338,6 +396,8 @@ static int pw_acquire( struct pw_obj *obj, unsigned int owner )
     return abandoned;
 }
 
+#include "pw_parallel_objects.inc.c"
+
 /* grants the wait if it can be satisfied now; lock held */
 static int pw_try_satisfy( struct pw_wait *wait )
 {
@@ -433,6 +493,7 @@ static int pw_wait_objs( struct ntsync_wait_args *args, int all )
     int infinite = args->timeout == ~(pw_ntsync_u64)0, ret = 0;
 
     if (args->count > PW_MAX_WAIT - 1 || (args->count && !ids)) { errno = EINVAL; return -1; }
+    if(pw_parallel_wait(args,&ret))return ret;
     memset( &wait, 0, sizeof(wait) );
     wait.owner = args->owner;
     wait.count = args->count;
@@ -571,6 +632,7 @@ static int pw_ioctl( int id, unsigned long request, void *arg, int client )
         return -1;
     }
 
+    if(client&&pw_parallel_ioctl(id,request,arg,&ret))return ret;
     pw_ntsync_lock();
     if (!(obj = pw_get( id ))) { pw_ntsync_unlock(); errno = EBADF; return -1; }
     if (client && obj->server_waiters &&
@@ -790,7 +852,7 @@ void pw_ntsync_thread_exit( unsigned int tid )
             pthread_mutex_unlock( &pw_lock );
         }
     }
-    pthread_once( &pw_parker_once, pw_parker_key_init );
+    PW_NTSYNC_ONCE( &pw_parker_once, pw_parker_key_init );
     if ((self = pthread_getspecific( pw_parker_key )) && (wait = self->wait))
     {
         self->wait = NULL;
@@ -900,6 +962,8 @@ static void pw_report_stages( void )
 void pw_ntsync_report( void )
 {
     pw_ntsync_lock();
+    if(pw_parallel_trace)fprintf(stderr,"PWPARALLELWORK version=1 flags=%u hits=%llu fallback=%llu\n",pw_parallel_settings,
+        __atomic_load_n(&pw_parallel_hits,__ATOMIC_RELAXED),__atomic_load_n(&pw_parallel_misses,__ATOMIC_RELAXED));
     fprintf( stderr, "PWSYNC objects live=%u peak=%u creates=%llu waits=%llu fast=%llu sleeps=%llu wakes=%llu "
              "timeouts=%llu fallbacks=%llu server_ops=%llu exit_waits=%llu exit_grants=%llu exit_unlocks=%llu\n",
              pw_live, pw_peak, pw_stats.creates, pw_stats.waits, pw_stats.fast_waits, pw_stats.sleeps, pw_stats.wakes,

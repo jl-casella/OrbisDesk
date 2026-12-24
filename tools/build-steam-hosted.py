@@ -12,9 +12,11 @@ What differs from the standalone build, for living in Wine's ELF:
     (native/steam/orbis/orbis_net_fix.h);
   - clock_gettime/clock_getres renamed in the Steam objects only (objcopy --redefine-sym) to
     native/steam/orbis/orbis_clock.c's pw_steam_* (a global --wrap would also turn Wine's and Mesa's);
-  - every defined symbol made local except the seven OrbisDesk calls: pw_hw_steam_open,
+  - every defined symbol made local except the OrbisDesk calls: pw_hw_steam_open,
     pw_hw_steam_draw, pw_hw_steam_pad, pw_hw_steam_active, and pw_hw_steam_online and
-    pw_hw_steam_online_end (an Online game's shortcut, tile or steam://run, native/hw_pad.c), and pw_hw_steam_apply_pending (05.84: a launch mode the overlay kept).
+    pw_hw_steam_online_end (an Online game's shortcut, tile or steam://run, native/hw_pad.c),
+    pw_hw_steam_keyboard (the connected keyboard, native/hw_pad.c), and pw_hw_steam_apply_pending
+    (05.84: a launch mode the overlay kept).
     Nothing else can clash with Wine's.
 Then every symbol the object still needs must be defined or imported by the newest
 build/wine-hardware-w*/wine.elf, or be one of S2's console-proven imports (NEW_IMPORTS).
@@ -62,14 +64,14 @@ BACKEND=['proto_wire','auth_messages','cm_messages','json','token_claims','http_
          # so the native client can reconcile the installed game's saves with the signed-in account.
          'cloud_messages','cloud_mapping','cloud_sync','steam_cloud_runner']
 EXPORTS=['pw_hw_steam_open','pw_hw_steam_draw','pw_hw_steam_pad','pw_hw_steam_active','pw_hw_steam_online',
-         'pw_hw_steam_online_end','pw_hw_steam_apply_pending','pw_steam_layout_fetch','pw_steam_layout_app']  # 05.84: the overlay's kept launch mode; issue 278: KEY MAPPING's Steam layouts
+         'pw_hw_steam_online_end','pw_hw_steam_keyboard','pw_hw_steam_apply_pending','pw_steam_layout_fetch','pw_steam_layout_app']  # 05.84: the overlay's kept launch mode; issue 278: KEY MAPPING's Steam layouts
 # what the object may need that Wine's ELF doesn't have yet: the S2 imports the standalone title proved
 # on the console (docs/STEAM_S2.md), and OrbisDesk's optional ROOT accessor (weak)
 NEW_IMPORTS={'sceNetRecv','sceNetResolverAbort','sceNetGetDnsInfo','__pthread_cleanup_push_imp',
              '__pthread_cleanup_pop_imp','pthread_equal','pw_hw_root_mode','pw_hw_steam_exe_running',
              # Steam Big Picture and release version accessors (native/wine_hardware.c, native/hw_overlay.c), weak
              'pw_hw_bigpicture_boot','pw_hw_bigpicture_ready','pw_hw_restart_mode','pw_hw_close_title',
-             'pw_hw_open_programs','pw_hw_app_version','pw_hw_share_steam','pw_hw_steam_modes','pw_hw_steam_mode_take',
+             'pw_hw_open_programs','pw_hw_app_version','pw_hw_dev_build','pw_hw_share_steam','pw_hw_steam_modes','pw_hw_steam_mode_take',
              # PS4 Home-screen tiles (native/home_link_manager.c in OrbisDesk's ELF, docs/HOME_TILES.md), weak
              'pw_home_link_available','pw_home_link_lookup','pw_home_link_create','pw_home_link_remove','pw_home_link_create_icon'}
 sha=lambda p:hashlib.sha256(p.read_bytes()).hexdigest()
@@ -100,9 +102,47 @@ def run(command,cwd=work):
         subprocess.run(list(map(str,command)),cwd=cwd,env=env,stdout=log,stderr=subprocess.STDOUT,check=True)
 
 src=work/'playden/src'
-for part in ('steam','platform','library'):shutil.copytree(PLAYDEN/'src'/part,src/part)
+for part in ('steam','platform','library','installs'):shutil.copytree(PLAYDEN/'src'/part,src/part)
 for patch in sorted((ROOT/'native/steam/patches').glob('*.patch')):run(['patch','--fuzz=0','-p1','-i',patch],cwd=work/'playden')
-(work/'third_party').mkdir();shutil.copyfile(STB[0],work/'third_party/stb_image.h')
+# the Epic Games Store protocol: newer Playden files kept in native/epic/playden (SOURCE.md), on this Playden copy
+EPIC_PROTOCOL=['client_config','http','hash','auth','api',
+               # its installer (stage 2): manifests, chunks, the install plan and journal
+               'manifest','chunk','chunk_fetch','plan_file','path_rules','update_diff','language_tags','installer']
+shutil.copytree(ROOT/'native/epic/playden/epic',src/'epic')
+shutil.copyfile(ROOT/'native/epic/playden/platform/secret.h',src/'platform/secret.h')
+# an update put in place (stage 4): Playden's stores/epic_update, with OrbisDesk's record (native/epic/playden/stores)
+shutil.copytree(ROOT/'native/epic/playden/stores',src/'stores')
+# stand-ins for the two Playden headers the installer needs that this Playden copy doesn't have (native/epic/shim)
+shutil.copyfile(ROOT/'native/epic/shim/epic/session.h',src/'epic/session.h')
+shutil.copyfile(ROOT/'native/epic/shim/platform/owned_heap.h',src/'platform/owned_heap.h')
+# the GOG protocol and installer: newer Playden files kept in native/gog/playden (SOURCE.md), with OrbisDesk stand-ins
+# for the two Playden headers they include that this Playden copy doesn't have (native/gog/shim)
+GOG_PROTOCOL=['api','auth','chunk_fetch','content','dependencies','depot_reader','hash','http','inflate','info_file',
+              'installer','install_script','languages','manifest_v1','path_rules','plan_file','update_diff','user']
+shutil.copytree(ROOT/'native/gog/playden/gog',src/'gog')
+shutil.copyfile(ROOT/'native/gog/shim/gog/session.h',src/'gog/session.h')
+shutil.copyfile(ROOT/'native/gog/shim/stores/game_details.h',src/'stores/game_details.h')
+# an update put in place: Playden's stores/gog_update, with OrbisDesk's record (native/gog/playden/stores)
+for name in ('gog_update.h','gog_update.cpp'):shutil.copyfile(ROOT/'native/gog/playden/stores'/name,src/'stores'/name)
+# the phone sign-in page's web server and GOG relay (native/gog/gog_signin.h), with the page as a C++ string
+GOG_WEB=['http','router','server','gog_relay']
+shutil.copytree(ROOT/'native/gog/playden/web',src/'web',ignore=shutil.ignore_patterns('page'))
+page=(ROOT/'native/gog/playden/web/page/gog.html').read_text()
+if ')ODPAGE"' in page:raise SystemExit('gog.html holds the raw string delimiter')
+(src/'web/gog_page.inc').write_text('constexpr char kGogPage[] = R"ODPAGE('+page+')ODPAGE";\n')
+# Rockstar and other publisher launch support: GPL publisher runtime sources from the separately pinned
+# Playden revision, kept in native/steam/playden-publisher (SOURCE.md). The closed publisher pack is not
+# part of the OrbisDesk source or package; runtime code accepts only the official URL and pinned hashes.
+PUBLISHER=ROOT/'native/steam/playden-publisher'
+(src/'runtime').mkdir(parents=True,exist_ok=True)
+for name in ('publisher_account.cpp','publisher_account.h','publisher_manifest.cpp','publisher_manifest.h',
+             'publisher_pack.cpp','publisher_pack.h','publisher_pack_install.cpp','publisher_pack_install.h',
+             'publisher_runtime.cpp','publisher_runtime.h','publisher_stage.cpp','publisher_stage.h',
+             'tzst_archive.cpp','tzst_archive.h','phone_relay.cpp','phone_relay.h'):
+    shutil.copyfile(PUBLISHER/'runtime'/name,src/'runtime'/name)
+LZMA=PUBLISHER/'third_party/lzma-sdk'
+shutil.copytree(LZMA,work/'third_party/lzma-sdk')
+shutil.copyfile(STB[0],work/'third_party/stb_image.h')
 shutil.copyfile(STBTT[0],work/'third_party/stb_truetype.h')
 shutil.copyfile(STBIW[0],work/'third_party/stb_image_write.h')
 
@@ -116,7 +156,8 @@ target=['--target=x86_64-pc-freebsd12-elf','-D__ORBIS__','-fPIC','-funwind-table
 include=['-D_GNU_SOURCE','-D__PS4__','-D__OPENORBIS__','-D__BSD_VISIBLE','-D_BSD_SOURCE','-isysroot',SDK,
          '-isystem',VK/'sysroot/libc-overlay-wine',
          '-isystem',SDK/'include','-I',src,'-I',PLAYDEN_PS4/'src','-I',PLAYDEN_PS4/'third_party/miniz',
-         '-I',deps/'include','-I',work/'third_party','-I',QRDIR,'-I',ROOT/'native/steam']
+         '-I',deps/'include','-I',work/'third_party','-I',work/'third_party/lzma-sdk','-I',QRDIR,
+         '-I',ROOT/'native/steam','-I',ROOT/'native/epic','-I',ROOT/'native/gog']
 cc=['clang',*target,*include]
 cxx=['clang++-19',*target,'-nostdinc++','-isystem',VK/'sysroot/include/c++/v1',*include,'-std=c++17','-D_DEFAULT_SOURCE',
      '-DPLAYDEN_PLATFORM_PS5=1','-include',ROOT/'native/steam/orbis/orbis_net_fix.h']
@@ -126,14 +167,40 @@ def compile(compiler,source,name=None,strict=False,extra=()):
     run([*compiler,*extra,*(['-Wall','-Wextra','-Werror'] if strict else ['-w']),'-c',source,'-o',obj]);objects.append(obj)
 for name in BACKEND:compile(cxx,src/'steam/backend'/(name+'.cpp'))
 compile(cxx,src/'library/store.cpp')
-compile(cxx,ROOT/'native/steam/orbis/storage_none.cpp')
+# stat/fstat/lstat through the kernel's own struct stat (native/epic/shim/ps4_stat.h: the SDK's is not the kernel's)
+PS4_STAT=ROOT/'native/epic/shim/ps4_stat.h'
+for name in EPIC_PROTOCOL:compile(cxx,src/'epic'/(name+'.cpp'),name='epic_'+name,extra=('-include',PS4_STAT))
+for name in GOG_PROTOCOL:compile(cxx,src/'gog'/(name+'.cpp'),name='gog_'+name,extra=('-include',PS4_STAT))
+compile(cxx,src/'installs/install_record.cpp',name='playden_install_record',extra=('-include',PS4_STAT))
+compile(cxx,src/'stores/epic_update.cpp',name='epic_update',extra=('-include',PS4_STAT))
+compile(cxx,src/'stores/gog_update.cpp',name='gog_update',extra=('-include',PS4_STAT))
+compile(cxx,ROOT/'native/epic/shim/ps4_stat.cpp',strict=True)
+for name in ('epic_session','epic_library','epic_account','epic_install','epic_launch','epic_details'):compile(cxx,ROOT/'native/epic'/(name+'.cpp'),strict=True)
+for name in GOG_WEB:compile(cxx,src/'web'/(name+'.cpp'),name='web_'+name)
+for name in ('gog_session','gog_library','gog_account','gog_signin','gog_install','gog_redist','gog_details'):
+    compile(cxx,ROOT/'native/gog'/(name+'.cpp'),strict=True,extra=('-include',PS4_STAT))
+# OrbisDesk's own sources use the PS4 kernel's struct stat rather than the SDK's layout.
+STAT_FIX=('-include',ROOT/'native/steam/orbis/orbis_stat_fix.h')
+# Publisher accounts use Playden's file-backed Storage API. Compile the pinned Steam host's real
+# implementation, rather than the standalone title's no-storage stub.
+compile(cxx,src/'platform/storage.cpp',strict=True,extra=STAT_FIX)
+compile(cxx,PLAYDEN_PS4/'src/platform/effective_uid.cpp',strict=True)
+# Publisher pack verification, safe staging, Social Club's installer reader and phone relay.
+for name in ('publisher_account','publisher_manifest','publisher_pack','publisher_pack_install',
+             'publisher_runtime','publisher_stage','tzst_archive','phone_relay'):
+    compile(cxx,src/'runtime'/(name+'.cpp'),name='publisher_'+name,
+            extra=STAT_FIX if name not in ('tzst_archive','phone_relay') else ())
+compile(cxx,ROOT/'native/steam/rockstar_support.cpp',name='rockstar_support',strict=True,extra=STAT_FIX)
+for name in ('7zArcIn','7zBuf','7zCrc','7zCrcOpt','7zStream','7zDec','Bcj2','Bra86'):
+    extra=('-I',LZMA)
+    if name == '7zDec': extra+=('-DZ7_NO_METHODS_FILTERS','-DZ7_NO_METHOD_LZMA2')
+    compile(cc,LZMA/(name+'.c'),name='publisher_'+name,extra=extra)
 compile(cc,QRDIR/'qrcodegen.c')
 compile(cc,ROOT/'native/steam/steam_tls.c',strict=True)
 compile(cc,ROOT/'native/steam/steam_ui.c',strict=True)
 compile(cc,ROOT/'native/steam/steam_draw.c',strict=True)
 # OrbisDesk's own sources too: the SDK's struct stat is not the kernel's, so st_size and st_mtime read other fields
 # (native/steam/orbis/orbis_stat_fix.h). The file-type tests come out the same either way.
-STAT_FIX=('-include',ROOT/'native/steam/orbis/orbis_stat_fix.h')
 for name in ('steam_session','steam_install','steam_storage','steam_shortcut','steam_emu','steam_bp','steam_covers','steam_nonsteam','steam_client'):
     compile(cxx,ROOT/'native/steam'/(name+'.cpp'),strict=True,
             extra=STAT_FIX+(('-Wframe-larger-than=32768',) if name=='steam_storage' else ()))
@@ -370,7 +437,12 @@ def shortcut(target,description,directory):
 desktop=work/'prefix/users/orbis/Desktop';desktop.mkdir(parents=True)
 (desktop/'Open Steam Client.lnk').write_bytes(shortcut('C:\\orbis\\steam-open.exe','Open Steam Client','C:\\orbis'))
 
-sources=['native/steam/steam_client.cpp','native/steam/steam_storage_ui.inc.cpp','native/steam/steam_bigpicture.inc.cpp','native/steam/steam_layouts.inc.cpp','native/steam/steam_input_padmap.h',
+sources=[*sorted(str(p.relative_to(ROOT)) for p in (ROOT/'native/epic').rglob('*') if p.is_file()),
+         *sorted(str(p.relative_to(ROOT)) for p in (ROOT/'native/gog').rglob('*') if p.is_file()),
+         *sorted(str(p.relative_to(ROOT)) for p in (ROOT/'native/steam/playden-publisher').rglob('*') if p.is_file()),
+         'tools/build-steam-hosted.py',
+         'native/steam/steam_client.cpp','native/steam/steam_storage_ui.inc.cpp','native/steam/steam_bigpicture.inc.cpp','native/steam/steam_layouts.inc.cpp','native/steam/steam_input_padmap.h',
+         'native/steam/rockstar_support.cpp','native/steam/rockstar_support.h',
          'native/steam/steam_bigpicture_state.inc.cpp','native/steam/steam_library_cache.inc.cpp','native/steam/steam_bp.cpp','native/steam/steam_bp.h',
          'native/steam/steam_covers.cpp','native/steam/steam_covers.h','native/steam/steam_nonsteam.cpp',
          'native/steam/steam_nonsteam.h','native/steam/steam_nonsteam_ui.inc.cpp','native/steam/steam_draw.c','native/steam/steam_draw.h',
@@ -385,6 +457,7 @@ sources=['native/steam/steam_client.cpp','native/steam/steam_storage_ui.inc.cpp'
          'native/ubisoft/uplay_r1.c','native/ubisoft/uplay_r1.def']
 manifest={'build':BUILD,'object':str(out.relative_to(ROOT)),'object_sha256':sha(out),'exports':EXPORTS,
     'checked_against':str(wine.relative_to(ROOT)),'new_imports':new,'playden_revision':REVISION,
+    'playden_publisher_revision':'d5acf7fa5f7746fcc0612892a172838c2bd65aee',
     'playden_ps4_steam_host_revision':PLAYDEN_PS4_REVISION,
     'patches':{p.name:sha(p) for p in sorted((ROOT/'native/steam/patches').glob('*.patch'))},
     'playden_ps4_patches':{p.name:sha(p) for p in sorted((ROOT/'native/steam/patches-playden-ps4').glob('*.patch'))},

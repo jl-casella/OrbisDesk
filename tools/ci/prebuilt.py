@@ -6,8 +6,11 @@ the release tag and the SHA-256/size of the sealed manifest and of every payload
 places an asset in .deps/product-cache/<block> only when the lock's key equals the key it computed and
 every hash matches; product_cache.restore then verifies the bundle exactly as for an actions/cache hit.
 Anything else (no entry, other key, download error, hash mismatch) leaves the block to be built.
+`cleanup` removes old published blocks that no current lock names; it only lists them without --delete.
 """
 import argparse
+import base64
+from datetime import datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
@@ -23,6 +26,10 @@ LOCK = ROOT / 'prebuilt-blocks.lock.json'
 ASSETS = RESULTS / 'prebuilt'
 PART_BYTES = 1900 * 1024 * 1024   # GitHub limits each release asset to 2 GiB
 HEX64 = re.compile(r'[0-9a-f]{64}')
+# The only releases and tags `cleanup` may touch: exactly the form that `publish` creates.
+BLOCK_TAG = re.compile(r'prebuilt-(?:' + '|'.join(product_cache.BLOCKS) + r')-[0-9a-f]{16}-[0-9]+')
+# As long as the workflow keeps its lock fragments: until then the lock of a new block can still be proposed.
+CLEANUP_MIN_AGE = timedelta(days=7)
 ASSET_NAME = re.compile(r'(graphics|wine)-[0-9a-f]{16}\.(manifest\.json|payload\.tar\.gz\.part[0-9]{3})')
 
 
@@ -59,7 +66,11 @@ def load_lock(path=None):
     path = path or LOCK
     if not path.is_file():
         return empty_lock()
-    lock = json.loads(path.read_text())
+    return parse_lock(path.read_text())
+
+
+def parse_lock(text):
+    lock = json.loads(text)
     if lock.get('schema_version') != 1 or not isinstance(lock.get('blocks'), dict):
         raise ValueError('Unsupported prebuilt lock')
     for block, entry in lock['blocks'].items():
@@ -218,6 +229,99 @@ def publish(block):
     print(release['html_url'], flush=True)
 
 
+def api_list(endpoint):
+    """Every item of a paginated listing; a page that fails or is not a list fails the whole listing."""
+    pages = json.loads(subprocess.check_output(['gh', 'api', '--paginate', '--slurp', endpoint], text=True))
+    if not isinstance(pages, list) or not pages or not all(isinstance(page, list) for page in pages):
+        raise ValueError('Unexpected GitHub listing: ' + endpoint)
+    return [item for page in pages for item in page]
+
+
+def api_delete(endpoint):
+    subprocess.run(['gh', 'api', '--method', 'DELETE', endpoint], check=True, stdout=subprocess.DEVNULL)
+
+
+def locked_tags(repository, commit, required):
+    """Tags named by the lock at `commit`. Only a complete root tree proves that a commit has no lock (a PR
+    branch older than the lock); any other doubt raises."""
+    tree = api(f'repos/{repository}/git/trees/{commit}')
+    if tree['truncated']:
+        raise ValueError('Incomplete tree of ' + commit)
+    blobs = [item['sha'] for item in tree['tree'] if item['path'] == LOCK.name]
+    if not blobs:
+        if required:
+            raise ValueError(f'{LOCK.name} is missing at {commit}')
+        return set()
+    blob = api(f'repos/{repository}/git/blobs/{blobs[0]}')
+    if blob['encoding'] != 'base64':
+        raise ValueError('Unexpected lock encoding at ' + commit)
+    return {entry['tag'] for entry in parse_lock(base64.b64decode(blob['content']).decode())['blocks'].values()}
+
+
+def tags_in_use(repository):
+    """{tag: [where it is named]} over open PRs, prebuilt-lock/* branches, dev and main.
+
+    In the order a lock travels, so that one merged while this runs is still seen in one of them."""
+    used = {}
+
+    def add(place, commit, required=False):
+        try:
+            tags = locked_tags(repository, commit, required)
+        except (ValueError, KeyError, TypeError, AttributeError) as exc:
+            raise ValueError(f'Cannot read the prebuilt lock of {place}: {exc!r}') from exc
+        for tag in tags:
+            used.setdefault(tag, []).append(place)
+
+    for pull in api_list(f'repos/{repository}/pulls?state=open&per_page=100'):
+        add(f'PR {pull["number"]}', pull['head']['sha'])
+    for ref in api_list(f'repos/{repository}/git/matching-refs/heads/prebuilt-lock/?per_page=100'):
+        add(ref['ref'].removeprefix('refs/heads/'), ref['object']['sha'], required=True)
+    for branch in ('dev', 'main'):
+        add(branch, api(f'repos/{repository}/git/ref/heads/{branch}')['object']['sha'], required=True)
+    return used
+
+
+def cleanup(repository, delete=False, now=None):
+    """Delete the published blocks that no lock in use names and that are older than CLEANUP_MIN_AGE.
+
+    Everything is read before the first deletion, and any read error propagates: nothing is deleted then."""
+    if not re.fullmatch(r'[\w.-]+/[\w.-]+', repository):
+        raise ValueError('Invalid repository: ' + repository)
+    now = now or datetime.now(timezone.utc)
+    releases = [release for release in api_list(f'repos/{repository}/releases?per_page=100')
+                if BLOCK_TAG.fullmatch(release['tag_name'])]
+    used = tags_in_use(repository)
+    unused = []
+    for release in sorted(releases, key=lambda item: item['tag_name']):
+        tag = release['tag_name']
+        if tag in used:
+            reason = 'named by ' + ', '.join(used[tag])
+        elif release['draft']:
+            # Being uploaded, or left by a failed publication. A draft has no publication date, and
+            # created_at is its commit's date, so its age is unknown.
+            reason = 'draft'
+        else:
+            # published_at, not created_at: the latter is the date of the commit, which can be much older.
+            age = now - datetime.fromisoformat(release['published_at'].replace('Z', '+00:00'))
+            if age >= CLEANUP_MIN_AGE:
+                unused.append((release['id'], tag))
+                print(f'unused {tag} (published {age.days} days ago)', flush=True)
+                continue
+            reason = f'published {age.days} days ago, minimum {CLEANUP_MIN_AGE.days}'
+        print(f'keep   {tag} ({reason})', flush=True)
+    if not delete:
+        print(f'Dry run: {len(unused)} of {len(releases)} prebuilt releases would be deleted.', flush=True)
+        return [tag for _, tag in unused]
+    for identifier, tag in unused:
+        # The release first: deleting its tag first would turn it into a draft.
+        api_delete(f'repos/{repository}/releases/{identifier}')
+        print('deleted release ' + tag, flush=True)
+        api_delete(f'repos/{repository}/git/refs/tags/{tag}')
+        print('deleted tag     ' + tag, flush=True)
+    print(f'Deleted {len(unused)} of {len(releases)} prebuilt releases.', flush=True)
+    return [tag for _, tag in unused]
+
+
 def merge(fragments, lock_path=None):
     lock_path = lock_path or LOCK
     lock = load_lock(lock_path)
@@ -239,7 +343,7 @@ def plan(block, force=False):
     return needed
 
 
-if __name__ == '__main__':
+def main(argv=None):
     parser = argparse.ArgumentParser()
     commands = parser.add_subparsers(dest='action', required=True)
     planned = commands.add_parser('plan')
@@ -249,10 +353,20 @@ if __name__ == '__main__':
     published.add_argument('--block', choices=product_cache.BLOCKS, required=True)
     merged = commands.add_parser('merge')
     merged.add_argument('fragments', nargs='+')
-    args = parser.parse_args()
+    cleaned = commands.add_parser('cleanup')
+    cleaned.add_argument('--repository', default=os.environ.get('GITHUB_REPOSITORY', ''),
+                         help='owner/name (default: GITHUB_REPOSITORY)')
+    cleaned.add_argument('--delete', action='store_true', help='delete them; without it they are only listed')
+    args = parser.parse_args(argv)
     if args.action == 'plan':
         plan(args.block, args.force)
     elif args.action == 'publish':
         publish(args.block)
+    elif args.action == 'cleanup':
+        cleanup(args.repository, args.delete)
     else:
         merge(args.fragments)
+
+
+if __name__ == '__main__':
+    main()

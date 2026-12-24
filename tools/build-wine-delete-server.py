@@ -391,6 +391,31 @@ for old,new in (
      '''        if (thread != current) stop_thread( thread );
         else if (flags) set_thread_context( thread, &contexts[CTX_NATIVE], flags );
         if (thread != current && !thread->context) set_error( STATUS_UNSUCCESSFUL );  /* OrbisDesk W186 */'''),
+    # 07.49 (GTA IV error 17; pipetest on 07.48, run-0918/0919): a system APC (APC_ASYNC_IO, the completion of an
+    # overlapped read) for a thread outside a server wait is announced with SIGUSR1, and in a separate process
+    # (pop_wine_child) that signal never arrives, so queue_apc returned 0 and the completion was dropped: the server
+    # had taken the pipe message and set the OVERLAPPED event, but the data and status never reached the program.
+    # Playden's Launcher.exe then saw its read "incomplete" after the event and closed its pipe. The APC is kept
+    # queued instead; the thread runs it at its next server call (its wait for that event), as a suspend already does.
+    ('''        if (queue == &thread->system_apc && list_empty( queue ) && !is_in_apc_wait( thread ))
+        {
+            if (!send_thread_signal( thread, SIGUSR1 )) return 0;
+        }''',
+     '''        if (queue == &thread->system_apc && list_empty( queue ) && !is_in_apc_wait( thread ))
+        {
+#ifdef __ORBIS__
+            if (!send_thread_signal( thread, SIGUSR1 ))
+            {
+                /* OrbisDesk 07.49: kept for the thread's next server call (tools/build-wine-delete-server.py) */
+                static unsigned int pw_apc_kept;
+                if (++pw_apc_kept <= 16 || !(pw_apc_kept & 1023))
+                    fprintf( stderr, "PWAPC system APC type=%d kept for thread %04x's next server call (%u)\\n",
+                             apc->call.type, thread->id, pw_apc_kept );
+            }
+#else
+            if (!send_thread_signal( thread, SIGUSR1 )) return 0;
+#endif
+        }'''),
     # W278 (W276: SetThreadAffinityMask failed with ENOSYS, "can't map error Function not implemented"): the SDK's
     # sched_setaffinity is Linux's; a thread's cores are set through libkernel (platform/ps4/pw_wine_threads.c)
     ('''int set_thread_affinity( struct thread *thread, affinity_t affinity )

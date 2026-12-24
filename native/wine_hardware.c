@@ -31,6 +31,14 @@
 #include "pw_wine_context.h"
 #include "pw_wine_net.h"
 #include "pw_trace.h"
+#include "hw_perf_experiments.h"
+#include "hw_cs_experiments.h"
+#include "../platform/ps4/pw_sync_perf.h"
+#include "../platform/ps4/pw_parallel_perf.h"
+#include "hw_cpu_profile.h"
+#include "hw_perf_benchmark.h"
+#include "hw_parallel_benchmark.h"
+#include "hw_cs_benchmark.h"
 #include "pop_loader_spawn.h"
 #include "hw_gpu_env.h"  /* 05.09: RADV/ACO/DXVK switches without a rebuild */
 #include "hw_dxvk_defaults.h"  /* 05.18: DXVK options for every program in the title */
@@ -43,7 +51,7 @@
 /* the release name shown next to the version on the start screen; HW_BUILD stays the technical identity
  * (logs, state folder, update ledger) */
 #ifndef HW_RELEASE
-#define HW_RELEASE "BETA-2"
+#define HW_RELEASE "BETA-3"
 #endif
 #ifndef HW_VERSION
 #define HW_VERSION "04.02"
@@ -51,6 +59,13 @@
 /* the overlay's SHARE SETTINGS puts them in a compatibility report (native/hw_overlay.c, weak references) */
 const char *pw_hw_app_version(void);
 const char *pw_hw_app_version(void) {return HW_VERSION;}
+/* 1 in a package built for the dev update channel (tools/build-wine-hardware.py, ORBISDESK_RELEASE_CHANNEL=dev):
+ * Big Picture's update channel starts there until the user chooses one (docs/RELEASE_UPDATES.md) */
+#ifndef HW_DEV_BUILD
+#define HW_DEV_BUILD 0
+#endif
+int pw_hw_dev_build(void);
+int pw_hw_dev_build(void) {return HW_DEV_BUILD;}
 const char *pw_hw_app_release(void);
 const char *pw_hw_app_release(void) {return HW_RELEASE;}
 #define HW_DIR "/data/orbisdesk/w303"
@@ -127,6 +142,7 @@ static void record_exit(int status,const char *method)
 {
     extern void pw_vk_perf_flush(const char *);
     pw_vk_perf_flush("process-exit");
+    pw_exp_flush("process-exit");
     char message[160];int n=snprintf(message,sizeof(message),HW_BUILD " process_exit method=%s status=0x%08x t_ms=%llu\n",method,(unsigned)status,
                                      (unsigned long long)(sceKernelGetProcessTime()/1000));
     if(log_fd>=0){write(log_fd,message,(size_t)n);fsync(log_fd);}
@@ -423,8 +439,13 @@ const char *pw_hw_reset_mode(int root)
 #define HW_NEXT_MODE "/data/orbisdesk/next-mode"
 #define HW_BIGPICTURE_FAILED "/data/orbisdesk/bigpicture-failed"
 static int bigpicture_boot;
+/* A Big Picture start chosen by startup.ini (OrbisDesk opened from the PS4), not by HW_NEXT_MODE (Start's
+ * "Steam Big Picture"): with no saved session the client does not ask for a sign-in, the desktop comes back.
+ * pw_hw_bigpicture_boot says so with 2 (1: any other Big Picture start), so the client's ELF needs no new
+ * symbol from the title. */
+static int bigpicture_startup;
 int pw_hw_bigpicture_boot(void);
-int pw_hw_bigpicture_boot(void) {return bigpicture_boot;}
+int pw_hw_bigpicture_boot(void) {return bigpicture_boot?(bigpicture_startup?2:1):0;}
 void pw_hw_bigpicture_ready(void);
 void pw_hw_bigpicture_ready(void)
 {
@@ -454,6 +475,7 @@ static int startup_bigpicture(void)
         return 0;
     }
     if(want) {FILE *marker=fopen(HW_BIGPICTURE_FAILED,"w");if(marker) fclose(marker);}
+    bigpicture_startup=want && !strcmp(source,"startup.ini");
     note(HW_BUILD " PWBIGPICTURE mode=%s source=%s\n",want?"bigpicture":"desktop",source);
     return want;
 }
@@ -532,6 +554,26 @@ int pw_hw_separate_child(const char *image,const char *command,const char *dir,u
     note(HW_BUILD " PWSEP alone_timeout token=%lu\n",token);
     return -1;
 }
+/* An Epic game's one-time sign-in code (-AUTH_PASSWORD=<code>, native/epic/epic_launch.h) is never logged: `text`,
+ * or a copy of it in `out` with the code as <hidden> (pw_log_command in platform/ps4/pw_shell_open.h does the same) */
+static const char *hw_log_text(const char *text,char *out,size_t size)
+{
+    static const char secret[]="-AUTH_PASSWORD=";
+    if(!strstr(text,secret) || size<2) return text;
+    size_t n=0;
+    for(const char *at=text;*at && n+1<size;) {
+        if(!strncmp(at,secret,sizeof(secret)-1)) {
+            int wrote=snprintf(out+n,size-n,"%s<hidden>",secret);
+            n=wrote<0 || (size_t)wrote>=size-n ? size-1 : n+(size_t)wrote;
+            at+=sizeof(secret)-1;
+            while(*at && *at!=' ' && *at!='\t' && *at!='"') ++at;
+            continue;
+        }
+        out[n++]=*at++;
+    }
+    out[n]=0;
+    return out;
+}
 int pw_hw_switch_program(const char *image,const char *command_line)
 {
     enum {MAX_SWITCH_ARGS=16};  /* W265: was 6 (Worms 3D: /W 1280 /H 720 /FS /REFRESH 60) */
@@ -563,7 +605,8 @@ int pw_hw_switch_program(const char *image,const char *command_line)
         word[n]=0;
         if(!n) continue;  /* an empty argument ("") has no line of its own in HW_NEXT */
         fprintf(next,"%s\n",word);++args;
-        note(HW_BUILD " switch_program arg=%.200s\n",word);
+        char shown[320];
+        note(HW_BUILD " switch_program arg=%.200s\n",hw_log_text(word,shown,sizeof(shown)));
     }
     fclose(next);
     /* W262: the starter's working directory and variables, when ntdll handed them */
@@ -584,7 +627,10 @@ int pw_hw_switch_program(const char *image,const char *command_line)
         }
         note(HW_BUILD " switch_context dir=%s envs=%d written=%d\n",switch_dir,envs,written);
     }
-    note(HW_BUILD " switch_program command=%.200s\n",command_line);
+    {
+        char shown[1100];
+        note(HW_BUILD " switch_program command=%.200s\n",hw_log_text(command_line,shown,sizeof(shown)));
+    }
     note(HW_BUILD " switch_program image=%s args=%d t_ms=%llu\n",image,args,(unsigned long long)(sceKernelGetProcessTime()/1000));
     pw_hw_unjailbreak("switch_program");
     int rc=sceSystemServiceLoadExec(HW_SELF,NULL);
@@ -652,13 +698,13 @@ static void home_link_claim(void)
     if(status==HL_OK) status=hl_next_files(&tile,next,sizeof(next),context,sizeof(context));
     if(status!=HL_OK) {note(HW_BUILD " PWHOMELINK request=%s tile=%s record=%s\n",request.id,request.tile,hl_status_name(status));return;}
     unlink(HW_NEXT_CONTEXT);
-    if(tile.kind==HL_KIND_STEAM && pw_hw_steam_apply_pending) {
+    if(tile.kind==HL_KIND_STEAM && !hl_is_store(&tile) && pw_hw_steam_apply_pending) {
         /* 05.84: a launch mode the overlay's STEAM tab kept for this game while it ran from its tile or shortcut
          * (native/hw_overlay.c), not applied yet: put in effect before its launch plan is read below */
         int applied=pw_hw_steam_apply_pending(tile.appid);
         if(applied) note(HW_BUILD " PWHOMELINK tile=%s launch_mode_pending=%d\n",request.tile,applied);
     }
-    if(tile.kind==HL_KIND_STEAM && home_link_steam_via_launcher(tile.appid)) {
+    if(tile.kind==HL_KIND_STEAM && !hl_is_store(&tile) && home_link_steam_via_launcher(tile.appid)) {
         /* 05.71: a Steam game the client starts (Valve Steam (Online), a Steam Cloud game, a ColdClient loader) goes
          * through steam-open as its Desktop shortcut does (ShortcutThroughLauncher); run directly it had no Steam
          * client and no SteamAppId (Alan Wake's American Nightmare ended with status 1, Silksong without its Cloud) */
@@ -667,7 +713,7 @@ static void home_link_claim(void)
         if(n<0||(size_t)n>=sizeof(next)||m<0||(size_t)m>=sizeof(context)) ok=0;
         note(HW_BUILD " PWHOMELINK claim tile=%s steam_launcher=1 ok=%d\n",request.tile,ok);
     }
-    if(tile.kind==HL_KIND_NON_STEAM) {
+    if(tile.kind==HL_KIND_NON_STEAM && !hl_is_store(&tile)) {
         /* a non-Steam tile runs steam-open --play <id> --wait (native/home_link.h hl_next_files): its plan, from the record */
         char plan[2048],plan_path[96];
         if(hl_plan_text(&tile,plan,sizeof(plan))!=HL_OK) ok=0;
@@ -1296,6 +1342,52 @@ static int reg_sync_default(char *out,size_t *used,size_t capacity,const char *b
     *used=*used-target_size+source_size;
     return 1;
 }
+/* One named value ("name"=...) in a registry block: 1 with its whole line, 0 when the key exists without it
+ * (*line is then where a value goes: after the key line and its #time/#class lines), -1 when the key is absent. */
+static int reg_value_line(const char *data,size_t size,const char *key,const char *value,const char **line,size_t *line_size)
+{
+    struct reg_key wanted={key,strlen(key)};
+    size_t value_len=strlen(value);
+    for(size_t pos=0;pos<size;) {
+        size_t end=pos;while(end<size && data[end]!='\n')end++;
+        const char *name=NULL;size_t len=data[pos]=='['?reg_key_at(data+pos,&name):0;
+        if(len && reg_key_equal(&wanted,name,len)) {
+            size_t at=end<size?end+1:end,insert=at;int values=0;
+            while(at<size && data[at]!='[') {
+                size_t line_end=at;while(line_end<size && data[line_end]!='\n')line_end++;
+                if(data[at]=='#' && !values) insert=line_end+(line_end<size?1:0);
+                else if(data[at]=='"' || data[at]=='@') values=1;
+                if(line_end-at>value_len+2 && data[at]=='"' && data[at+1+value_len]=='"' &&
+                   data[at+2+value_len]=='=') {
+                    struct reg_key here={data+at+1,value_len};
+                    if(reg_key_equal(&here,value,value_len)) {
+                        *line=data+at;*line_size=line_end+(line_end<size?1:0)-at;return 1;
+                    }
+                }
+                at=line_end+(line_end<size?1:0);
+            }
+            *line=data+insert;*line_size=0;return 0;
+        }
+        pos=end+(end<size?1:0);
+    }
+    return -1;
+}
+/* Add one build value to a key the live registry already has. The key merge below copies only keys the live file
+ * lacks, so a value a newer package adds to an existing key (FontSubstitutes "Times New Roman") never reached
+ * installed consoles. A value the live registry already has, the user's or Wine's, is kept. */
+static int reg_add_value(char *out,size_t *used,size_t capacity,const char *build,size_t build_size,
+                         const char *key,const char *value)
+{
+    const char *source=NULL,*target=NULL;size_t source_size=0,target_size=0;
+    if(reg_value_line(build,build_size,key,value,&source,&source_size)!=1 ||
+       reg_value_line(out,*used,key,value,&target,&target_size)!=0) return 0;
+    if(source[source_size-1]!='\n' || *used>capacity-source_size) return -1;
+    size_t offset=(size_t)(target-out);
+    memmove(out+offset+source_size,out+offset,*used-offset+1);
+    memcpy(out+offset,source,source_size);
+    *used+=source_size;
+    return 1;
+}
 static void merge_system_reg(void)
 {
     static const char live_path[]="/data/wine-prefix/system.reg",build_path[]="/data/wine-prefix/system.reg.build",
@@ -1368,6 +1460,20 @@ static void merge_system_reg(void)
         if(r<0) {note(HW_BUILD " system_reg_merge browser_handler_capacity key=%u\n",i);}
         else updated+=(unsigned)r;
     }
+    /* Liberation Serif in place of Times New Roman (tools/wine_fonts.py stage_liberation_serif; GOG Diablo's
+     * menus), once per app version with the key merge: Fonts and FontSubstitutes exist on every installed prefix. */
+    static const char fonts_key[]="Software\\\\Microsoft\\\\Windows NT\\\\CurrentVersion\\\\Fonts",
+                      substitutes_key[]="Software\\\\Microsoft\\\\Windows NT\\\\CurrentVersion\\\\FontSubstitutes";
+    static const struct {const char *key,*value;} build_values[]={
+        {fonts_key,"Liberation Serif (TrueType)"},{fonts_key,"Liberation Serif Bold (TrueType)"},
+        {fonts_key,"Liberation Serif Italic (TrueType)"},{fonts_key,"Liberation Serif Bold Italic (TrueType)"},
+        {substitutes_key,"Times New Roman"}};
+    unsigned values_added=0;
+    for(unsigned i=0;!already_done && i<sizeof(build_values)/sizeof(build_values[0]);i++) {
+        int r=reg_add_value(out,&used,out_capacity,build,build_size,build_values[i].key,build_values[i].value);
+        if(r<0) note(HW_BUILD " system_reg_merge value_capacity value=%u\n",i);
+        else values_added+=(unsigned)r;
+    }
     int rc=0;
     /* W230: never write unless both files look whole (the prefix's registry is about 1.4 MB and
      * 7000 keys); a cut read would replace system.reg with a fragment (W229) */
@@ -1377,7 +1483,7 @@ static void merge_system_reg(void)
              live_size,build_size,live_keys,build_keys);
         free(out);free(table);free(build);free(live);return;
     }
-    if(added || updated) {
+    if(added || updated || values_added) {
         int fd=open(temp_path,O_CREAT|O_TRUNC|O_WRONLY,0666);
         size_t done=0;
         while(fd>=0 && done<used) {ssize_t n=write(fd,out+done,used-done);if(n<=0)break;done+=(size_t)n;}
@@ -1386,9 +1492,9 @@ static void merge_system_reg(void)
         if(!rc) rc=sceKernelRename(temp_path,live_path);
         if(rc) unlink(temp_path);
     }
-    note(HW_BUILD " system_reg_merge live_keys=%u build_keys=%u added=%u browser_handlers_updated=%u bytes=%zu rc=0x%08x\n",
-         live_keys,build_keys,added,updated,added||updated?used:live_size,(unsigned)rc);
-    if(!rc && (!already_done || added || updated)) {
+    note(HW_BUILD " system_reg_merge live_keys=%u build_keys=%u added=%u values_added=%u browser_handlers_updated=%u bytes=%zu rc=0x%08x\n",
+         live_keys,build_keys,added,values_added,updated,added||updated||values_added?used:live_size,(unsigned)rc);
+    if(!rc && (!already_done || added || updated || values_added)) {
         marker=open(marker_path,O_CREAT|O_WRONLY|O_TRUNC,0644);
         if(marker>=0) {
             char line[96];int n=snprintf(line,sizeof(line),"%s added=%u\n",HW_BUILD,added);
@@ -1403,32 +1509,86 @@ static void merge_system_reg(void)
 #include "hw_manage.h"  /* 2026-11-20: MANAGE INSTALLATION (OPTIONS on the loading screen) */
 /* PoP D.7 (hardware 2026-11-13 and 14: forced restarts left the prefix's registry files at 0 bytes, and Wine's
  * boot stopped with "wine boot stopped"): a registry file that is empty or lost its header comes back from the
- * copy the last good start kept; a good one refreshes that copy */
+ * copy the last good start kept; a good one refreshes that copy.
+ * 06.97 (runs 0560-0565): system.reg and system.reg.good were both 0 bytes after OrbisDesk was closed during a
+ * black screen, though both had been written through an fsync'd temporary file; Wine's last save, whole, was left as
+ * reg450000.tmp (killed between its write and its rename). So the good copy is never the only one: the previous
+ * good copy moves to .good.prev before a new one is written, and a file that can't be used is looked for, in
+ * order, in .good, .good.prev, then Wine's own leftover temporary files (regNNNN.tmp) of the same branch, the
+ * largest. A file counts as whole when it has the header, its branch's line, ends with a full line, and (system.reg,
+ * as merge_system_reg checks, W230) is at least 256 KiB. */
+#define REG_PREFIX "/data/wine-prefix"
+static int registry_whole(const char *data,size_t size,const char *branch,size_t minimum)
+{
+    static const char header[]="WINE REGISTRY Version 2\n;; All keys relative to ";
+    const size_t header_len=sizeof(header)-1,branch_len=strlen(branch);
+    if(!data || size<minimum || size<header_len+branch_len+1 || data[size-1]!='\n') return 0;
+    if(strncmp(data,header,header_len) || strncmp(data+header_len,branch,branch_len)) return 0;
+    const size_t rest=size-header_len-branch_len;  /* the branch line ends within 100 bytes (user.reg: its SID) */
+    return memchr(data+header_len+branch_len,'\n',rest<100?rest:100)!=NULL;
+}
+/* data to path through path.tmp, fsync'd; 1 when written */
+static int registry_write(const char *path,const char *data,size_t size)
+{
+    char temp[128];snprintf(temp,sizeof(temp),"%s.tmp",path);
+    int fd=open(temp,O_CREAT|O_TRUNC|O_WRONLY,0666);
+    size_t done=0;
+    while(fd>=0 && done<size){ssize_t n=write(fd,data+done,size-done);if(n<=0)break;done+=(size_t)n;}
+    int ok=fd>=0 && done==size && !fsync(fd);
+    if(fd>=0) {fchmod(fd,0666);close(fd);}
+    if(ok) ok=!rename(temp,path);
+    if(!ok) unlink(temp);
+    return ok;
+}
 static void guard_registry(void)
 {
-    static const char *const names[]={"system.reg","user.reg","userdef.reg"};
-    for(unsigned i=0;i<3;i++){
-        char live[96],good[96],temp[104];
-        snprintf(live,sizeof(live),"/data/wine-prefix/%s",names[i]);
-        snprintf(good,sizeof(good),"/data/wine-prefix/%s.good",names[i]);
+    static const struct {const char *name,*branch;size_t minimum;} files[]={
+        {"system.reg","REGISTRY\\\\Machine",256u<<10},
+        {"user.reg","REGISTRY\\\\User\\\\S-",64},
+        {"userdef.reg","REGISTRY\\\\User\\\\.Default",64}};
+    for(unsigned i=0;i<sizeof(files)/sizeof(files[0]);i++){
+        char live[96],good[104],prev[112];
+        snprintf(live,sizeof(live),REG_PREFIX "/%s",files[i].name);
+        snprintf(good,sizeof(good),"%s.good",live);
+        snprintf(prev,sizeof(prev),"%s.good.prev",live);
         size_t size=0;char *data=read_whole(live,&size);
-        int valid=data && size>23 && !strncmp(data,"WINE REGISTRY Version 2",23);
-        if(!valid){
-            free(data);data=read_whole(good,&size);
-            if(!data || size<=23 || strncmp(data,"WINE REGISTRY Version 2",23)){
-                note(HW_BUILD " registry_guard %s damaged no_good_copy\n",names[i]);free(data);continue;
-            }
+        if(registry_whole(data,size,files[i].branch,files[i].minimum)){
+            /* the last good copy, if whole, becomes .good.prev (a rename: its data reached the disk long ago) */
+            size_t good_size=0;char *good_data=read_whole(good,&good_size);
+            int keep=registry_whole(good_data,good_size,files[i].branch,files[i].minimum);
+            int same=keep && good_size==size && !memcmp(good_data,data,size);
+            free(good_data);
+            if(same) {note(HW_BUILD " registry_guard %s good_copy_current bytes=%lu\n",files[i].name,(unsigned long)size);free(data);continue;}
+            int moved=keep && !rename(good,prev);
+            int ok=registry_write(good,data,size);
+            note(HW_BUILD " registry_guard %s good_copy_saved bytes=%lu ok=%d previous_kept=%d\n",files[i].name,
+                 (unsigned long)size,ok,moved);
+            free(data);continue;
         }
-        const char *to=valid?good:live;
-        snprintf(temp,sizeof(temp),"%s.tmp",to);
-        int fd=open(temp,O_CREAT|O_TRUNC|O_WRONLY,0666);
-        size_t done=0;
-        while(fd>=0 && done<size){ssize_t n=write(fd,data+done,size-done);if(n<=0)break;done+=(size_t)n;}
-        int ok=fd>=0 && done==size && !fsync(fd);
-        if(fd>=0) {fchmod(fd,0666);close(fd);}
-        if(ok) ok=!rename(temp,to);
-        if(!ok) unlink(temp);
-        note(HW_BUILD " registry_guard %s %s bytes=%lu ok=%d\n",names[i],valid?"good_copy_saved":"restored",(unsigned long)size,ok);
+        free(data);data=NULL;
+        const char *from=NULL;char found[96]={0};
+        const char *const copies[]={good,prev};
+        for(unsigned c=0;c<2 && !from;c++){
+            data=read_whole(copies[c],&size);
+            if(registry_whole(data,size,files[i].branch,files[i].minimum)) from=copies[c];
+            else {free(data);data=NULL;}
+        }
+        if(!from){  /* Wine's leftover temporary files of this branch (server/registry.c save_branch), the largest */
+            DIR *dir=pw_wine_opendir(0,REG_PREFIX);struct dirent *entry;
+            while(dir && (entry=pw_wine_readdir(dir))){
+                const size_t len=strlen(entry->d_name);
+                if(len<8 || len>40 || strncmp(entry->d_name,"reg",3) || strcmp(entry->d_name+len-4,".tmp")) continue;
+                char path[96];snprintf(path,sizeof(path),REG_PREFIX "/%s",entry->d_name);
+                size_t tmp_size=0;char *tmp=read_whole(path,&tmp_size);
+                if(registry_whole(tmp,tmp_size,files[i].branch,files[i].minimum) && (!data || tmp_size>size)){
+                    free(data);data=tmp;size=tmp_size;snprintf(found,sizeof(found),"%s",path);from=found;
+                } else free(tmp);
+            }
+            if(dir) pw_wine_closedir(dir);
+        }
+        if(!from){note(HW_BUILD " registry_guard %s damaged no_good_copy\n",files[i].name);continue;}
+        int ok=registry_write(live,data,size);
+        note(HW_BUILD " registry_guard %s restored from=%s bytes=%lu ok=%d\n",files[i].name,from,(unsigned long)size,ok);
         free(data);
     }
 }
@@ -1439,6 +1599,34 @@ static void *log_sync(void *arg)
     (void)arg;
     for(;;){sceKernelUsleep(2000000);if(log_fd>=0)fsync(log_fd);}
     return NULL;
+}
+/* #354: one PWNEO line per start says what the console reports: whether it is a PS4 Pro (authentic Neo), whether
+ * this process runs in Neo mode (the param.sfo Neo bit, set unless build-wine-hardware.py --no-neo), the SoC
+ * id, the CPU frequency, the direct memory the title gets and, once RADV has loaded the GNM driver (after
+ * pw_vk_probe), the GPU clock GNM reports. The CU count is not readable from an application: cu=unread; radv_cu and
+ * radv_se are what RADV is told with PS4 PRO MODE on (docs/PS4_PRO_NEO.md). */
+extern int32_t sceKernelGetMainSocId(void);
+static void neo_report(void)
+{
+    const int authentic=sceKernelIsAuthenticNeo(),has=sceKernelHasNeoMode(),neo=sceKernelIsNeoMode();
+    const unsigned soc=(unsigned)sceKernelGetMainSocId(),cpu_hz=(unsigned)sceKernelGetCpuFrequency();
+    const unsigned long long dmem=(unsigned long long)sceKernelGetDirectMemorySize();
+    /* sceGnmGetGpuCoreClockFrequency: no arguments, the clock in Hz; looked up in the modules already loaded */
+    long long gpu_hz=-1;
+    OrbisKernelModule handles[256];size_t count=0;
+    if(!sceKernelGetModuleList(handles,sizeof(handles)/sizeof(handles[0]),&count))
+        for(size_t i=0;i<count && i<sizeof(handles)/sizeof(handles[0]);i++){
+            void *fn=NULL;
+            if(!sceKernelDlsym((int32_t)handles[i],"sceGnmGetGpuCoreClockFrequency",&fn) && fn){
+                gpu_hz=(long long)((uint32_t(*)(void))fn)();break;
+            }
+        }
+    const char *model=authentic==1?"pro":authentic==0?"base":"unknown";
+    note(HW_BUILD " PWNEO model=%s authentic_neo=%d has_neo=%d neo_mode=%d soc=%#x cpu_hz=%u gpu_hz=%lld dmem=%llu cu=unread radv_cu=%d radv_se=%d\n",
+         model,authentic,has,neo,soc,cpu_hz,gpu_hz,dmem,
+         neo==1?36:18,neo==1?4:2);  /* tools/vk-h0/patch-crema-neo.py: 4 engines of 9 CUs in Neo mode */
+    /* #354: native/hw_overlay.c's PS4 PRO MODE is usable only on a Pro in Neo mode */
+    {extern int pw_neo_pro,pw_neo_active;pw_neo_pro=authentic==1;pw_neo_active=neo==1;}
 }
 int main(void)
 {
@@ -1494,12 +1682,21 @@ int main(void)
     install_crash_handler();
     hang_start();
     trace_setup();
+    /* An explicitly armed benchmark advances only across fresh title boots. */
+    if(!cb_campaign_boot()&&!xb_campaign_boot())pb_campaign_boot();
+    /* A frozen experiment manifest precedes the first RADV device and every guest. */
+    struct hw_perf_experiments experiments=hw_perf_experiments_load();
+    hw_perf_experiments_export(&experiments);
+    struct hw_cs_config cs_experiments=hw_cs_load();
+    pw_sync_perf_configure();
+    pw_parallel_configure();
     /* Deliberately independent of trace.txt: bounded performance summaries, no verbose Wine channels. */
     {
         extern int pw_perf_level;
 #if PW_PERF_DIAGNOSTICS
         pw_perf_level=1;
 #endif
+        if(experiments.active) pw_perf_level=experiments.trace;
         struct stat control;
         int cpu=stat("/data/orbisdesk/perf-empty-submit-cpu.txt",&control)==0;
         /* Experimental process-local alert path. Control is read only at boot. */
@@ -1537,6 +1734,7 @@ int main(void)
     note(HW_BUILD " vk_probe_start t_ms=%llu\n",(unsigned long long)(sceKernelGetProcessTime()/1000));
     pw_vk_probe();
     note(HW_BUILD " vk_probe_end t_ms=%llu\n",(unsigned long long)(sceKernelGetProcessTime()/1000));
+    neo_report();
     pw_vk_runtime_init();
     pw_native_heap_report();
     pw_telemetry_init();
@@ -1576,7 +1774,7 @@ int main(void)
      * with controller input (native/hw_pad.c); explorer runs until the app closes. */
     enum {MAX_LAUNCH_ARGS=16};  /* W265 (W263: PoP, Worms 3D): was 6, as the switch's */
     static char exe_arg[300],wine_args[MAX_LAUNCH_ARGS][300];
-    char *args[30+MAX_LAUNCH_ARGS+MAX_SWITCH_ENV+HW_GPU_ENV_MAX]={"wine-" HW_BUILD,"--prepared-prefix",exe_arg,"--env=WINE_PS5_DESKTOP=1280x720"};
+    char *args[37+MAX_LAUNCH_ARGS+MAX_SWITCH_ENV+HW_GPU_ENV_MAX]={"wine-" HW_BUILD,"--prepared-prefix",exe_arg,"--env=WINE_PS5_DESKTOP=1280x720"};
     int argc=4;
     snprintf(exe_arg,sizeof(exe_arg),"--wine-exe=" HW_EXE);
     /* W043: a program started from the desktop (HW_NEXT) comes first, once */
@@ -1717,7 +1915,7 @@ int main(void)
     dxvk_worker_trace=pw_perf_on();
 #endif
     args[argc++]=dxvk_path;
-    args[argc++]=dxvk_worker_trace?dxvk_info:pw_trace_on()?dxvk_warn:dxvk_error;
+    args[argc++]=(dxvk_worker_trace||cs_experiments.trace)?dxvk_info:pw_trace_on()?dxvk_warn:dxvk_error;
     if(dxvk_worker_trace)args[argc++]=dxvk_workers;
     /* W086: the MangoHud Vulkan layer (implicit, registered in the prefix) is on for every
      * Vulkan and OpenGL (Zink) program */
@@ -1827,11 +2025,38 @@ int main(void)
         const char *source;
         const char *backend=pw_hw_guest_cpu(wow64_cpu,sizeof(wow64_cpu),&source);
         int translator=!strcmp(backend,"wowprospero.dll");
+        {extern void pw_cpu_profile_set_backend(int);pw_cpu_profile_set_backend(!translator);}
         args[argc++]=wow64_cpu;cpu=translator?"wowprospero":"wow64native";
         note(HW_BUILD " wow64_cpu backend=%s source=%s\n",backend,source);
         if(pw_trace_on()) args[debug_arg]=pe32_log;args[d3d_arg]=d3d_vulkan;
         if(!translator) args[argc++]=native_signals;
         args[argc++]=fit;args[argc++]=vk_batch;
+        /* The opt-in direct PE32 profile uses kernel TSC frequency. Its elapsed
+         * categories include blocking; PWTHREADPERF carries actual CPU time. */
+        {
+            char config[128];size_t used=0;int failed=0;
+            int fd=sceKernelOpen(HW_CPU_PROFILE_FILE,0,0);
+            static char native_profile[]="--env=PW_NATIVE_PROFILE=1",profile_tsc[64];
+            if(fd>=0) {
+                while(used<sizeof(config)) {
+                    int64_t n=(int64_t)sceKernelRead(fd,config+used,sizeof(config)-used);
+                    if(n<0||(uint64_t)n>sizeof(config)-used) {failed=1;break;}
+                    if(!n)break;
+                    used+=(size_t)n;
+                }
+                sceKernelClose(fd);
+            }
+            uint64_t hz=sceKernelGetTscFrequency();
+            int enabled=pw_perf_level>0&&!failed&&hw_cpu_profile_select(config,used,exe_arg+11,!translator,hz,profile_tsc,sizeof(profile_tsc));
+            if(enabled) {
+                extern int pw_vk_perf_monitor_start(void);
+                pw_perf_level=1;
+                note(HW_BUILD " PWCPUPROFILE monitor_rc=%d\n",pw_vk_perf_monitor_start());
+                args[argc++]=native_profile;args[argc++]=profile_tsc;
+            }
+            note(HW_BUILD " PWCPUPROFILE enabled=%d control=%s bytes=%u read_failed=%d provider=%s program=%s tsc_hz=%llu\n",
+                 enabled,HW_CPU_PROFILE_FILE,(unsigned)used,failed,backend,exe_arg+11,(unsigned long long)hz);
+        }
     }
     /* B0 of the plan for 32-bit guests of explorer (pe32-en-explorer-plan.md): explorer with the raw
      * signal entry 32-bit code needs, while C:\orbis\wow64probe.txt exists; C:\orbis\wow64probe64.exe
@@ -1841,6 +2066,7 @@ int main(void)
      * explorer without them, as before B0 */
     else {
         OrbisKernelStat relaunch_marker;
+        {extern void pw_cpu_profile_set_backend(int);pw_cpu_profile_set_backend(1);}
         if(sceKernelStat("/data/wine-prefix/drive_c/orbis/pe32relaunch.txt",&relaunch_marker)!=0) {
             args[argc++]=native_signals;
             args[argc++]=wow64_cpu;
@@ -1857,7 +2083,7 @@ int main(void)
             /* 04.35: batching is on by default in the world (04.33 run-0275: zink's calls -58%, no PW_VK_BATCH
              * fatal in Alan Wake or GTA SA); C:\orbis\vkbatch32.off turns it off. vkbatch32.txt is no longer needed. */
             const int world_batch=sceKernelStat("/data/wine-prefix/drive_c/orbis/vkbatch32.off",&world_marker)!=0;
-            const int world_prof=pw_perf_level>0 || sceKernelStat("/data/wine-prefix/drive_c/orbis/nativeprofile.txt",&world_marker)==0;
+            const int world_prof=pw_perf_level>0;
             if(world_batch) args[argc++]=world_vk_batch;
             if(world_prof) args[argc++]=world_profile;
             /* 04.30: without PW_QPC_TSC_HZ wow64native times its profile against a 20 ms measurement, which said
@@ -1873,6 +2099,19 @@ int main(void)
                  world_prof?world_tsc+20:"-");
         } else note(HW_BUILD " wow64world off: pe32relaunch.txt\n");
     }
+    static char cpu_sync_arg[48];
+    unsigned cpu_sync_effective=pw_sync_perf_flags();
+    if(machine!=0x14c||strcmp(cpu,"wow64native"))cpu_sync_effective&=~PW_SYNC_PE;
+    snprintf(cpu_sync_arg,sizeof(cpu_sync_arg),"--env=PW_CPU_SYNC_FLAGS=%u",cpu_sync_effective);
+    note(HW_BUILD " PWCPUSYNC pe_gate enabled=%u effective_env=%u scope=native_direct_pe32_only\n",!!(cpu_sync_effective&PW_SYNC_PE),cpu_sync_effective);
+    args[argc++]=cpu_sync_arg;
+    static char cs_args[4][64];
+    const char *cs_env[]={"PW_CS_CODEC_FIXED","PW_CS_FORMAT_CACHE","PW_CS_WEAK_FLUSH","PW_CS_TRACE"};
+    for(unsigned i=0;i<4;i++){
+        snprintf(cs_args[i],sizeof(cs_args[i]),"--env=%s=%u",cs_env[i],i==3?cs_experiments.trace:!!(cs_experiments.flags&(1u<<i)));
+        args[argc++]=cs_args[i];
+    }
+    static char parallel_arg[48];snprintf(parallel_arg,sizeof(parallel_arg),"--env=PW_PARALLEL_FLAGS=%u",pw_parallel_flags());args[argc++]=parallel_arg;
     /* W256: C:\orbis\winedebug.txt adds Wine debug channels to this run (W254: Vice City's second filter
      * graph, "trace+quartz,trace+devenum"); its first line, letters, digits and "+-,_" only */
     {
