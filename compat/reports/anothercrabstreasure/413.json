@@ -1,0 +1,33 @@
+{
+  "schema": 1,
+  "game": "Another crab's Treasure",
+  "exe": "anothercrabstreasure.exe",
+  "source": "other",
+  "bits": "64",
+  "status": "works",
+  "orbisdesk": {
+    "version": "04.68",
+    "release": "BETA-2"
+  },
+  "console": {
+    "model": "ps4-pro",
+    "firmware": "9.00"
+  },
+  "execution_mode": "exclusive",
+  "overlay": {
+    "fps_limit": "30",
+    "renderer": "default",
+    "controller": "dualsense",
+    "cursor": "game",
+    "key_mapping": "none",
+    "frame_gen": true,
+    "stretch": false,
+    "swap_sticks": false,
+    "swap_buttons": false,
+    "right_stick_mouse": false
+  },
+  "comment": "",
+  "date": "2026-12-20",
+  "source_issue": 413,
+  "exported": true
+}
