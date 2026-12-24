@@ -1479,8 +1479,11 @@ for source in license_inputs:shutil.copyfile(source,licenses/source.name)
 head=subprocess.run(['git','-C',str(ROOT),'rev-parse','HEAD'],capture_output=True,text=True,check=True).stdout.strip()
 dirty=bool(subprocess.run(['git','-C',str(ROOT),'status','--porcelain','--untracked-files=no'],
                           capture_output=True,text=True,check=True).stdout.strip())
-# the tag and asset names tools/ci/release.py publishes: orbisdesk-<version>-<commit[:12]>
-release_tag='orbisdesk-'+args.app_version+'-'+head[:12]
+# the tag and asset names tools/ci/release.py publishes: orbisdesk-<version>-<commit[:12]>, or for a build of
+# dev (ORBISDESK_RELEASE_CHANNEL=dev, set by product-release.yml) orbisdesk-dev-<version>-<commit[:12]>
+release_channel=os.environ.get('ORBISDESK_RELEASE_CHANNEL','main')
+if release_channel not in ('main','dev'):raise SystemExit('ORBISDESK_RELEASE_CHANNEL must be main or dev')
+release_tag=('orbisdesk-dev-' if release_channel=='dev' else 'orbisdesk-')+args.app_version+'-'+head[:12]
 (licenses/'SOURCE.txt').write_text(
     'OrbisDesk W303 ('+args.app_version+'): corresponding source\r\n\r\n'
     'OrbisDesk is free software under the GNU GPL version 3 or later (GPL-3.0.txt).\r\n'
@@ -1913,7 +1916,8 @@ manifest={'build':'W303','app_version':args.app_version,'sfo_neo':args.neo,'titl
 # fixture output is the same console32-bare contract used by the Linux runner.
 manifest['expected_result']='reports/increment25-windows-reference/text-result.txt'
 manifest['program']='C:\\windows\\explorer.exe /desktop=shell,1280x720'
-manifest['licenses']={'folder':'wine-prefix/drive_c/orbis/licenses','files':manifest_licenses,'source_commit':head,'source_dirty':dirty}
+manifest['licenses']={'folder':'wine-prefix/drive_c/orbis/licenses','files':manifest_licenses,'source_commit':head,'source_dirty':dirty,
+                      'release_channel':release_channel,'release_tag':release_tag}
 manifest['build_identity']={'files_with_build_paths':len(identity_hits),'allowed':args.allow_build_paths,'sample':identity_hits[:20]}
 manifest['runs_until_closed']=True
 manifest['obsolete_files']=obsolete_files
