@@ -310,7 +310,7 @@ static int heap_direct_pieces(size_t size, int prot, void **result)
  * pages were then never there. The heap now leaves the last HEAP_FLEXIBLE_FLOOR of the pool alone: below it an
  * anonymous map takes direct memory at once, by the same path as a map the pool refuses. The first 24 such
  * decisions write a PWHEAP flexible_floor line with the pool's level. */
-#define HEAP_FLEXIBLE_FLOOR (48u << 20)
+#define HEAP_FLEXIBLE_FLOOR (160u << 20)  /* diag 07.61: was 48 MiB */
 extern int sceKernelAvailableFlexibleMemorySize(size_t *size);
 static unsigned heap_floor_lines;
 static int heap_flexible_low(size_t len)
