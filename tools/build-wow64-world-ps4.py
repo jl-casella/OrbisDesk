@@ -76,7 +76,10 @@ def replace(unit,old,new):
     texts[unit]=texts[unit].replace(old,new,1)
 
 # unix_private.h: per-thread is_wow64(), the machine of 32-bit threads and the new entry points.
-header=(SOURCE/'dlls/ntdll/unix/unix_private.h').read_text()
+# 06.92: from the overlay's copy when a patch changed it (prospero 1021 declares server_put_unix_fd there)
+HEADER_BASE=next(path for path in (ROOT/'.deps/wine/ps4-overlay/dlls/ntdll/unix/unix_private.h',
+                                   SOURCE/'dlls/ntdll/unix/unix_private.h') if path.is_file())
+header=HEADER_BASE.read_text()
 def header_replace(old,new):
     global header
     if header.count(old)!=1:raise SystemExit('unix_private.h context changed: '+old[:70])
@@ -122,6 +125,161 @@ header_replace('''extern NTSTATUS virtual_alloc_teb( struct thread_data *data );
 ''','''extern NTSTATUS virtual_alloc_teb( struct thread_data *data );
 extern NTSTATUS virtual_alloc_teb_ex( struct thread_data *data, BOOL wow );
 ''')
+
+# virtual.c: select the per-EXE CPU profile before the main image entry point, then instrument only executable
+# sections of PE32 images when the selected WoW64 backend is native. The in-memory UD2 sites are removed with
+# their view; the file on disk is never changed.
+replace('virtual','''static void delete_view( struct file_view *view ) /* [in] View */
+{
+    if (!(view->protect & VPROT_SYSTEM)) unmap_area( view->base, view->size );''','''static void delete_view( struct file_view *view ) /* [in] View */
+{
+#ifdef __ORBIS__
+    extern void pw_cpu_profile_unmap( void *, size_t );
+    pw_cpu_profile_unmap( view->base, view->size );
+#endif
+    if (!(view->protect & VPROT_SYSTEM)) unmap_area( view->base, view->size );''')
+replace('virtual','''static NTSTATUS map_image_into_view( struct file_view *view, const UNICODE_STRING *nt_name, int fd,''','''#ifdef __ORBIS__
+/* OrbisDesk: the CPU profile of a 32-bit EXE that starts (overlay.ini's cpuid.<exe>, C:\\orbis\\cpu-profiles.txt).
+ * Every 32-bit EXE sets it, Auto included, so the next program never keeps the last one's identity. Read before
+ * virtual_mutex is taken: it opens two small files. */
+static void pw_cpuid_select( const struct pe_mapping_info *pe_mapping )
+{
+    struct pw_cpu_profile cpu_profile;
+    const UNICODE_STRING *nt_name = &pe_mapping->nt_name;
+    const WCHAR *base_name, *end_name;
+    char exe[64];
+    size_t n = 0;
+    int found;
+
+    if ((pe_mapping->image.image_charact & IMAGE_FILE_DLL) ||
+        pe_mapping->image.machine != IMAGE_FILE_MACHINE_I386 || !nt_name->Buffer) return;
+    base_name = nt_name->Buffer;
+    end_name = nt_name->Buffer + nt_name->Length / sizeof(WCHAR);
+    for (const WCHAR *at = base_name; at < end_name; at++)
+        if (*at == '\\\\' || *at == '/') base_name = at + 1;
+    while (base_name + n < end_name && n + 1 < sizeof(exe) && base_name[n] < 0x80)
+    {
+        exe[n] = (char)base_name[n]; n++;
+    }
+    exe[n] = 0;
+    if (base_name + n != end_name || !exe[0]) return;
+    found = pw_cpu_profile_for_exe( exe, &cpu_profile );
+    pw_cpu_profile_set_active( found ? &cpu_profile : NULL );
+    fprintf( stderr, "PWCPUID profile exe=%s id=%s backend=%s\\n", exe, found ? cpu_profile.id : "auto",
+             pw_cpu_profile_native_intercept() ? "native" : found ? "translator" : "-" );
+}
+
+/* OrbisDesk: mark the CPUID instructions of a PE32 image for native WoW64, before its protections are set. Only code
+ * reached from the entry point, exports and TLS callbacks counts as certain; function pointers in data sections
+ * (relocated values pointing into code) are weak seeds. */
+static void pw_cpuid_image( const IMAGE_NT_HEADERS *nt, const IMAGE_SECTION_HEADER *sec, char *ptr,
+                            SIZE_T total_size, const UNICODE_STRING *nt_name )
+{
+    const IMAGE_NT_HEADERS32 *nt32 = (const IMAGE_NT_HEADERS32 *)nt;
+    const IMAGE_DATA_DIRECTORY *dir;
+    struct pw_code_range ranges[96];
+    uint32_t *seeds = NULL, *weak = NULL;
+    size_t seed_count = 0, weak_count = 0, seed_cap = 0, weak_cap = 0;
+    ULONG image_base;
+    int i, range_count = 0, patched;
+
+    if (nt->FileHeader.Machine != IMAGE_FILE_MACHINE_I386 || nt->OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR32_MAGIC ||
+        !pw_cpu_profile_native_intercept()) return;
+    image_base = nt32->OptionalHeader.ImageBase;
+    for (i = 0; i < nt->FileHeader.NumberOfSections && range_count < (int)ARRAY_SIZE(ranges); i++)
+    {
+        SIZE_T size;
+        if (!(sec[i].Characteristics & IMAGE_SCN_MEM_EXECUTE) || sec[i].VirtualAddress >= total_size) continue;
+        size = sec[i].Misc.VirtualSize ? sec[i].Misc.VirtualSize : sec[i].SizeOfRawData;
+        if (size > total_size - sec[i].VirtualAddress) size = total_size - sec[i].VirtualAddress;
+        ranges[range_count].start = sec[i].VirtualAddress;
+        ranges[range_count++].end = sec[i].VirtualAddress + size;
+    }
+    if (!range_count) return;
+
+#define PW_SEED(list, count, cap, value) do { \\
+        if (count == cap) { uint32_t *grown = realloc( list, (cap = cap ? cap * 2 : 64) * sizeof(*list) ); \\
+            if (!grown) break; list = grown; } \\
+        list[count++] = (value); } while (0)
+
+    if (nt32->OptionalHeader.AddressOfEntryPoint) PW_SEED( seeds, seed_count, seed_cap, nt32->OptionalHeader.AddressOfEntryPoint );
+    if ((dir = get_data_dir( nt, total_size, IMAGE_DIRECTORY_ENTRY_EXPORT )) && dir->Size >= sizeof(IMAGE_EXPORT_DIRECTORY))
+    {
+        const IMAGE_EXPORT_DIRECTORY *exports = (const IMAGE_EXPORT_DIRECTORY *)(ptr + dir->VirtualAddress);
+        if (exports->AddressOfFunctions < total_size &&
+            exports->NumberOfFunctions <= (total_size - exports->AddressOfFunctions) / sizeof(DWORD))
+        {
+            const DWORD *functions = (const DWORD *)(ptr + exports->AddressOfFunctions);
+            for (DWORD f = 0; f < exports->NumberOfFunctions; f++)
+                if (functions[f]) PW_SEED( seeds, seed_count, seed_cap, functions[f] );
+        }
+    }
+    if ((dir = get_data_dir( nt, total_size, IMAGE_DIRECTORY_ENTRY_TLS )) && dir->Size >= sizeof(IMAGE_TLS_DIRECTORY32))
+    {
+        const IMAGE_TLS_DIRECTORY32 *tls = (const IMAGE_TLS_DIRECTORY32 *)(ptr + dir->VirtualAddress);
+        ULONG callbacks = tls->AddressOfCallBacks - image_base;
+        for (int c = 0; tls->AddressOfCallBacks && c < 64 && callbacks + (c + 1) * sizeof(DWORD) <= total_size; c++)
+        {
+            DWORD callback = ((const DWORD *)(ptr + callbacks))[c];
+            if (!callback) break;
+            PW_SEED( seeds, seed_count, seed_cap, callback - image_base );
+        }
+    }
+    if ((dir = get_data_dir( nt, total_size, IMAGE_DIRECTORY_ENTRY_BASERELOC )))
+    {
+        const IMAGE_BASE_RELOCATION *rel = (const IMAGE_BASE_RELOCATION *)(ptr + dir->VirtualAddress);
+        const IMAGE_BASE_RELOCATION *end = (const IMAGE_BASE_RELOCATION *)((const char *)rel + dir->Size);
+        while (rel < end - 1 && rel->SizeOfBlock >= sizeof(*rel) && rel->VirtualAddress < total_size)
+        {
+            const USHORT *entry = (const USHORT *)(rel + 1);
+            size_t entries = (rel->SizeOfBlock - sizeof(*rel)) / sizeof(USHORT);
+            for (size_t e = 0; e < entries; e++)
+            {
+                ULONG site = rel->VirtualAddress + (entry[e] & 0xfff), target;
+                int in_code = 0;
+                if ((entry[e] >> 12) != IMAGE_REL_BASED_HIGHLOW || site + sizeof(DWORD) > total_size) continue;
+                for (int r = 0; r < range_count; r++) if (site >= ranges[r].start && site < ranges[r].end) in_code = 1;
+                if (in_code) continue;  /* jump tables and operands live in code: never a seed */
+                target = *(const DWORD *)(ptr + site) - image_base;
+                for (int r = 0; r < range_count; r++)
+                    if (target >= ranges[r].start && target < ranges[r].end) { PW_SEED( weak, weak_count, weak_cap, target ); break; }
+            }
+            rel = (const IMAGE_BASE_RELOCATION *)((const char *)rel + rel->SizeOfBlock);
+        }
+    }
+#undef PW_SEED
+    patched = pw_cpu_profile_patch_image( ptr, total_size, ranges, range_count, seeds, seed_count, weak, weak_count );
+    if (patched) fprintf( stderr, "PWCPUID native sites=%d seeds=%u weak=%u image=%s\\n", patched,
+                         (unsigned)seed_count, (unsigned)weak_count, debugstr_us(nt_name) );
+    free( seeds );
+    free( weak );
+}
+#endif
+
+static NTSTATUS map_image_into_view( struct file_view *view, const UNICODE_STRING *nt_name, int fd,''')
+replace('virtual','''    server_enter_uninterrupted_section( &virtual_mutex, &sigset );
+
+    status = map_image_view( &view, &pe_mapping->image, size, limit_low, limit_high, alloc_type );''','''#ifdef __ORBIS__
+    pw_cpuid_select( pe_mapping );
+#endif
+    server_enter_uninterrupted_section( &virtual_mutex, &sigset );
+
+    status = map_image_view( &view, &pe_mapping->image, size, limit_low, limit_high, alloc_type );''')
+replace('virtual','''        /* set the image protections */
+        set_vprot( view, ptr, total_size, VPROT_COMMITTED | VPROT_READ | VPROT_WRITECOPY | VPROT_EXEC );''','''#ifdef __ORBIS__
+        pw_cpuid_image( nt, sec, ptr, total_size, nt_name );  /* a flat image's CPUID sites, as below */
+#endif
+        /* set the image protections */
+        set_vprot( view, ptr, total_size, VPROT_COMMITTED | VPROT_READ | VPROT_WRITECOPY | VPROT_EXEC );''')
+replace('virtual','''    /* set the image protections */
+
+    set_vprot( view, ptr, ROUND_SIZE( 0, header_size, align_mask ), VPROT_COMMITTED | VPROT_READ );''','''#ifdef __ORBIS__
+    pw_cpuid_image( nt, sec, ptr, total_size, nt_name );
+#endif
+
+    /* set the image protections */
+
+    set_vprot( view, ptr, ROUND_SIZE( 0, header_size, align_mask ), VPROT_COMMITTED | VPROT_READ );''')
 (include/'unix_private.h').write_text(header)
 
 # thread.c: the CPU area of the thread asked about; i386 for 32-bit threads of a 64-bit image;
@@ -197,6 +355,9 @@ replace('process','''        if (!helper) pw_hw_switch_program( image, command )
                 for (; child && *child && count < 8; child += len + 1)
                 {
                     BOOL keep = TRUE;
+                    BOOL launcher_identity =
+                        !wcsncmp( child, L"PW_LAUNCHER_PID=", ARRAY_SIZE(L"PW_LAUNCHER_PID=") - 1 ) ||
+                        !wcsncmp( child, L"PW_LAUNCHER_IMAGE=", ARRAY_SIZE(L"PW_LAUNCHER_IMAGE=") - 1 );
 
                     len = wcslen( child );
                     for (k = 0; k < ARRAY_SIZE(skip) && keep; k++)
@@ -204,10 +365,15 @@ replace('process','''        if (!helper) pw_hw_switch_program( image, command )
                         const char *p = skip[k];
                         const WCHAR *c = child;
                         while (*p && *c && ((*c >= 'a' && *c <= 'z') ? *c - 32 : *c) == (WCHAR)*p) { p++; c++; }
-                        if (!*p) keep = FALSE;
+                        /* W303 (GTA IV, run-0733 -> run-0734): preserve only the two
+                         * game-scoped helper identity values across the 32-bit relaunch. */
+                        if (!*p && !(launcher_identity && k == 5)) keep = FALSE;
                     }
                     for (n = 0; n < len && keep; n++) if (child[n] < 32 || child[n] >= 128) keep = FALSE;
-                    for (own = own_env; keep && own && *own; own += wcslen( own ) + 1)
+                    /* These values were set in the starter process before CreateProcess, so they
+                     * are equal in the child's environment by design. Keep them anyway: the new
+                     * OrbisDesk run needs them to expose the still-running helper to this game. */
+                    for (own = own_env; keep && !launcher_identity && own && *own; own += wcslen( own ) + 1)
                     {
                         for (m = 0; own[m] && own[m] == child[m]; m++);
                         if (!own[m] && !child[m]) keep = FALSE;
@@ -635,6 +801,232 @@ replace('registry','''    attributes = attr->Attributes | OBJ_CASE_INSENSITIVE;
 #endif
 ''')
 
+# 07.41 (07.40 run-0893, GTA IV's SocialClubHelper.exe, CEF): every helper died at the dispatcher's xrstor64, the
+# restore of a thread's extended register state as a system call returns (control at the PRX's
+# __wine_syscall_dispatcher+0x26a). The fault is taken on the kernel stack, so it reached the PE side as an empty
+# exception that no handler could walk ("invalid frame") and the process ended. A fault at that restore (or at the
+# fxrstor64 beside it) now names what the saved area holds, makes the area one this CPU accepts (MXCSR's reserved
+# bits, a feature mask outside the enabled features, a compaction mask without compaction, the header's reserved
+# words) and restores again; a second fault on the same area takes the legacy x87/SSE restore instead.
+replace('signal_x86_64','''                   "xrstor64 0xc0(%rcx)\\n\\t"
+                   "movq %r11,%rax\\n\\t"''','''                   ".globl " __ASM_NAME("pw_xrstor_at") "\\n\\t"
+                   ".hidden " __ASM_NAME("pw_xrstor_at") "\\n"
+                   __ASM_NAME("pw_xrstor_at") ":\\n\\t"
+                   "xrstor64 0xc0(%rcx)\\n\\t"
+                   "movq %r11,%rax\\n\\t"''')
+replace('signal_x86_64','''                   "3:\\tfxrstor64 0xc0(%rcx)\\n"''','''                   ".globl " __ASM_NAME("pw_xrstor_fallback") "\\n\\t"
+                   ".hidden " __ASM_NAME("pw_xrstor_fallback") "\\n"
+                   __ASM_NAME("pw_xrstor_fallback") ":\\n\\t"
+                   "movq %r11,%rax\\n\\t"  /* recover the syscall result, not the XSAVE feature mask */
+                   "movl 0xb4(%rcx),%edx\\n\\t"  /* frame->restore_flags */
+                   "3:\\n"
+                   ".globl " __ASM_NAME("pw_fxrstor_at") "\\n\\t"
+                   ".hidden " __ASM_NAME("pw_fxrstor_at") "\\n"
+                   __ASM_NAME("pw_fxrstor_at") ":\\n\\t"
+                   "fxrstor64 0xc0(%rcx)\\n"''')
+replace('signal_x86_64','''static void segv_handler( int signal, siginfo_t *siginfo, void *_sigcontext )
+{
+    ucontext_t *sigcontext = _sigcontext;
+    struct thread_data *data = init_handler( sigcontext );
+    struct xcontext context;
+    EXCEPTION_RECORD rec = { .ExceptionAddress = (void *)RIP_sig(sigcontext) };
+''','''extern char pw_xrstor_at[], pw_fxrstor_at[], pw_xrstor_fallback[];
+
+/* 07.42: "<label>0x<hex>" into a line, without the C library's or Wine's formatting */
+static void pw_put( char *line, unsigned int *n, const char *label, UINT64 value )
+{
+    char digits[16];
+    int d = 0;
+
+    while (*label && *n < 360) line[(*n)++] = *label++;
+    line[(*n)++] = '0'; line[(*n)++] = 'x';
+    do { digits[d++] = "0123456789abcdef"[value & 15]; value >>= 4; } while (value);
+    while (d) line[(*n)++] = digits[--d];
+}
+
+/* 07.41: a fault restoring a thread's saved registers as a system call returns */
+static BOOL pw_restore_fault( int signal, ucontext_t *sigcontext )
+{
+    static ULONG_PTR last_area;
+    static LONG reports;
+    char *rip = (char *)RIP_sig(sigcontext);
+    XSAVE_FORMAT *area = (XSAVE_FORMAT *)(RCX_sig(sigcontext) + 0xc0);
+    XSAVE_AREA_HEADER *header = (XSAVE_AREA_HEADER *)(area + 1);
+    UINT64 enabled = user_shared_data->XState.EnabledFeatures, xcr0 = 0;
+    BOOL again = (ULONG_PTR)area == last_area, xrstor = rip == pw_xrstor_at;
+    unsigned int lo, hi;
+
+    if (!xrstor && rip != pw_fxrstor_at) return FALSE;
+    if (xrstor)
+    {
+        __asm__ __volatile__( "xgetbv" : "=a" (lo), "=d" (hi) : "c" (0) );
+        xcr0 = ((UINT64)hi << 32) | lo;
+    }
+    if (InterlockedIncrement( &reports ) <= 8)
+    {
+        /* 07.42: written directly; Wine's debug output is not safe on this path (07.41 run-0894) */
+        char line[400];
+        unsigned int n = 0;
+        pw_put( line, &n, "PWXRSTOR sig=", signal );
+        pw_put( line, &n, " trap=", TRAP_sig(sigcontext) );
+        pw_put( line, &n, " err=", ERROR_sig(sigcontext) );
+        pw_put( line, &n, xrstor ? " at=xrstor area=" : " at=fxrstor area=", (ULONG_PTR)area );
+        pw_put( line, &n, " mxcsr=", area->MxCsr );
+        pw_put( line, &n, " mxcsr_mask=", area->MxCsr_Mask );
+        if (xrstor)
+        {
+            pw_put( line, &n, " mask=", header->Mask );
+            pw_put( line, &n, " compaction=", header->CompactionMask );
+            pw_put( line, &n, " reserved0=", header->Reserved2[0] );
+            pw_put( line, &n, " reserved1=", header->Reserved2[1] );
+        }
+        pw_put( line, &n, " enabled=", enabled );
+        pw_put( line, &n, " compact=", user_shared_data->XState.CompactionEnabled );
+        pw_put( line, &n, " xcr0=", xcr0 );
+        pw_put( line, &n, " again=", again );
+        line[n++] = '\\n';
+        write( 2, line, n );
+    }
+    if (((ULONG_PTR)area & (xrstor ? 63 : 15)) || (again && !xrstor)) return FALSE;  /* cannot be repaired here */
+    last_area = (ULONG_PTR)area;
+    area->MxCsr &= 0xffff;  /* MXCSR's reserved bits stay clear */
+    if (again)
+    {
+        /* The failed XRSTOR has EDX:EAX set to the feature mask. Recover the
+         * syscall result and restore flags before taking the legacy FP path. */
+        RIP_sig(sigcontext) = (ULONG_PTR)pw_xrstor_fallback;  /* x87/SSE only; extended state is not restored */
+        return TRUE;
+    }
+    if (xrstor)
+    {
+        header->Mask &= enabled & xcr0;
+        if (!user_shared_data->XState.CompactionEnabled) header->CompactionMask = 0;
+        else
+        {
+            header->CompactionMask = 0x8000000000000000ULL | (header->CompactionMask & enabled & xcr0);
+            header->Mask &= header->CompactionMask;
+        }
+        memset( header->Reserved2, 0, sizeof(header->Reserved2) );
+    }
+    return TRUE;  /* the restore runs again */
+}
+
+static void segv_handler( int signal, siginfo_t *siginfo, void *_sigcontext )
+{
+    ucontext_t *sigcontext = _sigcontext;
+    struct thread_data *data = init_handler( sigcontext );
+    struct xcontext context;
+    EXCEPTION_RECORD rec = { .ExceptionAddress = (void *)RIP_sig(sigcontext) };
+
+    if (pw_restore_fault( signal, sigcontext ))  /* 07.41 */
+    {
+        leave_handler( data, sigcontext );
+        return;
+    }
+''')
+
+# 07.35 (07.33 run-0881: the headless Steam host, 64-bit steam.exe in its own process, ended with "invalid frame" in
+# call_seh_handlers and status 0x80000101, EXCEPTION_WINE_ASSERTION: abort() on Wine's Unix side. Its context is
+# Unix code, so the PE unwinder walks onto the kernel stack (the frame sat 0xe40 below a kernel stack's top) and the
+# process ends without saying who aborted; 07.32 run-0883: SocialClubHelper.exe the same way). The first aborts of a
+# process name their sender and the return addresses on the stack, with this function's own address for the module's
+# base (the separate-process PRX loads anywhere). Only on this fatal path.
+replace('signal_x86_64','''static void abrt_handler( int signal, siginfo_t *siginfo, void *_sigcontext )
+{
+    ucontext_t *sigcontext = _sigcontext;
+    struct thread_data *data = init_handler( sigcontext );
+    struct xcontext context;
+''','''static void pw_abort_trace( struct thread_data *data, siginfo_t *siginfo, ucontext_t *sigcontext )
+{
+    static LONG traced;
+    ULONG_PTR anchor = (ULONG_PTR)pw_abort_trace, rsp = RSP_sig(sigcontext);
+    ULONG_PTR *sp = (ULONG_PTR *)(rsp & ~(ULONG_PTR)7), *end = sp + 2048;
+    BOOL syscall = is_inside_syscall( data, rsp );
+    unsigned int found = 0;
+
+    if (InterlockedIncrement( &traced ) > 4) return;
+    if (syscall) end = (ULONG_PTR *)get_syscall_frame( data );
+    else if (data->teb && (ULONG_PTR *)data->teb->Tib.StackBase > sp && (ULONG_PTR *)data->teb->Tib.StackBase < end)
+        end = (ULONG_PTR *)data->teb->Tib.StackBase;
+    if (end > sp + 2048) end = sp + 2048;
+    ERR_(seh)( "PWABRT abort si_code=%d si_pid=%d rip=%p rsp=%p rbp=%p in_syscall=%d anchor=%p\\n",
+               siginfo ? siginfo->si_code : -1, siginfo ? (int)siginfo->si_pid : -1, (void *)RIP_sig(sigcontext),
+               (void *)rsp, (void *)RBP_sig(sigcontext), syscall, (void *)anchor );
+    for (; sp < end && found < 32; sp++)
+    {
+        ULONG_PTR value = *sp;
+        if (value - anchor + 0x3000000 >= 0x6000000) continue;  /* within 48 MiB of this text */
+        ERR_(seh)( "PWABRT ret[%u] at=%p value=%p anchor%+ld\\n", found++, (void *)sp, (void *)value,
+                   (long)(value - anchor) );
+    }
+}
+
+static void abrt_handler( int signal, siginfo_t *siginfo, void *_sigcontext )
+{
+    ucontext_t *sigcontext = _sigcontext;
+    struct thread_data *data = init_handler( sigcontext );
+    struct xcontext context;
+
+    pw_abort_trace( data, siginfo, sigcontext );
+''')
+
+# 07.37 (07.35 run-0888: SocialClubHelper.exe, seven starts on GTA IV's third launch, each ended with "invalid frame"
+# on its kernel stack and no PWABRT line, so not SIGABRT: another exception raised with a Unix context, inside a
+# system call; Playden's own reports give the helper's code as 0x80000003, a breakpoint). Every exception raised
+# from inside a system call logs its code and address, then the same stack scan as an abort (shared limit of 4).
+replace('signal_x86_64','''    XSAVE_AREA_HEADER *src_xs;
+    void *callback;
+
+    status = send_debug_event( data, rec, context, TRUE, TRUE );
+''','''    XSAVE_AREA_HEADER *src_xs;
+    void *callback;
+
+    if (is_inside_syscall( data, RSP_sig(sigcontext) ))  /* OrbisDesk 07.37 */
+    {
+        ERR_(seh)( "PWUNIXEXC code=%#x flags=%#x addr=%p params=%u info0=%p info1=%p\\n",
+                   (unsigned)rec->ExceptionCode, (unsigned)rec->ExceptionFlags, rec->ExceptionAddress,
+                   (unsigned)rec->NumberParameters, (void *)rec->ExceptionInformation[0],
+                   (void *)rec->ExceptionInformation[1] );
+        pw_abort_trace( data, NULL, sigcontext );
+    }
+    status = send_debug_event( data, rec, context, TRUE, TRUE );
+''')
+replace('signal_x86_64','''static void setup_raise_exception( struct thread_data *data, ucontext_t *sigcontext,
+''','''static void pw_abort_trace( struct thread_data *data, siginfo_t *siginfo, ucontext_t *sigcontext );  /* 07.35 */
+
+static void setup_raise_exception( struct thread_data *data, ucontext_t *sigcontext,
+''')
+
+# 07.38 (07.37 run-0889: SocialClubHelper.exe ended with "invalid frame" on its kernel stack and no PWUNIXEXC, so
+# the exception came from Windows code, and the PE unwinder walked from it onto the kernel stack): before the
+# process ends, the exception's code, address and parameters, the context's registers and the words at its stack
+# pointer, inside the thread's stack limits.
+replace('thread','''    if (rec->ExceptionFlags & EXCEPTION_STACK_INVALID)
+        ERR_(seh)("Exception frame is not in stack limits => unable to dispatch exception.\\n");
+''','''    if (rec->ExceptionFlags & EXCEPTION_STACK_INVALID)
+    {
+        TEB *teb = NtCurrentTeb();
+        ULONG_PTR *sp = (ULONG_PTR *)(context->Rsp & ~(ULONG_PTR)7), *limit = teb->Tib.StackLimit, *base = teb->Tib.StackBase;
+        unsigned int i;
+
+        ERR_(seh)("Exception frame is not in stack limits => unable to dispatch exception.\\n");
+        /* OrbisDesk 07.38 */
+        ERR_(seh)("PWSTACKINV code=%#x flags=%#x addr=%p params=%u info0=%p info1=%p info2=%p\\n",
+                  (unsigned)rec->ExceptionCode, (unsigned)rec->ExceptionFlags, rec->ExceptionAddress,
+                  (unsigned)rec->NumberParameters, (void *)rec->ExceptionInformation[0],
+                  (void *)rec->ExceptionInformation[1], (void *)rec->ExceptionInformation[2]);
+        ERR_(seh)("PWSTACKINV rip=%p rsp=%p rbp=%p rax=%p rcx=%p rdx=%p r8=%p r9=%p stack=%p-%p\\n",
+                  (void *)context->Rip, (void *)context->Rsp, (void *)context->Rbp, (void *)context->Rax,
+                  (void *)context->Rcx, (void *)context->Rdx, (void *)context->R8, (void *)context->R9,
+                  (void *)limit, (void *)base);
+        if (sp >= limit && sp < base)
+            for (i = 0; i < 48 && sp + i < base; i += 4)
+                ERR_(seh)("PWSTACKINV sp+%#x %p %p %p %p\\n", i * 8, (void *)sp[i],
+                          sp + i + 1 < base ? (void *)sp[i + 1] : NULL, sp + i + 2 < base ? (void *)sp[i + 2] : NULL,
+                          sp + i + 3 < base ? (void *)sp[i + 3] : NULL);
+    }
+''')
+
 # W244: in a 64-bit process wineserver has no i386 context (P2); a WoW64 thread's own i386 debug registers
 # come from its cache. W242: call_user_exception_dispatcher asked CONTEXT_I386_ALL, went to the server, failed,
 # and dispatched a zeroed context (esp=0 ss=0).
@@ -1060,10 +1452,12 @@ objects={};inputs={}
 for unit,(source,replaced) in sorted(units.items()):
     command=entries[unit]['command']
     original_source=command[command.index('-o')+2];original_object=command[command.index('-o')+1]
-    selected=work/(unit+'.c');selected.write_text(texts[unit]);obj=work/(unit+'.o')
+    selected=work/(unit+'.c')
+    selected.write_text(('#include "pw_cpu_profile_runtime.h"\n' if unit=='virtual' else '')+texts[unit])
+    obj=work/(unit+'.o')
     recipe=[str(selected) if arg==original_source else str(obj) if arg==original_object else arg for arg in command]
     if recipe.count(str(selected))!=1 or recipe.count(str(obj))!=1:raise SystemExit(unit+'.o recipe changed')
-    recipe[1:1]=['-I'+str(include)]  # the changed unix_private.h before every other copy
+    recipe[1:1]=['-I'+str(include),'-I'+str(ROOT/'platform/ps4')]  # changed/private OrbisDesk headers first
     with (work/(unit+'.log')).open('w') as log:
         run=subprocess.run(recipe,cwd=UNIX,stdout=log,stderr=subprocess.STDOUT)
     if run.returncode:raise SystemExit('cannot compile %s.c; see %s'%(unit,work/(unit+'.log')))
@@ -1072,6 +1466,6 @@ for unit,(source,replaced) in sorted(units.items()):
 report={'wine_commit':base['wine_commit'],'header_sha256':sha(include/'unix_private.h'),
         'fd_pressure_sources':{'tools/wine_fd_pressure.py':sha(ROOT/'tools/wine_fd_pressure.py')},
         'quiescence_sources':{name:sha(ROOT/name) for name in ('tools/wine_guest_quiesce.py','platform/ps4/pw_thread_quiesce.h')},
-        'original_header_sha256':sha(SOURCE/'dlls/ntdll/unix/unix_private.h'),'inputs':inputs,'replaces':objects,
+        'original_header_sha256':sha(HEADER_BASE),'inputs':inputs,'replaces':objects,
         'sources':{unit:sha(work/(unit+'.c')) for unit in units},'builder_sha256':sha(pathlib.Path(__file__))}
 (work/'report.json').write_text(json.dumps(report,indent=2)+'\n');print(json.dumps({'replaces':len(objects)}))

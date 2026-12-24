@@ -56,12 +56,16 @@ extern int pw_sink_gpu_free(void *pixels);
 extern int pw_sink_gpu_images(void);
 extern int pw_sink_gpu_draw_layers(unsigned buffer,const struct pw_wine_layer *layers,unsigned count,unsigned width,
                                    unsigned height,int left,int top,int scale_w,int scale_h,int cursor_x,int cursor_y);
+extern void pw_sink_gpu_set_filter(int mode);  /* ESCALADO: native/hw_sink_gpu/hw_sink_gpu.c */
 static struct pw_wine_layer layers[MAX_LAYERS];
 static unsigned layer_count,layer_width,layer_height;
 static int dump_wanted; /* dump the next drawn output buffer (layers have no desktop buffer to dump) */
 static int layers_stale;/* a layer was freed since the last stack: wait for the next one */
 extern void *pw_sink_gpu_screen(unsigned width,unsigned height);
 extern int pw_sink_gpu_buffers(int video,unsigned width,unsigned height,uint32_t **pixels,unsigned *pitch);
+extern int pw_sink_gpu_scanout(unsigned buffer);  /* #354: Neo mode, the output-size buffer */
+extern int pw_sink_gpu_output_changed(void);       /* 06.97: Neo mode, buffers for a new output size */
+extern unsigned pw_sink_gpu_flip_base(void);
 extern int pw_sink_gpu_draw(unsigned buffer,unsigned stride,int left,int top,int scale_w,int scale_h,int cursor_x,int cursor_y);
 static const void *gpu_screen;
 static unsigned gpu_width,gpu_height;
@@ -180,6 +184,7 @@ static const char *const arrow[]={
 static volatile int pointer_hidden;
 extern int pw_hw_cursor_mode(void);  /* native/hw_overlay.c: 0 game, 1 always, 2 hidden */
 extern int pw_hw_overlay_stretch(void);  /* W266: native/hw_overlay.c, 1 to fill the output */
+extern int pw_hw_overlay_scaler(void);   /* ESCALADO: native/hw_overlay.c, the filter for image layers (0 nearest) */
 extern int pw_hw_busy_frame(void);  /* W293: native/hw_overlay.c, 0-7 while a program starts, -1 otherwise */
 static int pointer_off(void)
 {
@@ -362,6 +367,15 @@ static int vblank_status(struct pw_vblank_status *status)
  * The vblank count is trusted once it has been seen to advance at about the refresh rate over a second; until then
  * (or if it stops) the hold is by time from the last release. */
 #include "pw_fps_limit.h"
+#ifdef PW_SINK_GPU
+#include "pw_perf_experiments.h"
+static int sink_exp_limit(int value) {return pw_exp_limit(value);}
+static int sink_exp_fg(int value) {return pw_exp_fg(value);}
+#else
+/* Basic diagnostic/boot links do not contain wine_vk_runtime.c or RADV. */
+static int sink_exp_limit(int value) {return value;}
+static int sink_exp_fg(int value) {return value;}
+#endif
 #include "pw_present_trace.h"
 extern int pw_hw_overlay_fps_limit(void);
 enum {FL_CHAINS=4,FL_REPORT_US=5000000,FL_POLL_US=250,FL_EARLY_US=1500,FL_SLACK_US=4000,FL_TRUST_US=1000000};
@@ -412,7 +426,7 @@ static void fl_report(uint64_t now)
  * known (no limit, no previous release, the vblank count not trusted): frame generation's display needs 2. */
 static int fl_present(const void *swapchain)
 {
-    int setting=pw_hw_overlay_fps_limit(),cap,was,span=0;
+    int setting=sink_exp_limit(pw_hw_overlay_fps_limit()),cap,was,span=0;
     if(setting==FPSL_OFF && fl_auto.setting==FPSL_OFF) return 0;  /* no lock */
     uint64_t now=sceKernelGetProcessTime(),target_vb=0,target_us=0,start=now;
     struct pw_vblank_status vb;memset(&vb,0,sizeof(vb));
@@ -641,6 +655,8 @@ static void fg_read_config(void)
     /* stage 5: the overlay's GENERAR CUADROS decides per program; the file, when present, overrides it for debugging */
     fg_file_mode=!found?-1:!strcmp(word,"off")?FG_OFF:!strcmp(word,"shadow")?FG_SHADOW:!strcmp(word,"display")?FG_DISPLAY
                 :FG_TIMING;
+    /* The experiment overrides debugging files as well as the overlay, without saving either. */
+    if(sink_exp_fg(-1)>=0) fg_file_mode=sink_exp_fg(0)?FG_DISPLAY:FG_OFF;
     ft_logging=found;
     fprintf(stderr,"PWFG config mode=%s logging=%d kernel_open=%#x libc_errno=%d\n",
             fg_file_mode<0?"overlay":fg_mode_words[fg_file_mode],ft_logging,(unsigned)fd,open_errno);
@@ -1070,6 +1086,7 @@ static int show(void)
         int ox=-1000,oy=-1000;
 #ifdef PW_SINK_EXTERNAL_INPUT
         cursor_origin(left,top,scale_w,scale_h,&ox,&oy);
+        pw_sink_gpu_set_filter(pw_hw_overlay_scaler());  /* ESCALADO for the program in front */
 #endif
         unsigned buffer=(unsigned)(flips%OUT_BUFFERS);
         const struct pw_wine_layer *stack=layers;
@@ -1123,8 +1140,27 @@ flip:;
 #ifdef PW_SINK_EXTERNAL_INPUT
     ft_poll();  /* stage 1 */
 #endif
-    int rc=sceVideoOutSubmitFlip(handle,(int32_t)(flips%OUT_BUFFERS),FLIP_VSYNC,(int64_t)flips);
-    if(rc) fprintf(stderr,"PWBOOT video_out_flip_failed rc=%x\n",rc);
+#ifdef PW_SINK_GPU
+    if(gpu) {  /* #354: in Neo mode the shown buffer is the output's size (hw_sink_gpu.c pw_sink_gpu_scanout) */
+        static int scanout_failures;
+        if(pw_sink_gpu_scanout((unsigned)(flips%OUT_BUFFERS)) && scanout_failures++<8)
+            fprintf(stderr,"PWSINK neo_scanout_failed flip=%llu\n",(unsigned long long)flips);
+    }
+#endif
+    unsigned flip_base=0;
+#ifdef PW_SINK_GPU
+    if(gpu) flip_base=pw_sink_gpu_flip_base();
+#endif
+    int rc=sceVideoOutSubmitFlip(handle,(int32_t)(flip_base+flips%OUT_BUFFERS),FLIP_VSYNC,(int64_t)flips);
+    if(rc) {
+        static unsigned flip_failures;
+        if(flip_failures++<16) fprintf(stderr,"PWBOOT video_out_flip_failed rc=%x\n",rc);
+#ifdef PW_SINK_GPU
+        /* 06.97 (run-0564): started while the display was still switching, VideoOut said 720p, then refused every
+         * 720p flip at 1080p (0x8029001C): a frozen picture. Buffers of the output's size now, from the next frame. */
+        if(gpu && rc==(int)0x8029001C && pw_sink_gpu_output_changed()) flip_failures=0;
+#endif
+    }
 #ifdef PW_SINK_EXTERNAL_INPUT
     else {
         extern void pw_hw_hang_flip(void);

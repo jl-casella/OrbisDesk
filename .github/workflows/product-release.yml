@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: 'Publish an experimental release after a successful clean build'
+        description: 'Publish an experimental release after a successful clean build (main; on dev, a dev-channel prerelease)'
         type: boolean
         default: false
       cache_mode:
@@ -31,7 +31,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - name: Owner-only manual runs; main-only publication
+      - name: Owner-only manual runs; publication from main or dev
         env:
           ACTOR: ${{ github.actor }}
           TRIGGERING_ACTOR: ${{ github.triggering_actor }}
@@ -103,6 +103,8 @@ jobs:
       - name: Build product from pinned sources
         env:
           PRODUCT_VERSION: ${{ needs.authorize.outputs.version }}
+          # the release tag the package's C:\orbis\licenses\SOURCE.txt names (tools/build-wine-hardware.py)
+          ORBISDESK_RELEASE_CHANNEL: ${{ github.ref == 'refs/heads/dev' && 'dev' || 'main' }}
           # read-only: downloads the prebuilt blocks pinned in prebuilt-blocks.lock.json on a cache miss
           GH_TOKEN: ${{ github.token }}
         run: python3 tools/ci/build-product.py --version "$PRODUCT_VERSION" --cache-mode "$PRODUCT_CACHE_MODE"
@@ -171,7 +173,7 @@ jobs:
           path: out/release/
   publish:
     needs: [authorize, checks, build]
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.publish)
+    if: (github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.publish)) || (github.ref == 'refs/heads/dev' && github.event_name == 'workflow_dispatch' && inputs.publish)
     runs-on: ubuntu-22.04
     # fetches and checks about 1.5 GB of third-party sources (third-party-sources.lock.json) before uploading
     timeout-minutes: 120

@@ -382,6 +382,80 @@ static int pw_direct_disabled(void)
     return disabled;
 }
 
+/* run-0056 (PEAK, Unity 6): decommits keep their direct memory (pw_decommit_host, the flexible reserve), and Unity
+ * decommits far more than it releases. Leaving the Airport scene freed ~225 MB inside Unity without a byte coming
+ * back; loading the next level then found no direct memory ("direct map ... failed rc=0x80020023", EAGAIN), no
+ * flexible memory either, and faulted in a new 4 MiB allocator block. When an allocation fails, the direct memory
+ * under host pages Wine has as uncommitted (kept by decommits) is given back (pw_rereserve, as a release does) and
+ * the allocation is tried again. Only during a commit (pw_commit_backing, the path that failed): pages of that commit are
+ * left alone, since its runs are mapped before Wine marks them committed, and the other callers of pw_direct_map (new
+ * views, the high-address fallback) never reclaim. Until memory runs out nothing changes, so mozjemalloc's
+ * decommit/commit (SeaMonkey) keeps its direct memory as before. virtual_mutex is held by every caller.
+ * pw_direct_release logs a release the kernel refuses; the count of those is in the reclaim line, and the retry's own
+ * result decides, so a reclaim that frees nothing still ends in the usual "direct map ... failed" line. */
+static void pw_rereserve( void *addr, size_t size );
+static unsigned int pw_direct_kept;     /* decommits that kept direct memory since the last reclaim */
+static char *pw_commit_lo, *pw_commit_hi;  /* the commit in progress (pw_commit_backing); NULL outside one */
+static unsigned int pw_direct_release_failures;  /* sceKernelReleaseDirectMemory refusals (pw_direct_release) */
+
+static size_t pw_direct_reclaim( size_t want )
+{
+    static unsigned int logged;
+    static struct { char *base; size_t size; } runs[4096];  /* run-0071: 1024 runs of ~16 KiB were only 16 MB */
+    unsigned int count = 0, i, records = pw_direct_count, refused = pw_direct_release_failures;
+    size_t freed = 0;
+
+    if (!pw_commit_hi) return 0;    /* not inside a commit: the view and high-address paths do not reclaim */
+    if (!pw_direct_kept) return 0;  /* nothing kept since the last time: no scan for each failing page */
+    pw_direct_kept = 0;
+    for (i = 0; i < pw_direct_count && count < ARRAY_SIZE(runs); i++)
+    {
+        char *p = pw_directs[i].base, *end = p + pw_directs[i].size, *run = NULL;
+
+        for (;; p += host_page_size)
+        {
+            BOOL kept = p < end && !(p < pw_commit_hi && p + host_page_size > pw_commit_lo) &&
+                        !(get_host_page_vprot( p ) & VPROT_COMMITTED);
+            if (kept && !run) run = p;
+            if (!kept && run)
+            {
+                runs[count].base = run;
+                runs[count].size = p - run;
+                freed += p - run;
+                run = NULL;
+                if (++count == ARRAY_SIZE(runs)) break;
+            }
+            if (p >= end) break;
+        }
+    }
+    /* collected first: pw_rereserve (pw_direct_release) reorders and splits the records */
+    for (i = 0; i < count; i++) pw_rereserve( runs[i].base, runs[i].size );
+    if (count == ARRAY_SIZE(runs)) pw_direct_kept = 1;  /* more may be left for the next failure */
+    if (logged++ < 16)
+        ERR( "PWVM direct reclaim want=%#zx kept=%#zx runs=%u records %u->%u release_refused=%u\\n", want, freed,
+             count, records, pw_direct_count, pw_direct_release_failures - refused );
+    return pw_direct_release_failures == refused ? freed : 0;  /* a refused release: no retry on uncertain memory */
+}
+
+/* run-0071 (PEAK, Unity 6): Level_131 loaded with 256 MB free, then RADV asked nine times for 19 MB of direct memory
+ * and was refused; OrbisDesk's native heap could not get a 32 MB block either, and pipeline creation faulted. The free
+ * memory was in pieces of about 16 KiB. Wine's commits (many small ones once the flexible pool is low) and RADV's
+ * buffers took direct memory from the same place, the lowest free address, so Wine's pages ended up spread between
+ * the GPU's buffers. Wine's commits now look above PW_DIRECT_FLOOR first (the upper two
+ * thirds of direct memory) and take the whole range only when nothing there fits; RADV, the audio sink and the
+ * Steam overlay still search from the bottom, so their buffers find the low third without Wine's pages in it. */
+static int pw_direct_allocate( size_t size, long *offset )
+{
+    long top = (long)sceKernelGetDirectMemorySize();
+    long floor = (top / 3) & ~0x1fffffL;  /* PW_DIRECT_FLOOR, 2 MiB aligned */
+    int rc = sceKernelAllocateDirectMemory( floor, top, size, host_page_size, 0 /* WB_ONION */, offset );
+
+    if (rc) rc = sceKernelAllocateDirectMemory( 0, top, size, host_page_size, 0 /* WB_ONION */, offset );
+    return rc;
+}
+
+static unsigned int pw_direct_quiet;  /* pw_direct_map_pieces: a piece that fails is not logged */
+
 static int pw_direct_map( char *addr, size_t size, int unix_prot )
 {
     static unsigned int logged;
@@ -392,8 +466,26 @@ static int pw_direct_map( char *addr, size_t size, int unix_prot )
     if (pw_direct_disabled()) return -1;  /* W220: the flexible path takes it, unlogged */
 
     if (pw_direct_count == ARRAY_SIZE(pw_directs)) rc = -1;
-    else if (!(rc = sceKernelAllocateDirectMemory( 0, (long)sceKernelGetDirectMemorySize(), size, host_page_size,
-                                                   0 /* WB_ONION */, &offset )))
+    else
+    {
+        rc = pw_direct_allocate( size, &offset );
+        if (rc && pw_direct_reclaim( size ))  /* run-0056: give back what decommits kept, then once more */
+        {
+            static unsigned int retries;
+            int first = rc;
+
+            rc = pw_direct_allocate( size, &offset );
+            if (retries++ < 16)
+                ERR( "PWVM direct reclaim retry %p size=%#zx first rc=%#x, now rc=%#x\\n", addr, size, first, rc );
+        }
+    }
+    if (!rc && pw_direct_count == ARRAY_SIZE(pw_directs))
+    {
+        /* run-0056: a reclaim that split records filled the table; no record, no mapping */
+        sceKernelReleaseDirectMemory( offset, size );
+        rc = -1;
+    }
+    if (!rc)
     {
         /* W176: direct memory keeps what was there before, and Windows hands out committed
          * memory zeroed: W175's SuperMarioKart parsed a .x file out of a fresh block and failed
@@ -406,7 +498,7 @@ static int pw_direct_map( char *addr, size_t size, int unix_prot )
     }
     if (rc)
     {
-        if (logged++ < 32)
+        if (!pw_direct_quiet && logged++ < 32)
             ERR( "PWVM direct map %p-%p failed rc=%#x at=%p entries=%u; flexible path\\n",
                  addr, addr + size, rc, at, pw_direct_count );
         return rc;
@@ -434,7 +526,11 @@ static void pw_direct_release( void *start, size_t size )
 
         if (cut_lo >= cut_hi) { i++; continue; }
         rc = sceKernelReleaseDirectMemory( d->offset + (cut_lo - a), cut_hi - cut_lo );
-        if (rc) ERR( "PWVM direct release %p-%p failed rc=%#x\\n", cut_lo, cut_hi, rc );
+        if (rc)
+        {
+            pw_direct_release_failures++;  /* run-0056: pw_direct_reclaim reports and does not retry on it */
+            ERR( "PWVM direct release %p-%p failed rc=%#x\\n", cut_lo, cut_hi, rc );
+        }
         if (cut_lo > a && cut_hi < b && pw_direct_count < ARRAY_SIZE(pw_directs))
         {
             /* the middle went: keep the tail as a new record and the head in this one */
@@ -471,6 +567,42 @@ __attribute__((visibility("default"))) unsigned long long pw_vm_direct_bytes( un
     return bytes;
 }
 
+/* run-0071: a commit run that does not fit in one piece of direct memory was committed page by page (16 KiB
+ * each, flexible memory first and then direct), which used up the free pieces of every size and left the GPU none
+ * large enough. It is now mapped in the largest pieces that fit, halving down to PW_DIRECT_PIECE_MIN; only the part
+ * no piece of that size covers is left to the page path. Each piece is its own record. Returns 0 when it all fit. */
+#define PW_DIRECT_PIECE_MIN 0x40000u  /* 256 KiB */
+static int pw_direct_map_pieces( char *addr, size_t size, int unix_prot )
+{
+    static unsigned int logged;
+    size_t done = 0, piece = (size / 2) & ~(size_t)host_page_mask;
+    unsigned int pieces = 0;
+    int rc = pw_direct_map( addr, size, unix_prot );
+
+    if (!rc || size <= PW_DIRECT_PIECE_MIN) return rc;
+    if (piece < PW_DIRECT_PIECE_MIN) piece = PW_DIRECT_PIECE_MIN;
+    pw_direct_quiet++;
+    while (done < size)
+    {
+        size_t len = size - done < piece ? size - done : piece;
+
+        if (!(rc = pw_direct_map( addr + done, len, unix_prot )))
+        {
+            done += len;
+            pieces++;
+            continue;  /* the same size again: what fit once may fit twice */
+        }
+        if (piece == PW_DIRECT_PIECE_MIN) break;
+        piece = (piece / 2) & ~(size_t)host_page_mask;
+        if (piece < PW_DIRECT_PIECE_MIN) piece = PW_DIRECT_PIECE_MIN;
+    }
+    pw_direct_quiet--;
+    if (logged++ < 16)
+        ERR( "PWVM direct pieces %p size=%#zx: %u pieces cover %#zx, smallest tried %#zx%s\\n", addr, size, pieces, done,
+             piece, rc ? "; the rest takes the page path" : "" );
+    return rc;
+}
+
 /* OrbisDesk W172: see tools/build-audio-ps4.py. virtual_mutex is held by the caller.
  * A commit of 1 MiB or more takes direct memory (W175, pw_direct_map). Otherwise, and when that
  * fails, each page Wine has as uncommitted is checked: a page counts as backed only when the region
@@ -486,6 +618,8 @@ static void pw_commit_backing( void *base, size_t size, int unix_prot )
     char *page = ROUND_ADDR( base, host_page_mask );
     char *end = (char *)ROUND_SIZE( 0, (char *)base + size, host_page_mask );
 
+    pw_commit_lo = page;  /* run-0056: pw_direct_reclaim leaves this commit's pages alone */
+    pw_commit_hi = end;
     if (size >= 0x100000 || pw_flexible_low())  /* flexible reserve: any size once the flexible pool is low */
     {
         unsigned int runs = 0, run_failures = 0;
@@ -517,13 +651,17 @@ static void pw_commit_backing( void *base, size_t size, int unix_prot )
             if (open && !run) run = p;
             if (!open && run)
             {
-                if (pw_direct_map( run, p - run, unix_prot )) run_failures++;
+                if (pw_direct_map_pieces( run, p - run, unix_prot )) run_failures++;  /* run-0071 */
                 else runs++;
                 run = NULL;
             }
             if (p >= end) break;
         }
-        if (runs && !run_failures) return;
+        if (runs && !run_failures)
+        {
+            pw_commit_lo = pw_commit_hi = NULL;
+            return;
+        }
     }
     for (; page < end; page += host_page_size)
     {
@@ -566,6 +704,7 @@ static void pw_commit_backing( void *base, size_t size, int unix_prot )
             ERR( "PWVM commit_backing page=%p query=%#x region=%p-%p flags=%#x unmap=%#x map=%#x at=%p\\n",
                  page, query, info.start, info.end, info.flags, unmap, map, at );
     }
+    pw_commit_lo = pw_commit_hi = NULL;  /* run-0056 */
 }
 
 /* OrbisDesk W174: W173's log: the faulting 3 MiB heap block was the last of a long run (2304
@@ -699,6 +838,7 @@ static void pw_decommit_host( char *start, size_t size )
             for (page = p; page < stop; page += page_size)
                 if (get_page_vprot( page ) & VPROT_COMMITTED) memset( page, 0, page_size );
         mprotect( p, stop - p, PROT_NONE );
+        pw_direct_kept++;  /* run-0056: pw_direct_reclaim may give it back when memory runs out */
         if (logged++ < 8)
             ERR( "PWVM decommit_host %p-%p keeps direct memory (zeroed=%d)\\n", p, stop, dirty );
         p = stop;
@@ -927,6 +1067,46 @@ text=substitute(text,'''    pages_vprot_size = ((size_t)host_addr_space_limit >>
 #endif
         pages_vprot_size = (pw_vprot_limit >> page_shift >> pages_vprot_shift) + 1;
     }''','virtual.c')
+needle = '''        if ((ptr = map_reserved_area( start, end, host_size, top_down, unix_prot, align_mask )))
+        {
+            TRACE( "got mem in reserved area %p-%p\\n", ptr, (char *)ptr + size );
+            goto done;
+        }
+
+        if (start > address_space_start || end < host_addr_space_limit || top_down)'''
+replacement = '''        if ((ptr = map_reserved_area( start, end, host_size, top_down, unix_prot, align_mask )))
+        {
+            TRACE( "got mem in reserved area %p-%p\\n", ptr, (char *)ptr + size );
+            goto done;
+        }
+
+#ifdef __ORBIS__
+        /* run-0493: mmap chose a range overlapping a live Wine placeholder. Choose new
+         * placeholders through views_tree so the full range is checked before registration. */
+        if (alloc_type & MEM_RESERVE_PLACEHOLDER)
+        {
+            if (!(ptr = map_free_area( start, end, host_size, top_down,
+                                      pw_backing_prot ? PROT_NONE : unix_prot, align_mask )))
+                return STATUS_NO_MEMORY;
+            TRACE( "PWVM placeholder from free view range %p-%p\\n", ptr, (char *)ptr + size );
+            goto done;
+        }
+#endif
+
+        if (start > address_space_start || end < host_addr_space_limit || top_down)'''
+text = substitute(text, needle, replacement, 'virtual.c')
+# NtAllocateVirtualMemory2(MEM_RESERVE | MEM_COMMIT | MEM_REPLACE_PLACEHOLDER) updates Wine's
+# vprot table in this branch without going through set_protection(); commit Orbis backing here
+# before vprot marks the pages committed, otherwise the later protect call skips the Orbis map.
+# Section replacement (NtMapViewOfSection) also carries VPROT_COMMITTED but never MEM_COMMIT: the
+# file mapping that follows provides its backing, so it must not take flexible/direct memory here.
+text=substitute(text,'''        view->protect = vprot | VPROT_PLACEHOLDER;
+        set_vprot( view, base, size, vprot );''','''#ifdef __ORBIS__
+        if ((alloc_type & MEM_COMMIT) && (vprot & VPROT_COMMITTED) && get_unix_prot( vprot ))
+            pw_commit_backing( base, size, get_unix_prot( vprot ) );
+#endif
+        view->protect = vprot | VPROT_PLACEHOLDER;
+        set_vprot( view, base, size, vprot );''','virtual.c')
 selected=work/'virtual.c';selected.write_text(text)
 obj=work/'virtual.o'
 command=[str(selected) if arg==str(original) else str(obj) if arg==str(ROOT/'build/wine-boot/virtual.o') else arg
