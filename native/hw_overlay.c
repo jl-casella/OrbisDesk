@@ -62,6 +62,7 @@
 #include <sys/stat.h>
 #include "pw_trace.h"  /* alpha 2: navigation and timing lines, traces only */
 #include "hw_winpath.h"
+#include "hw_install_key.h"  /* issue 386: one key map and Steam app per install for shared launchers */
 #include "steam/steam_input_padmap.h"  /* issue 278 */
 #include <time.h>
 #include <unistd.h>
@@ -74,6 +75,7 @@
 #include "hw_qr.h"     /* SHARE SETTINGS: the QR code */
 #include "hw_share.h"  /* SHARE SETTINGS: the snippet, the form URL and the text file */
 #include "pw_dll_preset_table.h"  /* DLL OVERRIDES: the presets winecfg offers */
+#include "../platform/ps4/pw_cpu_profiles.h"  /* per-game CPUID identity profiles */
 
 extern void pw_hw_pad_key(uint32_t vk,int down);     /* native/hw_pad.c */
 extern void pw_hw_cursor_moved(void);                /* the sink shows the last frame again */
@@ -98,7 +100,7 @@ extern void pw_hw_pad_profile_reload(const char *exe);  /* 04.36: native/hw_pad.
 #endif
 /* 04.31: the items, grouped in sections (section_items below); EXIT is the rail's last section, drawn at its foot */
 enum {IT_FPS,IT_FRAMEGEN,IT_STATS,IT_RENDER,IT_STRETCH,IT_CONTROL,IT_SWAPSTICKS,IT_SWAPBUTTONS,IT_KEYMAP,IT_MOUSE,IT_CURSOR,IT_KEYBOARD,IT_LANG,IT_EXIT,
-      IT_STEAM,IT_SHARE,IT_EXECMODE,IT_DLLPRESET,IT_STEAMMODE,IT_SNAP,IT_DXVK,IT_SCALER,IT_RESOLUTION,IT_NEO,ITEMS};
+      IT_STEAM,IT_SHARE,IT_EXECMODE,IT_DLLPRESET,IT_STEAMMODE,IT_SNAP,IT_DXVK,IT_SCALER,IT_RESOLUTION,IT_NEO,IT_CPUPROFILE,ITEMS};
 enum {SEC_PERF,SEC_GRAPHICS,SEC_CONTROLS,SEC_SYSTEM,SEC_STEAM,SEC_EXIT,SECTIONS};
 enum {FOCUS_RAIL,FOCUS_ITEMS,FOCUS_PROFILE};
 enum {NAV_UP=1,NAV_DOWN=2,NAV_LEFT=4,NAV_RIGHT=8};
@@ -149,7 +151,7 @@ enum {S_ENTRY_EXIT,S_ENTRY_STATS,S_ENTRY_KEYBOARD,S_ENTRY_MOUSE,S_ENTRY_CONTROL,
       S_KM_MOUSE,S_KM_SYSTEM,S_KM_AUTO,S_KEY_UP,S_KEY_DOWN,S_KEY_LEFT,S_KEY_RIGHT,S_KEY_PGUP,S_KEY_PGDN,
       S_KEY_MOUSE_LEFT,S_KEY_MOUSE_RIGHT,S_KEY_MOUSE_MIDDLE,S_KEY_WHEEL_UP,S_KEY_WHEEL_DOWN,
       S_T_KM_SAVED,S_T_KM_NOT_SAVED,S_T_KM_NO_PROGRAM,S_T_KM_SHARE,S_T_KM_DEFAULT,S_T_KM_NO_DEFAULT,
-      S_T_KM_STEAM,S_T_KM_STEAM_EMPTY,S_T_KM_NO_STEAM,
+      S_T_KM_STEAM,S_T_KM_STEAM_EMPTY,S_T_KM_NO_STEAM,S_T_KM_XINPUT,
       /* issue 278: STEAM APP (L1) and R1 asking Steam */
       S_KM_APP,S_KM_APP_NONE,S_KM_APP_CHANGE,S_KM_APP_ASKING,S_KM_APP_HELP,S_KM_APP_FOOT,
       S_T_KM_ASKING,S_T_KM_NO_APP,S_T_KM_NONE_KEYS,S_T_KM_SIGNED_OUT,S_T_KM_ASK_FAILED,S_T_KM_BUSY,S_T_KM_APP_ZERO,
@@ -174,7 +176,9 @@ enum {S_ENTRY_EXIT,S_ENTRY_STATS,S_ENTRY_KEYBOARD,S_ENTRY_MOUSE,S_ENTRY_CONTROL,
       S_STEAM_DESC_DIRECT,S_STEAM_DESC_API,S_STEAM_DESC_COLD,S_STEAM_DESC_COMPAT,S_STEAM_DESC_ONLINE,
       S_T_STEAM_NEXT,S_T_STEAM_KEEP,S_T_STEAM_NONE,S_STEAM_APPLY_CLOSED,S_T_STEAM_NEXT_CLOSED,
       S_T_EXEC_SAVED,S_T_EXEC_NEEDS_SEPARATE,S_T_PRESET_SAVED,S_T_PRESET_SEPARATE,S_T_WINE_FAILED,
-      S_T_WINE_NO_ANSWER,S_T_WINE_NO_PROGRAM,S_WINE_WAIT,STRINGS};
+      S_T_WINE_NO_ANSWER,S_T_WINE_NO_PROGRAM,S_WINE_WAIT,
+      S_ITEM_CPUPROFILE,S_HELP_CPUPROFILE,S_CPU_AUTO,S_CPU_HOST,S_CPU_ONLY32,S_CPU_SAVED,
+      STRINGS};
 static const char *const strings[LANGS][STRINGS]={
     [LANG_ES]={
         [S_ITEM_EXEC]="MODO DE EJECUCIÓN",
@@ -284,6 +288,10 @@ static const char *const strings[LANGS][STRINGS]={
         [S_ENTRY_EXIT]="SALIR",[S_ENTRY_STATS]="ESTADÍSTICAS",[S_ENTRY_KEYBOARD]="TECLADO",[S_ENTRY_MOUSE]="MOUSE STICK DERECHO",
         [S_ENTRY_CONTROL]="CONTROL",
         [S_SEC_PERF]="RENDIMIENTO",[S_SEC_GRAPHICS]="GRÁFICOS",[S_SEC_CONTROLS]="CONTROLES",[S_SEC_SYSTEM]="SISTEMA",
+        [S_ITEM_CPUPROFILE]="CPU DEL JUEGO",
+        [S_HELP_CPUPROFILE]="ELIGE LA IDENTIDAD CPUID PARA ESTE EXE DE 32 BITS. FUNCIONA CON CPU NATIVA O TRADUCIDA, SIN MODIFICAR ARCHIVOS DEL JUEGO. AUTO DEJA LA CPU REAL. PERFILES EN C:\\ORBIS\\CPU-PROFILES.TXT.",
+        [S_CPU_AUTO]="AUTO",[S_CPU_HOST]="CPU REAL",[S_CPU_ONLY32]="SOLO 32 BITS",
+        [S_CPU_SAVED]="PERFIL DE CPU GUARDADO: PRÓXIMO INICIO",
         [S_ITEM_LANG]="IDIOMA",[S_ITEM_EXIT]="CERRAR EL PROGRAMA",[S_ITEM_EXIT_ALONE]="VOLVER AL ESCRITORIO",
         [S_FOOT_RAIL]="X: ENTRAR     O: CERRAR",[S_FOOT_CHOICE]="< >: ELEGIR     O: VOLVER",
         [S_FOOT_SAVE]="< >: ELEGIR     X: GUARDAR     O: VOLVER",[S_FOOT_TOGGLE]="X: SÍ / NO     O: VOLVER",
@@ -381,11 +389,12 @@ static const char *const strings[LANGS][STRINGS]={
         [S_T_KM_DEFAULT]="PREDETERMINADO: OPTIONS LO GUARDA",[S_T_KM_NO_DEFAULT]="SIN PERFIL PREDETERMINADO: VACÍO",
         [S_T_KM_STEAM]="PERFIL DE STEAM: OPTIONS LO GUARDA",[S_T_KM_STEAM_EMPTY]="PERFIL DE STEAM SIN TECLAS",
         [S_T_KM_NO_STEAM]="SIN DISPOSICIÓN DE STEAM: JUEGA DESDE STEAM",
+        [S_T_KM_XINPUT]="EL JUEGO USA EL MANDO: SIN PERFIL DE STEAM",
         [S_KM_APP]="APP DE STEAM:",[S_KM_APP_NONE]="NINGUNA",[S_KM_APP_CHANGE]="L1: CAMBIAR",
         [S_KM_APP_ASKING]="PREGUNTANDO A STEAM...",
         [S_KM_APP_HELP]="EL ID DE LA APP DEL JUEGO EN STEAM: EL NÚMERO DE LA DIRECCIÓN DE SU PÁGINA EN LA TIENDA "
                         "(STORE.STEAMPOWERED.COM/APP/22330). R1 Y JUGAR PIDEN SUS DISPOSICIONES A STEAM CON ÉL.",
-        [S_KM_APP_FOOT]="ARRIBA/ABAJO: CIFRA   IZQ./DER.: MOVER   X: GUARDAR Y PREGUNTAR A STEAM   O: CANCELAR",
+        [S_KM_APP_FOOT]="ARRIBA/ABAJO: CIFRA   IZQ./DER.: MOVER   X: GUARDAR Y PREGUNTAR   CUADRADO: QUITAR   O: CANCELAR",
         [S_T_KM_ASKING]="PREGUNTANDO A STEAM...",[S_T_KM_NO_APP]="SIN APP DE STEAM: L1 LA FIJA",
         [S_T_KM_NONE_KEYS]="STEAM NO TIENE UNA CON TECLAS",[S_T_KM_SIGNED_OUT]="INICIA SESIÓN EN STEAM PRIMERO",
         [S_T_KM_ASK_FAILED]="NO SE PUDO PREGUNTAR A STEAM",[S_T_KM_BUSY]="YA SE ESTÁ PREGUNTANDO A STEAM",
@@ -494,6 +503,10 @@ static const char *const strings[LANGS][STRINGS]={
         [S_ENTRY_EXIT]="EXIT",[S_ENTRY_STATS]="STATISTICS",[S_ENTRY_KEYBOARD]="KEYBOARD",[S_ENTRY_MOUSE]="RIGHT STICK MOUSE",
         [S_ENTRY_CONTROL]="CONTROLLER",
         [S_SEC_PERF]="PERFORMANCE",[S_SEC_GRAPHICS]="GRAPHICS",[S_SEC_CONTROLS]="CONTROLS",[S_SEC_SYSTEM]="SYSTEM",
+        [S_ITEM_CPUPROFILE]="GAME CPU",
+        [S_HELP_CPUPROFILE]="CHOOSE THE CPUID IDENTITY FOR THIS 32-BIT EXE. WORKS WITH NATIVE OR TRANSLATED CPU, WITHOUT CHANGING GAME FILES. AUTO KEEPS THE REAL CPU. EDIT C:\\ORBIS\\CPU-PROFILES.TXT.",
+        [S_CPU_AUTO]="AUTO",[S_CPU_HOST]="HOST CPU",[S_CPU_ONLY32]="32-BIT ONLY",
+        [S_CPU_SAVED]="CPU PROFILE SAVED: NEXT START",
         [S_ITEM_LANG]="LANGUAGE",[S_ITEM_EXIT]="CLOSE THE PROGRAM",[S_ITEM_EXIT_ALONE]="BACK TO THE DESKTOP",
         [S_FOOT_RAIL]="X: OPEN     O: CLOSE",[S_FOOT_CHOICE]="< >: CHOOSE     O: BACK",
         [S_FOOT_SAVE]="< >: CHOOSE     X: SAVE     O: BACK",[S_FOOT_TOGGLE]="X: ON / OFF     O: BACK",
@@ -591,10 +604,11 @@ static const char *const strings[LANGS][STRINGS]={
         [S_T_KM_DEFAULT]="DEFAULT LOADED: OPTIONS SAVES IT",[S_T_KM_NO_DEFAULT]="NO DEFAULT PROFILE: ALL CLEARED",
         [S_T_KM_STEAM]="STEAM LAYOUT LOADED: OPTIONS SAVES IT",[S_T_KM_STEAM_EMPTY]="STEAM LAYOUT: NO KEYS TO MAP",
         [S_T_KM_NO_STEAM]="NO STEAM LAYOUT: PLAY IT FROM STEAM ONCE",
+        [S_T_KM_XINPUT]="THE GAME READS THE PAD: NO STEAM LAYOUT",
         [S_KM_APP]="STEAM APP:",[S_KM_APP_NONE]="NONE",[S_KM_APP_CHANGE]="L1: CHANGE",[S_KM_APP_ASKING]="ASKING STEAM...",
         [S_KM_APP_HELP]="THE GAME'S STEAM APP ID: THE NUMBER IN ITS STORE PAGE'S ADDRESS (STORE.STEAMPOWERED.COM/APP/22330). "
                         "R1 AND PLAY ASK STEAM FOR ITS LAYOUTS WITH IT.",
-        [S_KM_APP_FOOT]="UP/DOWN: DIGIT   LEFT/RIGHT: MOVE   X: SAVE AND ASK STEAM   O: CANCEL",
+        [S_KM_APP_FOOT]="UP/DOWN: DIGIT   LEFT/RIGHT: MOVE   X: SAVE AND ASK STEAM   SQUARE: CLEAR   O: CANCEL",
         [S_T_KM_ASKING]="ASKING STEAM FOR A LAYOUT...",[S_T_KM_NO_APP]="NO STEAM APP FOUND: L1 SETS IT",
         [S_T_KM_NONE_KEYS]="STEAM HAS NO LAYOUT WITH KEYS",[S_T_KM_SIGNED_OUT]="SIGN IN TO STEAM IN ORBISDESK FIRST",
         [S_T_KM_ASK_FAILED]="STEAM COULD NOT BE ASKED",[S_T_KM_BUSY]="ALREADY ASKING STEAM",
@@ -608,6 +622,10 @@ static const char *const strings[LANGS][STRINGS]={
         [S_FOOT_SAVE]="< >: MUDAR     X: SALVAR     O: VOLTAR",[S_FOOT_TOGGLE]="X: SIM/NÃO     O: VOLTAR",
         [S_FOOT_HUD]="X: EXIBIR OU OCULTAR     O: VOLTAR",[S_FOOT_OPEN]="X: ABRIR     O: VOLTAR",
         [S_FOOT_EXIT]="X: FECHAR     O: VOLTAR",[S_FOOT_BACK]="O: VOLTAR",[S_RENDER_32_ONLY]="SÓ 32 BITS",
+        [S_ITEM_CPUPROFILE]="CPU DO JOGO",
+        [S_HELP_CPUPROFILE]="ESCOLHA A IDENTIDADE CPUID PARA ESTE EXE DE 32 BITS. FUNCIONA COM CPU NATIVA OU TRADUZIDA, SEM ALTERAR ARQUIVOS DO JOGO. AUTO MANTÉM A CPU REAL. EDITE C:\\ORBIS\\CPU-PROFILES.TXT.",
+        [S_CPU_AUTO]="AUTO",[S_CPU_HOST]="CPU REAL",[S_CPU_ONLY32]="SÓ 32 BITS",
+        [S_CPU_SAVED]="PERFIL DE CPU SALVO: PRÓXIMO INÍCIO",
         [S_T_RENDER_64]="RENDERIZAÇÃO: SÓ PROGRAMAS DE 32 BITS",[S_ENTRY_CURSOR]="CURSOR",[S_CURSOR_GAME]="JOGO",
         [S_CURSOR_ALWAYS]="SEMPRE",[S_CURSOR_HIDDEN]="OCULTO",[S_CURSOR_PROGRAM]="PROGRAMA:",
         [S_HELP_CURSOR]="JOGO: A SETA APARECE, EXCETO EM TELA CHEIA SE O JOGO NÃO DEFINE CURSOR. SEMPRE: APARECE "
@@ -701,12 +719,12 @@ static const char *const strings[LANGS][STRINGS]={
         [S_T_KM_NOT_SAVED]="MAPA DE TECLAS: NÃO SALVO",[S_T_KM_NO_PROGRAM]="MAPA: NENHUM PROGRAMA ABERTO",
         [S_T_KM_SHARE]="SHARE É DO SISTEMA",[S_T_KM_DEFAULT]="PADRÃO CARREGADO: OPTIONS SALVA",
         [S_T_KM_NO_DEFAULT]="SEM PERFIL PADRÃO: TUDO LIMPO",[S_T_KM_STEAM]="LAYOUT STEAM CARREGADO: OPTIONS SALVA",
-        [S_T_KM_STEAM_EMPTY]="LAYOUT STEAM SEM TECLAS",[S_T_KM_NO_STEAM]="SEM LAYOUT STEAM: JOGUE PELO STEAM UMA VEZ",
+        [S_T_KM_STEAM_EMPTY]="LAYOUT STEAM SEM TECLAS",[S_T_KM_NO_STEAM]="SEM LAYOUT STEAM: JOGUE PELO STEAM UMA VEZ",[S_T_KM_XINPUT]="O JOGO LÊ O CONTROLE: SEM LAYOUT STEAM",
         [S_KM_APP]="APP DO STEAM:",[S_KM_APP_NONE]="NENHUM",[S_KM_APP_CHANGE]="L1: MUDAR",
         [S_KM_APP_ASKING]="CONSULTANDO O STEAM...",
         [S_KM_APP_HELP]="O ID DO APP DO JOGO NO STEAM: O NÚMERO NO ENDEREÇO DA PÁGINA DELE NA LOJA "
                         "(STORE.STEAMPOWERED.COM/APP/22330). R1 E JOGAR PEDEM OS LAYOUTS AO STEAM COM ELE.",
-        [S_KM_APP_FOOT]="CIMA/BAIXO: DÍGITO   ESQ./DIR.: MOVER   X: SALVAR E CONSULTAR O STEAM   O: CANCELAR",
+        [S_KM_APP_FOOT]="CIMA/BAIXO: DÍGITO   ESQ./DIR.: MOVER   X: SALVAR E CONSULTAR   QUADRADO: LIMPAR   O: CANCELAR",
         [S_T_KM_ASKING]="PEDINDO LAYOUT AO STEAM...",[S_T_KM_NO_APP]="SEM APP DO STEAM: L1 DEFINE",
         [S_T_KM_NONE_KEYS]="STEAM SEM LAYOUT COM TECLAS",[S_T_KM_SIGNED_OUT]="ENTRE NO STEAM DO ORBISDESK ANTES",
         [S_T_KM_ASK_FAILED]="FALHA AO CONSULTAR O STEAM",[S_T_KM_BUSY]="CONSULTA AO STEAM EM ANDAMENTO",
@@ -816,6 +834,10 @@ static const char *const strings[LANGS][STRINGS]={
         [S_FOOT_SAVE]="< >: CHOIX     X: VALIDER     O: RETOUR",[S_FOOT_TOGGLE]="X: OUI/NON     O: RETOUR",
         [S_FOOT_HUD]="X: AFFICHER/MASQUER     O: RETOUR",[S_FOOT_OPEN]="X: OUVRIR    O: RETOUR",
         [S_FOOT_EXIT]="X: FERMER     O: RETOUR",[S_FOOT_BACK]="O: RETOUR",[S_RENDER_32_ONLY]="32 BITS SEUL",
+        [S_ITEM_CPUPROFILE]="CPU DU JEU",
+        [S_HELP_CPUPROFILE]="CHOISIT L'IDENTITÉ CPUID DE CET EXE 32 BITS. FONCTIONNE AVEC UN CPU NATIF OU TRADUIT, SANS MODIFIER LES FICHIERS DU JEU. AUTO GARDE LE VRAI CPU. MODIFIEZ C:\\ORBIS\\CPU-PROFILES.TXT.",
+        [S_CPU_AUTO]="AUTO",[S_CPU_HOST]="CPU RÉEL",[S_CPU_ONLY32]="32 BITS SEUL",
+        [S_CPU_SAVED]="PROFIL CPU ENREGISTRÉ: PROCHAIN LANCEMENT",
         [S_T_RENDER_64]="RENDU: PROGRAMMES 32 BITS SEULEMENT",[S_ENTRY_CURSOR]="CURSEUR",[S_CURSOR_GAME]="JEU",
         [S_CURSOR_ALWAYS]="VISIBLE",[S_CURSOR_HIDDEN]="MASQUÉ",[S_CURSOR_PROGRAM]="PROGRAMME:",
         [S_HELP_CURSOR]="JEU: FLÈCHE VISIBLE, SAUF EN PLEIN ÉCRAN SI LE JEU N'A PAS DE CURSEUR. VISIBLE: TOUJOURS. "
@@ -911,12 +933,12 @@ static const char *const strings[LANGS][STRINGS]={
         [S_T_KM_SHARE]="SHARE APPARTIENT AU SYSTÈME",[S_T_KM_DEFAULT]="PAR DÉFAUT: OPTIONS L'ENREGISTRE",
         [S_T_KM_NO_DEFAULT]="PAS DE PROFIL PAR DÉFAUT: VIDÉ",[S_T_KM_STEAM]="CONFIG STEAM: OPTIONS L'ENREGISTRE",
         [S_T_KM_STEAM_EMPTY]="CONFIG STEAM SANS TOUCHES",
-        [S_T_KM_NO_STEAM]="AUCUNE CONFIG STEAM: LANCEZ-LE DEPUIS STEAM",[S_KM_APP]="APP STEAM:",
+        [S_T_KM_NO_STEAM]="AUCUNE CONFIG STEAM: LANCEZ-LE DEPUIS STEAM",[S_T_KM_XINPUT]="LE JEU LIT LA MANETTE: PAS DE CONFIG STEAM",[S_KM_APP]="APP STEAM:",
         [S_KM_APP_NONE]="AUCUNE",[S_KM_APP_CHANGE]="L1: CHANGER",[S_KM_APP_ASKING]="DEMANDE À STEAM...",
         [S_KM_APP_HELP]="L'ID D'APP STEAM DU JEU: LE NUMÉRO DANS L'ADRESSE DE SA PAGE MAGASIN "
                         "(STORE.STEAMPOWERED.COM/APP/22330). R1 ET JOUER S'EN SERVENT POUR DEMANDER SES CONFIGS À "
                         "STEAM.",
-        [S_KM_APP_FOOT]="HAUT/BAS: CHIFFRE   G./D.: DÉPLACER   X: ENREGISTRER ET DEMANDER À STEAM   O: ANNULER",
+        [S_KM_APP_FOOT]="HAUT/BAS: CHIFFRE   G./D.: DÉPLACER   X: ENREGISTRER ET DEMANDER   CARRÉ: EFFACER   O: ANNULER",
         [S_T_KM_ASKING]="DEMANDE DE CONFIG À STEAM...",[S_T_KM_NO_APP]="PAS D'APP STEAM: L1 LA DÉFINIT",
         [S_T_KM_NONE_KEYS]="STEAM: AUCUNE CONFIG CLAVIER",[S_T_KM_SIGNED_OUT]="CONNECTEZ-VOUS À STEAM D'ABORD",
         [S_T_KM_ASK_FAILED]="ÉCHEC DE LA DEMANDE À STEAM",[S_T_KM_BUSY]="DEMANDE À STEAM DÉJÀ EN COURS",
@@ -1027,6 +1049,10 @@ static const char *const strings[LANGS][STRINGS]={
         [S_FOOT_SAVE]="< >: WÄHLEN    X: SPEICHERN    O: ZURÜCK",[S_FOOT_TOGGLE]="X: AN/AUS     O: ZURÜCK",
         [S_FOOT_HUD]="X: EIN-/AUSBLENDEN     O: ZURÜCK",[S_FOOT_OPEN]="X: ÖFFNEN    O: ZURÜCK",
         [S_FOOT_EXIT]="X: BEENDEN     O: ZURÜCK",[S_FOOT_BACK]="O: ZURÜCK",[S_RENDER_32_ONLY]="NUR 32 BIT",
+        [S_ITEM_CPUPROFILE]="SPIEL-CPU",
+        [S_HELP_CPUPROFILE]="WÄHLT DIE CPUID-IDENTITÄT FÜR DIESE 32-BIT-EXE. FUNKTIONIERT MIT NATIVER ODER ÜBERSETZTER CPU, OHNE SPIELDATEIEN ZU ÄNDERN. AUTO BEHÄLT DIE ECHTE CPU. BEARBEITE C:\\ORBIS\\CPU-PROFILES.TXT.",
+        [S_CPU_AUTO]="AUTO",[S_CPU_HOST]="ECHTE CPU",[S_CPU_ONLY32]="NUR 32 BIT",
+        [S_CPU_SAVED]="CPU-PROFIL GESPEICHERT: NÄCHSTER START",
         [S_T_RENDER_64]="RENDERER: NUR 32-BIT-PROGRAMME",[S_ENTRY_CURSOR]="CURSOR",[S_CURSOR_GAME]="SPIEL",
         [S_CURSOR_ALWAYS]="IMMER",[S_CURSOR_HIDDEN]="AUS",[S_CURSOR_PROGRAM]="PROGRAMM:",
         [S_HELP_CURSOR]="SPIEL: PFEIL SICHTBAR, AUSSER IM VOLLBILD OHNE CURSOR DES SPIELS. IMMER: STETS SICHTBAR. "
@@ -1123,11 +1149,11 @@ static const char *const strings[LANGS][STRINGS]={
         [S_T_KM_SHARE]="SHARE GEHÖRT DEM SYSTEM",[S_T_KM_DEFAULT]="STANDARD: OPTIONS SPEICHERT",
         [S_T_KM_NO_DEFAULT]="KEIN STANDARDPROFIL: ALLES LEER",[S_T_KM_STEAM]="STEAM-LAYOUT: OPTIONS SPEICHERT",
         [S_T_KM_STEAM_EMPTY]="STEAM-LAYOUT OHNE TASTEN",
-        [S_T_KM_NO_STEAM]="KEIN STEAM-LAYOUT: ERST ÜBER STEAM SPIELEN",[S_KM_APP]="STEAM-APP:",
+        [S_T_KM_NO_STEAM]="KEIN STEAM-LAYOUT: ERST ÜBER STEAM SPIELEN",[S_T_KM_XINPUT]="DAS SPIEL LIEST DAS PAD: KEIN STEAM-LAYOUT",[S_KM_APP]="STEAM-APP:",
         [S_KM_APP_NONE]="KEINE",[S_KM_APP_CHANGE]="L1: ÄNDERN",[S_KM_APP_ASKING]="STEAM WIRD GEFRAGT...",
         [S_KM_APP_HELP]="DIE STEAM-APP-ID DES SPIELS: DIE ZAHL IN DER ADRESSE SEINER SHOPSEITE "
                         "(STORE.STEAMPOWERED.COM/APP/22330). R1 UND SPIELEN FRAGEN DAMIT STEAM NACH SEINEN LAYOUTS.",
-        [S_KM_APP_FOOT]="OBEN/UNTEN: ZIFFER   LINKS/RECHTS: STELLE   X: SPEICHERN, STEAM FRAGEN   O: ABBRECHEN",
+        [S_KM_APP_FOOT]="OBEN/UNTEN: ZIFFER   LI./RE.: STELLE   X: SPEICHERN, STEAM FRAGEN   QUADRAT: LÖSCHEN   O: ABBRECHEN",
         [S_T_KM_ASKING]="LAYOUT WIRD ABGEFRAGT...",[S_T_KM_NO_APP]="KEINE STEAM-APP: L1 SETZT SIE",
         [S_T_KM_NONE_KEYS]="KEIN STEAM-LAYOUT MIT TASTEN",[S_T_KM_SIGNED_OUT]="BITTE ERST BEI STEAM ANMELDEN",
         [S_T_KM_ASK_FAILED]="STEAM-ABFRAGE FEHLGESCHLAGEN",[S_T_KM_BUSY]="STEAM WIRD BEREITS GEFRAGT",
@@ -1238,6 +1264,10 @@ static const char *const strings[LANGS][STRINGS]={
         [S_FOOT_TOGGLE]="X: SÌ / NO     O: TORNA",[S_FOOT_HUD]="X: MOSTRA O NASCONDI     O: TORNA",
         [S_FOOT_OPEN]="X: APRI     O: TORNA",[S_FOOT_EXIT]="X: CHIUDILO     O: TORNA",[S_FOOT_BACK]="O: TORNA",
         [S_RENDER_32_ONLY]="SOLO 32 BIT",[S_T_RENDER_64]="RENDERING: SOLO PROGRAMMI A 32 BIT",
+        [S_ITEM_CPUPROFILE]="CPU DEL GIOCO",
+        [S_HELP_CPUPROFILE]="SCEGLI L'IDENTITÀ CPUID PER QUESTO EXE A 32 BIT. FUNZIONA CON CPU NATIVA O TRADOTTA, SENZA MODIFICARE I FILE DEL GIOCO. AUTO MANTIENE LA CPU REALE. MODIFICA C:\\ORBIS\\CPU-PROFILES.TXT.",
+        [S_CPU_AUTO]="AUTO",[S_CPU_HOST]="CPU REALE",[S_CPU_ONLY32]="SOLO 32 BIT",
+        [S_CPU_SAVED]="PROFILO CPU SALVATO: PROSSIMO AVVIO",
         [S_ENTRY_CURSOR]="CURSORE",[S_CURSOR_GAME]="GIOCO",[S_CURSOR_ALWAYS]="SEMPRE",[S_CURSOR_HIDDEN]="NASCOSTO",
         [S_CURSOR_PROGRAM]="PROGRAMMA:",
         [S_HELP_CURSOR]="GIOCO: FRECCIA VISIBILE, TRANNE A SCHERMO INTERO SE IL GIOCO NON HA CURSORE. SEMPRE: "
@@ -1332,13 +1362,13 @@ static const char *const strings[LANGS][STRINGS]={
         [S_T_KM_NOT_SAVED]="MAPPATURA TASTI: NON SALVATA",[S_T_KM_NO_PROGRAM]="MAPPATURA: NESSUN PROGRAMMA",
         [S_T_KM_SHARE]="SHARE APPARTIENE AL SISTEMA",[S_T_KM_DEFAULT]="PREDEFINITO: OPTIONS LO SALVA",
         [S_T_KM_NO_DEFAULT]="NESSUN PROFILO PREDEF.: SVUOTATO",[S_T_KM_STEAM]="CONFIG. STEAM: OPTIONS LA SALVA",
-        [S_T_KM_STEAM_EMPTY]="CONFIG. STEAM SENZA TASTI",[S_T_KM_NO_STEAM]="NESSUNA CONFIG. STEAM: GIOCALO DA STEAM",
+        [S_T_KM_STEAM_EMPTY]="CONFIG. STEAM SENZA TASTI",[S_T_KM_NO_STEAM]="NESSUNA CONFIG. STEAM: GIOCALO DA STEAM",[S_T_KM_XINPUT]="IL GIOCO LEGGE IL PAD: NESSUNA CONFIG. STEAM",
         [S_KM_APP]="APP STEAM:",[S_KM_APP_NONE]="NESSUNA",[S_KM_APP_CHANGE]="L1: CAMBIA",
         [S_KM_APP_ASKING]="RICHIESTA A STEAM...",
         [S_KM_APP_HELP]="L'ID APP DEL GIOCO SU STEAM: IL NUMERO NELL'INDIRIZZO DELLA PAGINA NEL NEGOZIO "
                         "(STORE.STEAMPOWERED.COM/APP/22330). R1 E GIOCA LO USANO PER CHIEDERE A STEAM LE "
                         "CONFIGURAZIONI.",
-        [S_KM_APP_FOOT]="SU/GIÙ: CIFRA   SX/DX: SPOSTA   X: SALVA E CHIEDI A STEAM   O: ANNULLA",
+        [S_KM_APP_FOOT]="SU/GIÙ: CIFRA   SX/DX: SPOSTA   X: SALVA E CHIEDI A STEAM   QUADRATO: TOGLI   O: ANNULLA",
         [S_T_KM_ASKING]="RICHIESTA CONFIG. A STEAM...",[S_T_KM_NO_APP]="SENZA APP STEAM: L1 LA IMPOSTA",
         [S_T_KM_NONE_KEYS]="STEAM NON NE HA UNA CON TASTI",[S_T_KM_SIGNED_OUT]="PRIMA ACCEDI A STEAM IN ORBISDESK",
         [S_T_KM_ASK_FAILED]="IMPOSSIBILE CHIEDERE A STEAM",[S_T_KM_BUSY]="RICHIESTA A STEAM GIÀ IN CORSO",
@@ -1551,6 +1581,10 @@ static const char *const strings[LANGS][STRINGS]={
         [S_FOOT_HUD]="X: GÖSTER / GİZLE     O: GERİ",[S_FOOT_OPEN]="X: AÇ     O: GERİ",
         [S_FOOT_EXIT]="X: KAPAT     O: GERİ",[S_FOOT_BACK]="O: GERİ",
         [S_RENDER_32_ONLY]="SADECE 32-BİT",[S_T_RENDER_64]="RENDERER: SADECE 32-BİT PROGRAMLAR",
+        [S_ITEM_CPUPROFILE]="OYUN CPU",
+        [S_HELP_CPUPROFILE]="BU 32 BİT EXE İÇİN CPUID KİMLİĞİNİ SEÇ. YEREL VEYA ÇEVRİLMİŞ CPU İLE ÇALIŞIR, OYUN DOSYALARINI DEĞİŞTİRMEZ. AUTO GERÇEK CPU'YU KORUR. C:\\ORBIS\\CPU-PROFILES.TXT DOSYASINI DÜZENLE.",
+        [S_CPU_AUTO]="AUTO",[S_CPU_HOST]="GERÇEK CPU",[S_CPU_ONLY32]="YALNIZCA 32 BİT",
+        [S_CPU_SAVED]="CPU PROFİLİ KAYDEDİLDİ: SONRAKİ AÇILIŞ",
         [S_ENTRY_CURSOR]="İMLEÇ",[S_CURSOR_GAME]="OYUN",[S_CURSOR_ALWAYS]="HER ZAMAN",[S_CURSOR_HIDDEN]="GİZLİ",
         [S_CURSOR_PROGRAM]="PROGRAM:",[S_T_CURSOR_NO_PROGRAM]="İMLEÇ: AÇIK PROGRAM YOK",
         [S_ENTRY_STRETCH]="EKRANA YAY",
@@ -1624,12 +1658,12 @@ static const char *const strings[LANGS][STRINGS]={
         [S_T_KM_NO_PROGRAM]="TUŞ ATAMA: AÇIK PROGRAM YOK",[S_T_KM_SHARE]="SHARE SİSTEME AİTTİR",
         [S_T_KM_DEFAULT]="VARSAYILAN YÜKLENDİ: OPTIONS KAYDEDER",[S_T_KM_NO_DEFAULT]="VARSAYILAN PROFİL YOK: TEMİZLENDİ",
         [S_T_KM_STEAM]="STEAM DÜZENİ YÜKLENDİ: OPTIONS KAYDEDER",[S_T_KM_STEAM_EMPTY]="STEAM DÜZENİ: ATANACAK TUŞ YOK",
-        [S_T_KM_NO_STEAM]="STEAM DÜZENİ YOK: STEAM'DEN 1 KEZ AÇIN",
+        [S_T_KM_NO_STEAM]="STEAM DÜZENİ YOK: STEAM'DEN 1 KEZ AÇIN",[S_T_KM_XINPUT]="OYUN KOLU OKUYOR: STEAM DÜZENİ YOK",
         [S_KM_APP]="STEAM APP:",[S_KM_APP_NONE]="YOK",[S_KM_APP_CHANGE]="L1: DEĞİŞTİR",
         [S_KM_APP_ASKING]="STEAM'E SORULUYOR...",
         [S_KM_APP_HELP]="OYUNUN STEAM APP ID'Sİ: MAĞAZA SAYFASI ADRESİNDEKİ SAYI (STORE.STEAMPOWERED.COM/APP/22330). "
                         "R1 VE PLAY, STEAM'DEN TUŞ DÜZENLERİNİ BUNUNLA İSTER.",
-        [S_KM_APP_FOOT]="YUKARI/AŞAĞI: RAKAM   SOL/SAĞ: HAREKET   X: KAYDET VE STEAM'E SOR   O: İPTAL",
+        [S_KM_APP_FOOT]="YUKARI/AŞAĞI: RAKAM   SOL/SAĞ: HAREKET   X: KAYDET VE STEAM'E SOR   KARE: TEMİZLE   O: İPTAL",
         [S_T_KM_ASKING]="STEAM'DEN DÜZEN İSTENİYOR...",[S_T_KM_NO_APP]="STEAM APP YOK: L1 İLE AYARLAYIN",
         [S_T_KM_NONE_KEYS]="STEAM'DE TUŞLU DÜZEN YOK",[S_T_KM_SIGNED_OUT]="ÖNCE ORBISDESK'TE STEAM'E GİRİN",
         [S_T_KM_ASK_FAILED]="STEAM'E SORULAMADI",[S_T_KM_BUSY]="STEAM'E ZATEN SORULUYOR",
@@ -1652,7 +1686,7 @@ static const char *const strings[LANGS][STRINGS]={
         [S_T_KM_APP_ZERO]="ÖNCE BİR APP ID GİRİN"}};
 
 /* 04.31: what each item is: its name, its help, and how it is changed (a choice of values, on/off, or an action) */
-enum {KIND_CHOICE,KIND_TOGGLE,KIND_ACTION};
+enum {KIND_CHOICE,KIND_TOGGLE,KIND_ACTION,KIND_CHOICE_COMPACT};
 static const struct {int name,help,kind;} item_info[ITEMS]={
     [IT_FPS]={S_ENTRY_FPS,S_HELP_FPS,KIND_CHOICE},[IT_FRAMEGEN]={S_ENTRY_FRAMEGEN,S_HELP_FRAMEGEN,KIND_TOGGLE},
     [IT_STATS]={S_ENTRY_STATS,S_HELP_STATS,KIND_TOGGLE},[IT_RENDER]={S_ENTRY_RENDER,S_HELP_RENDER,KIND_CHOICE},
@@ -1667,6 +1701,7 @@ static const struct {int name,help,kind;} item_info[ITEMS]={
     [IT_SHARE]={S_ITEM_SHARE,S_HELP_SHARE,KIND_ACTION},
     [IT_EXECMODE]={S_ITEM_EXEC,S_HELP_EXEC,KIND_CHOICE},[IT_DLLPRESET]={S_ITEM_PRESET,S_HELP_PRESET,KIND_ACTION},
     [IT_STEAMMODE]={S_ITEM_STEAMMODE,S_HELP_STEAMMODE,KIND_CHOICE},
+    [IT_CPUPROFILE]={S_ITEM_CPUPROFILE,S_HELP_CPUPROFILE,KIND_CHOICE_COMPACT},
     [IT_SNAP]={S_ITEM_SNAP,S_HELP_SNAP,KIND_TOGGLE},  /* #215 */
     [IT_NEO]={S_ITEM_NEO,S_HELP_NEO,KIND_TOGGLE}};  /* #354 */
 /* each section's items, -1 after the last; PERFORMANCE, GRAPHICS and CONTROLS hold per-program settings and show
@@ -1675,7 +1710,7 @@ enum {SECTION_ITEMS=7};
 static const int section_items[SECTIONS][SECTION_ITEMS]={
     [SEC_PERF]={IT_FPS,IT_FRAMEGEN,IT_STATS,-1,-1,-1,-1},[SEC_GRAPHICS]={IT_STRETCH,IT_RENDER,IT_RESOLUTION,IT_SCALER,IT_DXVK,-1,-1},
     [SEC_CONTROLS]={IT_CONTROL,IT_SWAPSTICKS,IT_SWAPBUTTONS,IT_KEYMAP,IT_MOUSE,IT_CURSOR,IT_KEYBOARD},
-    [SEC_SYSTEM]={IT_EXECMODE,IT_DLLPRESET,IT_SNAP,IT_NEO,IT_SHARE,IT_LANG,-1},
+    [SEC_SYSTEM]={IT_EXECMODE,IT_CPUPROFILE,IT_DLLPRESET,IT_SNAP,IT_NEO,IT_SHARE,IT_LANG},  /* 7: no end mark needed */
     [SEC_STEAM]={IT_STEAMMODE,IT_STEAM,-1,-1,-1,-1,-1},  /* 05.86: STEAM BIG PICTURE only here, not in EXIT */
     [SEC_EXIT]={IT_EXIT,-1,-1,-1,-1,-1,-1}};
 static const int section_names[SECTIONS]={S_SEC_PERF,S_SEC_GRAPHICS,S_SEC_CONTROLS,S_SEC_SYSTEM,S_SEC_STEAM,S_ENTRY_EXIT};
@@ -1752,7 +1787,9 @@ enum {RESOLUTION_LOWER,RESOLUTION_CURRENT,RESOLUTION_1080,RESOLUTIONS};
 static const char *const resolution_words[RESOLUTIONS]={"960x540","current","1920x1080"};
 /* the desktop's size, shown on CURRENT: the output pw_hw_overlay_draw is given (the sink's, which the desktop fills) */
 static unsigned desktop_w=1280,desktop_h=720;
-static char programs[PROGRAMS][64];  /* the most recent last */
+static char programs[PROGRAMS][HW_INSTALL_KEY_MAX];  /* the most recent last */
+/* Keep launch identity until teardown, even if a second install makes its EXE shared. */
+static char program_launch_paths[PROGRAMS][512];
 static int program_count;
 /* Steam refuses to move an installed game while one of its launch entries is live. */
 int pw_hw_steam_exe_running(const char *name);
@@ -1760,32 +1797,42 @@ int pw_hw_steam_exe_running(const char *name)
 {
     int running=0;
     pthread_mutex_lock(&lock);
-    for(int i=0;i<program_count;i++) if(name && !strcasecmp(name,programs[i])) {running=1;break;}
+    for(int i=0;i<program_count;i++) {
+        char exe[64];hw_install_exe(programs[i],exe,sizeof(exe));
+        if(name && (!strcasecmp(name,programs[i]) || !strcasecmp(name,exe))) {running=1;break;}
+    }
     pthread_mutex_unlock(&lock);
     return running;
 }
 /* Steam Big Picture returns over the desktop once no program it started is still open (a launcher may end
  * before its game): how many programs are open now */
 int pw_hw_open_programs(void);
+extern int pw_hw_separate_open(void) __attribute__((weak));  /* native/pop_loader_spawn.h (06.71) */
 int pw_hw_open_programs(void)
 {
     pthread_mutex_lock(&lock);
     int count=program_count;
     pthread_mutex_unlock(&lock);
+    /* a program in a separate process (GOG Diablo's launcher): starting, or with a window */
+    if(pw_hw_separate_open && pw_hw_separate_open()) count++;
     return count;
 }
 /* Editor identity is independent of the runtime owner, and stays pinned until menu close. */
 static struct pw_profiles profile_history;
 enum {PROFILE_ROWS=PW_PROFILE_MAX+CURSOR_SAVED+PROGRAMS};
 static struct pw_profile profile_rows[PROFILE_ROWS];
+static char profile_labels[PROFILE_ROWS][48],edit_label[48];  /* issue 386: the install a row or edit_program names */
 static int profile_rows_count,profile_row,profile_scroll,profile_default_pad;
-static char edit_program[64],profile_name[64];
+static char edit_program[HW_INSTALL_KEY_MAX],profile_name[HW_INSTALL_KEY_MAX];
 static int profile_caret;
 static void reset_choices(void);
+static void init(void);
 
 /* overlay.ini: cursor, stretch, fpslimit, framegen; 04.26: pad (a TYPE_, -1 without a line) */
 /* dxvkmode: the execution mode the game had before DXVK 3.1.1 switched it to exclusive, -1 none */
-static struct {char name[64];int mode,stretch,fps,fg,pad,swapsticks,swapbuttons,rsmouse,dxvk,dxvkmode,scaler,resolution;} cursor_saved[CURSOR_SAVED];
+static struct {char name[HW_INSTALL_KEY_MAX];int mode,stretch,fps,fg,pad,swapsticks,swapbuttons,rsmouse,dxvk,dxvkmode,scaler,resolution;char cpuid[24];} cursor_saved[CURSOR_SAVED];
+static struct pw_cpu_profile cpu_profiles[PW_CPU_PROFILE_MAX];
+static int cpu_profile_count,cpu_profile_choice;
 static unsigned input_options; /* atomically published; no file reads in pad polling */
 static volatile int stretch_on;      /* W266: read by the sink without the lock */
 static volatile int scaler_on;       /* ESCALADO: SCALER_* for the program in front, read by the sink without the lock */
@@ -1798,7 +1845,7 @@ static int dxvk_choice;
 /* W303 06.36: 0 is the default runtime; the others run in exclusive mode (platform/ps4/pw_dxvk_root.inc.c) */
 enum {DXVK_VERSIONS=4};
 static const char *const dxvk_versions[DXVK_VERSIONS]={"2.7.1","3.1.1","2.7.1-async","3.1.1-async"};
-static char cursor_program[64];      /* the program cursor_mode is for, "" for none */
+static char cursor_program[HW_INSTALL_KEY_MAX]; /* the program cursor_mode is for, "" for none */
 /* LIMITE FPS for the last program opened: 0 off, 30, 60, -1 auto (pw_fps_limit.h's values). 04.18: 30 for a program
  * with no choice saved; with no program open (the desktop), off */
 enum {FPS_CHOICES=4,FPS_DEFAULT=30};
@@ -1859,10 +1906,21 @@ static int render_unavailable(void)
     return 0;
 }
 /* lock held (or init): a program's saved entry, added with mode game if add; -1 when there is none */
+/* `add` 1: a new slot with the defaults; 2 (a choice saved on the panel), for an install of a shared launcher, with the
+ * launcher's values (issue 386), except those Wine reads by the EXE's name */
 static int cursor_slot(const char *name,int add)
 {
+    char exe[64];
     for(int i=0;i<cursor_saved_count;i++) if(!strcasecmp(cursor_saved[i].name,name)) return i;
     if(!add || cursor_saved_count==CURSOR_SAVED) return -1;
+    if(add==2 && hw_install_shared_of(name,exe,sizeof(exe)))
+        for(int i=0;i<cursor_saved_count;i++) if(!strcasecmp(cursor_saved[i].name,exe)) {
+            cursor_saved[cursor_saved_count]=cursor_saved[i];
+            snprintf(cursor_saved[cursor_saved_count].name,sizeof(cursor_saved[0].name),"%s",name);
+            cursor_saved[cursor_saved_count].dxvk=0;cursor_saved[cursor_saved_count].dxvkmode=-1;
+            cursor_saved[cursor_saved_count].resolution=RESOLUTION_CURRENT;cursor_saved[cursor_saved_count].cpuid[0]=0;
+            return cursor_saved_count++;
+        }
     snprintf(cursor_saved[cursor_saved_count].name,sizeof(cursor_saved[0].name),"%s",name);
     cursor_saved[cursor_saved_count].mode=CURSOR_GAME;
     cursor_saved[cursor_saved_count].stretch=0;cursor_saved[cursor_saved_count].scaler=SCALER_NEAREST;cursor_saved[cursor_saved_count].resolution=RESOLUTION_CURRENT;
@@ -1873,6 +1931,19 @@ static int cursor_slot(const char *name,int add)
     cursor_saved[cursor_saved_count].dxvk=0;cursor_saved[cursor_saved_count].dxvkmode=-1;
     return cursor_saved_count++;
 }
+/* issue 386: a program's settings: its own slot, else, for an install of a shared launcher (<exe>@<install>), the
+ * launcher's */
+static int profile_slot(const char *name)
+{
+    char exe[64];
+    int slot=cursor_slot(name,0);
+    if(slot<0 && hw_install_shared_of(name,exe,sizeof(exe))) slot=cursor_slot(exe,0);
+    return slot;
+}
+/* issue 386: the settings Wine reads itself by the EXE's name (overlay.ini's dxvk., dxvkmode., resolution. and cpuid.
+ * lines, platform/ps4/pw_dxvk_root.inc.c, tools/build-guest-hw.py, pw_cpu_profiles.h): an install's are its
+ * launcher's, as are the renderer, EXECUTION MODE and DLL OVERRIDES (Wine's AppDefaults) */
+static int profile_exe_field(int field) {return field==IT_DXVK || field==IT_RESOLUTION || field==IT_CPUPROFILE;}
 
 static const char *str(int id)
 {
@@ -1884,6 +1955,20 @@ static const char *type_name(int type)
 {
     if(type<0 || type>=TYPES) return "--";
     return type==TYPE_GENERIC?str(S_PAD_GENERIC):type_names[type];
+}
+static int cpu_profile_index(const char *id)
+{
+    if(!id || !id[0]) return 0;  /* AUTO: use the real host CPU identity */
+    for(int i=0;i<cpu_profile_count;i++) if(!strcmp(id,cpu_profiles[i].id)) return i+1;
+    return 0;
+}
+static const char *cpu_profile_id(int choice)
+{
+    return choice>0 && choice<=cpu_profile_count?cpu_profiles[choice-1].id:"";
+}
+static const char *cpu_profile_label(int choice)
+{
+    return choice>0 && choice<=cpu_profile_count?cpu_profiles[choice-1].label:str(S_CPU_HOST);
 }
 /* C:\orbis\overlay.ini: "key=value" lines: lang (es, en, pt, fr, de, it, tr); W261: cursor.<exe> (game, always, hidden) */
 static void read_config(void)
@@ -1979,6 +2064,15 @@ static void read_config(void)
             cursor_saved[slot].pad=type;
             continue;
         }
+        if(!strncmp(line,"cpuid.",6) && (eq=strrchr(line,'=')) && eq>line+6) {
+            int choice;
+            *eq=0;choice=cpu_profile_index(eq+1);
+            if(choice<=0 || (slot=cursor_slot(line+6,1))<0) {
+                fprintf(stderr,"PWOVERLAY config line ignored: %s=%s\n",line,eq+1);continue;
+            }
+            snprintf(cursor_saved[slot].cpuid,sizeof(cursor_saved[slot].cpuid),"%s",cpu_profile_id(choice));
+            continue;
+        }
         if(strncmp(line,"cursor.",7) || !(eq=strrchr(line,'=')) || eq==line+7) continue;
         *eq=0;
         for(int m=0;m<CURSOR_MODES;m++) if(!strcmp(eq+1,cursor_words[m])) mode=m;
@@ -2019,6 +2113,8 @@ static int write_config(int new_lang)
         if(ok && cursor_saved[i].fg) ok=fprintf(file,"framegen.%s=on\n",cursor_saved[i].name)>0;
         if(ok && cursor_saved[i].pad>=0)  /* 04.26 */
             ok=fprintf(file,"pad.%s=%s\n",cursor_saved[i].name,type_words[cursor_saved[i].pad])>0;
+        if(ok && cursor_saved[i].cpuid[0])
+            ok=fprintf(file,"cpuid.%s=%s\n",cursor_saved[i].name,cursor_saved[i].cpuid)>0;
     }
     if(file && fclose(file)) ok=0;
     if(ok && rename(CONFIG_FILE ".tmp",CONFIG_FILE))ok=0;
@@ -2066,19 +2162,20 @@ static int pad_default(void)
 static void pad_apply(const char *why)
 {
     const char *name=program_count?programs[program_count-1]:"";
-    int slot=name[0]?cursor_slot(name,0):-1;
+    int slot=name[0]?profile_slot(name):-1;
     int type=slot>=0 && cursor_saved[slot].pad>=0?cursor_saved[slot].pad:pad_default();
     if(type!=pad_type) write_type(type,name,why);
 }
 static void init(void)
 {
+    cpu_profile_count=pw_cpu_profiles_read(cpu_profiles,PW_CPU_PROFILE_MAX);
     read_type();
     read_config();
     pad_apply("boot");
     type_choice=pad_type;
     title_alone=pw_hw_overlay_exit_title(0);
-    fprintf(stderr,"PWOVERLAY ready type=%s lang=%s title_alone=%d\n",pad_type>=0?type_words[pad_type]:"-",
-            lang_words[lang],title_alone);
+    fprintf(stderr,"PWOVERLAY ready type=%s lang=%s cpu_profiles=%d title_alone=%d\n",pad_type>=0?type_words[pad_type]:"-",
+            lang_words[lang],cpu_profile_count,title_alone);
 }
 static void set_toast(const char *text)
 {
@@ -2138,7 +2235,7 @@ void pw_hw_overlay_exit_result(const char *result)
 static int cursor_apply(const char *why)
 {
     const char *name=program_count?programs[program_count-1]:"";
-    int slot=name[0]?cursor_slot(name,0):-1,mode=slot>=0?cursor_saved[slot].mode:CURSOR_GAME;
+    int slot=name[0]?profile_slot(name):-1,mode=slot>=0?cursor_saved[slot].mode:CURSOR_GAME;
     int stretch=slot>=0 && cursor_saved[slot].stretch;  /* W266 */
     int scaler=slot>=0?cursor_saved[slot].scaler:SCALER_NEAREST;  /* ESCALADO */
     /* 04.18: a program with no choice saved runs at 30; the desktop (no program) is not limited */
@@ -2184,9 +2281,11 @@ static int profile_live(void)
     return edit_program[0] && program_count && !strcasecmp(edit_program,cursor_program)
         && !strcasecmp(edit_program,programs[program_count-1]);
 }
-static int profile_value_of(const char *exe,int field)
+static int profile_value_of(const char *name,int field)
 {
-    int slot=cursor_slot(exe,0);
+    char exe[64];
+    hw_install_exe(name,exe,sizeof(exe));
+    int slot=profile_exe_field(field)?cursor_slot(exe,0):profile_slot(name);
     if(slot<0) return field==IT_FPS?FPS_DEFAULT:field==IT_CONTROL?profile_default_pad:field==IT_RESOLUTION?RESOLUTION_CURRENT:0;
     switch(field) {
     case IT_FPS:return cursor_saved[slot].fps;
@@ -2200,6 +2299,7 @@ static int profile_value_of(const char *exe,int field)
     case IT_SWAPBUTTONS:return cursor_saved[slot].swapbuttons;
     case IT_MOUSE:return cursor_saved[slot].rsmouse;
     case IT_CONTROL:return cursor_saved[slot].pad>=0?cursor_saved[slot].pad:profile_default_pad;
+    case IT_CPUPROFILE:return cpu_profile_index(cursor_saved[slot].cpuid);
     }
     return 0;
 }
@@ -2210,7 +2310,9 @@ static int profile_store(int field,int value)
     int count=cursor_saved_count,slot;
     if(!pw_profile_allowed(edit_program)) {set_toast(str(S_PROFILE_EMPTY));return 0;}
     memcpy(previous,cursor_saved,sizeof(previous));
-    slot=cursor_slot(edit_program,1);
+    char exe[64];
+    hw_install_exe(edit_program,exe,sizeof(exe));
+    slot=profile_exe_field(field)?cursor_slot(exe,1):cursor_slot(edit_program,2);
     if(slot<0) {set_toast(str(S_T_CONFIG_NOT_SAVED));return 0;}
     switch(field) {
     case IT_FPS:cursor_saved[slot].fps=value;break;
@@ -2224,6 +2326,9 @@ static int profile_store(int field,int value)
     case IT_SWAPBUTTONS:cursor_saved[slot].swapbuttons=value;break;
     case IT_MOUSE:cursor_saved[slot].rsmouse=value;break;
     case IT_CONTROL:cursor_saved[slot].pad=value;break;
+    case IT_CPUPROFILE:
+        if(value<0 || value>cpu_profile_count) return 0;
+        snprintf(cursor_saved[slot].cpuid,sizeof(cursor_saved[slot].cpuid),"%s",cpu_profile_id(value));break;
     default:return 0;
     }
     int ok=write_config(lang);
@@ -2341,34 +2446,71 @@ static int program_background(const char *base)
 }
 static void steam_program(const char *base,int load);
 void pw_hw_overlay_program(const char *exe,int load);
+void pw_hw_overlay_program_identity(const char *exe,int load,char *identity,size_t size);
 void pw_hw_overlay_program(const char *exe,int load)
 {
+    pw_hw_overlay_program_identity(exe,load,NULL,0);
+}
+/* Return the same launch identity for the pad's queued load/clear as the overlay uses. */
+void pw_hw_overlay_program_identity(const char *exe,int load,char *identity,size_t size)
+{
     const char *base=exe;
-    int changed,want;
+    int changed,want,clear_cpu_profile=0;
     for(const char *at=exe;at && *at;at++) if(*at=='\\' || *at=='/') base=at+1;
+    if(identity && size) identity[0]=0;
     if(!base || !base[0]) return;
     if(program_background(base)) {
         if(pw_trace_on()) fprintf(stderr,"PWOVERLAY program %s %s: background host, profile kept\n",base,load?"start":"exit");
         return;
     }
     pthread_once(&once,init);
+    /* issue 386: an install of a shared launcher (named by its path) is its own program: <exe>@<install> */
+    char name[HW_INSTALL_KEY_MAX];
+    hw_install_key(exe,name,sizeof(name));
     pthread_mutex_lock(&lock);
+    /* Discovery can change hw_install_key while an earlier instance is still live.
+     * Match its path first; never recompute its identity on exit. */
+    int live=-1;
+    for(int i=0;i<program_count && live<0;i++)
+        if(program_launch_paths[i][0] && hw_install_same(program_launch_paths[i],exe)) live=i;
+    /* started by a relative path (or one too long to keep), which its exit's full path can't match: by its EXE */
+    for(int i=program_count-1;!load && i>=0 && live<0;i--) {
+        char started[64];
+        hw_install_exe(programs[i],started,sizeof(started));
+        if(!hw_install_absolute(program_launch_paths[i]) && !strcasecmp(started,base)) live=i;
+    }
+    if(live>=0) snprintf(name,sizeof(name),"%s",programs[live]);
+    if(identity && size) snprintf(identity,size,"%s",name);
     for(int i=0;i<program_count;i++)
-        if(!strncasecmp(programs[i],base,sizeof(programs[0])-1)) {
-            memmove(programs+i,programs+i+1,(size_t)(program_count-i-1)*sizeof(programs[0]));program_count--;break;
+        if(!strncasecmp(programs[i],name,sizeof(programs[0])-1)) {
+            memmove(programs+i,programs+i+1,(size_t)(program_count-i-1)*sizeof(programs[0]));
+            memmove(program_launch_paths+i,program_launch_paths+i+1,(size_t)(program_count-i-1)*sizeof(program_launch_paths[0]));
+            program_count--;break;
         }
+    if(!load && !program_count) clear_cpu_profile=1;
     if(load) {
         int bits=0;
         for(int i=0;i<PROGRAM_BITS;i++) if(!strcasecmp(program_bits[i].name,base)) bits=program_bits[i].bits;
-        if(pw_profiles_note(&profile_history,base,bits,0) && !write_config(lang))
+        if(pw_profiles_note(&profile_history,name,bits,0) && !write_config(lang))
             fprintf(stderr,"PWOVERLAY profile history save failed errno=%d\n",errno);
-        if(program_count==PROGRAMS) {memmove(programs,programs+1,(PROGRAMS-1)*sizeof(programs[0]));program_count--;}
-        snprintf(programs[program_count++],sizeof(programs[0]),"%s",base);
+        if(program_count==PROGRAMS) {
+            memmove(programs,programs+1,(PROGRAMS-1)*sizeof(programs[0]));
+            memmove(program_launch_paths,program_launch_paths+1,(PROGRAMS-1)*sizeof(program_launch_paths[0]));
+            program_count--;
+        }
+        snprintf(programs[program_count],sizeof(programs[0]),"%s",name);
+        if(snprintf(program_launch_paths[program_count],sizeof(program_launch_paths[0]),"%s",exe)>=(int)sizeof(program_launch_paths[0]))
+            program_launch_paths[program_count][0]=0;
+        program_count++;
     }
     changed=cursor_apply(load?"start":"exit");
     changed|=busy_program_event(base,load);  /* W293 */
     want=pad_type;  /* 04.32: the type pad_apply just wrote (or kept) for this program */
     pthread_mutex_unlock(&lock);
+    /* A profile belongs to the live title session. Keep it across that title's child EXEs, then clear it when the
+     * last foreground guest exits so a later game with Auto cannot inherit the prior game's identity. */
+    if(clear_cpu_profile) {extern void pw_cpu_profile_set_active(const struct pw_cpu_profile *);
+        pw_cpu_profile_set_active(NULL);}
     steam_program(base,load);  /* 05.84 */
     if(changed) pw_hw_cursor_moved();
     if(load) pad_wait(base,want);  /* 04.30 */
@@ -2525,7 +2667,7 @@ static char dll_suggest[DLL_SUGGEST][32],dll_name[32];
 static int dll_suggest_count,dll_add_row,dll_add_scroll,dll_name_caret;
 static uint64_t wine_deadline_us;
 enum {PROGRAM_PATHS=16};
-static struct {char name[64],path[260];} program_paths[PROGRAM_PATHS];
+static struct {char name[HW_INSTALL_KEY_MAX],path[260];} program_paths[PROGRAM_PATHS];
 static int program_paths_next;
 void pw_hw_overlay_program_path(const char *path);
 void pw_hw_overlay_program_path(const char *path)
@@ -2534,11 +2676,14 @@ void pw_hw_overlay_program_path(const char *path)
     int i;
     for(const char *at=path;at && *at;at++) if(*at=='\\' || *at=='/') base=at+1;
     if(!base || base==path || !base[0] || strlen(path)>=sizeof(program_paths[0].path) || strpbrk(path,"\t\n")) return;
+    char key[HW_INSTALL_KEY_MAX];
+    hw_install_key(path,key,sizeof(key));  /* issue 386: an install of a shared launcher by its key */
+    if(strlen(key)>=sizeof(program_paths[0].name)) return;
     pthread_mutex_lock(&lock);
-    for(i=0;i<PROGRAM_PATHS && strcasecmp(program_paths[i].name,base);i++) ;
+    for(i=0;i<PROGRAM_PATHS && strcasecmp(program_paths[i].name,key);i++) ;
     if(i==PROGRAM_PATHS) {
         i=program_paths_next;program_paths_next=(program_paths_next+1)%PROGRAM_PATHS;
-        snprintf(program_paths[i].name,sizeof(program_paths[i].name),"%s",base);
+        snprintf(program_paths[i].name,sizeof(program_paths[i].name),"%s",key);
     }
     snprintf(program_paths[i].path,sizeof(program_paths[i].path),"%s",path);
     pthread_mutex_unlock(&lock);
@@ -2548,6 +2693,50 @@ static const char *program_path(const char *name)
 {
     for(int i=0;i<PROGRAM_PATHS;i++) if(program_paths[i].name[0] && !strcasecmp(program_paths[i].name,name)) return program_paths[i].path;
     return "-";
+}
+/* lock held, issue 386: the name the Steam client keeps the program's layout by: "<exe>@<install>" for a shared launcher
+ * started from a path this session saw (native/hw_install_key.h), else the EXE's own. The key map goes by the
+ * program's own name, as the pad loads and clears it: they differ while a program that made its EXE shared runs. */
+static void program_layout_key(const char *name,char *out,size_t size)
+{
+    const char *path=program_path(name);
+    if(!strcmp(path,"-")) snprintf(out,size,"%s",name);
+    else hw_install_key(path,out,size);
+}
+/* lock held, issue 386: the install a key names, for the screens: a GOG game's own name (goggame-<id>.info), else the
+ * game's folder; "" for a key that names no install */
+static void install_label(const char *name,const char *key,char *out,size_t size)
+{
+    char shared[HW_INSTALL_KEY_MAX],file[160],text[1024];
+    out[0]=0;
+    if(!hw_install_shared_of(key,shared,sizeof(shared))) return;
+    const char *at=key+strlen(shared);
+    if(!strncmp(at+1,"gog-",4) && snprintf(file,sizeof(file),"/data/orbisdesk/gog-games/%s/goggame-%s.info",at+5,at+5)<(int)sizeof(file)) {
+        FILE *info=fopen(file,"r");
+        size_t got=info?fread(text,1,sizeof(text)-1,info):0;
+        if(info) fclose(info);
+        text[got]=0;
+        const char *field=strstr(text,"\"name\"");
+        if(field && (field=strchr(field+6,'"'))) {
+            size_t n=strcspn(field+1,"\"\n");
+            if(field[1+n]=='"' && n) {snprintf(out,size,"%.*s",(int)n,field+1);return;}
+        }
+    }
+    /* the folder above the EXE, or above the launcher's own subfolder (DOSBOX\DOSBox.exe) */
+    const char *path=program_path(name),*end=hw_install_base(path),*start;
+    char stem[48];
+    const char *dot=strrchr(end,'.');
+    snprintf(stem,sizeof(stem),"%.*s",(int)(dot?dot-end:(long)strlen(end)),end);
+    for(int up=0;up<2 && end>path;up++) {
+        start=end-1;
+        while(start>path && start[-1]!='\\' && start[-1]!='/') start--;
+        if(up || (size_t)(end-1-start)!=strlen(stem) || strncasecmp(start,stem,strlen(stem))) {
+            snprintf(out,size,"%.*s",(int)(end-1-start),start);
+            return;
+        }
+        end=start;
+    }
+    snprintf(out,size,"%s",at+1);
 }
 static int preset_index(const char *id)
 {
@@ -2580,7 +2769,10 @@ void pw_hw_overlay_wine_poll(char *reply,size_t size)
     pthread_mutex_lock(&lock);
     if(wine_request==WINE_NONE || wine_taken) snprintf(reply,size,"-");
     else {
-        const char *path=program_path(render_program);
+        /* issue 386: the path of the install being edited, when it is one of render_program's */
+        char exe[64];
+        hw_install_exe(edit_program,exe,sizeof(exe));
+        const char *path=program_path(!strcasecmp(exe,render_program)?edit_program:render_program);
         if(wine_request==WINE_GET) snprintf(reply,size,"get %s\t%s",render_program,path);
         else if(wine_request==WINE_MODE) snprintf(reply,size,"mode %d %s\t%s",wine_request_value,render_program,path);
         else if(dll_save_mode>=0) snprintf(reply,size,"save %s\t%s\t%s\t%d",render_program,path,dll_save_list,dll_save_mode);
@@ -2674,11 +2866,13 @@ static void dxvk_choose(void)
 {
     enum {EXCLUSIVE=3};
     int slot,current=dxvk_choice?EXCLUSIVE:-1,previous;
-    if(!render_program[0] || strcasecmp(edit_program,render_program)) {set_toast(str(S_T_WINE_NO_PROGRAM));return;}
+    char exe[64];
+    hw_install_exe(edit_program,exe,sizeof(exe));  /* issue 386: DXVK is the EXE's, as Wine reads it */
+    if(!render_program[0] || strcasecmp(exe,render_program)) {set_toast(str(S_T_WINE_NO_PROGRAM));return;}
     if(wine_request) {set_toast(str(S_WINE_WAIT));return;}
     if(!wine_known) {wine_get();set_toast(str(S_WINE_WAIT));return;}
     if(dxvk_choice==profile_value(IT_DXVK)) {view=VIEW_PANEL;return;}
-    if((slot=cursor_slot(edit_program,1))<0) {set_toast(str(S_T_CONFIG_NOT_SAVED));return;}
+    if((slot=cursor_slot(exe,1))<0) {set_toast(str(S_T_CONFIG_NOT_SAVED));return;}
     previous=cursor_saved[slot].dxvkmode;
     if(dxvk_choice && profile_value(IT_DXVK)) current=-1;   /* one alternate for another: the mode stays */
     else if(dxvk_choice) cursor_saved[slot].dxvkmode=wine_mode>=0?wine_mode:0;
@@ -2702,6 +2896,13 @@ static void wine_choose(int it)
     wine_request=WINE_MODE;wine_request_value=wine_mode_choice;
     wine_taken=0;wine_deadline_us=sceKernelGetProcessTime()+RENDER_ANSWER_US;
     if(pw_trace_on()) fprintf(stderr,"PWOVERLAY wine mode for %s requested\n",render_program);
+}
+/* lock held: CPU identity is independent of backend; native WoW64 intercepts loaded CPUID instructions and the
+ * translator applies the same profile in its existing CPUID emulation. */
+static void cpu_profile_choose(void)
+{
+    if(!pw_profile_allowed(edit_program)) {set_toast(str(S_PROFILE_EMPTY));return;}
+    if(profile_store(IT_CPUPROFILE,cpu_profile_choice)) set_toast(str(S_CPU_SAVED));
 }
 /* ---- DLL OVERRIDES: one row per DLL (WINE: no override; NATIVE; or the order winecfg left, kept until changed) ---- */
 static int dll_native(const char *order) {return !strncmp(order,"native",6);}
@@ -3376,7 +3577,7 @@ static const char *pick_label(const char *name,char *buffer,size_t size)
     for(char *c=buffer;*c;c++) if(*c>='a' && *c<='z') *c=(char)(*c-'a'+'A');
     return buffer;
 }
-static char map_program[64];                         /* the program the screen edits, fixed while it is open */
+static char map_program[HW_INSTALL_KEY_MAX]; /* the program the screen edits, fixed while it is open */
 static char map_key[MAPS][MAP_KEY],map_saved[MAPS][MAP_KEY];  /* the pending keys, and the file's */
 static char map_base[MAP_BASE],map_base_saved[MAP_BASE];      /* the file's other lines, kept as they are */
 static int map_row,map_picking,pick_row,pick_index,map_base_full;
@@ -3387,9 +3588,10 @@ extern unsigned pw_steam_layout_app(const char *exe_windows,unsigned set) __attr
 enum {APP_DIGITS=7};
 static int steam_fetch_state;  /* 0 idle, 1 asking, 2 answered (lock held to read or change) */
 static int steam_fetch_result;
-static char steam_fetch_message[32],steam_fetch_program[64],steam_fetch_exe[520];
+static char steam_fetch_message[32],steam_fetch_program[HW_INSTALL_KEY_MAX],steam_fetch_exe[520];
 static unsigned map_steam_app;
 static int map_app_editing,map_app_digit;
+static char map_key_name[HW_INSTALL_KEY_MAX],map_label[64];  /* issue 386: the file's name, and the install's */
 static char map_app_digits[APP_DIGITS+1];
 static const char *map_exe(void);
 /* lock held: one profile file into keys (lower case) and base (every line that is not a listed source's key line);
@@ -3487,15 +3689,20 @@ static int map_dirty(void)
 /* lock held: the program's file into the pending and saved keys */
 static void map_load(void)
 {
-    char path[256];
+    char path[256],shared[HW_INSTALL_KEY_MAX];
     int found;
-    snprintf(path,sizeof(path),PADMAP_DIR "/%s.ini",map_program);
+    snprintf(path,sizeof(path),PADMAP_DIR "/%s.ini",map_key_name);
     found=map_read(path,map_saved,map_base_saved,&map_base_full);
+    /* issue 386: an install without its own map starts from the launcher's (saving makes it the install's own) */
+    if(!found && hw_install_shared_of(map_key_name,shared,sizeof(shared))) {
+        snprintf(path,sizeof(path),PADMAP_DIR "/%s.ini",shared);
+        found=map_read(path,map_saved,map_base_saved,&map_base_full)?2:0;
+    }
     memcpy(map_key,map_saved,sizeof(map_key));memcpy(map_base,map_base_saved,sizeof(map_base));
     map_rsmouse_pending=0;
     int keys=0;
     for(int i=0;i<MAPS;i++) keys+=map_key[i][0]!=0;
-    if(pw_trace_on()) fprintf(stderr,"PWOVERLAY keymap program=%s file=%s keys=%d%s\n",map_program,found?"yes":"none",keys,
+    if(pw_trace_on()) fprintf(stderr,"PWOVERLAY keymap program=%s file=%s keys=%d%s\n",map_key_name,found==2?"launcher's":found?"yes":"none",keys,
             map_base_full?" (other lines past 4 KiB not kept: saving refused)":"");
 }
 /* lock held: X on KEY MAPPING */
@@ -3504,6 +3711,8 @@ static void map_open(void)
     const char *name=edit_program;
     if(!name[0]) {set_toast(str(S_T_KM_NO_PROGRAM));fprintf(stderr,"PWOVERLAY keymap: no program open\n");return;}
     snprintf(map_program,sizeof(map_program),"%s",name);
+    snprintf(map_key_name,sizeof(map_key_name),"%s",map_program);
+    install_label(map_program,map_key_name,map_label,sizeof(map_label));
     map_load();
     view=VIEW_MAPPER;map_row=0;map_picking=0;map_app_editing=0;
     map_steam_app=pw_steam_layout_app?pw_steam_layout_app(map_exe(),0):0;
@@ -3516,12 +3725,14 @@ static int map_save(void)
     char path[256],text[MAP_BASE+MAPS*48+256],line[256],value[16];
     size_t at=0;
     int lines=0,ok;
-    if(map_base_full) {fprintf(stderr,"PWOVERLAY keymap not saved: %s.ini has more than 4 KiB of other lines\n",map_program);return 0;}
-    snprintf(path,sizeof(path),PADMAP_DIR "/%s.ini",map_program);
+    if(map_base_full) {fprintf(stderr,"PWOVERLAY keymap not saved: %s.ini has more than 4 KiB of other lines\n",map_key_name);return 0;}
+    snprintf(path,sizeof(path),PADMAP_DIR "/%s.ini",map_key_name);
+    char shared[HW_INSTALL_KEY_MAX];
+    const int install=hw_install_shared_of(map_key_name,shared,sizeof(shared));
     text[0]=0;
     if(!map_base[0])
         at+=(size_t)snprintf(text+at,sizeof(text)-at,"; OrbisDesk pad profile for %s, written by the L3+R3 overlay's KEY MAPPING\n"
-                             "; (native/hw_overlay.c); read by native/hw_pad.c. Lines are \"source = key\".\n",map_program);
+                             "; (native/hw_overlay.c); read by native/hw_pad.c. Lines are \"source = key\".\n",map_key_name);
     for(const char *p=map_base;*p;) {
         size_t n=strcspn(p,"\n");
         char source[32];
@@ -3540,7 +3751,8 @@ static int map_save(void)
             at+=(size_t)snprintf(text+at,sizeof(text)-at,"%s = %s\n",map_sources[i].source,map_key[i]);
             lines++;
         }
-    if(!lines) ok=!unlink(path) || errno==ENOENT;
+    /* issue 386: an install's map with no keys stays, so the launcher's does not apply to it */
+    if(!lines && !install) ok=!unlink(path) || errno==ENOENT;
     else {
         FILE *file;
         mkdir(PADMAP_DIR,0777);
@@ -3552,8 +3764,8 @@ static int map_save(void)
         if(ok && rename(temporary,path)) ok=0;
         if(!ok) unlink(temporary);
     }
-    fprintf(stderr,"PWOVERLAY keymap saved program=%s lines=%d %s ok=%d errno=%d\n",map_program,lines,
-            lines?"written":"removed",ok,ok?0:errno);
+    fprintf(stderr,"PWOVERLAY keymap saved program=%s lines=%d %s ok=%d errno=%d\n",map_key_name,lines,
+            lines || install?"written":"removed",ok,ok?0:errno);
     if(!ok) return 0;
     const int rsmouse=map_rsmouse_pending;
     map_load();
@@ -3562,7 +3774,7 @@ static int map_save(void)
         const int stored=profile_value(IT_MOUSE) || profile_store(IT_MOUSE,1);
         fprintf(stderr,"PWOVERLAY keymap program=%s right_stick_mouse=on stored=%d\n",map_program,stored);
     }
-    if(program_count && !strcasecmp(map_program,cursor_program)) pw_hw_pad_profile_reload(map_program);  /* the pad thread applies it at its next read */
+    if(program_count && !strcasecmp(map_program,cursor_program)) pw_hw_pad_profile_reload(map_key_name);  /* the pad thread applies it at its next read */
     return 1;
 }
 /* lock held: TRIANGLE: the profile OrbisDesk ships for the program, or none; pending until OPTIONS */
@@ -3570,7 +3782,9 @@ static void map_default(void)
 {
     char path[256];
     int full,found;
-    snprintf(path,sizeof(path),PADMAP_DEFAULT_DIR "/%s.ini",map_program);
+    char exe[64];
+    hw_install_exe(map_program,exe,sizeof(exe));  /* issue 386: OrbisDesk ships maps by EXE */
+    snprintf(path,sizeof(path),PADMAP_DEFAULT_DIR "/%s.ini",exe);
     found=map_read(path,map_key,map_base,&full);
     if(full) {map_base[0]=0;fprintf(stderr,"PWOVERLAY keymap: default %s too long, its other lines dropped\n",path);}
     set_toast(str(found?S_T_KM_DEFAULT:S_T_KM_NO_DEFAULT));
@@ -3578,7 +3792,9 @@ static void map_default(void)
 }
 /* lock held: R1, READ FROM STEAM (issue 278): the Steam Input layout kept beside the program's EXE, steam_input.vdf,
  * converted (native/steam/steam_input_padmap.h) into pending keys; OPTIONS saves them as DEFAULT's do. A layout with
- * nothing a pad map can hold changes nothing. */
+ * nothing a pad map can hold changes nothing. A game that reads the pad as XInput itself (native/hw_pad.c marks it
+ * <exe>.xinput there) gets no community layout and Steam isn't asked: steam_input.vdf beside its EXE, which someone
+ * put there, is still read. */
 #ifndef STEAM_LAYOUT_DIR  /* a host test points it elsewhere */
 #define STEAM_LAYOUT_DIR "/data/wine-prefix/drive_c/orbis/steam-layouts"
 #endif
@@ -3588,21 +3804,38 @@ static void map_steam(int ask)
 {
     char folder[400],stem[96],path[520],text[MAP_BASE];
     struct sip_result result;
-    int found=0,mapped=0,full=0;
+    int found=0,mapped=0,full=0,xinput=0;
     const char *source="none";
+    char exe_lower[64];
+    size_t n=0;
     memset(&result,0,sizeof(result));
+    /* the XInput mark is the EXE's (native/hw_pad.c), also for an install of a shared launcher */
+    hw_install_exe(map_program,exe_lower,sizeof(exe_lower));
+    for(;exe_lower[n];n++) exe_lower[n]=(char)tolower((unsigned char)exe_lower[n]);
+    if(exe_lower[0] && snprintf(path,sizeof(path),"%s/%s.xinput",STEAM_LAYOUT_DIR,exe_lower)<(int)sizeof(path)) {
+        /* "odxinput 1"; "odxinput 0 user" once STEAM APP was set for it (steam_layouts.inc.cpp) */
+        char mark[24]="";
+        FILE *file=fopen(path,"r");
+        if(file) {xinput=fgets(mark,sizeof(mark),file) && !strncmp(mark,"odxinput 1",10);fclose(file);}
+    }
     /* steam_input.vdf beside the EXE first; else the community layout the Steam client saved at Play
      * (steam_layouts.inc.cpp): STEAM_LAYOUT_DIR/<exe name, lower case>.vdf */
-    for(int pass=0;pass<2 && !found;pass++) {
+    /* issue 386: an install's layout (<exe>@<install>.vdf) before the EXE's */
+    for(int pass=0;pass<3 && !found;pass++) {
         if(!pass) {
             if(!hw_windows_program_folder(program_path(map_program),folder,sizeof(folder),stem,sizeof(stem)) ||
                snprintf(path,sizeof(path),"%s/steam_input.vdf",folder)>=(int)sizeof(path)) continue;
         } else {
-            char lower[64];
+            char lower[HW_INSTALL_KEY_MAX];
+            char exe[64],key[HW_INSTALL_KEY_MAX];
+            hw_install_exe(map_program,exe,sizeof(exe));
+            program_layout_key(map_program,key,sizeof(key));
+            const char *name=pass==1?key:exe;
             size_t i=0;
-            for(;map_program[i] && i<sizeof(lower)-1;i++) lower[i]=(char)tolower((unsigned char)map_program[i]);
+            if(pass==2 && !strcasecmp(key,exe)) continue;
+            for(;name[i] && i<sizeof(lower)-1;i++) lower[i]=(char)tolower((unsigned char)name[i]);
             lower[i]=0;
-            if(!lower[0] || snprintf(path,sizeof(path),"%s/%s.vdf",STEAM_LAYOUT_DIR,lower)>=(int)sizeof(path)) continue;
+            if(xinput || !lower[0] || snprintf(path,sizeof(path),"%s/%s.vdf",STEAM_LAYOUT_DIR,lower)>=(int)sizeof(path)) continue;
         }
         FILE *file=fopen(path,"rb");
         if(file) {
@@ -3641,8 +3874,9 @@ static void map_steam(int ask)
             map_rsmouse_pending=1;
         }
     }
-    fprintf(stderr,"PWOVERLAY keymap steam program=%s file=%s mapped=%d skipped=%d right_stick_mouse=%d layout=\"%s\"\n",
-            map_program,source,mapped,result.skipped,map_rsmouse_pending,result.title);
+    fprintf(stderr,"PWOVERLAY keymap steam program=%s file=%s mapped=%d skipped=%d right_stick_mouse=%d xinput=%d layout=\"%s\"\n",
+            map_program,source,mapped,result.skipped,map_rsmouse_pending,xinput,result.title);
+    if(!found && xinput) {set_toast(str(S_T_KM_XINPUT));return;}
     if(!found && ask && pw_steam_layout_fetch) {steam_fetch_start();return;}
     set_toast(str(mapped?S_T_KM_STEAM:found?S_T_KM_STEAM_EMPTY:S_T_KM_NO_STEAM));
 }
@@ -3700,7 +3934,8 @@ static void steam_fetch_take(void)
     if(steam_fetch_result>0) {
         if(here) map_steam(0);
         else set_toast(str(S_T_KM_STEAM));
-    } else if(!strcmp(steam_fetch_message,"no-app")) set_toast(str(S_T_KM_NO_APP));
+    } else if(!strcmp(steam_fetch_message,"xinput")) set_toast(str(S_T_KM_XINPUT));
+    else if(!strcmp(steam_fetch_message,"no-app")) set_toast(str(S_T_KM_NO_APP));
     else if(!strcmp(steam_fetch_message,"none-with-keys")) set_toast(str(S_T_KM_NONE_KEYS));
     else if(!strcmp(steam_fetch_message,"signed-out")) set_toast(str(S_T_KM_SIGNED_OUT));
     else if(!strcmp(steam_fetch_message,"busy")) set_toast(str(S_T_KM_BUSY));
@@ -3729,6 +3964,12 @@ static void map_app_input(uint32_t pressed,uint32_t nav)
         map_app_editing=0;
         fprintf(stderr,"PWOVERLAY keymap steam app program=%s app=%u\n",map_program,map_steam_app);
         steam_fetch_start();
+    } else if(pressed&ORBIS_PAD_BUTTON_SQUARE) {
+        /* issue 386: the app shown cleared, with the layout Steam gave for it (steam_layouts.inc.cpp): for a shared
+         * launcher's install, its own, else the launcher's. What is left (the launcher's, or none) is shown. */
+        map_steam_app=pw_steam_layout_app(map_exe(),0xffffffffu);
+        map_app_editing=0;
+        fprintf(stderr,"PWOVERLAY keymap steam app program=%s cleared, now=%u\n",map_key_name,map_steam_app);
     } else if(pressed&ORBIS_PAD_BUTTON_CIRCLE) map_app_editing=0;
 }
 /* ---- input ---- */
@@ -3737,7 +3978,8 @@ static void map_app_input(uint32_t pressed,uint32_t nav)
  * overrides are in Wine's registry: Explorer's registry worker reads them (platform/ps4/pw_overlay_registry_guest.inc.c)
  * through "<overlay-share-poll>" and "<overlay-share-result>" (native/hw_pad.c), as RENDERER's requests go. */
 enum {SHARE_IDLE,SHARE_WAITING,SHARE_READY};
-static char share_program[64],share_mode[16],share_dlls_raw[PW_SHARE_DLL_TEXT],share_snippet[2048],share_url[4096],share_path[160];
+static char share_exe[64];  /* issue 386: share_program's EXE (an install's launcher), as Wine and the report know it */
+static char share_program[HW_INSTALL_KEY_MAX],share_mode[16],share_dlls_raw[PW_SHARE_DLL_TEXT],share_snippet[2048],share_url[4096],share_path[256];
 static int share_state,share_taken,share_answered,share_render=-1,share_saved,share_qr_ok,share_qr_of_url;
 static uint64_t share_deadline_us;
 static struct pw_share share;
@@ -3747,7 +3989,9 @@ extern const char *pw_hw_app_release(void) __attribute__((weak));  /* HW_RELEASE
 /* lock held: 32 or 64 when the program's world is known, else 0 */
 static int program_bits_of(const char *name)
 {
-    for(int i=0;i<PROGRAM_BITS;i++) if(program_bits[i].name[0] && !strcasecmp(program_bits[i].name,name)) return program_bits[i].bits;
+    char exe[64];
+    hw_install_exe(name,exe,sizeof(exe));  /* issue 386: an install's EXE */
+    for(int i=0;i<PROGRAM_BITS;i++) if(program_bits[i].name[0] && !strcasecmp(program_bits[i].name,exe)) return program_bits[i].bits;
     for(int i=0;i<profile_history.count;i++) if(!strcasecmp(profile_history.rows[i].name,name)) return profile_history.rows[i].bits;
     return 0;
 }
@@ -3966,7 +4210,8 @@ static void steam_apply_spawn(unsigned long app)
 /* lock held: the STEAM tab's game for the EXE PROFILE shown (05.86) */
 static void steam_tab_refresh(void)
 {
-    const char *exe=edit_program;
+    char exe[64];
+    hw_install_exe(edit_program,exe,sizeof(exe));  /* issue 386: Steam knows an install of a shared launcher by its EXE */
     int live=steam_app && exe[0] && (steam_found_exe[0]?!strcasecmp(exe,steam_found_exe):profile_live());
     memset(&steam_tab,0,sizeof(steam_tab));
     steam_tab.now=steam_tab.rec=steam_tab.next=-1;
@@ -4030,9 +4275,9 @@ static void share_finish(void)
 {
     char text[4096],keys_path[256];
     FILE *keys;
-    int render=share_answered?share_render:render_saved>=0 && !strcasecmp(render_program,share_program)?render_saved:-1;
+    int render=share_answered?share_render:render_saved>=0 && !strcasecmp(render_program,share_exe)?render_saved:-1;
     memset(&share,0,sizeof(share));
-    snprintf(share.exe,sizeof(share.exe),"%s",share_program);
+    snprintf(share.exe,sizeof(share.exe),"%s",share_exe);
     share.bits=program_bits_of(share_program);
     if(share_answered) {
         snprintf(share.mode,sizeof(share.mode),"%s",share_mode);
@@ -4048,8 +4293,15 @@ static void share_finish(void)
     share.swapsticks=profile_value_of(share_program,IT_SWAPSTICKS);
     share.swapbuttons=profile_value_of(share_program,IT_SWAPBUTTONS);
     share.rsmouse=profile_value_of(share_program,IT_MOUSE);
-    snprintf(keys_path,sizeof(keys_path),PADMAP_DIR "/%s.ini",share_program);
+    /* issue 386: the install's own map, else the launcher's */
+    char keys_key[HW_INSTALL_KEY_MAX],keys_shared[HW_INSTALL_KEY_MAX];
+    snprintf(keys_key,sizeof(keys_key),"%s",share_program);
+    snprintf(keys_path,sizeof(keys_path),PADMAP_DIR "/%s.ini",keys_key);
     keys=fopen(keys_path,"r");
+    if(!keys && hw_install_shared_of(keys_key,keys_shared,sizeof(keys_shared))) {
+        snprintf(keys_path,sizeof(keys_path),PADMAP_DIR "/%s.ini",keys_shared);
+        keys=fopen(keys_path,"r");
+    }
     share.keys=keys?"custom":"none";
     if(keys) fclose(keys);
     if(pw_hw_app_version) snprintf(share.version,sizeof(share.version),"%s",pw_hw_app_version());
@@ -4073,6 +4325,7 @@ static void share_open(void)
 {
     if(!pw_profile_allowed(edit_program)) {set_toast(str(S_PROFILE_EMPTY));return;}
     snprintf(share_program,sizeof(share_program),"%s",edit_program);
+    hw_install_exe(share_program,share_exe,sizeof(share_exe));
     share_state=SHARE_WAITING;share_taken=share_answered=0;share_render=-1;share_mode[0]=share_dlls_raw[0]=0;
     share_deadline_us=sceKernelGetProcessTime()+RENDER_ANSWER_US;
     view=VIEW_SHARE;
@@ -4086,7 +4339,7 @@ void pw_hw_overlay_share_poll(char *reply,size_t size)
     pthread_mutex_lock(&lock);
     if(share_state!=SHARE_WAITING || share_taken) snprintf(reply,size,"-");
     else {
-        snprintf(reply,size,"get %s",share_program);
+        snprintf(reply,size,"get %s",share_exe);
         share_taken=1;share_deadline_us=sceKernelGetProcessTime()+RENDER_ANSWER_US;
     }
     pthread_mutex_unlock(&lock);
@@ -4103,7 +4356,7 @@ void pw_hw_overlay_share_result(const char *result)
         fprintf(stderr,"PWOVERLAY share result unreadable\n");return;
     }
     pthread_mutex_lock(&lock);
-    if(share_state!=SHARE_WAITING || !share_taken || strcasecmp(exe,share_program)) {
+    if(share_state!=SHARE_WAITING || !share_taken || strcasecmp(exe,share_exe)) {
         fprintf(stderr,"PWOVERLAY share result for %s ignored: not the request waiting\n",exe);
         pthread_mutex_unlock(&lock);return;
     }
@@ -4150,6 +4403,7 @@ static void close_overlay(void)
 static void reset_choices(void)
 {
     type_choice=profile_value(IT_CONTROL);lang_choice=lang;cursor_choice=profile_value(IT_CURSOR);scaler_choice=profile_value(IT_SCALER);resolution_choice=profile_value(IT_RESOLUTION);
+    cpu_profile_choice=profile_value(IT_CPUPROFILE);
     render_choice=render_saved>=0?render_saved:0;fps_choice=fps_index(profile_value(IT_FPS));
     wine_mode_choice=wine_mode>=0?wine_mode:0;
     steam_tab_refresh();
@@ -4169,6 +4423,7 @@ static int *choice_of(int it,int *count,int *current)
     case IT_LANG: *count=LANGS;*current=lang;return &lang_choice;
     case IT_EXECMODE: *count=EXEC_MODES;*current=wine_mode;return &wine_mode_choice;
     case IT_STEAMMODE: *count=STEAM_MODES;*current=steam_tab.app?steam_mode_shown():-1;return &steam_mode_choice;
+    case IT_CPUPROFILE: *count=cpu_profile_count+1;*current=profile_value(IT_CPUPROFILE);return &cpu_profile_choice;
     }
     *count=0;*current=-1;
     return NULL;
@@ -4197,7 +4452,7 @@ static int panel_input(uint32_t pressed,uint32_t nav)
     if(item>=section_count(section)) item=0;
     it=section_items[section][item];
     choice=choice_of(it,&count,&current);
-    if(it==IT_RENDER && render_unavailable()) choice=NULL;  /* a 64-bit program: nothing to choose */
+    if((it==IT_RENDER || it==IT_CPUPROFILE) && render_unavailable()) choice=NULL;  /* both are 32-bit-only */
     if(it==IT_EXECMODE && !wine_known) choice=NULL;  /* nothing read yet */
     if(it==IT_STEAMMODE && !steam_tab.app) choice=NULL;  /* 05.86: the profile's program is no Steam game */
     if(nav&(NAV_UP|NAV_DOWN)) {
@@ -4271,6 +4526,9 @@ static int panel_input(uint32_t pressed,uint32_t nav)
         render_choose();
         break;
     case IT_EXECMODE: wine_choose(it);break;
+    case IT_CPUPROFILE:
+        if(render_unavailable()) {set_toast(str(S_CPU_ONLY32));break;}  /* a 64-bit program: nothing is saved */
+        cpu_profile_choose();break;
     case IT_DLLPRESET: dlls_open();break;
     case IT_STEAMMODE: steam_choose();break;  /* 05.84 */
     case IT_DXVK:
@@ -4747,6 +5005,7 @@ static const char *choice_value(int it,int pending)
     if(it==IT_LANG) return pending<LANGS?lang_names[pending]:"--";
     if(it==IT_EXECMODE) return pending<EXEC_MODES?str(exec_names[pending]):"--";
     if(it==IT_STEAMMODE) return pending<STEAM_MODES?str(steam_mode_names[pending]):"--";
+    if(it==IT_CPUPROFILE) return pending<=cpu_profile_count?cpu_profile_label(pending):"--";
     choice_names(it,names);
     return names[pending]?names[pending]:"--";
 }
@@ -4761,7 +5020,7 @@ static const char *item_help(int it,int alone,int hud)
 static const char *item_buttons(int it,int hud)
 {
     int count,current,*choice=choice_of(it,&count,&current);
-    if(it==IT_RENDER && render_unavailable()) return str(S_FOOT_BACK);
+    if((it==IT_RENDER || it==IT_CPUPROFILE) && render_unavailable()) return str(S_FOOT_BACK);
     if(it==IT_RENDER && render_error && render_saved<0) return str(S_RENDER_RETRY_FOOT);
     if((it==IT_EXECMODE || it==IT_DLLPRESET) && !wine_known) return str(wine_error?S_RENDER_RETRY_FOOT:S_FOOT_BACK);
     if(it==IT_STEAMMODE && !steam_tab.app) return str(S_FOOT_BACK);
@@ -4816,12 +5075,16 @@ static void draw_panel(const struct surface *s,int alone,int hud)
     y=54;
     {
         char line[64];
-        const char *name=edit_program[0]?edit_program:str(S_PROFILE_EMPTY);
+        char shown[64];
+        hw_install_exe(edit_program,shown,sizeof(shown));  /* issue 386: an install's EXE, and the install below */
+        const char *name=edit_program[0]?shown:str(S_PROFILE_EMPTY);
         if(focus==FOCUS_PROFILE) fill(s,cx,y,cw,62,C_SELECTED);
         text(s,cx+8,y+4,str(S_PROFILE_TITLE),C_DIM,1);
         snprintf(line,sizeof(line),"%.32s%s",name,strlen(name)>32?"...":"");
         text(s,cx+8,y+19,line,C_TEXT,2);
-        text(s,cx+8,y+43,profile_running(edit_program)?str(S_PROFILE_RUNNING):str(S_PROFILE_CLOSED),C_DIM,1);
+        snprintf(line,sizeof(line),"%s%s%.30s",profile_running(edit_program)?str(S_PROFILE_RUNNING):str(S_PROFILE_CLOSED),
+                 edit_program[0] && edit_label[0]?"  ":"",edit_program[0]?edit_label:"");
+        text(s,cx+8,y+43,line,C_DIM,1);
         text(s,cx+cw-20,y+20,">",C_EDGE,2);
         y+=66;
     }
@@ -4829,7 +5092,7 @@ static void draw_panel(const struct surface *s,int alone,int hud)
     y+=GAP;
     /* the items */
     for(int i=0;i<count;i++) {
-        int it=section_items[section][i],off=it==IT_RENDER && render_unavailable();  /* 04.31: a 64-bit program */
+        int it=section_items[section][i],off=(it==IT_RENDER || it==IT_CPUPROFILE) && render_unavailable();
         int kind=item_info[it].kind,rh=kind==KIND_CHOICE && !off?CHOICE_H:ROW_H;
         int selected=in_items && i==item,right=cx+cw-12;
         if(it==IT_LANG && i==count-1 && i && foot-GAP-rh>y) y=foot-GAP-rh;  /* LANGUAGE at SYSTEM's foot */
@@ -4837,7 +5100,10 @@ static void draw_panel(const struct surface *s,int alone,int hud)
         if(it==IT_EXIT && alone) name=str(S_ITEM_EXIT_ALONE);
         if(selected) fill(s,cx,y,cw,rh,C_SELECTED);
         text(s,cx+12,y+15,name,it==IT_EXIT?C_OFF:off || (it==IT_NEO && !NEO_USABLE)?C_DIM:C_TEXT,2);
-        if(off) text(s,right-text_width(str(S_RENDER_32_ONLY),2),y+15,str(S_RENDER_32_ONLY),C_DIM,2);
+        if(off) {
+            const char *only=it==IT_CPUPROFILE?str(S_CPU_ONLY32):str(S_RENDER_32_ONLY);
+            text(s,right-text_width(only,2),y+15,only,C_DIM,2);
+        }
         else if(it==IT_RENDER && render_request==RENDER_GET) {
             text(s,right-text_width(str(S_PROFILE_READING),2),y+15,str(S_PROFILE_READING),C_DIM,2);
         } else if(it==IT_RENDER && render_error && render_saved<0) {
@@ -4854,6 +5120,12 @@ static void draw_panel(const struct surface *s,int alone,int hud)
             choice_names(it,names);
             text(s,right-text_width(value,2),y+15,value,pending!=current?C_EDGE:C_TEXT,2);
             slider(s,cx+16,cw-32,y+44,names,n,pending>=0 && pending<n?pending:current,current);
+        } else if(kind==KIND_CHOICE_COMPACT) {
+            int n,current,*choice=choice_of(it,&n,&current),pending=*choice;
+            const char *value=choice_value(it,pending>=0 && pending<n?pending:current);
+            /* the profile's label at the items' size when it fits beside the name, smaller when it does not */
+            int size=cx+12+text_width(name,2)+24<=right-text_width(value,2)?2:1;
+            text(s,right-text_width(value,size),y+(size==2?15:16),value,pending!=current?C_EDGE:C_TEXT,size);
         } else if(kind==KIND_TOGGLE) {
             if(it==IT_STATS && hud) text(s,right-text_width("MANGOHUD",2),y+15,"MANGOHUD",C_ON,2);
             else toggle(s,right,y+11,it==IT_STATS?stats_on:it==IT_SNAP?!snap_off:it==IT_NEO?NEO_USABLE && !neo_off:profile_value(it));
@@ -4879,7 +5151,7 @@ static void draw_panel(const struct surface *s,int alone,int hud)
     {
         int it=section_items[section][in_items && item<count?item:0];
         int wine=it==IT_EXECMODE || it==IT_DLLPRESET;
-        int scoped=wine || it==IT_FPS || it==IT_FRAMEGEN || it==IT_RENDER || it==IT_STRETCH || it==IT_SCALER || it==IT_RESOLUTION || it==IT_CONTROL || it==IT_KEYMAP || it==IT_CURSOR || it==IT_SWAPSTICKS || it==IT_SWAPBUTTONS || it==IT_MOUSE;
+        int scoped=wine || it==IT_FPS || it==IT_FRAMEGEN || it==IT_RENDER || it==IT_CPUPROFILE || it==IT_STRETCH || it==IT_SCALER || it==IT_RESOLUTION || it==IT_CONTROL || it==IT_KEYMAP || it==IT_CURSOR || it==IT_SWAPSTICKS || it==IT_SWAPBUTTONS || it==IT_MOUSE;
         const char *scope=it==IT_STEAMMODE?str(S_STEAM_SCOPE):it==IT_SNAP?str(S_SCOPE_ALL):it==IT_NEO?str(S_NEO_NEXT):scoped?str(wine || it==IT_RENDER || it==IT_RESOLUTION || !profile_live()?S_PROFILE_NEXT:S_PROFILE_NOW):
             str(it==IT_SHARE?S_SHARE_SCOPE:S_PROFILE_SESSION);  /* SHARE SETTINGS reads the selected profile */
         text(s,x0+16,foot+10,scope,C_EDGE,1);
@@ -5216,7 +5488,10 @@ static void draw_mapper(const struct surface *s)
     int cx=330,cy=332,right=s->width-40,row_y[MAPS],dirty=map_dirty();
     fill(s,0,0,s->width,s->height,C_PANEL);
     text(s,40,18,str(S_ITEM_KEYMAP),C_TEXT,3);
-    snprintf(line,sizeof(line),"%s %s",str(S_CURSOR_PROGRAM),map_program);
+    /* issue 386: and the install, for a shared launcher (DOSBox.exe (Duke Nukem 3D)) */
+    char map_exe_name[64];
+    hw_install_exe(map_program,map_exe_name,sizeof(map_exe_name));
+    snprintf(line,sizeof(line),"%s %s%s%s%s",str(S_CURSOR_PROGRAM),map_exe_name,map_label[0]?" (":"",map_label,map_label[0]?")":"");
     text(s,right-text_width(line,2),24,line,C_DIM,2);
     fill(s,40,56,s->width-80,1,C_ITEM);
     fill(s,LIST_X-20,64,1,FOOT-72,C_ITEM);

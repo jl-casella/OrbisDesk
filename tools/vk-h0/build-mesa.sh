@@ -59,8 +59,16 @@ if [ "${VARIANT:-}" = wine ]; then
   python3 ${ORBISDESK_ROOT}/tools/vk-h0/patch-crema-traces.py "$MESA/src/amd/common/ac_ps4_drm.c"
   # alpha-1 (run-0215): a Crema device gives back its buffers and quarantine when its winsys ends
   python3 ${ORBISDESK_ROOT}/tools/vk-h0/patch-crema-release.py "$MESA/src/amd/common/ac_ps4_drm.c"
+  # 06.64 (Black Mesa, run 0430): one Crema device for the process, so address windows don't run out
+  python3 ${ORBISDESK_ROOT}/tools/vk-h0/patch-crema-shared-device.py "$MESA/src/amd/common/ac_ps4_drm.c"
+  # Share Crema's address windows, but keep each instance's GPU/configuration snapshot independent.
+  python3 ${ORBISDESK_ROOT}/tools/vk-h0/patch-mesa-instance-winsys.py "$MESA"
+  # The shared device's programs kept apart: each one's freed buffers, hang reports and submission batches.
+  python3 ${ORBISDESK_ROOT}/tools/vk-h0/patch-crema-shared-programs.py "$MESA"
   # W126: VK_EXT_map_memory_placed for Wine's 32-bit programs (DXVK x86)
   python3 ${ORBISDESK_ROOT}/tools/vk-h0/patch-mesa-placed.py "$MESA"
+  # PEAK run-0084: a buffer with no free direct memory range of its size is made of pieces
+  python3 ${ORBISDESK_ROOT}/tools/vk-h0/patch-crema-pieces.py "$MESA/src/amd/common/ac_ps4_drm.c"
   # 04.27 (docs/SHADER_CACHE.md): each pipeline create's time and cache hit, for the sink's PWPERF line
   python3 ${ORBISDESK_ROOT}/tools/vk-h0/patch-mesa-pipeline-trace.py "$MESA"
   # 04.27: Mesa's disk shader cache (zlib from the sysroot), its index allowed in memory on the PS4
@@ -82,6 +90,7 @@ if [ "${VARIANT:-}" = wine ]; then
   python3 ${ORBISDESK_ROOT}/tools/vk-h0/patch-mesa-gs-ring-min.py "$MESA"
   # #354: in Neo mode on a PS4 Pro, 4 shader engines and the 4-SE draw fixes (docs/PS4_PRO_NEO.md)
   python3 ${ORBISDESK_ROOT}/tools/vk-h0/patch-crema-neo.py "$MESA"
+  python3 ${ORBISDESK_ROOT}/tools/vk-h0/patch-mesa-perf-experiments.py "$MESA"
   shader_cache="-Dshader-cache=enabled -Dshader-cache-max-size=256M"
 fi
 # alpha-4 (VF3 GFX7 textures): libc++ must not reach the SDK libc's 16-bit wmemchr/wmemcmp/wcslen behind std::find,
@@ -168,6 +177,9 @@ libs=(src/amd/vulkan/libvulkan_radeon.a src/amd/addrlib/libaddrlib.a
     src/vulkan/runtime/libvulkan_runtime.a src/vulkan/util/libvulkan_util.a
     src/vulkan/wsi/libvulkan_wsi.a)
 ninja -C $build -k 0 "${libs[@]}" > $build.log 2>&1
+if [ "${VARIANT:-}" = wine ]; then
+  python3 ${ORBISDESK_ROOT}/tools/vk-h0/patch-mesa-perf-experiments.py "$MESA" --proof "$build"
+fi
 # the SDK libc's wide-character functions use 16-bit units, libc++'s wchar_t has 32 (patch-libcxx-wchar32.py)
 if (cd $build && llvm-nm-19 -A "${libs[@]}" 2>/dev/null) | grep -E ' U (wmem|wcs)[a-z]*$'; then
   echo "Mesa calls the SDK libc's 16-bit wide-character functions (see patch-libcxx-wchar32.py)" >&2

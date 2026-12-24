@@ -86,7 +86,9 @@ struct Cover {
   std::string drive;       // "E:" for a game on a USB drive
   int progress = -1;       // permille of a running download
   bool favorite = false;
-  bool non_steam = false;  // a game added from the console: the NON-STEAM chip
+  bool non_steam = false;  // a game added from the console: the LOCAL chip
+  bool epic = false;       // an Epic Games Store game (native/epic): the EPIC chip
+  bool gog = false;        // a GOG game (native/gog): the GOG chip
 };
 void DrawCover(Painter& p, const Cover& cover, float x, float y, float w, float h, bool focus, bool foot = true);
 
@@ -121,6 +123,7 @@ struct LibraryView {
   std::vector<Cover> games;  // the view's games, in order
   int index = 0;             // the focused game
   std::string sort;
+  std::string store;  // the store filter (ALL, STEAM, EPIC, LOCAL); empty: none shown
   std::string empty;
   bool add_tile = false;  // "Add a non-Steam game" after the games: index == games.size() focuses it
 };
@@ -208,8 +211,8 @@ struct StorageView {
   int drive = 0;
   bool games_focus = false;
   std::string name, chip, paths;
-  int steam_permille = 0, other_permille = 0;
-  std::string steam_label, other_label, free_label;
+  int steam_permille = 0, epic_permille = 0, gog_permille = 0, other_permille = 0;
+  std::string steam_label, epic_label, gog_label, other_label, free_label;
   std::vector<StorageGame> games;
   int game = 0;
   std::string note;
@@ -317,14 +320,17 @@ struct DetailsView {  // step 2 (and Edit): name, program, folder, options, cove
 };
 void DrawDetails(Painter& p, const DetailsView& view);
 
-// The on-screen keyboard: four rows of ten characters, then SHIFT, SPACE, DELETE, DONE.
+// The on-screen keyboard: four rows of ten characters, then SHIFT, SPACE, DELETE, DONE. SHIFT steps
+// through three layers: lower case, upper case, then the symbols the other two lack (every printable
+// ASCII character can be typed, as a password may need).
 enum KeyKind { kKeyChar, kKeyShift, kKeySpace, kKeyDelete, kKeyDone };
-constexpr int kKeyRows = 5, kKeyCols = 10;
-KeyKind KeyAt(int row, int col, bool shift, std::string* text);
+constexpr int kKeyRows = 5, kKeyCols = 10, kKeyLayers = 3;
+KeyKind KeyAt(int row, int col, int layer, std::string* text);
 struct KeyboardView {
   std::string label = "ADD A NON-STEAM GAME", field, text;
   Cover cover;
-  bool shift = false;
+  int layer = 0;        // 0 lower case, 1 upper case, 2 symbols
+  bool secret = false;  // a password: one * per character
   int row = 0, col = 0;
   std::vector<Hint> hints;
 };

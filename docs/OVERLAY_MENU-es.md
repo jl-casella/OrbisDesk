@@ -71,6 +71,7 @@ Los colores son los del cliente de Steam: página `#1b2838`, franja `#171a21`, r
 | | MAPEO DE TECLAS (04.36) | acción: una pantalla con los botones del mando y sus teclas | por programa, `C:\orbis\padmaps\<exe>.ini` |
 | | TECLADO | acción: el teclado en pantalla | no |
 | SISTEMA | MODO DE EJECUCIÓN: automático, en el escritorio, procesos separados, exclusivo, exclusivo x86 | deslizador | por programa, registro de Wine, como winecfg (desde su próximo inicio) |
+| | CPU DEL JUEGO: la identidad CPUID que ve un EXE de 32 bits: AUTO (la CPU real) o un perfil de `C:\orbis\cpu-profiles.txt` ([perfiles de identidad de CPU](CPU-IDENTITY-PROFILES-es.md)) (#314) | elección con `< >`; gris para un EXE de 64 bits | por programa, `cpuid.<exe>=<id>` (desde su próximo inicio) |
 | | DLL OVERRIDES: un preset y cada DLL en Wine o nativa | acción: una pantalla con las DLL del programa | por programa, `AppDefaults\<exe>\DllOverrides`, como winecfg (desde su próximo inicio) |
 | | CURSOR AL BOTÓN DEL DIÁLOGO: al abrirse un mensaje o diálogo, el cursor salta a su botón predeterminado (Aceptar, Sí; si no, el primer botón) y uno modal lo devuelve al cerrarse, si sigue sobre el diálogo. Encendido por defecto, para todos los programas, por encima del SPI_SETSNAPTODEFBUTTON de cada programa; se lee al abrirse cada diálogo (#215) | interruptor | `snaptobutton=off` (encendido no escribe línea) |
 | | MODO PS4 PRO: en una PS4 Pro, los juegos y programas usan la GPU completa de la Pro (4 motores de shaders, 36 CU); apagado, 2 motores como en una PS4 base, mientras la consola sigue en modo Neo. Encendido por defecto en una Pro; gris y apagado en una PS4 base. Se lee al crearse el dispositivo Vulkan de cada programa ([modo PS4 Pro](PS4_PRO_NEO-es.md)) (#354) | interruptor | `ps4pro=off` (encendido no escribe línea) |
@@ -111,6 +112,10 @@ SISTEMA → IDIOMA ofrece español (`lang=es`), inglés (`en`), portugués (`pt`
 (`fr`), alemán (`de`), italiano (`it`) y turco (`tr`). Se aplica en el momento y se guarda en `C:\orbis\overlay.ini`; sin una línea
 `lang=` el menú está en inglés. El valor del ítem muestra el nombre completo del idioma pendiente (`ESPAÑOL`,
 `PORTUGUÊS`, `FRANÇAIS`...), y el deslizador de abajo muestra un código corto por posición: `ES EN PT FR DE IT TR`.
+
+Los diálogos propios de OrbisDesk en el escritorio, los que preguntan antes de reiniciarse para ejecutar solo un
+programa o avisan que un programa ya está abierto (`tools/build-guest-hw.py`), siguen el mismo ajuste en los siete
+idiomas; sin una línea `lang=` están en inglés. Leen `overlay.ini` cada vez que se abre uno.
 
 Todos los textos del menú, los nombres de los botones de MAPEO DE TECLAS y la etiqueta `SALIDA` de las estadísticas
 salen de una tabla por idioma. La fuente de 5×7 dibuja las letras acentuadas que necesitan estos idiomas como una letra
@@ -284,6 +289,35 @@ CONTROLES → MAPEO DE TECLAS le da a cada botón y dirección de stick una tecl
 - **Al guardar.** OPTIONS escribe el archivo de forma atómica. Si el EXE elegido es dueño de la entrada actual del runtime, el hilo del mando lo recarga en su próxima lectura (`pw_hw_pad_profile_reload`); los otros perfiles aplican en su próximo inicio.
 - **Un archivo sin ninguna línea de tecla se borra.** El mando funciona entonces como sin perfil.
 - **Un archivo nuevo** empieza con un comentario que nombra el programa y esta pantalla.
+
+**Lanzadores compartidos (issue 386).** Muchos juegos corren con un mismo EXE: todo juego DOS de GOG es `DOSBOX\DOSBox.exe`. Para esos lanzadores, el mapa se guarda por instalación, como `C:\orbis\padmaps\<exe>@<instalación>.ini`. Los lanzadores compartidos son `DOSBox.exe`, `dosbox-x.exe` y `scummvm.exe` (incluidos en `native/hw_install_key.h`), y cualquier EXE iniciado desde una segunda carpeta de juego: el mando anota en `C:\orbis\launchers.txt` la primera carpeta desde la que corre un EXE (`<exe> <hash de la carpeta>`), y una segunda añade `<exe> shared`. `C:\windows\` y la carpeta Temp de un usuario (instaladores) no cuentan, y la letra de una unidad USB (D: a K:, los puertos de la consola) no forma parte de la carpeta: el mismo disco en otro puerto conserva sus ajustes. El nombre de la instalación:
+
+| La ruta del programa | Instalación |
+| --- | --- |
+| `Z:\orbisdesk\gog-games\<id de producto>\…` | `gog-<id de producto>` |
+| `Z:\orbisdesk\epic-games\<carpeta>\…`, `<unidad>:\Epic Games\<carpeta>\…` | `epic-<carpeta>`, en minúsculas |
+| cualquier otra | 8 dígitos hexadecimales de la ruta de la carpeta del juego; la subcarpeta propia del lanzador (`DOSBOX\`) cuenta como su carpeta padre |
+
+- Una instalación sin mapa propio usa el del lanzador (`DOSBox.exe.ini`), así que los mapas existentes siguen funcionando.
+- KEY MAPPING abre el mapa de la instalación, o el del lanzador si no tiene, y OPTIONS guarda el propio de la instalación. Un mapa de instalación guardado sin líneas de teclas se queda como archivo, para que el del lanzador no se aplique a esa instalación.
+- El título nombra la instalación: el nombre del juego de GOG (`goggame-<id>.info`) o, si no, la carpeta del juego, p. ej. `PROGRAMA: DOSBox.exe (Duke Nukem 3D)`.
+- El `<stem>.padmap.ini` propio de un juego se copia con el nombre de la instalación, salvo para la primera carpeta en la que se vio un EXE cuando existe `<exe>.ini`: ese mapa es el suyo.
+- Los archivos de diseños de Steam (`C:\orbis\steam-layouts\`) siguen la misma regla: el `.app` y el `.vdf` de la instalación, o si no los del lanzador.
+- Cualquier otro programa conserva el nombre de su EXE.
+- **Los ajustes propios de la superposición también son por instalación.** LÍMITE DE FPS, la generación de fotogramas, el cursor, el estirado, el escalado, CONTROL, los intercambios de sticks y botones y RIGHT STICK MOUSE se guardan como `<ajuste>.<exe>@<instalación>` en `C:\orbis\overlay.ini`. Una instalación sin ellos usa los del lanzador (`<ajuste>.<exe>`). El primero que se guarda para una instalación copia los del lanzador y luego cambia ese.
+- **Lo que Wine lee por el nombre del EXE sigue siendo del lanzador:** DXVK, RESOLUCIÓN, el perfil de CPU, el renderizador, EXECUTION MODE y DLL OVERRIDES. Para una instalación, esas filas editan los valores del lanzador.
+- EXE PROFILE muestra una instalación como su EXE, con la instalación en la línea de abajo (p. ej. `DOSBox.exe` y luego `EN EJECUCIÓN  32-bit  Duke Nukem 3D`). El panel la muestra igual.
+
+Un programa conserva la identidad capturada al arrancar hasta que sale, aunque abrir otra instalación haga que
+su EXE pase a ser compartido mientras tanto. La superposición y la cola ordenada de carga y limpieza del mando
+usan esa misma identidad, así que la última salida restaura los ajustes del escritorio y limpia el perfil de CPU
+activo. Las claves de instalación se guardan sin truncar en el estado activo, los ajustes, el historial, los mapas
+de teclas y los diseños de Steam (128 bytes de espacio, incluido el terminador); la parte del EXE conserva el límite
+de 63 bytes. Los ajustes anteriores guardados solo por EXE siguen siendo la alternativa por defecto.
+
+**APP DE STEAM.** L1 edita el id de la app de Steam con el que R1 y Jugar piden diseños. Mientras se edita, CUADRADO quita el id mostrado, con el diseño que Steam dio para él: el de la instalación o, si no, el del lanzador. Esos archivos los escribió el cliente de Steam, así que él los borra (el servidor FTP de la consola no puede). Jugar usa entonces el id de la app del juego, o el que encuentra su nombre.
+
+**Juegos que leen el mando por su cuenta.** Un programa que lee XInput durante 30 segundos seguidos (modo juego) maneja el mando él mismo, y un diseño de la comunidad de Steam, hecho de teclas y mouse, solo se lo quitaría (Titan Quest). Recibe `<exe>.xinput` en `C:\orbis\steam-layouts\`: Jugar no le pide un diseño a Steam, y R1 dice EL JUEGO USA EL MANDO: SIN PERFIL DE STEAM. Un `steam_input.vdf` junto al EXE y los mapas ya guardados siguen funcionando. Una instalación de un lanzador compartido usa la marca de su EXE. Para usar diseños igual en un juego marcado (Prince of Persia lee XInput pero se juega mejor con teclas), poné su APP DE STEAM: la marca se apaga y queda apagada.
 
 **La pantalla.**
 

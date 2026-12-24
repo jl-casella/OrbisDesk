@@ -71,6 +71,7 @@ The colours are the Steam client's: page `#1b2838`, band `#171a21`, highlight `#
 | | KEY MAPPING (04.36) | action: a screen of the pad's buttons and their keys | per program, `C:\orbis\padmaps\<exe>.ini` |
 | | KEYBOARD | action: the on-screen keyboard | no |
 | SYSTEM | EXECUTION MODE: automatic, inside the desktop, separate processes, exclusive, exclusive x86 | slider | per program, Wine's registry, as winecfg (from its next start) |
+| | GAME CPU: the CPUID identity a 32-bit EXE sees: AUTO (the real CPU) or a profile of `C:\orbis\cpu-profiles.txt` ([CPU identity profiles](CPU-IDENTITY-PROFILES.md)) (#314) | `< >` choice; greyed out for a 64-bit EXE | per program, `cpuid.<exe>=<id>` (from its next start) |
 | | DLL OVERRIDES: a preset and each DLL as Wine or native | action: a screen of the program's DLLs | per program, `AppDefaults\<exe>\DllOverrides`, as winecfg (from its next start) |
 | | SNAP TO DIALOG BUTTON: when a message box or dialog opens, the cursor jumps to its default button (OK, Yes; else the first button) and a modal one puts it back when it closes, if it is still over the dialog. On by default, for all programs, over a program's own SPI_SETSNAPTODEFBUTTON; read when each dialog opens (#215) | toggle | `snaptobutton=off` (on writes no line) |
 | | PS4 PRO MODE: on a PS4 Pro, games and programs use the full Pro GPU (4 shader engines, 36 CUs); off, 2 engines as on a base PS4, while the console stays in Neo mode. On by default on a Pro; greyed out and off on a base PS4. Read when each program's Vulkan device is created ([PS4 Pro mode](PS4_PRO_NEO.md)) (#354) | toggle | `ps4pro=off` (on writes no line) |
@@ -111,6 +112,10 @@ SYSTEM → LANGUAGE offers Spanish (`lang=es`), English (`en`), Portuguese (`pt`
 German (`de`), Italian (`it`) and Turkish (`tr`). It applies at once and is saved in `C:\orbis\overlay.ini`; without a `lang=` line
 the menu is in English. The item's value shows the full name of the pending language (`ESPAÑOL`, `PORTUGUÊS`,
 `FRANÇAIS`...), and the slider under it shows one short code per position: `ES EN PT FR DE IT TR`.
+
+OrbisDesk's own desktop dialogs, the ones that ask before it restarts to run a program alone or say a program is
+already open (`tools/build-guest-hw.py`), follow the same setting in all seven languages; with no `lang=` line
+they are in English. They read `overlay.ini` each time one opens.
 
 Every text of the menu, the button names of KEY MAPPING and the statistics' `OUTPUT` label come from one table per
 language. The 5×7 font draws the accented letters these languages need as a base letter plus a mark: acute, grave,
@@ -275,6 +280,34 @@ CONTROLS → KEY MAPPING gives each button and stick direction a keyboard key or
 - **Saving.** OPTIONS writes the file atomically. If the selected EXE owns the runtime's current input, the pad thread reloads it at its next read (`pw_hw_pad_profile_reload`); other profiles apply on their next start.
 - **A file with no key line left is removed.** The pad then works as with no profile.
 - **A new file** starts with a comment that names the program and this screen.
+
+**Shared launchers (issue 386).** Many games run through one EXE: every GOG DOS game is `DOSBOX\DOSBox.exe`. For such a launcher, the map is kept per install, as `C:\orbis\padmaps\<exe>@<install>.ini`. The shared launchers are `DOSBox.exe`, `dosbox-x.exe` and `scummvm.exe` (built into `native/hw_install_key.h`), and any EXE started from a second game folder: the pad notes the first folder an EXE runs from in `C:\orbis\launchers.txt` (`<exe> <folder hash>`), and a second one adds `<exe> shared`. `C:\windows\` and a user's Temp folder (installers) don't count, and a USB drive's letter (D: to K:, the console's ports) is no part of the folder: the same disk in another port keeps its settings. The install's name:
+
+| The program's path | Install |
+| --- | --- |
+| `Z:\orbisdesk\gog-games\<product id>\…` | `gog-<product id>` |
+| `Z:\orbisdesk\epic-games\<folder>\…`, `<drive>:\Epic Games\<folder>\…` | `epic-<folder>`, lower case |
+| anything else | 8 hex digits of the game folder's path; a launcher's own subfolder (`DOSBOX\`) counts as its parent |
+
+- An install without its own map uses the launcher's (`DOSBox.exe.ini`), so existing maps keep working.
+- KEY MAPPING opens the install's map, or the launcher's when it has none, and OPTIONS saves the install's own. A saved install map with no key lines stays as a file, so the launcher's map doesn't apply to that install.
+- The title names the install: a GOG game's own name (`goggame-<id>.info`), else the game's folder, e.g. `PROGRAM: DOSBox.exe (Duke Nukem 3D)`.
+- A game's own `<stem>.padmap.ini` is copied to the install's name, except for the first folder an EXE was seen in when `<exe>.ini` exists: that map is its own.
+- The Steam layout files (`C:\orbis\steam-layouts\`) follow the same rule: the install's `.app` and `.vdf`, else the launcher's.
+- Every other program keeps its EXE name.
+- **The overlay's own settings are per install too.** FPS LIMIT, frame generation, cursor, stretch, scaler, CONTROL, the stick and button swaps and RIGHT STICK MOUSE are kept as `<setting>.<exe>@<install>` in `C:\orbis\overlay.ini`. An install without them uses the launcher's (`<setting>.<exe>`). The first one saved for an install copies the launcher's, then changes that one.
+- **What Wine reads by the EXE's name stays the launcher's:** DXVK, RESOLUTION, the CPU profile, the renderer, EXECUTION MODE and DLL OVERRIDES. For an install, these rows edit the launcher's values.
+- EXE PROFILE lists an install as its EXE, with the install on the line below (e.g. `DOSBox.exe`, then `RUNNING  32-bit  Duke Nukem 3D`). The panel shows it the same way.
+
+A program keeps the identity captured at launch until it exits, even if starting another installation makes its
+EXE shared in the meantime. The overlay and the pad's ordered load/clear queue use that same identity, so the last
+exit restores the desktop settings and clears the active CPU profile. Install keys are stored without truncation
+through live state, saved settings, profile history, key maps and Steam layouts (128-byte storage, including the
+terminator); the EXE portion still follows the existing 63-byte limit. Existing EXE-only settings remain the fallback.
+
+**STEAM APP.** L1 edits the Steam app id whose layouts R1 and Play ask for. While editing, SQUARE clears the id shown, with the layout Steam gave for it: the install's own, else the launcher's. The Steam client wrote those files, so it removes them (the console's FTP server can't). Play then uses the game's own app id, or the one its name finds.
+
+**Games that read the pad themselves.** A program that keeps reading XInput for 30 seconds (game mode) plays the controller itself, and a Steam community layout, made of keys and a mouse, would only take that away (Titan Quest). It gets `<exe>.xinput` in `C:\orbis\steam-layouts\`: Play doesn't ask Steam for a layout, and R1 says THE GAME READS THE PAD: NO STEAM LAYOUT. A `steam_input.vdf` beside the EXE and pad maps already saved still work. An install of a shared launcher reads its EXE's mark. To use layouts for a marked game anyway (Prince of Persia polls XInput but plays better with keys), set its STEAM APP: the mark is then turned off and stays off.
 
 **The screen.**
 

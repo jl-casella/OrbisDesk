@@ -2,6 +2,7 @@
 // Steam Big Picture's screens from made-up views (no Steam, no console), as PNG snapshots to compare with the
 // approved mockups, and checks that each frame says what it must. tests/test_steam_bigpicture_host.py builds it.
 // Usage: steam_bp_gallery <out-dir> <fonts-dir|-> [width height]
+#include <sys/stat.h>
 #include <cassert>
 #include <cstdio>
 #include <cstdlib>
@@ -88,6 +89,8 @@ static GameView game_installed() {
              {kCircle, "", "BACK"}};
   return g;
 }
+
+static void QuietNote(const char*, ...) {}
 
 int main(int argc, char** argv) {
   if (argc < 3) {
@@ -311,9 +314,55 @@ int main(int argc, char** argv) {
               {"OrbisDesk updates", "UP TO DATE", false, false}, {"Steam account", "orbis_player", false, false}};
     s.selected = 8;
     s.lead = "Check for the latest published OrbisDesk release. Drafts and CI artifacts are ignored.";
-    s.detail = "OrbisDesk 04.56 is up to date. Press X to check again.";
-    s.saved.clear();
+    s.detail = "No newer release was found (newest published: 04.56). Press X to check again.";
+    s.saved = "Installed: OrbisDesk 04.56.";
     shot("08b-settings-scroll", [&](Painter& p) { DrawSettings(p, s); }, {"OrbisDesk updates", "Steam account"});
+  }
+  {
+    // a long Settings list scrolls: seven rows around the selected one, a scroll bar, MORE above and below
+    SettingsView s;
+    s.frame = frame(kSettings);
+    s.subtitle = "SIGNED IN AS orbis_player";
+    s.rows = {{"Start OrbisDesk in", "STEAM BIG PICTURE", true, false}, {"Install location", "E: USB 1", true, false},
+              {"Steam language", "English", false, false}, {"Exit to desktop", "CROSS", false, true},
+              {"Add a non-Steam game", "CROSS", false, true}, {"Install a program", "CROSS", false, true},
+              {"Eject the disc image", "CROSS", false, true}, {"Create shortcuts", "CROSS", false, true},
+              {"Steam Online", "NOT RUNNING", false, true}, {"Epic Games account", "SIGN IN", false, true},
+              {"Steam account", "orbis_player", false, false}};
+    s.selected = 9;
+    s.lead = "Your Epic Games library, next to your Steam games.";
+    s.detail = "Sign in with a code: scan it with your phone, or open epicgames.com/activate in the console's browser.";
+    s.saved = "The sign-in is kept encrypted on the console in /data/orbisdesk/epic.";
+    const auto drawn = shot("08b-settings-scrolled", [&](Painter& p) { DrawSettings(p, s); },
+                            {"Epic Games account", "Steam account", "MORE", "Create shortcuts"});
+    if (drawn.find("Start OrbisDesk in") != std::string::npos) {
+      std::cerr << "FAIL 08b-settings-scrolled: the first row is still drawn\n";
+      ++failures;
+    }
+    s.selected = 0;
+    const auto top = shot("08c-settings-top", [&](Painter& p) { DrawSettings(p, s); }, {"Start OrbisDesk in", "MORE"});
+    if (top.find("Epic Games account") != std::string::npos) {
+      std::cerr << "FAIL 08c-settings-top: a row past the window is drawn\n";
+      ++failures;
+    }
+  }
+  {
+    // the store views and the store filter, with Epic games and their chip
+    LibraryView l;
+    l.frame = frame(kLibrary);
+    l.subtitle = "48 STEAM GAMES WITH WINDOWS CONTENT \xc2\xb7 48 OWNED \xc2\xb7 2 EPIC \xc2\xb7 3 LOCAL";
+    l.views = {{"All Games", 2}, {"Installed", 0}, {"Steam", 48}, {"Epic Games", 2}, {"Local", 3}, {"Favorites", 0}};
+    l.view = 0;
+    l.views_focus = true;
+    l.sort = "NAME A\xe2\x80\x93Z";
+    l.store = "EPIC";
+    for (int i = 0; i < 2; ++i) {
+      Cover c = cover(0x40000010u + static_cast<std::uint32_t>(i) * 91, i ? "Hades" : "Control", false);
+      c.epic = true;
+      l.games.push_back(c);
+    }
+    shot("02b-library-store-filter", [&](Painter& p) { DrawLibrary(p, l); },
+         {"All Games", "Epic Games", "Local", "STORE  EPIC", "EPIC", "STORE", "Hades"});
   }
   {
     MenuView m;
@@ -400,7 +449,7 @@ int main(int argc, char** argv) {
     l.add_tile = true;
     l.index = 3;
     shot("15-nonsteam-library", [&](Painter& p) { DrawLibrary(p, l); },
-         {"Non-Steam", "ADD A", "NON-STEAM", "GAME", "ADD A GAME", "GAMES 1"});
+         {"Non-Steam", "ADD A", "NON-STEAM", "GAME", "ADD A GAME", "GAMES 1", "LOCAL"});
     l.index = 1;
     shot("15b-nonsteam-library-game", [&](Painter& p) { DrawLibrary(p, l); }, {"DETAILS", "Worms Armageddon"});
     // Steam Games on top: the library without the non-Steam entries, and no add tile; Steam Installed below it
@@ -474,15 +523,29 @@ int main(int argc, char** argv) {
     k.hints = {{kCross, "", "TYPE"}, {kSquare, "", "DELETE"}, {kTriangle, "", "SPACE"}, {kNoButton, "OPTIONS", "DONE"},
                {kCircle, "", "CANCEL"}};
     shot("19-nonsteam-keyboard", [&](Painter& p) { DrawKeyboard(p, k); }, {"NAME", "SHIFT", "SPACE", "DELETE", "DONE"});
-    k.shift = true;
+    k.layer = 1;
     k.row = 4;
     k.col = 8;
-    shot("19b-nonsteam-keyboard-shift", [&](Painter& p) { DrawKeyboard(p, k); }, {"Q", "DONE"});
+    shot("19b-nonsteam-keyboard-shift", [&](Painter& p) { DrawKeyboard(p, k); }, {"Q", "DONE", "#+="});
+    // the Steam sign-in's password: the symbols layer, and one * per character
+    k.layer = 2;
+    k.label = "SIGN IN TO STEAM";
+    k.field = "PASSWORD";
+    k.text = "hunter2";
+    k.secret = true;
+    shot("19c-steam-password-keyboard", [&](Painter& p) { DrawKeyboard(p, k); }, {"PASSWORD", "*******", "abc", "$"});
     std::string ch;
-    const bool keys = KeyAt(1, 0, false, &ch) == kKeyChar && ch == "q" && KeyAt(1, 0, true, &ch) == kKeyChar && ch == "Q" &&
-                      KeyAt(3, 8, true, &ch) == kKeyChar && ch == "@" &&
-                      KeyAt(4, 1, false, &ch) == kKeyShift && KeyAt(4, 3, false, &ch) == kKeySpace &&
-                      KeyAt(4, 6, false, &ch) == kKeyDelete && KeyAt(4, 9, false, &ch) == kKeyDone;
+    bool keys = KeyAt(1, 0, 0, &ch) == kKeyChar && ch == "q" && KeyAt(1, 0, 1, &ch) == kKeyChar && ch == "Q" &&
+                KeyAt(3, 8, 1, &ch) == kKeyChar && ch == "@" && KeyAt(0, 0, 2, &ch) == kKeyChar && ch == "$" &&
+                KeyAt(4, 1, 0, &ch) == kKeyShift && KeyAt(4, 3, 0, &ch) == kKeySpace &&
+                KeyAt(4, 6, 0, &ch) == kKeyDelete && KeyAt(4, 9, 0, &ch) == kKeyDone;
+    // every printable ASCII character can be typed (space has its own key)
+    std::string typeable = " ";
+    for (int layer = 0; layer < kKeyLayers; ++layer)
+      for (int r = 0; r < 4; ++r)
+        for (int col = 0; col < kKeyCols; ++col)
+          if (KeyAt(r, col, layer, &ch) == kKeyChar) typeable += ch;
+    for (char c = 0x20; c < 0x7f; ++c) keys = keys && typeable.find(c) != std::string::npos;
     std::cout << (keys ? "PASS" : "FAIL") << " keyboard keys\n";
     if (!keys) ++failures;
 
@@ -608,6 +671,32 @@ int main(int argc, char** argv) {
     const bool garbage = !orbisdesk::Covers::Decode(reinterpret_cast<const uint8_t*>("not an image"), 12, &pixels);
     std::cout << (ok && garbage ? "PASS" : "FAIL") << " cover decode/save/load\n";
     if (!ok || !garbage) ++failures;
+
+    // a view asks for more covers than the cache keeps (the home screen: every installed game) and draws them after:
+    // the first ones stay readable until the frame is drawn (EndFrame), also when one is forgotten meanwhile
+    {
+      const std::string dir = out_dir + "/cache";
+      mkdir(dir.c_str(), 0755);
+      for (std::uint32_t app = 1; app <= 50; ++app) orbisdesk::Covers::Save(dir + "/" + std::to_string(app) + ".cov", pixels);
+      orbisdesk::Covers cache;
+      cache.Start(dir, {}, orbisdesk::CoverFetch(), [] {}, QuietNote);
+      cache.Stop();
+      std::vector<const sd_image*> shown;
+      for (std::uint32_t app = 1; app <= 50; ++app) shown.push_back(cache.Get(app));
+      cache.Forget(50);
+      std::uint64_t sum = 0;
+      bool all = true;
+      for (const auto* image : shown) {
+        all = all && image && image->w == 144 && image->h == 216;
+        if (image) sum += image->px[10 * 144 + 10];
+      }
+      cache.EndFrame();
+      const bool again = cache.Get(1) && cache.Get(50);
+      cache.EndFrame();
+      const bool kept = all && again && sum == 50ull * 0xffff0000u;
+      std::cout << (kept ? "PASS" : "FAIL") << " covers asked past the cache stay until the frame is drawn\n";
+      if (!kept) ++failures;
+    }
 
     // a landscape header (2.14:1, red over blue halves left/right) letterboxed into the portrait tile: the
     // image across the full width a little above the middle, a darker fill above and below

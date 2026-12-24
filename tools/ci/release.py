@@ -206,13 +206,38 @@ def api(endpoint, method='GET', payload=None):
     return json.loads(subprocess.check_output(command, input=data, text=True))
 
 
+# Release channels (docs/RELEASE_UPDATES.md): main publishes orbisdesk-<NN.NN>-<sha12>; dev publishes the
+# dev channel's orbisdesk-dev-<NN.NN>-<sha12> prereleases, which the in-app updater's dev channel reads.
+CHANNELS = {'refs/heads/main': 'main', 'refs/heads/dev': 'dev'}
+
+
+def release_channel(ref):
+    if ref not in CHANNELS:
+        raise ValueError('Releases must target main or dev')
+    return CHANNELS[ref]
+
+
+def release_tag(channel, version, source):
+    if channel not in ('main', 'dev') or not re.fullmatch(r'\d\d\.\d\d', version) or not re.fullmatch(r'[0-9a-f]{40}', source):
+        raise ValueError('Invalid release version or source revision')
+    return ('orbisdesk-dev-' if channel == 'dev' else 'orbisdesk-') + version + '-' + source[:12]
+
+
+def same_channel(channel, name):
+    """Release notes start from the closest earlier release: main's from main's only; dev's from either."""
+    if not name.startswith('orbisdesk-'):
+        return False
+    return channel == 'dev' or not name.startswith('orbisdesk-dev-')
+
+
 def publish():
-    if os.environ['GITHUB_REF'] != 'refs/heads/main':
-        raise ValueError('Releases must target main')
+    channel = release_channel(os.environ['GITHUB_REF'])
     repo = os.environ['GITHUB_REPOSITORY']
     if not re.fullmatch(r'[\w.-]+/[\w.-]+', repo):
         raise ValueError('Invalid repository')
     event = os.environ['GITHUB_EVENT_NAME']
+    if event not in ('push', 'workflow_dispatch') or (event == 'push' and channel != 'main'):
+        raise ValueError('Only main pushes or manual main/dev runs can publish')
     if event == 'workflow_dispatch' and any(os.environ.get(key, '').casefold() != repo.split('/')[0].casefold()
                                            for key in ('GITHUB_ACTOR', 'GITHUB_TRIGGERING_ACTOR')):
         raise ValueError('Only the repository owner can dispatch or rerun a manual release')
@@ -233,7 +258,10 @@ def publish():
         raise ValueError('Transport checksum list differs')
     version = manifest['app_version']
     # the tag and source asset names the package's C:\orbis\licenses\SOURCE.txt gives (tools/build-wine-hardware.py)
-    tag = 'orbisdesk-' + version + '-' + source[:12]
+    tag = release_tag(channel, version, source)
+    product = json.loads((candidate / 'product-manifest.json').read_text())
+    if product.get('licenses', {}).get('release_tag') != tag:
+        raise ValueError('The package names another release tag; rebuild it for this branch')
     # The corresponding third-party sources, fetched here against their pins before anything is tagged
     for path in third_party_sources(candidate, tag, ROOT / 'out/release-sources'):
         manifest['files'][path.name] = sha(path)
@@ -262,7 +290,7 @@ def publish():
     previous = []
     for release in releases:
         name = release['tag_name']
-        if release['draft'] or name == tag or not name.startswith('orbisdesk-'):
+        if release['draft'] or name == tag or not same_channel(channel, name):
             continue
         exists = subprocess.run(['git', 'rev-parse', '--verify', 'refs/tags/' + name], capture_output=True)
         if exists.returncode:
@@ -280,13 +308,18 @@ def publish():
     commits = subprocess.check_output(['git', 'log', '--format=- %h %s', (base + '..' + source) if base else source], text=True)
     runtime = ('matching fresh /data runtime' if any(n.startswith('OrbisDesk-runtime') for n in manifest['files'])
                else 'which installs its runtime on first start')
-    body = ('Experimental OrbisDesk build. Source: `' + source + '`.\n\n'
+    body = (('Experimental OrbisDesk dev build, from a successful build of the `dev` branch; the in-app updater\'s '
+             'dev channel offers it. ' if channel == 'dev' else 'Experimental OrbisDesk build. ') +
+            'Source: `' + source + '`.\n\n'
             'Includes the PKG, ' + runtime + ', licenses, checksums and `' + tag + '-third-party-sources.tar` '
             '(the corresponding third-party sources; concatenate any `.part*` files in order first). '
             'Build/package/import checks passed; desktop smoke and physical PS4 acceptance remain pending.\n\n' +
             generated['body'] + '\n\n## Included commits\n\n' + commits)
-    payload = {'tag_name': tag, 'target_commitish': source, 'name': 'OrbisDesk ' + version,
+    payload = {'tag_name': tag, 'target_commitish': source,
+               'name': ('OrbisDesk dev ' if channel == 'dev' else 'OrbisDesk ') + version,
                'body': body, 'draft': True, 'prerelease': True}
+    if channel == 'dev':
+        payload['make_latest'] = 'false'
     if current:
         release = api(f'repos/{repo}/releases/{current["id"]}', 'PATCH', payload)
     else:

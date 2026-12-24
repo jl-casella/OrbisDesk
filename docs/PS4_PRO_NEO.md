@@ -89,6 +89,39 @@ Instead the package carries the Neo bit, and on a Pro the setting chooses what R
 - RADV reads the setting when each Vulkan device is created, so it applies to the games and programs started after the change; the desktop keeps the device it started with.
 - On a base PS4, or a package built with `--no-neo`, the entry is greyed out and off.
 
+The Wine graphics build shares Crema's low-level device and GPU address windows across instances. RADV keeps a
+separate winsys and GPU-info snapshot for each instance: a desktop or game that stays open keeps its original
+description, while a newly created instance reads the current setting. Sharing the reservations does not force
+new programs to inherit an older instance's PS4 PRO MODE or RADV options. Successful device acquisitions log only
+when tracing is enabled; reference counting and last-user cleanup also run with tracing off.
+
+The programs on that device stay apart ([shared programs patcher](../tools/vk-h0/patch-crema-shared-programs.py)):
+
+- Each buffer, address range and queue context records the instance that made it. When an instance's last queue
+  goes, its freed buffers go back as soon as the GPU has finished with them. The compositor keeps its own queue for
+  the whole process, and it no longer holds them back. Programs with a queue share the 96 MB quarantine.
+- A wait reports a GPU hang only when a submission it is waiting for stays unfinished for 2 seconds, not when
+  another program's does.
+- `submit_batch` never combines submissions of different contexts.
+
+The host regression test uses the actual patched Crema wrappers and RADV create/query/destroy functions with
+modeled GPU queries and allocations. It covers independent 4/2/4-engine snapshots, destruction in a different
+order, initialization failure, trace-off/on reference counts and concurrent reuse; a non-PS4 control retains
+Mesa's original winsys reuse. Run with the pinned inputs and a host compiler with ASan/UBSan:
+
+```sh
+python3 tests/test_crema_shared_device_host.py --archive .deps/vk/mesa-26.0.8.tar.xz --crema upstream/Crema/port/mesa/ac_ps4_drm.c
+python3 tests/test_crema_shared_programs_host.py --archive .deps/vk/mesa-26.0.8.tar.xz --crema upstream/Crema/port/mesa/ac_ps4_drm.c
+```
+
+The second test runs the patched context, deferred-free and wait functions. It covers three launches beside a
+compositor's queue, other programs' quarantine, release order, and waits while another program is busy or the GPU
+has stopped.
+
+These checks do not validate GPU execution or console performance. Console regression coverage must include
+changing the setting while an older graphical program remains open, then opening a new game, closing both in
+either order and checking that the desktop and Start still respond.
+
 ## Sources
 
 - The bit position comes from shadPS4's `PSFAttributes` (`src/common/elf_info.h`: `BitField<23, 1, u32> support_neo_mode`). Its `sceKernelIsNeoMode` returns true only when the console is a Pro **and** this bit is set (`src/core/libraries/kernel/process.cpp`). The hardware run above confirms it.

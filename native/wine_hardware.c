@@ -31,6 +31,14 @@
 #include "pw_wine_context.h"
 #include "pw_wine_net.h"
 #include "pw_trace.h"
+#include "hw_perf_experiments.h"
+#include "hw_cs_experiments.h"
+#include "../platform/ps4/pw_sync_perf.h"
+#include "../platform/ps4/pw_parallel_perf.h"
+#include "hw_cpu_profile.h"
+#include "hw_perf_benchmark.h"
+#include "hw_parallel_benchmark.h"
+#include "hw_cs_benchmark.h"
 #include "pop_loader_spawn.h"
 #include "hw_gpu_env.h"  /* 05.09: RADV/ACO/DXVK switches without a rebuild */
 #include "hw_dxvk_defaults.h"  /* 05.18: DXVK options for every program in the title */
@@ -51,6 +59,13 @@
 /* the overlay's SHARE SETTINGS puts them in a compatibility report (native/hw_overlay.c, weak references) */
 const char *pw_hw_app_version(void);
 const char *pw_hw_app_version(void) {return HW_VERSION;}
+/* 1 in a package built for the dev update channel (tools/build-wine-hardware.py, ORBISDESK_RELEASE_CHANNEL=dev):
+ * Big Picture's update channel starts there until the user chooses one (docs/RELEASE_UPDATES.md) */
+#ifndef HW_DEV_BUILD
+#define HW_DEV_BUILD 0
+#endif
+int pw_hw_dev_build(void);
+int pw_hw_dev_build(void) {return HW_DEV_BUILD;}
 const char *pw_hw_app_release(void);
 const char *pw_hw_app_release(void) {return HW_RELEASE;}
 #define HW_DIR "/data/orbisdesk/w303"
@@ -127,6 +142,7 @@ static void record_exit(int status,const char *method)
 {
     extern void pw_vk_perf_flush(const char *);
     pw_vk_perf_flush("process-exit");
+    pw_exp_flush("process-exit");
     char message[160];int n=snprintf(message,sizeof(message),HW_BUILD " process_exit method=%s status=0x%08x t_ms=%llu\n",method,(unsigned)status,
                                      (unsigned long long)(sceKernelGetProcessTime()/1000));
     if(log_fd>=0){write(log_fd,message,(size_t)n);fsync(log_fd);}
@@ -423,8 +439,13 @@ const char *pw_hw_reset_mode(int root)
 #define HW_NEXT_MODE "/data/orbisdesk/next-mode"
 #define HW_BIGPICTURE_FAILED "/data/orbisdesk/bigpicture-failed"
 static int bigpicture_boot;
+/* A Big Picture start chosen by startup.ini (OrbisDesk opened from the PS4), not by HW_NEXT_MODE (Start's
+ * "Steam Big Picture"): with no saved session the client does not ask for a sign-in, the desktop comes back.
+ * pw_hw_bigpicture_boot says so with 2 (1: any other Big Picture start), so the client's ELF needs no new
+ * symbol from the title. */
+static int bigpicture_startup;
 int pw_hw_bigpicture_boot(void);
-int pw_hw_bigpicture_boot(void) {return bigpicture_boot;}
+int pw_hw_bigpicture_boot(void) {return bigpicture_boot?(bigpicture_startup?2:1):0;}
 void pw_hw_bigpicture_ready(void);
 void pw_hw_bigpicture_ready(void)
 {
@@ -454,6 +475,7 @@ static int startup_bigpicture(void)
         return 0;
     }
     if(want) {FILE *marker=fopen(HW_BIGPICTURE_FAILED,"w");if(marker) fclose(marker);}
+    bigpicture_startup=want && !strcmp(source,"startup.ini");
     note(HW_BUILD " PWBIGPICTURE mode=%s source=%s\n",want?"bigpicture":"desktop",source);
     return want;
 }
@@ -532,6 +554,26 @@ int pw_hw_separate_child(const char *image,const char *command,const char *dir,u
     note(HW_BUILD " PWSEP alone_timeout token=%lu\n",token);
     return -1;
 }
+/* An Epic game's one-time sign-in code (-AUTH_PASSWORD=<code>, native/epic/epic_launch.h) is never logged: `text`,
+ * or a copy of it in `out` with the code as <hidden> (pw_log_command in platform/ps4/pw_shell_open.h does the same) */
+static const char *hw_log_text(const char *text,char *out,size_t size)
+{
+    static const char secret[]="-AUTH_PASSWORD=";
+    if(!strstr(text,secret) || size<2) return text;
+    size_t n=0;
+    for(const char *at=text;*at && n+1<size;) {
+        if(!strncmp(at,secret,sizeof(secret)-1)) {
+            int wrote=snprintf(out+n,size-n,"%s<hidden>",secret);
+            n=wrote<0 || (size_t)wrote>=size-n ? size-1 : n+(size_t)wrote;
+            at+=sizeof(secret)-1;
+            while(*at && *at!=' ' && *at!='\t' && *at!='"') ++at;
+            continue;
+        }
+        out[n++]=*at++;
+    }
+    out[n]=0;
+    return out;
+}
 int pw_hw_switch_program(const char *image,const char *command_line)
 {
     enum {MAX_SWITCH_ARGS=16};  /* W265: was 6 (Worms 3D: /W 1280 /H 720 /FS /REFRESH 60) */
@@ -563,7 +605,8 @@ int pw_hw_switch_program(const char *image,const char *command_line)
         word[n]=0;
         if(!n) continue;  /* an empty argument ("") has no line of its own in HW_NEXT */
         fprintf(next,"%s\n",word);++args;
-        note(HW_BUILD " switch_program arg=%.200s\n",word);
+        char shown[320];
+        note(HW_BUILD " switch_program arg=%.200s\n",hw_log_text(word,shown,sizeof(shown)));
     }
     fclose(next);
     /* W262: the starter's working directory and variables, when ntdll handed them */
@@ -584,7 +627,10 @@ int pw_hw_switch_program(const char *image,const char *command_line)
         }
         note(HW_BUILD " switch_context dir=%s envs=%d written=%d\n",switch_dir,envs,written);
     }
-    note(HW_BUILD " switch_program command=%.200s\n",command_line);
+    {
+        char shown[1100];
+        note(HW_BUILD " switch_program command=%.200s\n",hw_log_text(command_line,shown,sizeof(shown)));
+    }
     note(HW_BUILD " switch_program image=%s args=%d t_ms=%llu\n",image,args,(unsigned long long)(sceKernelGetProcessTime()/1000));
     pw_hw_unjailbreak("switch_program");
     int rc=sceSystemServiceLoadExec(HW_SELF,NULL);
@@ -652,13 +698,13 @@ static void home_link_claim(void)
     if(status==HL_OK) status=hl_next_files(&tile,next,sizeof(next),context,sizeof(context));
     if(status!=HL_OK) {note(HW_BUILD " PWHOMELINK request=%s tile=%s record=%s\n",request.id,request.tile,hl_status_name(status));return;}
     unlink(HW_NEXT_CONTEXT);
-    if(tile.kind==HL_KIND_STEAM && pw_hw_steam_apply_pending) {
+    if(tile.kind==HL_KIND_STEAM && !hl_is_store(&tile) && pw_hw_steam_apply_pending) {
         /* 05.84: a launch mode the overlay's STEAM tab kept for this game while it ran from its tile or shortcut
          * (native/hw_overlay.c), not applied yet: put in effect before its launch plan is read below */
         int applied=pw_hw_steam_apply_pending(tile.appid);
         if(applied) note(HW_BUILD " PWHOMELINK tile=%s launch_mode_pending=%d\n",request.tile,applied);
     }
-    if(tile.kind==HL_KIND_STEAM && home_link_steam_via_launcher(tile.appid)) {
+    if(tile.kind==HL_KIND_STEAM && !hl_is_store(&tile) && home_link_steam_via_launcher(tile.appid)) {
         /* 05.71: a Steam game the client starts (Valve Steam (Online), a Steam Cloud game, a ColdClient loader) goes
          * through steam-open as its Desktop shortcut does (ShortcutThroughLauncher); run directly it had no Steam
          * client and no SteamAppId (Alan Wake's American Nightmare ended with status 1, Silksong without its Cloud) */
@@ -667,7 +713,7 @@ static void home_link_claim(void)
         if(n<0||(size_t)n>=sizeof(next)||m<0||(size_t)m>=sizeof(context)) ok=0;
         note(HW_BUILD " PWHOMELINK claim tile=%s steam_launcher=1 ok=%d\n",request.tile,ok);
     }
-    if(tile.kind==HL_KIND_NON_STEAM) {
+    if(tile.kind==HL_KIND_NON_STEAM && !hl_is_store(&tile)) {
         /* a non-Steam tile runs steam-open --play <id> --wait (native/home_link.h hl_next_files): its plan, from the record */
         char plan[2048],plan_path[96];
         if(hl_plan_text(&tile,plan,sizeof(plan))!=HL_OK) ok=0;
@@ -1636,12 +1682,21 @@ int main(void)
     install_crash_handler();
     hang_start();
     trace_setup();
+    /* An explicitly armed benchmark advances only across fresh title boots. */
+    if(!cb_campaign_boot()&&!xb_campaign_boot())pb_campaign_boot();
+    /* A frozen experiment manifest precedes the first RADV device and every guest. */
+    struct hw_perf_experiments experiments=hw_perf_experiments_load();
+    hw_perf_experiments_export(&experiments);
+    struct hw_cs_config cs_experiments=hw_cs_load();
+    pw_sync_perf_configure();
+    pw_parallel_configure();
     /* Deliberately independent of trace.txt: bounded performance summaries, no verbose Wine channels. */
     {
         extern int pw_perf_level;
 #if PW_PERF_DIAGNOSTICS
         pw_perf_level=1;
 #endif
+        if(experiments.active) pw_perf_level=experiments.trace;
         struct stat control;
         int cpu=stat("/data/orbisdesk/perf-empty-submit-cpu.txt",&control)==0;
         /* Experimental process-local alert path. Control is read only at boot. */
@@ -1719,7 +1774,7 @@ int main(void)
      * with controller input (native/hw_pad.c); explorer runs until the app closes. */
     enum {MAX_LAUNCH_ARGS=16};  /* W265 (W263: PoP, Worms 3D): was 6, as the switch's */
     static char exe_arg[300],wine_args[MAX_LAUNCH_ARGS][300];
-    char *args[30+MAX_LAUNCH_ARGS+MAX_SWITCH_ENV+HW_GPU_ENV_MAX]={"wine-" HW_BUILD,"--prepared-prefix",exe_arg,"--env=WINE_PS5_DESKTOP=1280x720"};
+    char *args[37+MAX_LAUNCH_ARGS+MAX_SWITCH_ENV+HW_GPU_ENV_MAX]={"wine-" HW_BUILD,"--prepared-prefix",exe_arg,"--env=WINE_PS5_DESKTOP=1280x720"};
     int argc=4;
     snprintf(exe_arg,sizeof(exe_arg),"--wine-exe=" HW_EXE);
     /* W043: a program started from the desktop (HW_NEXT) comes first, once */
@@ -1860,7 +1915,7 @@ int main(void)
     dxvk_worker_trace=pw_perf_on();
 #endif
     args[argc++]=dxvk_path;
-    args[argc++]=dxvk_worker_trace?dxvk_info:pw_trace_on()?dxvk_warn:dxvk_error;
+    args[argc++]=(dxvk_worker_trace||cs_experiments.trace)?dxvk_info:pw_trace_on()?dxvk_warn:dxvk_error;
     if(dxvk_worker_trace)args[argc++]=dxvk_workers;
     /* W086: the MangoHud Vulkan layer (implicit, registered in the prefix) is on for every
      * Vulkan and OpenGL (Zink) program */
@@ -1970,11 +2025,38 @@ int main(void)
         const char *source;
         const char *backend=pw_hw_guest_cpu(wow64_cpu,sizeof(wow64_cpu),&source);
         int translator=!strcmp(backend,"wowprospero.dll");
+        {extern void pw_cpu_profile_set_backend(int);pw_cpu_profile_set_backend(!translator);}
         args[argc++]=wow64_cpu;cpu=translator?"wowprospero":"wow64native";
         note(HW_BUILD " wow64_cpu backend=%s source=%s\n",backend,source);
         if(pw_trace_on()) args[debug_arg]=pe32_log;args[d3d_arg]=d3d_vulkan;
         if(!translator) args[argc++]=native_signals;
         args[argc++]=fit;args[argc++]=vk_batch;
+        /* The opt-in direct PE32 profile uses kernel TSC frequency. Its elapsed
+         * categories include blocking; PWTHREADPERF carries actual CPU time. */
+        {
+            char config[128];size_t used=0;int failed=0;
+            int fd=sceKernelOpen(HW_CPU_PROFILE_FILE,0,0);
+            static char native_profile[]="--env=PW_NATIVE_PROFILE=1",profile_tsc[64];
+            if(fd>=0) {
+                while(used<sizeof(config)) {
+                    int64_t n=(int64_t)sceKernelRead(fd,config+used,sizeof(config)-used);
+                    if(n<0||(uint64_t)n>sizeof(config)-used) {failed=1;break;}
+                    if(!n)break;
+                    used+=(size_t)n;
+                }
+                sceKernelClose(fd);
+            }
+            uint64_t hz=sceKernelGetTscFrequency();
+            int enabled=pw_perf_level>0&&!failed&&hw_cpu_profile_select(config,used,exe_arg+11,!translator,hz,profile_tsc,sizeof(profile_tsc));
+            if(enabled) {
+                extern int pw_vk_perf_monitor_start(void);
+                pw_perf_level=1;
+                note(HW_BUILD " PWCPUPROFILE monitor_rc=%d\n",pw_vk_perf_monitor_start());
+                args[argc++]=native_profile;args[argc++]=profile_tsc;
+            }
+            note(HW_BUILD " PWCPUPROFILE enabled=%d control=%s bytes=%u read_failed=%d provider=%s program=%s tsc_hz=%llu\n",
+                 enabled,HW_CPU_PROFILE_FILE,(unsigned)used,failed,backend,exe_arg+11,(unsigned long long)hz);
+        }
     }
     /* B0 of the plan for 32-bit guests of explorer (pe32-en-explorer-plan.md): explorer with the raw
      * signal entry 32-bit code needs, while C:\orbis\wow64probe.txt exists; C:\orbis\wow64probe64.exe
@@ -1984,6 +2066,7 @@ int main(void)
      * explorer without them, as before B0 */
     else {
         OrbisKernelStat relaunch_marker;
+        {extern void pw_cpu_profile_set_backend(int);pw_cpu_profile_set_backend(1);}
         if(sceKernelStat("/data/wine-prefix/drive_c/orbis/pe32relaunch.txt",&relaunch_marker)!=0) {
             args[argc++]=native_signals;
             args[argc++]=wow64_cpu;
@@ -2000,7 +2083,7 @@ int main(void)
             /* 04.35: batching is on by default in the world (04.33 run-0275: zink's calls -58%, no PW_VK_BATCH
              * fatal in Alan Wake or GTA SA); C:\orbis\vkbatch32.off turns it off. vkbatch32.txt is no longer needed. */
             const int world_batch=sceKernelStat("/data/wine-prefix/drive_c/orbis/vkbatch32.off",&world_marker)!=0;
-            const int world_prof=pw_perf_level>0 || sceKernelStat("/data/wine-prefix/drive_c/orbis/nativeprofile.txt",&world_marker)==0;
+            const int world_prof=pw_perf_level>0;
             if(world_batch) args[argc++]=world_vk_batch;
             if(world_prof) args[argc++]=world_profile;
             /* 04.30: without PW_QPC_TSC_HZ wow64native times its profile against a 20 ms measurement, which said
@@ -2016,6 +2099,19 @@ int main(void)
                  world_prof?world_tsc+20:"-");
         } else note(HW_BUILD " wow64world off: pe32relaunch.txt\n");
     }
+    static char cpu_sync_arg[48];
+    unsigned cpu_sync_effective=pw_sync_perf_flags();
+    if(machine!=0x14c||strcmp(cpu,"wow64native"))cpu_sync_effective&=~PW_SYNC_PE;
+    snprintf(cpu_sync_arg,sizeof(cpu_sync_arg),"--env=PW_CPU_SYNC_FLAGS=%u",cpu_sync_effective);
+    note(HW_BUILD " PWCPUSYNC pe_gate enabled=%u effective_env=%u scope=native_direct_pe32_only\n",!!(cpu_sync_effective&PW_SYNC_PE),cpu_sync_effective);
+    args[argc++]=cpu_sync_arg;
+    static char cs_args[4][64];
+    const char *cs_env[]={"PW_CS_CODEC_FIXED","PW_CS_FORMAT_CACHE","PW_CS_WEAK_FLUSH","PW_CS_TRACE"};
+    for(unsigned i=0;i<4;i++){
+        snprintf(cs_args[i],sizeof(cs_args[i]),"--env=%s=%u",cs_env[i],i==3?cs_experiments.trace:!!(cs_experiments.flags&(1u<<i)));
+        args[argc++]=cs_args[i];
+    }
+    static char parallel_arg[48];snprintf(parallel_arg,sizeof(parallel_arg),"--env=PW_PARALLEL_FLAGS=%u",pw_parallel_flags());args[argc++]=parallel_arg;
     /* W256: C:\orbis\winedebug.txt adds Wine debug channels to this run (W254: Vice City's second filter
      * graph, "trace+quartz,trace+devenum"); its first line, letters, digits and "+-,_" only */
     {
