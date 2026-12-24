@@ -3,8 +3,8 @@
 """W303 (W001 kept in reports/wine-hardware-w001/release-w001): real Wine boot objects, automatic PE32 launch, file logs and packaged host UI."""
 import argparse,hashlib,json,os,pathlib,shutil,struct,subprocess,sys,tarfile
 from wine_prefix import validate_package
-from wine_fonts import stage_fonts
-from orbis_package import package_app
+from wine_fonts import stage_fonts,stage_liberation_serif
+from orbis_package import package_app,SFO_ATTRIBUTE_NEO
 from orbis_self import set_exec_type
 from project_brand import normalize_marker
 # W217: the eboot is linked here and made ET_SCE_EXEC, which the kernel loads at its link
@@ -13,13 +13,19 @@ from project_brand import normalize_marker
 EBOOT_BASE=0x1100000000
 ROOT=pathlib.Path(__file__).resolve().parents[1];sdk=ROOT/'.deps/sdk/OpenOrbis/PS4Toolchain'
 parser=argparse.ArgumentParser()
+# #354: the param.sfo Neo bit is on by default: a PS4 Pro runs the title in Neo mode and the overlay's PS4 PRO MODE
+# picks 4 or 2 shader engines; a base PS4 has no Neo mode (docs/PS4_PRO_NEO.md). --no-neo builds without the bit.
+parser.add_argument('--no-neo',dest='neo',action='store_false',
+                    help='leave the param.sfo PS4 Pro (Neo) bit off: a Pro runs the title in base mode')
 parser.add_argument('--app-version',default='04.02',help='SFO and boot-selector version (NN.NN)')
+parser.add_argument('--package-name',default='OrbisDesk.pkg',help='output .pkg basename for development candidates')
 parser.add_argument('--runtime-outside-package',action='store_true',
                     help='development builds only: a package without the runtime (upload it with upload-hardware.py)')
 parser.add_argument('--reuse-built-host-tree',action='store_true',
                     help='read-only worktree builds: require host targets already up to date instead of rebuilding them')
 parser.add_argument('--performance-diagnostics',action='store_true',
                     help='enable bounded native performance summaries even when trace.txt is off')
+parser.add_argument('--parallel-experiments',action=argparse.BooleanOptionalAction,default=True,help='stage the configurable D3D9 provider and benchmark (product default enabled)')
 parser.add_argument('--image-view-fd-release',action=argparse.BooleanOptionalAction,default=True,
                     help='release completed image backing descriptors in the server (#65, GTA IV EMFILE; on by default since 05.19, /data/orbisdesk/image-view-fd-release.off turns it off on the console)')
 parser.add_argument('--allow-build-paths',action='store_true',
@@ -50,6 +56,14 @@ sha=lambda p:hashlib.sha256(p.read_bytes()).hexdigest()
 for name,digest in base['object_hashes'].items():
     if sha(ROOT/name)!=digest:raise SystemExit('Wine object differs from proven link: '+name)
 flags=base['helper_compile_flags']
+experiment_sources=('native/wine_hardware.c','native/hw_perf_experiments.h','native/hw_cs_experiments.h','native/hw_cpu_profile.h','platform/ps4/pw_sync_perf.h','platform/ps4/pw_sync_perf.inc.c','platform/ps4/pw_pe_sync_native.inc.c','platform/ps4/pw_pe_sync_guest.inc.c','platform/ps4/pw_wine_signals.c','tools/build-wow64native-ps4.py','platform/ps4/pw_cpu_diag.h','platform/ps4/pw_cpu_diag.inc.c','platform/ps4/pw_cpu_identity.inc.c','platform/ps4/pw_optrace.h','platform/ps4/pw_optrace.inc.c','platform/ps4/pw_ntsync.inc.c','tools/build-wine-optrace.py','native/hw_perf_benchmark.h','native/wine_vk_runtime.c',
+    'platform/ps4/pw_perf_experiments.h','platform/ps4/pw_perf_experiments.inc.c',
+    'platform/ps4/pw_wine_sink_ps4.c','tools/vk-h0/patch-mesa-perf-experiments.py')
+experiment_source_rev=subprocess.check_output(['git','-C',str(ROOT),'rev-parse','HEAD'],text=True).strip()
+experiment_sources+=('platform/ps4/pw_parallel_perf.h','platform/ps4/pw_parallel_perf.inc.c','platform/ps4/pw_parallel_objects.inc.c','platform/ps4/pw_perf_defaults.h','native/hw_parallel_benchmark.h','tools/dxvk_parallel.py','tools/build-dxvk-parallel.py','fixtures/win32/parallelbench32.c','tools/build-parallelbench.py')
+experiment_sources+=('native/hw_cs_benchmark.h','tools/dxvk_cs_experiments.py','platform/ps4/pw_cs_format_cache.h','platform/ps4/pw_cs_dxvk_trace.h','tools/wine_vk_cs_experiments.py','fixtures/win32/csbench32.c','tools/build-csbench.py','fixtures/win32/syncbench_cpu.h')
+experiment_code_hash=hashlib.sha256(b''.join((ROOT/n).read_bytes() for n in experiment_sources)).hexdigest()
+flags=[*flags,'-DPW_EXP_SOURCE_REV="'+experiment_source_rev+'"','-DPW_EXP_CODE_HASH="'+experiment_code_hash+'"']
 flags=[*flags,'-DPW_IMAGE_VIEW_FD_RELEASE='+str(int(args.image_view_fd_release))]
 present_pixels=json.loads((ROOT/'build/win32u-ps4/report.json').read_text())['pixel_sources']
 for name,digest in present_pixels.items():
@@ -98,6 +112,10 @@ sink_obj=work/'sink.o';run([*flags,'-I'+str(ROOT/'native'),'-DPW_SINK_MAX_DUMPS=
 pad=work/'hw_pad.o';run([*flags,'-c',ROOT/'native/hw_pad.c','-o',pad])
 # W236: the control overlay (L3+R3), driven by the pad thread and drawn by the sink
 overlay_obj=work/'hw_overlay.o';run([*flags,'-I'+str(ROOT/'native'),'-c',ROOT/'native/hw_overlay.c','-o',overlay_obj])
+# Per-EXE CPUID identity: HDE32 decodes loaded PE32 code before marking exact CPUID sites as same-size UD2 traps.
+hde32_obj=work/'hde32.o';run([*flags,'-I'+str(ROOT/'third_party/hde32'),'-c',ROOT/'third_party/hde32/hde32.c','-o',hde32_obj])
+cpu_profile_obj=work/'pw_cpu_profile_runtime.o';run([*flags,'-I'+str(ROOT/'platform/ps4'),'-I'+str(ROOT/'third_party/hde32'),
+    '-c',ROOT/'platform/ps4/pw_cpu_profile_runtime.c','-o',cpu_profile_obj])
 # PS4 Home-screen tiles (docs/HOME_TILES.md): the manager Big Picture calls to install and remove a game's tile,
 # and the generator of the tile's package, with the game's name and picture (native/home_link_pkg.c,
 # LGPL-3.0-or-later, from LibOrbisPkg), and the tile's picture for the start screen (native/home_link_cover.c, the
@@ -120,6 +138,11 @@ run(['objcopy',*('--keep-global-symbol='+name for name in HOME_LINK_CALLS),home_
 # the G001 Vulkan probe in its in-Wine form (native/vk_probe/main.c, PW_VK_IN_WINE), which the
 # launcher runs before Wine starts. libc++/libc++abi call pw_vk_pthread_once like Mesa does.
 vk=pathlib.Path.home()/'vk-h0';mesa=vk/'build/mesa-wine'
+experiment_proof=json.loads((mesa/'performance-experiments.json').read_text())
+for name,digest in experiment_proof['inputs'].items():
+    if sha(ROOT/name)!=digest:raise SystemExit('Rebuild Mesa performance experiments: stale input '+name)
+for name,digest in experiment_proof['libraries'].items():
+    if sha(mesa/name)!=digest:raise SystemExit('Rebuild Mesa performance experiments: stale library '+name)
 vk_flags=['clang-19','--target=x86_64-pc-freebsd12-elf','-D__ORBIS__','-D__PS4__','-fPIC','-O2','-march=btver2',
           '-isysroot',str(sdk),'-isystem',str(sdk/'include'),'-I'+str(vk/'src/mesa/include')]
 vk_probe=work/'vk_probe.o';run([*vk_flags,'-DPW_VK_IN_WINE','-Wno-format','-c',ROOT/'native/vk_probe/main.c','-o',vk_probe])
@@ -136,6 +159,10 @@ for stage in ('vert','frag'):
 # with FLAT instructions (hw_sink_gpu.c pipeline_init)
 run([vk/'host-tools/bin/glslang','-V','--target-env','vulkan1.1','-DPOOL_ONLY','--vn','screen_frag_pool',
      '-o',shader_dir/'screen_frag_pool.h',sink_gpu_dir/'screen.frag'])
+# ESCALADO: and with the overlay's filters for image layers (bilinear, FSR1 EASU, EASU with RCAS), a pipeline of its own
+# that hw_sink_gpu.c checks for FLAT apart, so nearest keeps the shader above
+run([vk/'host-tools/bin/glslang','-V','--target-env','vulkan1.1','-DFILTERS','--vn','screen_frag_filter',
+     '-o',shader_dir/'screen_frag_filter.h',sink_gpu_dir/'screen.frag'])
 # Frame generation (docs/FRAME_GENERATION.md): its compute passes, precompiled like the sink's shaders (no GLSL
 # compiler at run time); hw_sink_gpu.c includes framegen.inc.c, which includes these headers
 for fg_pass in ('capture','coarse','fine','blend'):
@@ -166,6 +193,16 @@ if not text.startswith('SECTIONS\n{'):raise SystemExit('unexpected SDK link.x st
 text='SECTIONS\n{\n\t. = 0x%x;\n\tHIDDEN(__dso_handle = .);\n'%EBOOT_BASE+text[len('SECTIONS\n{'):]
 link_script.write_text(text)
 command=base['bootstrap_command'].copy();command[command.index('-o')+1]=str(work/'wine.elf')
+# The CPU-profile runtime and its HDE32 decoder are linked into the proven boot
+# probe, but the hardware image builds its own copies with the final hardware
+# flags below. Older cached link reports can also retain copies from the boot
+# work directory, so remove every inherited copy before adding the hardware
+# objects. Otherwise a reused build workspace links the same global symbols
+# twice (or mixes objects built with different flags).
+command=[arg for arg in command if not (
+    pathlib.PurePosixPath(arg).name in ('pw_cpu_profile_runtime.o','hde32.o')
+    and '/build/' in arg
+)]
 system_original=str(ROOT/'build/wine-boot/system.o')
 if command.count(system_original)!=1:raise SystemExit('Expected one proven Wine system object in link')
 command=[str(ROOT/telemetry_build['object']) if arg==system_original else arg for arg in command]
@@ -220,7 +257,7 @@ command[1:1]=['--wrap=sceKernelMapDirectMemory',str(map_hint)]
 # 05.17: the stall sampler (platform/ps4/pw_stall_sample.c): SIGPROF to running Wine threads, only with
 # /data/orbisdesk/stallsample.on (native/wine_hardware.c sets PW_STALLSAMPLE)
 stall_sample=work/'pw_stall_sample.o';run([*flags,'-c',ROOT/'platform/ps4/pw_stall_sample.c','-o',stall_sample])
-command[1:1]=[str(stall_sample)]
+command[1:1]=[str(stall_sample),str(cpu_profile_obj),str(hde32_obj)]
 command[command.index('--script')+1]=str(link_script)
 first_lib=next(i for i,arg in enumerate(command) if arg.startswith('-L'))
 command[first_lib:first_lib]=[str(dl_override),str(vk_probe),str(vk_runtime),str(sink_gpu),'--whole-archive',*map(str,mesa_libs),'--no-whole-archive',
@@ -419,6 +456,8 @@ native_cpu=json.loads((ROOT/'out/wow64native-ps4/manifest.json').read_text())
 if native_cpu['builder_sha256']!=sha(ROOT/'tools/build-wow64native-ps4.py'):raise SystemExit('wow64native differs from its builder')
 if native_cpu['qpc_source_sha256']!=sha(ROOT/'platform/ps4/pw_wow64_qpc.inc.c'):
     raise SystemExit('WoW64 fast crossings source changed after staging the CPU provider')
+for name,digest in native_cpu['sync_perf_sources'].items():
+    if sha(ROOT/name)!=digest:raise SystemExit('WoW64 PE sync source changed: '+name)
 for e in native_cpu['modules'].values():
     source=ROOT/'out/wow64native-ps4'/e['path'];copy_verified(source,data/'wine/lib/wine/x86_64-windows'/source.name,e['sha256'])
 shutil.copyfile(ROOT/'out/wow64native-ps4/x86_64-windows/wow64native.dll',prefix/'drive_c/windows/system32/wow64native.dll')
@@ -461,6 +500,14 @@ for key,e in dxvk['files'].items():
     # to create swap chains for DXVK devices in explorer's process; 05.90: x32 too, for the 32-bit
     # guests of explorer's 32-bit world (Far Cry 3 DX11), whose builtin i386 dxgi is the hardware one
     if key in ('x64/dxgi.dll','x32/dxgi.dll'):copy_verified(ROOT/'out/dxvk'/e['path'],folder/'dxvk_dxgi.dll',e['sha256'])
+parallel_dxvk=None
+if args.parallel_experiments:
+    parallel_dxvk=json.loads((ROOT/'out/dxvk-parallel/manifest.json').read_text())
+    if parallel_dxvk['source_commit']!='c3dd74be6baec53786d4e064a572185b70347a17':raise SystemExit('Parallel DXVK pin mismatch')
+    for name,digest in parallel_dxvk['sources'].items():
+        if sha(ROOT/name)!=digest:raise SystemExit('Parallel DXVK producer changed: '+name)
+    copy_verified(ROOT/'out/dxvk-parallel/d3d9.dll',prefix/'drive_c/windows/syswow64/d3d9.dll',parallel_dxvk['sha256'])
+
 dxvk_alternate_root=ROOT/'out/dxvk-alternate'
 dxvk_alternate=json.loads((dxvk_alternate_root/'manifest.json').read_text())
 dxvk_alternate_pin=json.loads((ROOT/'product-assets.lock.json').read_text())['downloads']['dxvk-alternate']
@@ -505,6 +552,7 @@ for target in (data/'wine/lib/wine/i386-windows/ddraw.dll',prefix/'drive_c/windo
 # over the staged one; its Unix side is in the ELF from the same tree (tools/build-winevulkan-ps4.py).
 vk_batch=json.loads((ROOT/'out/winevulkan-batch/manifest.json').read_text())
 if vk_batch['builder_sha256']!=sha(ROOT/'tools/build-winevulkan-batch.py'):raise SystemExit('winevulkan batch differs from its builder')
+if vk_batch.get('cs_patch_sha256')!=sha(ROOT/'tools/wine_vk_cs_experiments.py'):raise SystemExit('winevulkan CS experiments differ from their build')
 if vk_batch.get('hotpath_patch_sha256')!=sha(ROOT/'tools/wine_vk_batch_hotpath.py'):raise SystemExit('winevulkan hotpath patch differs from its build')
 for name in ('tools/wine_vk_descriptor_cache.py','platform/ps4/pw_vk_descriptor_cache.h','platform/ps4/pw_vk_descriptor_cache_pe.inc.c'):
     if vk_batch.get('descriptor_sources',{}).get(name)!=sha(ROOT/name):raise SystemExit('winevulkan descriptor cache differs from its build: '+name)
@@ -579,6 +627,10 @@ for e in gui['modules'].values():
 for name in ('gui-window64.exe','gui-text64.exe'):
     copy_verified(ROOT/gui['targets'][name]['path'],prefix/'drive_c/orbis'/name,gui['targets'][name]['sha256'])
 stage_fonts(ROOT,ROOT/'out/wine-gui',gui['fonts'],prefix)
+# 2026-12-14: Times New Roman's metric twin, Liberation Serif 2.1.5 (tools/wine_fonts.py stage_liberation_serif;
+# GOG Diablo's menus). Pinned in product-assets.lock.json; SIL OFL 1.1, its LICENSE to Fonts\licenses.
+liberation_spec=json.loads((ROOT/'product-assets.lock.json').read_text())['downloads']['liberation-fonts']
+liberation_fonts=stage_liberation_serif(ROOT/liberation_spec['path'],liberation_spec['sha256'],prefix)
 # W116: the same window fixture as a PE32 (i386), the first 32-bit GUI program under WoW64
 # (wowprospero) on hardware; opened from the desktop it relaunches the title (kernelbase).
 gui32=work/'gui-window32.exe'
@@ -647,6 +699,7 @@ shutil.copyfile(work/'separate_probe64.exe',prefix/'drive_c/orbis/separate_probe
 # updates); C:\orbis\padmaps-default holds the shipped ones, which its DEFAULT action restores (native/hw_overlay.c).
 (prefix/'drive_c/orbis/padmaps').mkdir(exist_ok=True)
 (prefix/'drive_c/orbis/padmaps-default').mkdir(exist_ok=True)
+shutil.copyfile(ROOT/'fixtures/cpu-profiles.txt',prefix/'drive_c/orbis/cpu-profiles.txt')
 for profile in sorted((ROOT/'fixtures/padmaps').glob('*.ini')):
     shutil.copyfile(profile,prefix/'drive_c/orbis/padmaps'/profile.name)
     shutil.copyfile(profile,prefix/'drive_c/orbis/padmaps-default'/profile.name)
@@ -935,6 +988,22 @@ for stem in ('winhttp','jsproxy','avrt'):
     for target in (data/'wine/lib/wine/x86_64-windows'/source.name,prefix/'drive_c/windows/system32'/source.name):
         copy_verified(source,target,sha(source))
 # W072 (H3): vkspin64.exe (fixtures/win32/vkspin64.c) draws through a swapchain into its window.
+subprocess.run([sys.executable,str(ROOT/'tools/build-perfbench.py')],cwd=ROOT,check=True)
+benchmark_build=json.loads((ROOT/'build/perfbench/manifest.json').read_text())
+for name,digest in benchmark_build['source_hashes'].items():
+    if sha(ROOT/name)!=digest:raise SystemExit('Benchmark producer source mismatch: '+name)
+copy_verified(ROOT/'out/perfbench64.exe',prefix/'drive_c/orbis/perfbench64.exe',benchmark_build['sha256'])
+cs_benchmark=None
+parallel_benchmark=None
+if args.parallel_experiments:
+    parallel_benchmark=json.loads((ROOT/'out/parallelbench/manifest.json').read_text())
+    for name,digest in parallel_benchmark['source_hashes'].items():
+        if sha(ROOT/name)!=digest:raise SystemExit('Parallel benchmark producer changed: '+name)
+    copy_verified(ROOT/'out/parallelbench/parallelbench32.exe',prefix/'drive_c/orbis/parallelbench32.exe',parallel_benchmark['sha256'])
+    cs_benchmark=json.loads((ROOT/'out/csbench/manifest.json').read_text())
+    for name,digest in cs_benchmark['source_hashes'].items():
+        if sha(ROOT/name)!=digest:raise SystemExit('CS benchmark producer changed: '+name)
+    copy_verified(ROOT/'out/csbench/csbench32.exe',prefix/'drive_c/orbis/csbench32.exe',cs_benchmark['sha256'])
 for name in ('vkprobe64.exe','vkspin64.exe','vklayers64.exe'):  # W091: vklayers64.exe (fixtures/win32/vklayers64.c) reports the loader's layers
     vulkan_files[name]=sha(ROOT/'out'/name)
     copy_verified(ROOT/'out'/name,prefix/'drive_c/orbis'/name,vulkan_files[name])
@@ -1194,6 +1263,15 @@ def set_registry_default(text,key,value):
 for scheme in ('http','https'):
     key='Software\\\\Classes\\\\'+scheme+'\\\\shell\\\\open\\\\command'
     system_text=set_registry_default(system_text,key,r'"C:\Program Files\SeaMonkey\seamonkey.exe" -no-remote -profile "C:\users\orbis\AppData\Roaming\Mozilla\SeaMonkey\Profiles\orbis" "%1"')
+# Epic games: Fallout: New Vegas (and other EOS titles) start only when the Epic Games Launcher's URL scheme is
+# registered (Legendary's wiki, Fallout-New-Vegas); without it FalloutNV.exe exits at once with status 0. Only the
+# key must exist: it opens nothing (no shell\open\command), so a game asking the launcher to restart it gets no
+# handler. It carries values, so the console's merge adds it to a system.reg made by an earlier package
+# (native/wine_hardware.c merge_system_reg skips value-less keys).
+for view in ('Software\\\\Classes','Software\\\\Classes\\\\Wow6432Node'):
+    key=view+'\\\\com.epicgames.launcher'
+    if '['+key+']' in system_text or '['+key+' ' in system_text:raise SystemExit('Epic URL scheme key already exists: '+key)
+    system_text+='\n['+key+']\n@="URL:com.epicgames.launcher Protocol"\n"URL Protocol"=""\n'
 # alpha-1: the build PC's name out of the shipped registry (the prefix was made on the host)
 system_text=rename_host(system_text,'system.reg',{'ComputerName':'ORBISDESK','Hostname':'orbisdesk'})
 system_text=orbis_profile(system_text,'system.reg')
@@ -1367,6 +1445,7 @@ if any(p.is_file() and p!=generated_config for p in profiles[0].rglob('*')):
 # alpha-1: the host profile is not shipped (the registry names C:\users\orbis, above)
 shutil.rmtree(profiles[0])
 # W045: Start menu folders and shortcuts (tools/make-start-menu.py) in the common Start menu.
+subprocess.run([sys.executable,str(ROOT/'tools/make-start-menu.py')],cwd=ROOT,check=True)
 start_menu=json.loads((ROOT/'out/start-menu/manifest.json').read_text())
 for name,e in start_menu['shortcuts'].items():
     copy_target=prefix/'drive_c/ProgramData/Microsoft/Windows/Start Menu'/name;copy_target.parent.mkdir(parents=True,exist_ok=True)
@@ -1400,8 +1479,11 @@ for source in license_inputs:shutil.copyfile(source,licenses/source.name)
 head=subprocess.run(['git','-C',str(ROOT),'rev-parse','HEAD'],capture_output=True,text=True,check=True).stdout.strip()
 dirty=bool(subprocess.run(['git','-C',str(ROOT),'status','--porcelain','--untracked-files=no'],
                           capture_output=True,text=True,check=True).stdout.strip())
-# the tag and asset names tools/ci/release.py publishes: orbisdesk-<version>-<commit[:12]>
-release_tag='orbisdesk-'+args.app_version+'-'+head[:12]
+# the tag and asset names tools/ci/release.py publishes: orbisdesk-<version>-<commit[:12]>, or for a build of
+# dev (ORBISDESK_RELEASE_CHANNEL=dev, set by product-release.yml) orbisdesk-dev-<version>-<commit[:12]>
+release_channel=os.environ.get('ORBISDESK_RELEASE_CHANNEL','main')
+if release_channel not in ('main','dev'):raise SystemExit('ORBISDESK_RELEASE_CHANNEL must be main or dev')
+release_tag=('orbisdesk-dev-' if release_channel=='dev' else 'orbisdesk-')+args.app_version+'-'+head[:12]
 (licenses/'SOURCE.txt').write_text(
     'OrbisDesk W303 ('+args.app_version+'): corresponding source\r\n\r\n'
     'OrbisDesk is free software under the GNU GPL version 3 or later (GPL-3.0.txt).\r\n'
@@ -1619,7 +1701,9 @@ print(json.dumps({'identity_stripped':len(stripped['identity'])}))
 # maps it from there, and native/pop_wine_child.c opens lib/wine/x86_64-windows/ntdll.dll by path. comctl32_v6
 # stays too: Wine loads it by that name only from the builtin folder (see its staging above), so a prefix copy
 # (a reused local runtime folder had one) must never stand in for it.
-KEEP_LIBRARY_COPY={'ntdll.dll','apisetschema.dll','comctl32_v6.dll'}  # opened only from lib/wine
+# PCSX2's Qt qwindows.dll imports SkipPointerFrameMessages, available in the patched PE64 user32. Keep that
+# builtin ahead of the older prefix copy; the other entries are opened only from lib/wine.
+KEEP_LIBRARY_COPY={'ntdll.dll','apisetschema.dll','comctl32_v6.dll','user32.dll'}
 # A module whose Unix library is linked into the ELF stays too: platform/ps4/pw_wine_unixlibs.c finds
 # it by the unix_path Wine sets only for a builtin loaded from lib/wine. 04.42 and 04.43 loaded win32u
 # from system32 with no Unix side ("PWBOOT static_unixlib .../win32u.so" never logged): conhost crashed
@@ -1636,6 +1720,14 @@ for arch,windows in (('x86_64-windows','system32'),('i386-windows','syswow64')):
         if (module.is_file() and not keep_library_copy(module.name) and twin.is_file()
                 and twin.read_bytes()==module.read_bytes()):
             module.unlink();library_copies_removed.append(module.relative_to(data).as_posix())
+# The sealed prefix may already contain an older user32 in lib/wine. Reapply the freshly-built PE64 after pruning
+# so the package cannot silently keep that stale file when adding the Qt compatibility API.
+gui_user32=gui['modules']['user32.dll']
+copy_verified(ROOT/'out/wine-gui'/gui_user32['path'],
+             data/'wine/lib/wine/x86_64-windows/user32.dll',gui_user32['sha256'])
+qt_user32=data/'wine/lib/wine/x86_64-windows/user32.dll'
+if not qt_user32.is_file() or b'SkipPointerFrameMessages' not in qt_user32.read_bytes():
+    raise SystemExit('Qt compatibility: the patched x64 user32 builtin must be shipped from lib/wine')
 print(json.dumps({'library_copies_removed':len(library_copies_removed),
                   'mb':round(sum((prefix/'drive_c/windows'/('system32' if p.split('/')[3]=='x86_64-windows' else 'syswow64')/p.split('/')[-1]).stat().st_size
                                  for p in library_copies_removed)/2**20,1)}))
@@ -1643,6 +1735,8 @@ print(json.dumps({'library_copies_removed':len(library_copies_removed),
 # file a build stops shipping stays. W168's shortcut in the common Desktop showed File Manager
 # twice next to W169's one in the user's Desktop. upload-hardware.py deletes these paths.
 obsolete_files=['wine-prefix/drive_c/users/Public/Desktop/File Manager.lnk',
+    # Keep the developer benchmark available by path, without a product Start-menu entry.
+    'wine-prefix/drive_c/ProgramData/Microsoft/Windows/Start Menu/Graphics Tools/Performance benchmark.lnk',
     # MangoJuice replaces the "MangoHud Config" shortcut, which opened MangoHud.conf in Notepad (W090-W303)
     'wine-prefix/drive_c/ProgramData/Microsoft/Windows/Start Menu/Graphics Tools/MangoHud Config.lnk',
     # W179 (phase 9): iexplore cannot run in one process (it registers a local COM server, which
@@ -1803,21 +1897,27 @@ if home_manifest.is_file():
     home_tiles['generator_files']=forwarders['generator_files']
 elif args.home_forwarder=='build':
     raise SystemExit('--home-forwarder build: tools/build-home-forwarder.py left no out/home-forwarder/manifest.json')
-pkg=package_app(ROOT,app,out,'OrbisDesk','ORBW00002',content,version=args.app_version,filename='OrbisDesk.pkg',extra=embedded)
-manifest={'build':'W303','app_version':args.app_version,'title_id':'ORBW00002','package':str(pkg.relative_to(ROOT)),'package_sha256':sha(pkg),
+pkg=package_app(ROOT,app,out,'OrbisDesk','ORBW00002',content,version=args.app_version,filename=args.package_name,extra=embedded,
+                attribute=SFO_ATTRIBUTE_NEO if args.neo else 0)  # #354: PS4 Pro Neo mode unless --no-neo
+manifest={'build':'W303','app_version':args.app_version,'sfo_neo':args.neo,'title_id':'ORBW00002','package':str(pkg.relative_to(ROOT)),'package_sha256':sha(pkg),
     'package_bytes':pkg.stat().st_size,'eboot_sha256':sha(app/'eboot.bin'),'base_wine_elf_sha256':base['bootstrap_sha256'],
     'wine_commit':wine_commit,'prefix_package':verified,'hardware_status':'pending','Wine_booted':False,
     'runtime_root':str(data.relative_to(ROOT)),
     'directories':runtime_directories,'runtime_files':runtime_files,
     'source_hashes':{str(p.relative_to(ROOT)):sha(p) for p in (ROOT/'native/wine_hardware.c',ROOT/'native/hw_text.h',ROOT/'platform/ps4/pw_wine_fs.c',ROOT/'platform/ps4/pw_wine_platform.c',
-        ROOT/'native/wine_boot.c',ROOT/'native/hw_pad.c',ROOT/'native/hw_overlay.c',ROOT/'platform/ps4/pw_wine_sink_ps4.c',ROOT/'tools/build-wine-hardware.py',ROOT/'tools/orbis_package.py',ROOT/'native/hw_install.h',ROOT/'tools/console_state.py')},
+        ROOT/'native/wine_boot.c',ROOT/'native/hw_pad.c',ROOT/'native/hw_overlay.c',ROOT/'platform/ps4/pw_wine_signals.c',ROOT/'platform/ps4/pw_cpu_profiles.h',
+        ROOT/'platform/ps4/pw_cpu_profile_runtime.h',ROOT/'platform/ps4/pw_cpu_profile_runtime.c',ROOT/'fixtures/cpu-profiles.txt',ROOT/'third_party/hde32/LICENSE.txt',
+        ROOT/'third_party/hde32/hde32.c',ROOT/'third_party/hde32/hde32.h',ROOT/'third_party/hde32/table32.h',
+        ROOT/'platform/ps4/pw_wine_sink_ps4.c',ROOT/'tools/build-wowprospero-ps4.py',ROOT/'tools/build-wow64-world-ps4.py',ROOT/'tools/build-wine-hardware.py',
+        ROOT/'tools/orbis_package.py',ROOT/'native/hw_install.h',ROOT/'tools/console_state.py')},
     'link_command':command,'eboot_base':hex(EBOOT_BASE),'drive_mounts':{'dosdevices/c:':'../drive_c','dosdevices/z:':'../..'},
     'expected_result':'reports/increment15/native-prefix-console32/result.txt'}
 # Reference directory naming differs in older evidence; the canonical increment11
 # fixture output is the same console32-bare contract used by the Linux runner.
 manifest['expected_result']='reports/increment25-windows-reference/text-result.txt'
 manifest['program']='C:\\windows\\explorer.exe /desktop=shell,1280x720'
-manifest['licenses']={'folder':'wine-prefix/drive_c/orbis/licenses','files':manifest_licenses,'source_commit':head,'source_dirty':dirty}
+manifest['licenses']={'folder':'wine-prefix/drive_c/orbis/licenses','files':manifest_licenses,'source_commit':head,'source_dirty':dirty,
+                      'release_channel':release_channel,'release_tag':release_tag}
 manifest['build_identity']={'files_with_build_paths':len(identity_hits),'allowed':args.allow_build_paths,'sample':identity_hits[:20]}
 manifest['runs_until_closed']=True
 manifest['obsolete_files']=obsolete_files
@@ -1832,10 +1932,31 @@ manifest['performance_diagnostics']={'enabled':args.performance_diagnostics,
     'cpu_control_file':'/data/orbisdesk/perf-empty-submit-cpu.txt',
     'summaries':['PWPERF','PWFPS','PWFG','PWQUEUE','PWVK present','PWTHREADPERF','PW_NATIVE_PROFILE'],
     'queue_reports':'first use, 5-second timer including zeroes, program change and process exit; cumulative totals',
+    'thread_profile_control':'/data/orbisdesk/cpu-profile.txt',
+    'cpu_detail_control':'/data/orbisdesk/cpu-detail.txt',
+    'cpu_detail_summaries':['PWTIDENT','PWWAITDIAG','PWWAITSAMPLE','PWLOCKDIAG'],
     'thread_profile':'WoW64 per-thread TSC buckets plus RUSAGE_THREAD CPU, block I/O and scheduling counters',
     'wow64native_builder_sha256':sha(ROOT/'tools/build-wow64native-ps4.py'),
     'mesa_async_patch_sha256':sha(ROOT/'tools/vk-h0/patch-mesa-async-empty-submit.py')}
 manifest['source_hashes']['native/wine_vk_runtime.c']=sha(ROOT/'native/wine_vk_runtime.c')
+for source in ('native/hw_perf_experiments.h','native/hw_cs_experiments.h','native/hw_cpu_profile.h','platform/ps4/pw_perf_experiments.h',
+               'platform/ps4/pw_perf_experiments.inc.c','tools/vk-h0/patch-mesa-perf-experiments.py'):
+    manifest['source_hashes'][source]=sha(ROOT/source)
+manifest['performance_experiments']={'schema':1,'default_flags':31,'default_trace':0,
+    'compiled_source_rev':experiment_source_rev,'compiled_code_hash':experiment_code_hash,
+    'control_file':'/data/orbisdesk/perf-experiments.txt',
+    'flags':['submit_batch','copy_coalesce','stream_updates','upload_onion','wait_spin'],
+    'restart_required':True,'hardware_validation':'pending'}
+manifest['performance_experiments']['mesa_proof']=experiment_proof
+manifest['performance_benchmark']={**benchmark_build,'campaign_controller_sha256':sha(ROOT/'native/hw_perf_benchmark.h'),
+    'controller_schema':2,'campaign_stages':15,'campaign_suites':['all','copy-onion'],'campaign_max_repeats':5,
+    'automatic_title_restarts':True,'physical_validation':'pending'}
+manifest['source_hashes'].update(benchmark_build['source_hashes'])
+manifest['source_hashes']['native/hw_perf_benchmark.h']=sha(ROOT/'native/hw_perf_benchmark.h')
+manifest['parallel_experiments']={'schema':1,'default_flags':3,'flags':['object_lanes','cs_wake'],'object_lanes_requires_cpu_flags':[3,7],'dxvk':parallel_dxvk,'benchmark':parallel_benchmark,'automatic_title_restarts':True,'campaign_armed_by_default':False,'stages':27,'physical_validation':'pending'}
+manifest['cs_experiments']={'schema':1,'default_flags':7,'default_trace':0,'flags':['codec_fixed','format_cache','weak_flush'],'benchmark':cs_benchmark,'stages_per_repeat':48,'max_repeats':3,'pe_with_object_lanes':True,'campaign_armed_by_default':False,'hardware_validation':'pending'}
+for source in experiment_sources:manifest['source_hashes'][source]=sha(ROOT/source)
+manifest['source_hashes']['tools/make-start-menu.py']=sha(ROOT/'tools/make-start-menu.py')
 for source in ('platform/ps4/pw_overlay_profiles.h','native/hw_overlay_profiles.inc.c','native/hw_overlay_profiles_draw.inc.c','native/hw_pad_remap.h'):
     manifest['source_hashes'][source]=sha(ROOT/source)
 manifest['shell32_build']=shell32_build
@@ -1877,6 +1998,16 @@ manifest['operation_trace']={'ops':optrace['wraps'],'clock':'kernel TSC frequenc
     'optimization':'nonzero timed sleeps keep sched_yield without unused rusage queries; zero yields unchanged'}
 manifest['operation_trace']['read_stages']='lookup, buffer, IO, completion; per-kind independent summaries; inline bytes only, unknown delegated bytes excluded'
 manifest['source_hashes'].update(optrace['source_hashes'])
+manifest['source_hashes'].update(native_cpu['sync_perf_sources'])
+if 'incremental_cpu_relink' in base:
+    if base['incremental_cpu_relink']['tool_sha256']!=sha(ROOT/'tools/relink-wine-boot-cpu.py'):
+        raise SystemExit('CPU relink producer changed after linking')
+    manifest['incremental_cpu_relink']=base['incremental_cpu_relink']
+    manifest['source_hashes']['tools/relink-wine-boot-cpu.py']=sha(ROOT/'tools/relink-wine-boot-cpu.py')
+manifest['cpu_sync_experiments']={'schema':1,'default_flags':7,'control_file':'/data/orbisdesk/cpu-sync-experiments.txt',
+    'flags':['atomic_lock','defer_signals','pe_fast_sync'],'valid_masks':[0,1,3,7],
+    'pe_scope':'nonalertable infinite immediate waits; null-output updates; no queued/server waiters',
+    'proof':['PWCPUSYNC','PWPEFAST'],'physical_validation':'pending'}
 manifest['source_hashes'].update(present_pixels)
 manifest['source_hashes']['tools/relink-win32u-boot.py']=sha(ROOT/'tools/relink-win32u-boot.py')
 manifest['pixel_presentation']={'formats':'BGRA/RGBA 32-bit; packed 4444, 565 and 5551 converted to BGRA',

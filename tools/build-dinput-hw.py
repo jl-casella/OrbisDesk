@@ -592,21 +592,79 @@ revisions.append('joystick_hid.c: skip the pad\'s HID gamepad from winebus, list
 # whose cooperative window is gone (its program ended) is released, as a process's end releases its devices on
 # Windows. The thread looks every 500 ms while devices are acquired.
 revise('''static DWORD WINAPI dinput_thread_proc( void *params )
-{''','''/* OrbisDesk (PoP D.5): devices whose cooperative window is gone, their program ended, are released */
+{''','''/* OrbisDesk (06.46, NFS MW 06.45 run-0066: the pad device, acquired with no cooperative window, stayed acquired after
+ * the game ended; this thread kept reading it through XInput, so the title stayed in game mode and the pad's clicks never
+ * reached the desktop until the pad reconnected): the thread that acquired each device. All of a program's threads end
+ * with it, so a device whose acquiring thread ended is released too, window or not. Under dinput_hook_crit. */
+static struct { struct dinput_device *device; HANDLE thread; DWORD tid; } pw_owners[64];
+static void pw_owner_drop( struct dinput_device *impl )
+{
+    UINT i;
+
+    for (i = 0; i < ARRAY_SIZE(pw_owners); i++)
+    {
+        if (pw_owners[i].device != impl) continue;
+        CloseHandle( pw_owners[i].thread );
+        pw_owners[i].device = NULL;
+        pw_owners[i].thread = NULL;
+    }
+}
+static void pw_owner_set( struct dinput_device *impl )
+{
+    HANDLE thread = OpenThread( SYNCHRONIZE, FALSE, GetCurrentThreadId() );
+    UINT i;
+
+    pw_owner_drop( impl );
+    if (!thread) return;
+    for (i = 0; i < ARRAY_SIZE(pw_owners); i++)
+    {
+        if (pw_owners[i].device) continue;
+        pw_owners[i].device = impl;
+        pw_owners[i].thread = thread;
+        pw_owners[i].tid = GetCurrentThreadId();
+        return;
+    }
+    CloseHandle( thread );
+}
+static BOOL pw_owner_ended( struct dinput_device *impl, DWORD *tid )
+{
+    UINT i;
+
+    for (i = 0; i < ARRAY_SIZE(pw_owners); i++)
+    {
+        if (pw_owners[i].device != impl) continue;
+        *tid = pw_owners[i].tid;
+        return WaitForSingleObject( pw_owners[i].thread, 0 ) == WAIT_OBJECT_0;
+    }
+    return FALSE;
+}
+
+/* OrbisDesk (PoP D.5): devices whose cooperative window is gone, their program ended, are released */
 static DWORD orphans_checked;  /* when the input thread last looked */
 static BOOL dinput_unacquire_orphans(void)
 {
     struct dinput_device *impl, *next;
     BOOL any = FALSE;
 
-    EnterCriticalSection( &dinput_hook_crit );
+    /* 06.97 (run-0571, Skyrim SE hung on its exit): input_thread_remove_user holds dinput_hook_crit while it sends this
+     * thread NOTIFY_THREAD_STOP and waits for it to end. A thread blocked on the section never takes that message, so
+     * a held section means: not now, the next round (500 ms) looks again */
+    if (!TryEnterCriticalSection( &dinput_hook_crit )) return FALSE;
     LIST_FOR_EACH_ENTRY_SAFE( impl, next, &acquired_device_list, struct dinput_device, entry )
     {
-        if (!impl->win || IsWindow( impl->win )) continue;
-        ERR( "PWINPUT device %p of window %p, gone: released\\n", impl, impl->win );
+        DWORD tid = 0;
+        BOOL window_gone = impl->win && !IsWindow( impl->win ), thread_gone = pw_owner_ended( impl, &tid );
+
+        if (!window_gone && !thread_gone) continue;
+        ERR( "PWINPUT device %p of window %p thread %04lx, gone (window %d thread %d): released\\n", impl, impl->win,
+             tid, window_gone, thread_gone );
+        pw_owner_drop( impl );
         dinput_device_internal_unacquire( &impl->IDirectInputDevice8W_iface, STATUS_UNACQUIRED );
         any = TRUE;
     }
+    /* 06.97: the device list again while the section is still this thread's (di_em_win is this thread's window, so
+     * the refresh runs here and enters the section recursively); taken with TryEnter, nobody else holds it */
+    if (any) SendMessageW( di_em_win, INPUT_THREAD_NOTIFY, NOTIFY_REFRESH_DEVICES, 0 );
     LeaveCriticalSection( &dinput_hook_crit );
     return any;
 }
@@ -624,14 +682,48 @@ revise('''    while (state.running && (ret = MsgWaitForMultipleObjectsEx( state.
         if (GetTickCount() - orphans_checked >= 500)
         {
             orphans_checked = GetTickCount();
-            if (dinput_unacquire_orphans())
-            {
-                SendMessageW( di_em_win, INPUT_THREAD_NOTIFY, NOTIFY_REFRESH_DEVICES, 0 );
-                continue;
-            }
+            /* 06.97 (run-0571): the refresh happens inside dinput_unacquire_orphans, still in the section; a refresh
+             * here took dinput_hook_crit again while the program's last release held it and waited for this thread:
+             * "dinput_hook_crit wait timed out in thread 0154, blocked by 0084" */
+            if (dinput_unacquire_orphans()) continue;
         }
         if (ret == WAIT_TIMEOUT) continue;
         if (ret < state.events_count)''','dinput_main.c: the input thread looks for them every 500 ms while devices are acquired (PoP D.5).','dinput_main.c')
+
+revise('''    list_add_tail( &acquired_device_list, &impl->entry );
+    LeaveCriticalSection( &dinput_hook_crit );''','''    list_add_tail( &acquired_device_list, &impl->entry );
+    pw_owner_set( impl );  /* OrbisDesk (06.46) */
+    LeaveCriticalSection( &dinput_hook_crit );''','dinput_main.c: the thread that acquired a device is kept (06.46).','dinput_main.c')
+revise('''    list_remove( &impl->entry );
+    LeaveCriticalSection( &dinput_hook_crit );
+
+    SendMessageW( di_em_win, INPUT_THREAD_NOTIFY, NOTIFY_REFRESH_DEVICES, 0 );
+}''','''    list_remove( &impl->entry );
+    pw_owner_drop( impl );  /* OrbisDesk (06.46) */
+    LeaveCriticalSection( &dinput_hook_crit );
+
+    SendMessageW( di_em_win, INPUT_THREAD_NOTIFY, NOTIFY_REFRESH_DEVICES, 0 );
+}''','dinput_main.c: an unacquired device forgets its thread (06.46).','dinput_main.c')
+
+# 06.47 (hardware 06.46 run-0069: after Prince of Persia was ended by force, the input thread's callbacks faulted 15 times
+# under a second NFS MW and a second PoP, caught and ignored). The refresh no longer leaves devices_count at UINT_MAX
+# for the time it rebuilds the list (a fault there left every later hook call walking past the array), and a device
+# unacquired by any path forgets its thread.
+revise('''static void dinput_device_internal_unacquire( IDirectInputDevice8W *iface, DWORD status )
+{''','''static void pw_owner_drop( struct dinput_device *impl );
+
+static void dinput_device_internal_unacquire( IDirectInputDevice8W *iface, DWORD status )
+{''','dinput_main.c: the owner table is declared before the unacquire (06.47).','dinput_main.c')
+revise('''        impl->vtbl->unacquire( iface );
+        impl->status = status;
+        list_remove( &impl->entry );''','''        impl->vtbl->unacquire( iface );
+        impl->status = status;
+        list_remove( &impl->entry );
+        pw_owner_drop( impl );  /* OrbisDesk (06.47): unacquired by any path */''','dinput_main.c: a device unacquired by any path forgets its thread (06.47).','dinput_main.c')
+revise('''            while (state->devices_count--) dinput_device_internal_release( state->devices[state->devices_count] );
+            input_thread_update_device_list( state );''','''            /* OrbisDesk (06.47): never UINT_MAX while the list is rebuilt */
+            while (state->devices_count) dinput_device_internal_release( state->devices[--state->devices_count] );
+            input_thread_update_device_list( state );''','dinput_main.c: the refresh keeps devices_count valid (06.47).','dinput_main.c')
 
 # the pinned build's commands: dinput.c and dinput_main.c changed, and joystick_pad.c compiled like joystick_hid.c
 targets=['dlls/%s/%s-windows/%s.dll'%(m,a,m) for m in MODULES for a in ARCHES]

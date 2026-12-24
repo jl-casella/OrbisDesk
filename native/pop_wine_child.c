@@ -14,6 +14,7 @@
 #include "pw_wine_platform.h"
 #include "pw_wine_fs.h"
 #include "pw_compiler_policy.h"
+#include "../platform/ps4/pw_cpu_profiles.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -23,7 +24,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <unistd.h>
+#include "hw_perf_experiments.h"
+#include "hw_cs_experiments.h"
+#include "../platform/ps4/pw_sync_perf.h"
+#include "../platform/ps4/pw_parallel_perf.h"
 
 extern void __wine_main(int, char **);
 extern void pw_wine_resource_snapshot(const char *);
@@ -41,6 +47,9 @@ extern void __real_exit(int) __attribute__((noreturn));
 extern int __real_sceKernelDebugOutText(int, const char *);
 
 static int child_log = -1;
+
+/* The separate Wine child links the shared PE loader, which reads the overlay's per-EXE CPU profile itself
+ * (pw_cpu_profile_for_exe in platform/ps4/pw_cpu_profiles.h). */
 
 static void clog(const char *fmt, ...){
     char line[600];
@@ -466,7 +475,11 @@ static void job_prepare(const char *image){
     job_read_desktop(job_token);   /* 06.29: the caller's desktop, before ntdll fills the process parameters */
     char unix_image[1024];
     unsigned machine = dos_to_unix(image, unix_image, sizeof(unix_image)) ? pe_machine(unix_image) : 0;
-    if(machine == 0x14c){ setenv("WINE_PS4_WOW64_CPU", "wow64native.dll", 1); setenv("PW_NATIVE_SIGNALS", "1", 1); }
+    if(machine == 0x14c){
+        extern void pw_cpu_profile_set_backend(int native_wow64);
+        setenv("WINE_PS4_WOW64_CPU", "wow64native.dll", 1); setenv("PW_NATIVE_SIGNALS", "1", 1);
+        pw_cpu_profile_set_backend(1);   /* native WoW64: the loader marks CPUID sites for a selected CPU profile */
+    }
     int cd = job_cwd[0] ? pw_wine_chdir(0, job_cwd) : -2;
     clog("{\"build\":\"P019\",\"event\":\"job_prepared\",\"machine\":\"%04x\",\"cwd\":\"%s\",\"chdir\":%d,\"argc\":%d}",
          machine, job_cwd, cd, job_argc);
@@ -722,6 +735,14 @@ __attribute__((visibility("default"))) int pop_wine_child_run(int server_fd, con
          (int)getpid(), (int)getuid(), server_fd, exe);
     /* Wine's own stderr (ERR/FIXME/WARN lines) goes to the same log */
     if(child_log >= 0) dup2(child_log, 2);
+    struct hw_perf_experiments experiments=hw_perf_experiments_load();
+    hw_perf_experiments_export(&experiments);
+    struct hw_cs_config cs_experiments=hw_cs_load();
+    (void)cs_experiments;
+    pw_sync_perf_configure();
+    pw_parallel_configure();
+    if(pw_sync_perf_flags()&PW_SYNC_PE)setenv("PW_CPU_SYNC_FLAGS","3",1); /* separate clients retain server synchronization */
+    if(experiments.active) {extern int pw_perf_level;pw_perf_level=experiments.trace;}
     clog("{\"build\":\"P031\",\"event\":\"request_transport\",\"max_chunk\":%d}", _POSIX_PIPE_BUF);
     /* PoP D.7 (same hangs): this process yields to the system's own; the heartbeat thread starts with every
      * signal blocked, so none of Wine's signals lands on a thread Wine does not know */

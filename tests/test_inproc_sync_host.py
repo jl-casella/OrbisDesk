@@ -10,6 +10,19 @@ ping-pong through a pipe pair, which is what one server request costs at least.
 """
 import errno, re, pathlib, subprocess, sys, tempfile
 
+import argparse
+parser=argparse.ArgumentParser(description=__doc__)
+parser.add_argument('--perf-mask',type=int,choices=(0,1,3,7),default=0)
+parser.add_argument('--parallel-lanes',action='store_true')
+options=parser.parse_args()
+if options.parallel_lanes and options.perf_mask not in (3,7):parser.error('--parallel-lanes requires --perf-mask 3 or 7')
+
+def configured_fixture(text):
+    if not options.perf_mask:return text
+    marker='#include "pw_ntsync.inc.c"'
+    assert text.count(marker)==1
+    return text.replace(marker,marker+'\n__attribute__((constructor)) static void test_sync_mode(void) {pw_sync_flags=%u;pw_sync_configured=1;pw_parallel_settings=%u;}\n'%(options.perf_mask,int(options.parallel_lanes)))
+
 r = pathlib.Path(__file__).resolve().parents[1]
 code = r'''
 #define _GNU_SOURCE   /* sem_clockwait: parks on the monotonic clock */
@@ -245,7 +258,7 @@ int main( void )
 
 with tempfile.TemporaryDirectory() as t:
     p = pathlib.Path(t)
-    (p / 'check.c').write_text(code)
+    (p / 'check.c').write_text(configured_fixture(code))
     subprocess.run(['cc', '-std=gnu11', '-O2', '-g', '-Wall', '-Wextra', '-Wno-unused-parameter', '-Werror',
                     '-fsanitize=thread', '-DPW_NTSYNC_CONTROL_FILE="%s"' % (p / 'absent.txt'), '-I' + str(r / 'platform/ps4'),
                     str(p / 'check.c'), '-lpthread', '-o', str(p / 'check_tsan')], check=True)
@@ -311,7 +324,7 @@ int main( void )
     return 0;
 }
 '''
-    (p / 'clock.c').write_text(clock_code)
+    (p / 'clock.c').write_text(configured_fixture(clock_code))
     runs = {}
     for name, clock in (('cpu', 'CLOCK_PROCESS_CPUTIME_ID'), ('device', None)):
         exe = p / ('clock_' + name)
