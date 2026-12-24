@@ -1,0 +1,33 @@
+{
+  "schema": 1,
+  "game": "Duke Nukem 3D: Atomic Edition",
+  "exe": "dosbox.exe",
+  "source": "other",
+  "bits": "dos",
+  "status": "works",
+  "orbisdesk": {
+    "version": "04.68",
+    "release": "BETA-2"
+  },
+  "console": {
+    "model": "ps4-pro",
+    "firmware": "9.00"
+  },
+  "execution_mode": "auto",
+  "overlay": {
+    "fps_limit": "off",
+    "renderer": "dxvk-gl",
+    "controller": "generic",
+    "cursor": "game",
+    "key_mapping": "custom",
+    "frame_gen": false,
+    "stretch": true,
+    "swap_sticks": false,
+    "swap_buttons": false,
+    "right_stick_mouse": false
+  },
+  "comment": "GOG version, DOSBox 0.74-2. Needs 3 changes to dosboxDuke3D.conf: output=ddraw (overlay corrupts the screen edges, opengl does not start), fullresolution=1280x720 (desktop leaves it small), fulldouble=true (stops old text flashing in the side bars). DUKE3D.CFG: mouse aiming toggle, mouse Y axis analog_moving, letter second keys for the punctuation keys. Pad map uses rstick = mouse, R3 toggles aiming. Full config in the comment below.",
+  "date": "2026-12-14",
+  "source_issue": 344,
+  "exported": false
+}
