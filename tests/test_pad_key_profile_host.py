@@ -43,6 +43,12 @@ with tempfile.TemporaryDirectory() as tmp:
 #include <sys/stat.h>
 #include <unistd.h>
 #include "'''+str(root / 'native/hw_winpath.h')+'''"
+#define HW_INSTALL_SHARED_FILE "'''+c_directory+r'''/launchers.txt"
+static int test_folder(const char *exe,char *folder,size_t size,char *stem,size_t stem_size) {
+ if(strncmp(exe,"D:\\map",6)) return 0;
+ snprintf(folder,size,"'''+c_directory+r'''/%.4s",exe+3);snprintf(stem,stem_size,"Game");return 1;
+}
+#define hw_windows_program_folder test_folder
 #include "'''+str(root / 'native/hw_install_key.h')+'''"
 enum {VK_BACK=0x08,VK_TAB=0x09,VK_RETURN=0x0d,VK_SHIFT=0x10,VK_CONTROL=0x11,VK_MENU=0x12,
       VK_ESCAPE=0x1b,VK_SPACE=0x20,VK_LEFT=0x25,VK_UP=0x26,VK_RIGHT=0x27,VK_DOWN=0x28};
@@ -53,7 +59,7 @@ struct {uint32_t button,stick,vk;} profile_keys[PROFILE_KEYS];
 unsigned profile_count;
 uint32_t profile_buttons,profile_sticks,profile_sticks_named;
 int profile_active,profile_stick_mouse,profile_touchpad,rstick_mouse,rstick_speed=900,rstick_deadzone=24;
-char profile_name[96];
+char profile_name[HW_INSTALL_KEY_MAX];
 char title_program[64];
 '''+''.join(f"#define {name} (1u<<{i})\n" for i,name in enumerate(pad_buttons))+declaration('static const struct {const char *name;uint32_t button,stick;} profile_sources[]=')+r'''
 '''+function('profile_vk')+function('padmap_from_folder').replace('"/data/wine-prefix/drive_c/orbis/padmaps"',f'"{c_directory}"')+function('padmap_open').replace('"/data/wine-prefix/drive_c/orbis/padmaps/%s.ini"',f'"{c_directory}/%s.ini"')+function('xinput_game_mark').replace('XINPUT_GAME_DIR',f'"{c_directory}/layouts"')+function('pw_hw_pad_profile')+r'''
@@ -125,6 +131,16 @@ int main(void) {
  reset_profile();write_named("DOSBox.exe@gog-1207658730","; no keys\n");
  pw_hw_pad_profile("DOSBox.exe@gog-1207658730");
  assert(!profile_active && !profile_count);
+ /* a game's own map (Game.padmap.ini), edited, stays in use once its EXE is seen in a second folder; the second
+  * game's own is copied to its install */
+ assert(!mkdir("PROFILE_DIR/map1",0777) && !mkdir("PROFILE_DIR/map2",0777));
+ FILE *own=fopen("PROFILE_DIR/map1/Game.padmap.ini","w");assert(own);fputs("options = a\n",own);fclose(own);
+ own=fopen("PROFILE_DIR/map2/Game.padmap.ini","w");assert(own);fputs("options = b\n",own);fclose(own);
+ reset_profile();pw_hw_pad_profile("D:\\map1\\Game.exe");assert(profile_keys[0].vk=='A');
+ write_named("Game.exe","options = z\n");
+ reset_profile();pw_hw_pad_profile("D:\\map2\\Game.exe");assert(profile_keys[0].vk=='B' && strchr(profile_name,'@'));
+ reset_profile();pw_hw_pad_profile("D:\\map1\\Game.exe");assert(profile_keys[0].vk=='Z' && strchr(profile_name,'@'));
+ snprintf(title_program,sizeof(title_program),"sample.exe");
  /* Steam layouts skip XInput games: <exe, lower case>.xinput, written once, the folder made when missing */
  struct stat st;
  assert(xinput_game_mark("TQ.exe")==1 && !stat("LAYOUT_DIR/tq.exe.xinput",&st));

@@ -281,7 +281,7 @@ CONTROLS → KEY MAPPING gives each button and stick direction a keyboard key or
 - **A file with no key line left is removed.** The pad then works as with no profile.
 - **A new file** starts with a comment that names the program and this screen.
 
-**Shared launchers (issue 386).** Many games run through one EXE: every GOG DOS game is `DOSBOX\DOSBox.exe`. For such a launcher (`DOSBox.exe`, `dosbox-x.exe`, `scummvm.exe`; the list is in `native/hw_install_key.h`), the map is kept per install, as `C:\orbis\padmaps\<exe>@<install>.ini`:
+**Shared launchers (issue 386).** Many games run through one EXE: every GOG DOS game is `DOSBOX\DOSBox.exe`. For such a launcher, the map is kept per install, as `C:\orbis\padmaps\<exe>@<install>.ini`. The shared launchers are `DOSBox.exe`, `dosbox-x.exe` and `scummvm.exe` (built into `native/hw_install_key.h`), and any EXE started from a second game folder: the pad notes the first folder an EXE runs from in `C:\orbis\launchers.txt` (`<exe> <folder hash>`), and a second one adds `<exe> shared`. `C:\windows\` and a user's Temp folder (installers) don't count, and a USB drive's letter (D: to K:, the console's ports) is no part of the folder: the same disk in another port keeps its settings. The install's name:
 
 | The program's path | Install |
 | --- | --- |
@@ -292,9 +292,18 @@ CONTROLS → KEY MAPPING gives each button and stick direction a keyboard key or
 - An install without its own map uses the launcher's (`DOSBox.exe.ini`), so existing maps keep working.
 - KEY MAPPING opens the install's map, or the launcher's when it has none, and OPTIONS saves the install's own. A saved install map with no key lines stays as a file, so the launcher's map doesn't apply to that install.
 - The title names the install: a GOG game's own name (`goggame-<id>.info`), else the game's folder, e.g. `PROGRAM: DOSBox.exe (Duke Nukem 3D)`.
-- A game's own `<stem>.padmap.ini` is copied to the install's name.
+- A game's own `<stem>.padmap.ini` is copied to the install's name, except for the first folder an EXE was seen in when `<exe>.ini` exists: that map is its own.
 - The Steam layout files (`C:\orbis\steam-layouts\`) follow the same rule: the install's `.app` and `.vdf`, else the launcher's.
-- Every other program keeps its EXE name. The overlay's other per-EXE settings (FPS limit, stretch, …) are still per EXE.
+- Every other program keeps its EXE name.
+- **The overlay's own settings are per install too.** FPS LIMIT, frame generation, cursor, stretch, scaler, CONTROL, the stick and button swaps and RIGHT STICK MOUSE are kept as `<setting>.<exe>@<install>` in `C:\orbis\overlay.ini`. An install without them uses the launcher's (`<setting>.<exe>`). The first one saved for an install copies the launcher's, then changes that one.
+- **What Wine reads by the EXE's name stays the launcher's:** DXVK, RESOLUTION, the CPU profile, the renderer, EXECUTION MODE and DLL OVERRIDES. For an install, these rows edit the launcher's values.
+- EXE PROFILE lists an install as its EXE, with the install on the line below (e.g. `DOSBox.exe`, then `RUNNING  32-bit  Duke Nukem 3D`). The panel shows it the same way.
+
+A program keeps the identity captured at launch until it exits, even if starting another installation makes its
+EXE shared in the meantime. The overlay and the pad's ordered load/clear queue use that same identity, so the last
+exit restores the desktop settings and clears the active CPU profile. Install keys are stored without truncation
+through live state, saved settings, profile history, key maps and Steam layouts (128-byte storage, including the
+terminator); the EXE portion still follows the existing 63-byte limit. Existing EXE-only settings remain the fallback.
 
 **STEAM APP.** L1 edits the Steam app id whose layouts R1 and Play ask for. While editing, SQUARE clears the id shown, with the layout Steam gave for it: the install's own, else the launcher's. The Steam client wrote those files, so it removes them (the console's FTP server can't). Play then uses the game's own app id, or the one its name finds.
 

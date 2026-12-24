@@ -404,7 +404,7 @@ static uint32_t stick_keys_down,profile_buttons,profile_sticks,profile_sticks_na
 /* 04.36: and the mouse targets above the 256 virtual keys (PROFILE_MOUSE_LEFT..PROFILE_WHEEL_DOWN) */
 enum {PROFILE_MOUSE_LEFT=0x100,PROFILE_MOUSE_RIGHT,PROFILE_MOUSE_MIDDLE,PROFILE_WHEEL_UP,PROFILE_WHEEL_DOWN,PROFILE_TARGETS};
 static uint8_t profile_held[PROFILE_TARGETS];
-static char profile_name[96];  /* W213: the program whose profile is active */
+static char profile_name[HW_INSTALL_KEY_MAX]; /* W213: the program whose profile is active */
 static int profile_caps_toggled;  /* CAPS presses the active profile sent, odd or even */
 /* W248: "rstick = mouse": the right stick as relative mouse motion, also in game mode */
 enum {RSTICK_SPEED=900};
@@ -467,7 +467,8 @@ static uint32_t profile_vk(const char *name)
 }
 /* Issue 278: a pad map kept with the game, <name>.padmap.ini beside its EXE (FalloutNV.padmap.ini for FalloutNV.exe),
  * becomes the program's map when it has none yet: copied into C:\orbis\padmaps\<exe>.ini at its start, where KEY
- * MAPPING shows and edits it. A map already there (made on KEY MAPPING, or copied before) is never replaced. */
+ * MAPPING shows and edits it. A map already there (made on KEY MAPPING, or copied before) is never replaced, nor hidden:
+ * once an EXE becomes shared (issue 386), <exe>.ini is still the map of the first game folder it was seen in. */
 static void padmap_from_folder(const char *exe)
 {
     enum {PADMAP_FILE_MAX=8192};
@@ -480,6 +481,9 @@ static void padmap_from_folder(const char *exe)
     if(!exe || base==exe || !base[0] || !hw_windows_program_folder(exe,folder,sizeof(folder),stem,sizeof(stem))) return;
     hw_install_key(exe,key,sizeof(key));  /* issue 386: a shared launcher's goes to its install's name */
     if(snprintf(to,sizeof(to),"%s/%s.ini",dir,key)>=(int)sizeof(to) || !stat(to,&info)) return;
+    char shared[HW_INSTALL_KEY_MAX],theirs[256];
+    if(hw_install_shared_of(key,shared,sizeof(shared)) && hw_install_first(exe) &&
+       snprintf(theirs,sizeof(theirs),"%s/%s.ini",dir,shared)<(int)sizeof(theirs) && !stat(theirs,&info)) return;
     if(snprintf(from,sizeof(from),"%s/%s.padmap.ini",folder,stem)>=(int)sizeof(from)) return;
     FILE *in=fopen(from,"r");
     if(!in) return;
@@ -516,6 +520,7 @@ void pw_hw_pad_profile(const char *exe)
 {
     const char *base=exe;
     for(const char *at=exe;at && *at;at++) if(*at=='\\' || *at=='/') base=at+1;
+    if(base!=exe && hw_install_note(exe)) fprintf(stderr,"PWPAD %s runs from a second game folder: shared launcher\n",base);
     if(base!=exe) padmap_from_folder(exe);  /* issue 278 */
     if(base!=exe) snprintf(title_program,sizeof(title_program),"%s",base);
     char key[HW_INSTALL_KEY_MAX],used[HW_INSTALL_KEY_MAX],line[160];
@@ -583,7 +588,7 @@ static pthread_mutex_t profile_request_lock=PTHREAD_MUTEX_INITIALIZER;
  * game had just asked for: GOG's Play (steam-open.exe --play, then DOSBox.exe as a 32-bit guest) left Duke Nukem 3D
  * without its map (run-0584). Full, the oldest goes: the latest of each program is what counts. */
 enum {PROFILE_REQUESTS=8};
-static struct {char name[96];int kind;} profile_requests[PROFILE_REQUESTS];  /* kind: 1 load, 2 clear, 3 reload (04.36) */
+static struct {char name[HW_INSTALL_KEY_MAX];int kind;} profile_requests[PROFILE_REQUESTS]; /* kind: 1 load, 2 clear, 3 reload */
 static int profile_request_count;
 /* lock held */
 static void profile_request_add(const char *name,int kind)
@@ -616,6 +621,7 @@ extern int pw_hw_overlay_exit_poll(void);
 extern void pw_hw_overlay_exit_result(const char *result);
 /* W261: and which program the overlay's cursor mode is for */
 extern void pw_hw_overlay_program(const char *exe,int load);
+extern void pw_hw_overlay_program_identity(const char *exe,int load,char *identity,size_t size);
 static char guest_program[64];
 const char *pw_hw_pad_program(void)
 {
@@ -724,15 +730,16 @@ void pw_wine_pad_profile(const char *exe,int load)
     if(exe && !strncmp(exe,"<overlay-result>",16)) {pw_hw_overlay_exit_result(exe+16);return;}
     const char *base=exe;
     for(const char *at=exe;at && *at;at++) if(*at=='\\' || *at=='/') base=at+1;
+    /* issue 386: a second game folder for an EXE makes it a shared launcher, before anything names it below */
+    if(load && base!=exe && hw_install_note(exe)) fprintf(stderr,"PWPAD %s runs from a second game folder: shared launcher\n",base);
     if(load && base!=exe) {extern void pw_hw_overlay_program_path(const char *path);pw_hw_overlay_program_path(exe);}
     if(load && base!=exe) padmap_from_folder(exe);  /* issue 278: before the profile request below reads padmaps */
-    pw_hw_overlay_program(base,load);
+    char key[HW_INSTALL_KEY_MAX];
+    pw_hw_overlay_program_identity(exe,load,key,sizeof(key));
     /* issue 284: the freeze report's program (the name only) */
     if(base && *base && load) snprintf(guest_program,sizeof(guest_program),"%s",base);
     else if(base && *base && !strcmp(guest_program,base)) guest_program[0]=0;  /* it ended: the desktop's freeze */
-    char key[HW_INSTALL_KEY_MAX];  /* issue 386: its install's name, for a shared launcher */
-    if(base!=exe) hw_install_key(exe,key,sizeof(key));
-    else snprintf(key,sizeof(key),"%s",base?base:"");
+    if(!key[0]) return; /* background hosts have no foreground profile to queue */
     pthread_mutex_lock(&profile_request_lock);
     profile_request_add(key,load?1:2);
     pthread_mutex_unlock(&profile_request_lock);
@@ -751,7 +758,7 @@ static void profile_apply_one(uint32_t *previous,const char *name,int kind);
 static void profile_apply_request(uint32_t *previous)
 {
     for(;;) {
-        char name[96];int kind;
+        char name[HW_INSTALL_KEY_MAX];int kind;
         pthread_mutex_lock(&profile_request_lock);
         if(!profile_request_count) {pthread_mutex_unlock(&profile_request_lock);return;}
         kind=profile_requests[0].kind;

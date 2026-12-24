@@ -168,10 +168,12 @@ OVERLAY_DRIVER = r'''
 #include <assert.h>
 #define CONFIG_FILE "overlay.ini"
 #define TYPE_FILE "padtype.txt"
+#define HW_INSTALL_SHARED_FILE "launchers.txt"
 #define PADMAP_DIR "padmaps"
 #define PADMAP_DEFAULT_DIR "padmaps-default"
 #define COMPAT_DIR "compat"
 #define STEAM_LAUNCH_DIR "steam-launch"
+#define STEAM_LAYOUT_DIR "steam-layouts"
 #define WINE_DLL_ROOT "wine-dlls"
 #define WINE_WINDOWS_DIR "wine-windows"
 #include <stdio.h>
@@ -182,9 +184,13 @@ uint64_t sceKernelGetProcessTime(void){return now_us;}
 void pw_hw_pad_key(uint32_t vk,int down){}
 void pw_hw_pad_set_mouse(int on){}
 void pw_hw_cursor_moved(void){}
+static int cpu_profile_clears;
+void pw_cpu_profile_set_active(const struct pw_cpu_profile *p){if(!p) cpu_profile_clears++;}
 int pw_hw_overlay_exit_title(int ask){return 0;}
 unsigned int pw_wine_vk_presents(void){return 0;}
-void pw_hw_pad_profile_reload(const char *exe){}
+static char reloaded[128];
+void pw_hw_pad_profile_reload(const char *exe){snprintf(reloaded,sizeof(reloaded),"%s",exe);}
+static void started(const char *path,char *id){hw_install_note(path);pw_hw_overlay_program_path(path);pw_hw_overlay_program_identity(path,1,id,HW_INSTALL_KEY_MAX);}
 const char *pw_hw_app_version(void){return "05.73";}
 const char *pw_hw_app_release(void){return "ALPHA-2";}
 static void reply_get(void){char b[128],c[128];pw_hw_overlay_render_poll(b,sizeof(b));assert(!strncmp(b,"get ",4));snprintf(c,sizeof(c),"get 0 0 %s",b+4);pw_hw_overlay_render_result(c);}
@@ -488,6 +494,109 @@ int main(int argc,char **argv){
  pw_profiles_note(&profile_history,"Unity64.exe",64,0);assert(profile_select("Unity64.exe"));reply_get();
  share_open();pw_hw_overlay_share_poll(req,sizeof(req));pw_hw_overlay_share_result("0 exclusive 2 Unity64.exe\t");
  assert(share.bits==64 && !share.render && !strcmp(share.mode,"exclusive") && strstr(share_snippet,"bits=64;mode=exclusive;fps="));
+ /* issue 386: an install of a shared launcher has its own overlay settings, its launcher's until it saves one; the
+  * settings Wine reads by the EXE's name (DXVK here) stay the launcher's */
+ {
+  char kept[HW_INSTALL_KEY_MAX];snprintf(kept,sizeof(kept),"%s",edit_program);
+  assert(pw_profile_allowed("DOSBox.exe@gog-1207658730") && !pw_profile_allowed("DOSBox.exe@GOG") &&
+         !pw_profile_allowed("@gog-1") && !pw_profile_allowed("explorer.exe@x") && !pw_profile_allowed("DOSBox.exe@"));
+  snprintf(edit_program,sizeof(edit_program),"DOSBox.exe");
+  assert(profile_store(IT_FPS,60) && profile_store(IT_STRETCH,1));
+  snprintf(edit_program,sizeof(edit_program),"DOSBox.exe@gog-1207658730");
+  assert(profile_value(IT_FPS)==60 && profile_value(IT_STRETCH)==1 && cursor_slot(edit_program,0)<0);
+  assert(profile_store(IT_FPS,30) && profile_value(IT_FPS)==30 && profile_value(IT_STRETCH)==1);
+  assert(profile_value_of("DOSBox.exe",IT_FPS)==60 && profile_value_of("DOSBox.exe@gog-1207658901",IT_FPS)==60);
+  assert(profile_store(IT_DXVK,1) && profile_value_of("DOSBox.exe",IT_DXVK)==1 && profile_value(IT_DXVK)==1);
+  const char *config=slurp(CONFIG_FILE);
+  assert(strstr(config,"cursor.DOSBox.exe@gog-1207658730=") && strstr(config,"stretch.DOSBox.exe@gog-1207658730=on"));
+  assert(strstr(config,"dxvk.DOSBox.exe=") && !strstr(config,"dxvk.DOSBox.exe@"));
+  /* the program list names it by the key of the path it started from, and applies its own values */
+  pw_hw_overlay_program("Z:\\orbisdesk\\gog-games\\1207658730\\DOSBOX\\DOSBox.exe",1);
+  assert(program_count && !strcmp(programs[program_count-1],"DOSBox.exe@gog-1207658730") && fps_limit==30 && stretch_on);
+  assert(!strcmp(program_path("DOSBox.exe@gog-1207658730"),"-") || strstr(program_path("DOSBox.exe@gog-1207658730"),"1207658730"));
+  pw_hw_overlay_program("Z:\\orbisdesk\\gog-games\\1207658901\\DOSBOX\\DOSBox.exe",1);
+  assert(!strcmp(programs[program_count-1],"DOSBox.exe@gog-1207658901") && fps_limit==60);
+  pw_hw_overlay_program("Z:\\orbisdesk\\gog-games\\1207658901\\DOSBOX\\DOSBox.exe",0);
+  pw_hw_overlay_program("Z:\\orbisdesk\\gog-games\\1207658730\\DOSBOX\\DOSBox.exe",0);
+  assert(profile_select("DOSBox.exe@gog-1207658730") && !strcmp(render_program,"DOSBox.exe"));
+  reply_get();
+  snprintf(edit_program,sizeof(edit_program),"%s",kept);
+ }
+ /* Discovery must not change the identity used for an already running program's exit. */
+ {
+  program_count=0;memset(program_launch_paths,0,sizeof(program_launch_paths));
+  const char *a="D:\\Games\\One\\Game.exe",*b="D:\\Games\\Two\\Game.exe";
+  char first[HW_INSTALL_KEY_MAX],second[HW_INSTALL_KEY_MAX],ended[HW_INSTALL_KEY_MAX];
+  remove(HW_INSTALL_SHARED_FILE);
+  assert(!hw_install_note(a));pw_hw_overlay_program_path(a);
+  pw_hw_overlay_program_identity(a,1,first,sizeof(first));assert(!strcmp(first,"Game.exe"));
+  assert(hw_install_note(b));pw_hw_overlay_program_path(b);
+  pw_hw_overlay_program_identity(b,1,second,sizeof(second));assert(strchr(second,'@') && program_count==2);
+  int clears=cpu_profile_clears;
+  pw_hw_overlay_program_identity("d:/games/one/game.EXE",0,ended,sizeof(ended));
+  assert(!strcmp(ended,first) && program_count==1 && cpu_profile_clears==clears);
+  pw_hw_overlay_program_identity(b,0,ended,sizeof(ended));
+  assert(!strcmp(ended,second) && !program_count && !fps_limit && cpu_profile_clears==clears+1);
+  /* Same paths, reverse close order, and a fresh launch after discovery. */
+  pw_hw_overlay_program_identity(a,1,first,sizeof(first));assert(strchr(first,'@'));
+  pw_hw_overlay_program_identity(b,1,second,sizeof(second));
+  pw_hw_overlay_program_identity(b,0,ended,sizeof(ended));assert(!strcmp(ended,second));
+  pw_hw_overlay_program_identity(a,0,ended,sizeof(ended));assert(!strcmp(ended,first) && !program_count && !fps_limit);
+ }
+ /* An EXE shared by a Steam game and another folder: the STEAM tab and the XInput mark know it by its EXE; a key map
+  * saved while it became shared is the one its exit clears; an exit's plain path ends a program started by another */
+ {
+  const char *a="D:\\Steam\\One\\Tab.exe",*b="D:\\Other\\Two\\Tab.exe";
+  char ia[HW_INSTALL_KEY_MAX],ib[HW_INSTALL_KEY_MAX],ended[HW_INSTALL_KEY_MAX];
+  program_count=0;mkdir("steam-launch",0777);mkdir("steam-layouts",0777);mkdir("padmaps",0777);
+  FILE *f=fopen("steam-launch/220.modes","w");assert(f);fputs("current=0\nrecommended=1\nunavailable=0\nexe=tab.exe\n",f);fclose(f);
+  f=fopen("steam-layouts/tab.exe.xinput","w");assert(f);fputs("odxinput 1\n",f);fclose(f);
+  started(a,ia);started(b,ib);assert(!strcmp(ia,"Tab.exe") && strchr(ib,'@'));
+  pw_hw_overlay_program_identity(b,0,ended,sizeof(ended));
+  render_request=wine_request=0;assert(profile_select(ia));reply_get();
+  map_open();snprintf(map_key[0],sizeof(map_key[0]),"space");reloaded[0]=0;assert(map_save());
+  pw_hw_overlay_program_identity(a,0,ended,sizeof(ended));assert(!strcmp(ended,reloaded) && !program_count);
+  started(a,ia);assert(strchr(ia,'@'));
+  render_request=wine_request=0;assert(profile_select(ia));reply_get();
+  steam_tab_refresh();assert(steam_tab.app==220 && steam_tab.live);
+  map_open();toast[0]=0;map_steam(0);assert(!strcmp(toast,str(S_T_KM_XINPUT)));
+  pw_hw_overlay_program_identity(a,0,ended,sizeof(ended));assert(!program_count);
+  started("D:\\Steam\\One\\bin\\..\\Tab.exe",ib);assert(!strcmp(ib,ia));
+  pw_hw_overlay_program_identity(a,0,ended,sizeof(ended));assert(!program_count && !fps_limit && !strcmp(ended,ia));
+  started("..\\Tab.exe",ib);started(b,ib);
+  pw_hw_overlay_program_identity(a,0,ended,sizeof(ended));assert(program_count==1 && !strcmp(programs[0],ib));
+  pw_hw_overlay_program_identity(a,0,ended,sizeof(ended));assert(program_count==1);
+  pw_hw_overlay_program_identity(b,0,ended,sizeof(ended));assert(!program_count);
+  assert(pw_profile_allowed("a@b.exe") && pw_profile_allowed("a@b.exe@gog-1") && !pw_profile_allowed("explorer.exe@gog-1"));
+ }
+ /* Long install keys remain independent in live state, paths, editor, maps and persisted history. */
+ {
+  const char *a="D:\\Epic Games\\1234567890123456789012345678901234567890\\LongSharedLauncher-Win64-Shipping.exe";
+  const char *b="D:\\Epic Games\\2234567890123456789012345678901234567890\\LongSharedLauncher-Win64-Shipping.exe";
+  char ka[HW_INSTALL_KEY_MAX],kb[HW_INSTALL_KEY_MAX],ended[HW_INSTALL_KEY_MAX];
+  assert(!hw_install_note(a));assert(hw_install_note(b));
+  assert(hw_install_key(a,ka,sizeof(ka)) && hw_install_key(b,kb,sizeof(kb)));
+  assert(strlen(ka)>63 && strcmp(ka,kb) && pw_profile_allowed(ka));
+  pw_hw_overlay_program_path(a);pw_hw_overlay_program_path(b);
+  assert(!strcmp(program_path(ka),a) && !strcmp(program_path(kb),b));
+  pw_hw_overlay_program_identity(a,1,ended,sizeof(ended));assert(!strcmp(ended,ka));
+  assert(pw_hw_steam_exe_running("LongSharedLauncher-Win64-Shipping.exe"));
+  render_request=wine_request=0;assert(profile_select(ka));reply_get();
+  assert(profile_store(IT_FPS,60) && profile_store(IT_STRETCH,1));
+  assert(!strcmp(edit_program,ka) && !strcmp(render_program,"LongSharedLauncher-Win64-Shipping.exe"));
+  map_open();assert(!strcmp(map_program,ka) && !strcmp(map_key_name,ka));
+  pw_hw_overlay_program_identity(b,1,ended,sizeof(ended));assert(!strcmp(ended,kb) && fps_limit==30 && !stretch_on);
+  assert(profile_value_of(ka,IT_FPS)==60 && profile_value_of(kb,IT_FPS)==FPS_DEFAULT);
+  const char *config=slurp(CONFIG_FILE);char line[192];snprintf(line,sizeof(line),"fpslimit.%s=60",ka);
+  assert(strstr(config,line));
+  struct pw_profiles saved={0};assert(pw_profiles_note(&saved,ka,32,0) && !strcmp(saved.rows[0].name,ka));
+  pw_hw_overlay_program_identity(b,0,ended,sizeof(ended));assert(fps_limit==60 && stretch_on);
+  pw_hw_overlay_program_identity(a,0,ended,sizeof(ended));assert(!program_count && !fps_limit);
+  cursor_saved_count=0;profile_history.count=0;init();
+  assert(profile_value_of(ka,IT_FPS)==60 && profile_value_of(ka,IT_STRETCH)==1);
+  int found=0;for(int i=0;i<profile_history.count;i++) if(!strcmp(profile_history.rows[i].name,ka)) found=1;
+  assert(found);
+ }
  view=VIEW_PANEL;edit_program[0]=0;share_open();assert(view==VIEW_PANEL && toast_until_us);
  for(int l=0;l<LANGS;l++)for(int i=0;i<STRINGS;i++)assert(strings[l][i]);
  free(pixels);

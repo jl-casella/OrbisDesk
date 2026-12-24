@@ -1787,7 +1787,9 @@ enum {RESOLUTION_LOWER,RESOLUTION_CURRENT,RESOLUTION_1080,RESOLUTIONS};
 static const char *const resolution_words[RESOLUTIONS]={"960x540","current","1920x1080"};
 /* the desktop's size, shown on CURRENT: the output pw_hw_overlay_draw is given (the sink's, which the desktop fills) */
 static unsigned desktop_w=1280,desktop_h=720;
-static char programs[PROGRAMS][64];  /* the most recent last */
+static char programs[PROGRAMS][HW_INSTALL_KEY_MAX];  /* the most recent last */
+/* Keep launch identity until teardown, even if a second install makes its EXE shared. */
+static char program_launch_paths[PROGRAMS][512];
 static int program_count;
 /* Steam refuses to move an installed game while one of its launch entries is live. */
 int pw_hw_steam_exe_running(const char *name);
@@ -1795,7 +1797,10 @@ int pw_hw_steam_exe_running(const char *name)
 {
     int running=0;
     pthread_mutex_lock(&lock);
-    for(int i=0;i<program_count;i++) if(name && !strcasecmp(name,programs[i])) {running=1;break;}
+    for(int i=0;i<program_count;i++) {
+        char exe[64];hw_install_exe(programs[i],exe,sizeof(exe));
+        if(name && (!strcasecmp(name,programs[i]) || !strcasecmp(name,exe))) {running=1;break;}
+    }
     pthread_mutex_unlock(&lock);
     return running;
 }
@@ -1816,15 +1821,16 @@ int pw_hw_open_programs(void)
 static struct pw_profiles profile_history;
 enum {PROFILE_ROWS=PW_PROFILE_MAX+CURSOR_SAVED+PROGRAMS};
 static struct pw_profile profile_rows[PROFILE_ROWS];
+static char profile_labels[PROFILE_ROWS][48],edit_label[48];  /* issue 386: the install a row or edit_program names */
 static int profile_rows_count,profile_row,profile_scroll,profile_default_pad;
-static char edit_program[64],profile_name[64];
+static char edit_program[HW_INSTALL_KEY_MAX],profile_name[HW_INSTALL_KEY_MAX];
 static int profile_caret;
 static void reset_choices(void);
 static void init(void);
 
 /* overlay.ini: cursor, stretch, fpslimit, framegen; 04.26: pad (a TYPE_, -1 without a line) */
 /* dxvkmode: the execution mode the game had before DXVK 3.1.1 switched it to exclusive, -1 none */
-static struct {char name[64];int mode,stretch,fps,fg,pad,swapsticks,swapbuttons,rsmouse,dxvk,dxvkmode,scaler,resolution;char cpuid[24];} cursor_saved[CURSOR_SAVED];
+static struct {char name[HW_INSTALL_KEY_MAX];int mode,stretch,fps,fg,pad,swapsticks,swapbuttons,rsmouse,dxvk,dxvkmode,scaler,resolution;char cpuid[24];} cursor_saved[CURSOR_SAVED];
 static struct pw_cpu_profile cpu_profiles[PW_CPU_PROFILE_MAX];
 static int cpu_profile_count,cpu_profile_choice;
 static unsigned input_options; /* atomically published; no file reads in pad polling */
@@ -1839,7 +1845,7 @@ static int dxvk_choice;
 /* W303 06.36: 0 is the default runtime; the others run in exclusive mode (platform/ps4/pw_dxvk_root.inc.c) */
 enum {DXVK_VERSIONS=4};
 static const char *const dxvk_versions[DXVK_VERSIONS]={"2.7.1","3.1.1","2.7.1-async","3.1.1-async"};
-static char cursor_program[64];      /* the program cursor_mode is for, "" for none */
+static char cursor_program[HW_INSTALL_KEY_MAX]; /* the program cursor_mode is for, "" for none */
 /* LIMITE FPS for the last program opened: 0 off, 30, 60, -1 auto (pw_fps_limit.h's values). 04.18: 30 for a program
  * with no choice saved; with no program open (the desktop), off */
 enum {FPS_CHOICES=4,FPS_DEFAULT=30};
@@ -1900,10 +1906,21 @@ static int render_unavailable(void)
     return 0;
 }
 /* lock held (or init): a program's saved entry, added with mode game if add; -1 when there is none */
+/* `add` 1: a new slot with the defaults; 2 (a choice saved on the panel), for an install of a shared launcher, with the
+ * launcher's values (issue 386), except those Wine reads by the EXE's name */
 static int cursor_slot(const char *name,int add)
 {
+    char exe[64];
     for(int i=0;i<cursor_saved_count;i++) if(!strcasecmp(cursor_saved[i].name,name)) return i;
     if(!add || cursor_saved_count==CURSOR_SAVED) return -1;
+    if(add==2 && hw_install_shared_of(name,exe,sizeof(exe)))
+        for(int i=0;i<cursor_saved_count;i++) if(!strcasecmp(cursor_saved[i].name,exe)) {
+            cursor_saved[cursor_saved_count]=cursor_saved[i];
+            snprintf(cursor_saved[cursor_saved_count].name,sizeof(cursor_saved[0].name),"%s",name);
+            cursor_saved[cursor_saved_count].dxvk=0;cursor_saved[cursor_saved_count].dxvkmode=-1;
+            cursor_saved[cursor_saved_count].resolution=RESOLUTION_CURRENT;cursor_saved[cursor_saved_count].cpuid[0]=0;
+            return cursor_saved_count++;
+        }
     snprintf(cursor_saved[cursor_saved_count].name,sizeof(cursor_saved[0].name),"%s",name);
     cursor_saved[cursor_saved_count].mode=CURSOR_GAME;
     cursor_saved[cursor_saved_count].stretch=0;cursor_saved[cursor_saved_count].scaler=SCALER_NEAREST;cursor_saved[cursor_saved_count].resolution=RESOLUTION_CURRENT;
@@ -1914,6 +1931,19 @@ static int cursor_slot(const char *name,int add)
     cursor_saved[cursor_saved_count].dxvk=0;cursor_saved[cursor_saved_count].dxvkmode=-1;
     return cursor_saved_count++;
 }
+/* issue 386: a program's settings: its own slot, else, for an install of a shared launcher (<exe>@<install>), the
+ * launcher's */
+static int profile_slot(const char *name)
+{
+    char exe[64];
+    int slot=cursor_slot(name,0);
+    if(slot<0 && hw_install_shared_of(name,exe,sizeof(exe))) slot=cursor_slot(exe,0);
+    return slot;
+}
+/* issue 386: the settings Wine reads itself by the EXE's name (overlay.ini's dxvk., dxvkmode., resolution. and cpuid.
+ * lines, platform/ps4/pw_dxvk_root.inc.c, tools/build-guest-hw.py, pw_cpu_profiles.h): an install's are its
+ * launcher's, as are the renderer, EXECUTION MODE and DLL OVERRIDES (Wine's AppDefaults) */
+static int profile_exe_field(int field) {return field==IT_DXVK || field==IT_RESOLUTION || field==IT_CPUPROFILE;}
 
 static const char *str(int id)
 {
@@ -2132,7 +2162,7 @@ static int pad_default(void)
 static void pad_apply(const char *why)
 {
     const char *name=program_count?programs[program_count-1]:"";
-    int slot=name[0]?cursor_slot(name,0):-1;
+    int slot=name[0]?profile_slot(name):-1;
     int type=slot>=0 && cursor_saved[slot].pad>=0?cursor_saved[slot].pad:pad_default();
     if(type!=pad_type) write_type(type,name,why);
 }
@@ -2205,7 +2235,7 @@ void pw_hw_overlay_exit_result(const char *result)
 static int cursor_apply(const char *why)
 {
     const char *name=program_count?programs[program_count-1]:"";
-    int slot=name[0]?cursor_slot(name,0):-1,mode=slot>=0?cursor_saved[slot].mode:CURSOR_GAME;
+    int slot=name[0]?profile_slot(name):-1,mode=slot>=0?cursor_saved[slot].mode:CURSOR_GAME;
     int stretch=slot>=0 && cursor_saved[slot].stretch;  /* W266 */
     int scaler=slot>=0?cursor_saved[slot].scaler:SCALER_NEAREST;  /* ESCALADO */
     /* 04.18: a program with no choice saved runs at 30; the desktop (no program) is not limited */
@@ -2251,9 +2281,11 @@ static int profile_live(void)
     return edit_program[0] && program_count && !strcasecmp(edit_program,cursor_program)
         && !strcasecmp(edit_program,programs[program_count-1]);
 }
-static int profile_value_of(const char *exe,int field)
+static int profile_value_of(const char *name,int field)
 {
-    int slot=cursor_slot(exe,0);
+    char exe[64];
+    hw_install_exe(name,exe,sizeof(exe));
+    int slot=profile_exe_field(field)?cursor_slot(exe,0):profile_slot(name);
     if(slot<0) return field==IT_FPS?FPS_DEFAULT:field==IT_CONTROL?profile_default_pad:field==IT_RESOLUTION?RESOLUTION_CURRENT:0;
     switch(field) {
     case IT_FPS:return cursor_saved[slot].fps;
@@ -2278,7 +2310,9 @@ static int profile_store(int field,int value)
     int count=cursor_saved_count,slot;
     if(!pw_profile_allowed(edit_program)) {set_toast(str(S_PROFILE_EMPTY));return 0;}
     memcpy(previous,cursor_saved,sizeof(previous));
-    slot=cursor_slot(edit_program,1);
+    char exe[64];
+    hw_install_exe(edit_program,exe,sizeof(exe));
+    slot=profile_exe_field(field)?cursor_slot(exe,1):cursor_slot(edit_program,2);
     if(slot<0) {set_toast(str(S_T_CONFIG_NOT_SAVED));return 0;}
     switch(field) {
     case IT_FPS:cursor_saved[slot].fps=value;break;
@@ -2412,30 +2446,62 @@ static int program_background(const char *base)
 }
 static void steam_program(const char *base,int load);
 void pw_hw_overlay_program(const char *exe,int load);
+void pw_hw_overlay_program_identity(const char *exe,int load,char *identity,size_t size);
 void pw_hw_overlay_program(const char *exe,int load)
+{
+    pw_hw_overlay_program_identity(exe,load,NULL,0);
+}
+/* Return the same launch identity for the pad's queued load/clear as the overlay uses. */
+void pw_hw_overlay_program_identity(const char *exe,int load,char *identity,size_t size)
 {
     const char *base=exe;
     int changed,want,clear_cpu_profile=0;
     for(const char *at=exe;at && *at;at++) if(*at=='\\' || *at=='/') base=at+1;
+    if(identity && size) identity[0]=0;
     if(!base || !base[0]) return;
     if(program_background(base)) {
         if(pw_trace_on()) fprintf(stderr,"PWOVERLAY program %s %s: background host, profile kept\n",base,load?"start":"exit");
         return;
     }
     pthread_once(&once,init);
+    /* issue 386: an install of a shared launcher (named by its path) is its own program: <exe>@<install> */
+    char name[HW_INSTALL_KEY_MAX];
+    hw_install_key(exe,name,sizeof(name));
     pthread_mutex_lock(&lock);
+    /* Discovery can change hw_install_key while an earlier instance is still live.
+     * Match its path first; never recompute its identity on exit. */
+    int live=-1;
+    for(int i=0;i<program_count && live<0;i++)
+        if(program_launch_paths[i][0] && hw_install_same(program_launch_paths[i],exe)) live=i;
+    /* started by a relative path (or one too long to keep), which its exit's full path can't match: by its EXE */
+    for(int i=program_count-1;!load && i>=0 && live<0;i--) {
+        char started[64];
+        hw_install_exe(programs[i],started,sizeof(started));
+        if(!hw_install_absolute(program_launch_paths[i]) && !strcasecmp(started,base)) live=i;
+    }
+    if(live>=0) snprintf(name,sizeof(name),"%s",programs[live]);
+    if(identity && size) snprintf(identity,size,"%s",name);
     for(int i=0;i<program_count;i++)
-        if(!strncasecmp(programs[i],base,sizeof(programs[0])-1)) {
-            memmove(programs+i,programs+i+1,(size_t)(program_count-i-1)*sizeof(programs[0]));program_count--;break;
+        if(!strncasecmp(programs[i],name,sizeof(programs[0])-1)) {
+            memmove(programs+i,programs+i+1,(size_t)(program_count-i-1)*sizeof(programs[0]));
+            memmove(program_launch_paths+i,program_launch_paths+i+1,(size_t)(program_count-i-1)*sizeof(program_launch_paths[0]));
+            program_count--;break;
         }
     if(!load && !program_count) clear_cpu_profile=1;
     if(load) {
         int bits=0;
         for(int i=0;i<PROGRAM_BITS;i++) if(!strcasecmp(program_bits[i].name,base)) bits=program_bits[i].bits;
-        if(pw_profiles_note(&profile_history,base,bits,0) && !write_config(lang))
+        if(pw_profiles_note(&profile_history,name,bits,0) && !write_config(lang))
             fprintf(stderr,"PWOVERLAY profile history save failed errno=%d\n",errno);
-        if(program_count==PROGRAMS) {memmove(programs,programs+1,(PROGRAMS-1)*sizeof(programs[0]));program_count--;}
-        snprintf(programs[program_count++],sizeof(programs[0]),"%s",base);
+        if(program_count==PROGRAMS) {
+            memmove(programs,programs+1,(PROGRAMS-1)*sizeof(programs[0]));
+            memmove(program_launch_paths,program_launch_paths+1,(PROGRAMS-1)*sizeof(program_launch_paths[0]));
+            program_count--;
+        }
+        snprintf(programs[program_count],sizeof(programs[0]),"%s",name);
+        if(snprintf(program_launch_paths[program_count],sizeof(program_launch_paths[0]),"%s",exe)>=(int)sizeof(program_launch_paths[0]))
+            program_launch_paths[program_count][0]=0;
+        program_count++;
     }
     changed=cursor_apply(load?"start":"exit");
     changed|=busy_program_event(base,load);  /* W293 */
@@ -2601,7 +2667,7 @@ static char dll_suggest[DLL_SUGGEST][32],dll_name[32];
 static int dll_suggest_count,dll_add_row,dll_add_scroll,dll_name_caret;
 static uint64_t wine_deadline_us;
 enum {PROGRAM_PATHS=16};
-static struct {char name[64],path[260];} program_paths[PROGRAM_PATHS];
+static struct {char name[HW_INSTALL_KEY_MAX],path[260];} program_paths[PROGRAM_PATHS];
 static int program_paths_next;
 void pw_hw_overlay_program_path(const char *path);
 void pw_hw_overlay_program_path(const char *path)
@@ -2610,11 +2676,14 @@ void pw_hw_overlay_program_path(const char *path)
     int i;
     for(const char *at=path;at && *at;at++) if(*at=='\\' || *at=='/') base=at+1;
     if(!base || base==path || !base[0] || strlen(path)>=sizeof(program_paths[0].path) || strpbrk(path,"\t\n")) return;
+    char key[HW_INSTALL_KEY_MAX];
+    hw_install_key(path,key,sizeof(key));  /* issue 386: an install of a shared launcher by its key */
+    if(strlen(key)>=sizeof(program_paths[0].name)) return;
     pthread_mutex_lock(&lock);
-    for(i=0;i<PROGRAM_PATHS && strcasecmp(program_paths[i].name,base);i++) ;
+    for(i=0;i<PROGRAM_PATHS && strcasecmp(program_paths[i].name,key);i++) ;
     if(i==PROGRAM_PATHS) {
         i=program_paths_next;program_paths_next=(program_paths_next+1)%PROGRAM_PATHS;
-        snprintf(program_paths[i].name,sizeof(program_paths[i].name),"%s",base);
+        snprintf(program_paths[i].name,sizeof(program_paths[i].name),"%s",key);
     }
     snprintf(program_paths[i].path,sizeof(program_paths[i].path),"%s",path);
     pthread_mutex_unlock(&lock);
@@ -2625,9 +2694,10 @@ static const char *program_path(const char *name)
     for(int i=0;i<PROGRAM_PATHS;i++) if(program_paths[i].name[0] && !strcasecmp(program_paths[i].name,name)) return program_paths[i].path;
     return "-";
 }
-/* lock held, issue 386: the name the program's key map goes by: "<exe>@<install>" for a shared launcher started from a
- * path this session saw (native/hw_install_key.h), else the EXE's own */
-static void program_key(const char *name,char *out,size_t size)
+/* lock held, issue 386: the name the Steam client keeps the program's layout by: "<exe>@<install>" for a shared launcher
+ * started from a path this session saw (native/hw_install_key.h), else the EXE's own. The key map goes by the
+ * program's own name, as the pad loads and clears it: they differ while a program that made its EXE shared runs. */
+static void program_layout_key(const char *name,char *out,size_t size)
 {
     const char *path=program_path(name);
     if(!strcmp(path,"-")) snprintf(out,size,"%s",name);
@@ -2638,9 +2708,9 @@ static void program_key(const char *name,char *out,size_t size)
 static void install_label(const char *name,const char *key,char *out,size_t size)
 {
     char shared[HW_INSTALL_KEY_MAX],file[160],text[1024];
-    const char *at=strchr(key,'@');
     out[0]=0;
-    if(!at || !hw_install_shared_of(key,shared,sizeof(shared))) return;
+    if(!hw_install_shared_of(key,shared,sizeof(shared))) return;
+    const char *at=key+strlen(shared);
     if(!strncmp(at+1,"gog-",4) && snprintf(file,sizeof(file),"/data/orbisdesk/gog-games/%s/goggame-%s.info",at+5,at+5)<(int)sizeof(file)) {
         FILE *info=fopen(file,"r");
         size_t got=info?fread(text,1,sizeof(text)-1,info):0;
@@ -2699,7 +2769,10 @@ void pw_hw_overlay_wine_poll(char *reply,size_t size)
     pthread_mutex_lock(&lock);
     if(wine_request==WINE_NONE || wine_taken) snprintf(reply,size,"-");
     else {
-        const char *path=program_path(render_program);
+        /* issue 386: the path of the install being edited, when it is one of render_program's */
+        char exe[64];
+        hw_install_exe(edit_program,exe,sizeof(exe));
+        const char *path=program_path(!strcasecmp(exe,render_program)?edit_program:render_program);
         if(wine_request==WINE_GET) snprintf(reply,size,"get %s\t%s",render_program,path);
         else if(wine_request==WINE_MODE) snprintf(reply,size,"mode %d %s\t%s",wine_request_value,render_program,path);
         else if(dll_save_mode>=0) snprintf(reply,size,"save %s\t%s\t%s\t%d",render_program,path,dll_save_list,dll_save_mode);
@@ -2793,11 +2866,13 @@ static void dxvk_choose(void)
 {
     enum {EXCLUSIVE=3};
     int slot,current=dxvk_choice?EXCLUSIVE:-1,previous;
-    if(!render_program[0] || strcasecmp(edit_program,render_program)) {set_toast(str(S_T_WINE_NO_PROGRAM));return;}
+    char exe[64];
+    hw_install_exe(edit_program,exe,sizeof(exe));  /* issue 386: DXVK is the EXE's, as Wine reads it */
+    if(!render_program[0] || strcasecmp(exe,render_program)) {set_toast(str(S_T_WINE_NO_PROGRAM));return;}
     if(wine_request) {set_toast(str(S_WINE_WAIT));return;}
     if(!wine_known) {wine_get();set_toast(str(S_WINE_WAIT));return;}
     if(dxvk_choice==profile_value(IT_DXVK)) {view=VIEW_PANEL;return;}
-    if((slot=cursor_slot(edit_program,1))<0) {set_toast(str(S_T_CONFIG_NOT_SAVED));return;}
+    if((slot=cursor_slot(exe,1))<0) {set_toast(str(S_T_CONFIG_NOT_SAVED));return;}
     previous=cursor_saved[slot].dxvkmode;
     if(dxvk_choice && profile_value(IT_DXVK)) current=-1;   /* one alternate for another: the mode stays */
     else if(dxvk_choice) cursor_saved[slot].dxvkmode=wine_mode>=0?wine_mode:0;
@@ -3502,7 +3577,7 @@ static const char *pick_label(const char *name,char *buffer,size_t size)
     for(char *c=buffer;*c;c++) if(*c>='a' && *c<='z') *c=(char)(*c-'a'+'A');
     return buffer;
 }
-static char map_program[64];                         /* the program the screen edits, fixed while it is open */
+static char map_program[HW_INSTALL_KEY_MAX]; /* the program the screen edits, fixed while it is open */
 static char map_key[MAPS][MAP_KEY],map_saved[MAPS][MAP_KEY];  /* the pending keys, and the file's */
 static char map_base[MAP_BASE],map_base_saved[MAP_BASE];      /* the file's other lines, kept as they are */
 static int map_row,map_picking,pick_row,pick_index,map_base_full;
@@ -3513,7 +3588,7 @@ extern unsigned pw_steam_layout_app(const char *exe_windows,unsigned set) __attr
 enum {APP_DIGITS=7};
 static int steam_fetch_state;  /* 0 idle, 1 asking, 2 answered (lock held to read or change) */
 static int steam_fetch_result;
-static char steam_fetch_message[32],steam_fetch_program[64],steam_fetch_exe[520];
+static char steam_fetch_message[32],steam_fetch_program[HW_INSTALL_KEY_MAX],steam_fetch_exe[520];
 static unsigned map_steam_app;
 static int map_app_editing,map_app_digit;
 static char map_key_name[HW_INSTALL_KEY_MAX],map_label[64];  /* issue 386: the file's name, and the install's */
@@ -3636,7 +3711,7 @@ static void map_open(void)
     const char *name=edit_program;
     if(!name[0]) {set_toast(str(S_T_KM_NO_PROGRAM));fprintf(stderr,"PWOVERLAY keymap: no program open\n");return;}
     snprintf(map_program,sizeof(map_program),"%s",name);
-    program_key(map_program,map_key_name,sizeof(map_key_name));
+    snprintf(map_key_name,sizeof(map_key_name),"%s",map_program);
     install_label(map_program,map_key_name,map_label,sizeof(map_label));
     map_load();
     view=VIEW_MAPPER;map_row=0;map_picking=0;map_app_editing=0;
@@ -3707,7 +3782,9 @@ static void map_default(void)
 {
     char path[256];
     int full,found;
-    snprintf(path,sizeof(path),PADMAP_DEFAULT_DIR "/%s.ini",map_program);
+    char exe[64];
+    hw_install_exe(map_program,exe,sizeof(exe));  /* issue 386: OrbisDesk ships maps by EXE */
+    snprintf(path,sizeof(path),PADMAP_DEFAULT_DIR "/%s.ini",exe);
     found=map_read(path,map_key,map_base,&full);
     if(full) {map_base[0]=0;fprintf(stderr,"PWOVERLAY keymap: default %s too long, its other lines dropped\n",path);}
     set_toast(str(found?S_T_KM_DEFAULT:S_T_KM_NO_DEFAULT));
@@ -3733,8 +3810,8 @@ static void map_steam(int ask)
     size_t n=0;
     memset(&result,0,sizeof(result));
     /* the XInput mark is the EXE's (native/hw_pad.c), also for an install of a shared launcher */
-    for(;map_program[n] && n<sizeof(exe_lower)-1;n++) exe_lower[n]=(char)tolower((unsigned char)map_program[n]);
-    exe_lower[n]=0;
+    hw_install_exe(map_program,exe_lower,sizeof(exe_lower));
+    for(;exe_lower[n];n++) exe_lower[n]=(char)tolower((unsigned char)exe_lower[n]);
     if(exe_lower[0] && snprintf(path,sizeof(path),"%s/%s.xinput",STEAM_LAYOUT_DIR,exe_lower)<(int)sizeof(path)) {
         /* "odxinput 1"; "odxinput 0 user" once STEAM APP was set for it (steam_layouts.inc.cpp) */
         char mark[24]="";
@@ -3750,9 +3827,12 @@ static void map_steam(int ask)
                snprintf(path,sizeof(path),"%s/steam_input.vdf",folder)>=(int)sizeof(path)) continue;
         } else {
             char lower[HW_INSTALL_KEY_MAX];
-            const char *name=pass==1?map_key_name:map_program;
+            char exe[64],key[HW_INSTALL_KEY_MAX];
+            hw_install_exe(map_program,exe,sizeof(exe));
+            program_layout_key(map_program,key,sizeof(key));
+            const char *name=pass==1?key:exe;
             size_t i=0;
-            if(pass==2 && !strcasecmp(map_key_name,map_program)) continue;
+            if(pass==2 && !strcasecmp(key,exe)) continue;
             for(;name[i] && i<sizeof(lower)-1;i++) lower[i]=(char)tolower((unsigned char)name[i]);
             lower[i]=0;
             if(xinput || !lower[0] || snprintf(path,sizeof(path),"%s/%s.vdf",STEAM_LAYOUT_DIR,lower)>=(int)sizeof(path)) continue;
@@ -3898,7 +3978,8 @@ static void map_app_input(uint32_t pressed,uint32_t nav)
  * overrides are in Wine's registry: Explorer's registry worker reads them (platform/ps4/pw_overlay_registry_guest.inc.c)
  * through "<overlay-share-poll>" and "<overlay-share-result>" (native/hw_pad.c), as RENDERER's requests go. */
 enum {SHARE_IDLE,SHARE_WAITING,SHARE_READY};
-static char share_program[64],share_mode[16],share_dlls_raw[PW_SHARE_DLL_TEXT],share_snippet[2048],share_url[4096],share_path[160];
+static char share_exe[64];  /* issue 386: share_program's EXE (an install's launcher), as Wine and the report know it */
+static char share_program[HW_INSTALL_KEY_MAX],share_mode[16],share_dlls_raw[PW_SHARE_DLL_TEXT],share_snippet[2048],share_url[4096],share_path[256];
 static int share_state,share_taken,share_answered,share_render=-1,share_saved,share_qr_ok,share_qr_of_url;
 static uint64_t share_deadline_us;
 static struct pw_share share;
@@ -3908,7 +3989,9 @@ extern const char *pw_hw_app_release(void) __attribute__((weak));  /* HW_RELEASE
 /* lock held: 32 or 64 when the program's world is known, else 0 */
 static int program_bits_of(const char *name)
 {
-    for(int i=0;i<PROGRAM_BITS;i++) if(program_bits[i].name[0] && !strcasecmp(program_bits[i].name,name)) return program_bits[i].bits;
+    char exe[64];
+    hw_install_exe(name,exe,sizeof(exe));  /* issue 386: an install's EXE */
+    for(int i=0;i<PROGRAM_BITS;i++) if(program_bits[i].name[0] && !strcasecmp(program_bits[i].name,exe)) return program_bits[i].bits;
     for(int i=0;i<profile_history.count;i++) if(!strcasecmp(profile_history.rows[i].name,name)) return profile_history.rows[i].bits;
     return 0;
 }
@@ -4127,7 +4210,8 @@ static void steam_apply_spawn(unsigned long app)
 /* lock held: the STEAM tab's game for the EXE PROFILE shown (05.86) */
 static void steam_tab_refresh(void)
 {
-    const char *exe=edit_program;
+    char exe[64];
+    hw_install_exe(edit_program,exe,sizeof(exe));  /* issue 386: Steam knows an install of a shared launcher by its EXE */
     int live=steam_app && exe[0] && (steam_found_exe[0]?!strcasecmp(exe,steam_found_exe):profile_live());
     memset(&steam_tab,0,sizeof(steam_tab));
     steam_tab.now=steam_tab.rec=steam_tab.next=-1;
@@ -4191,9 +4275,9 @@ static void share_finish(void)
 {
     char text[4096],keys_path[256];
     FILE *keys;
-    int render=share_answered?share_render:render_saved>=0 && !strcasecmp(render_program,share_program)?render_saved:-1;
+    int render=share_answered?share_render:render_saved>=0 && !strcasecmp(render_program,share_exe)?render_saved:-1;
     memset(&share,0,sizeof(share));
-    snprintf(share.exe,sizeof(share.exe),"%s",share_program);
+    snprintf(share.exe,sizeof(share.exe),"%s",share_exe);
     share.bits=program_bits_of(share_program);
     if(share_answered) {
         snprintf(share.mode,sizeof(share.mode),"%s",share_mode);
@@ -4211,7 +4295,7 @@ static void share_finish(void)
     share.rsmouse=profile_value_of(share_program,IT_MOUSE);
     /* issue 386: the install's own map, else the launcher's */
     char keys_key[HW_INSTALL_KEY_MAX],keys_shared[HW_INSTALL_KEY_MAX];
-    program_key(share_program,keys_key,sizeof(keys_key));
+    snprintf(keys_key,sizeof(keys_key),"%s",share_program);
     snprintf(keys_path,sizeof(keys_path),PADMAP_DIR "/%s.ini",keys_key);
     keys=fopen(keys_path,"r");
     if(!keys && hw_install_shared_of(keys_key,keys_shared,sizeof(keys_shared))) {
@@ -4241,6 +4325,7 @@ static void share_open(void)
 {
     if(!pw_profile_allowed(edit_program)) {set_toast(str(S_PROFILE_EMPTY));return;}
     snprintf(share_program,sizeof(share_program),"%s",edit_program);
+    hw_install_exe(share_program,share_exe,sizeof(share_exe));
     share_state=SHARE_WAITING;share_taken=share_answered=0;share_render=-1;share_mode[0]=share_dlls_raw[0]=0;
     share_deadline_us=sceKernelGetProcessTime()+RENDER_ANSWER_US;
     view=VIEW_SHARE;
@@ -4254,7 +4339,7 @@ void pw_hw_overlay_share_poll(char *reply,size_t size)
     pthread_mutex_lock(&lock);
     if(share_state!=SHARE_WAITING || share_taken) snprintf(reply,size,"-");
     else {
-        snprintf(reply,size,"get %s",share_program);
+        snprintf(reply,size,"get %s",share_exe);
         share_taken=1;share_deadline_us=sceKernelGetProcessTime()+RENDER_ANSWER_US;
     }
     pthread_mutex_unlock(&lock);
@@ -4271,7 +4356,7 @@ void pw_hw_overlay_share_result(const char *result)
         fprintf(stderr,"PWOVERLAY share result unreadable\n");return;
     }
     pthread_mutex_lock(&lock);
-    if(share_state!=SHARE_WAITING || !share_taken || strcasecmp(exe,share_program)) {
+    if(share_state!=SHARE_WAITING || !share_taken || strcasecmp(exe,share_exe)) {
         fprintf(stderr,"PWOVERLAY share result for %s ignored: not the request waiting\n",exe);
         pthread_mutex_unlock(&lock);return;
     }
@@ -4990,12 +5075,16 @@ static void draw_panel(const struct surface *s,int alone,int hud)
     y=54;
     {
         char line[64];
-        const char *name=edit_program[0]?edit_program:str(S_PROFILE_EMPTY);
+        char shown[64];
+        hw_install_exe(edit_program,shown,sizeof(shown));  /* issue 386: an install's EXE, and the install below */
+        const char *name=edit_program[0]?shown:str(S_PROFILE_EMPTY);
         if(focus==FOCUS_PROFILE) fill(s,cx,y,cw,62,C_SELECTED);
         text(s,cx+8,y+4,str(S_PROFILE_TITLE),C_DIM,1);
         snprintf(line,sizeof(line),"%.32s%s",name,strlen(name)>32?"...":"");
         text(s,cx+8,y+19,line,C_TEXT,2);
-        text(s,cx+8,y+43,profile_running(edit_program)?str(S_PROFILE_RUNNING):str(S_PROFILE_CLOSED),C_DIM,1);
+        snprintf(line,sizeof(line),"%s%s%.30s",profile_running(edit_program)?str(S_PROFILE_RUNNING):str(S_PROFILE_CLOSED),
+                 edit_program[0] && edit_label[0]?"  ":"",edit_program[0]?edit_label:"");
+        text(s,cx+8,y+43,line,C_DIM,1);
         text(s,cx+cw-20,y+20,">",C_EDGE,2);
         y+=66;
     }
@@ -5400,7 +5489,9 @@ static void draw_mapper(const struct surface *s)
     fill(s,0,0,s->width,s->height,C_PANEL);
     text(s,40,18,str(S_ITEM_KEYMAP),C_TEXT,3);
     /* issue 386: and the install, for a shared launcher (DOSBox.exe (Duke Nukem 3D)) */
-    snprintf(line,sizeof(line),"%s %s%s%s%s",str(S_CURSOR_PROGRAM),map_program,map_label[0]?" (":"",map_label,map_label[0]?")":"");
+    char map_exe_name[64];
+    hw_install_exe(map_program,map_exe_name,sizeof(map_exe_name));
+    snprintf(line,sizeof(line),"%s %s%s%s%s",str(S_CURSOR_PROGRAM),map_exe_name,map_label[0]?" (":"",map_label,map_label[0]?")":"");
     text(s,right-text_width(line,2),24,line,C_DIM,2);
     fill(s,40,56,s->width-80,1,C_ITEM);
     fill(s,LIST_X-20,64,1,FOOT-72,C_ITEM);

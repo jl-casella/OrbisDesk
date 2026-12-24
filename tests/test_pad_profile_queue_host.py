@@ -42,12 +42,13 @@ with tempfile.TemporaryDirectory() as tmp:
 #include <stdio.h>
 #include <string.h>
 #include <strings.h>
-static char profile_name[96];
-static char applied[16][96];static int applied_count,resets;
+#include "hw_install_key.h"
+static char profile_name[HW_INSTALL_KEY_MAX];
+static char applied[16][HW_INSTALL_KEY_MAX];static int applied_count,resets;
 static void profile_reset(uint32_t *previous){(void)previous;profile_name[0]=0;resets++;}
 static void profile_restore_caps(void){}
 static void pw_hw_pad_profile(const char *exe){snprintf(profile_name,sizeof(profile_name),"%s",exe);
- snprintf(applied[applied_count++],96,"%s",exe);}
+ snprintf(applied[applied_count++],sizeof(applied[0]),"%s",exe);}
 ''' + queue + "static void profile_apply_one(uint32_t *previous,const char *name,int kind);\n" + \
         function("profile_apply_request") + apply_one + r'''
 static void request(const char *name,int kind){pthread_mutex_lock(&profile_request_lock);profile_request_add(name,kind);
@@ -71,6 +72,13 @@ int main(void){
  /* KEY MAPPING's reload (kind 3) goes through the same queue */
  request("DOSBox.exe",2);request("DOSBox.exe",3);applied_count=0;profile_apply_request(&previous);
  assert(applied_count==1 && !strcmp(profile_name,"DOSBox.exe"));
+ /* The queue must retain full install identities, including names beyond the old 96-byte storage. */
+ char long_key[HW_INSTALL_KEY_MAX];memset(long_key,'a',100);memcpy(long_key,"Game.exe@",9);long_key[100]=0;
+ FILE *long_file;char path[512];snprintf(path,sizeof(path),"DIR/%s.ini",long_key);
+ long_file=fopen(path,"w");assert(long_file);fputs("options = escape\n",long_file);fclose(long_file);
+ request(long_key,1);profile_apply_request(&previous);assert(!strcmp(profile_name,long_key));
+ request("Game.exe",2);profile_apply_request(&previous);assert(!strcmp(profile_name,long_key));
+ request(long_key,2);profile_apply_request(&previous);assert(!profile_name[0]);
  puts("PASS: pad profile requests queue in order: a launcher's exit no longer drops its game's load; a full queue keeps the latest");
  return 0;
 }
@@ -79,5 +87,5 @@ int main(void){
     c_file.write_text(code)
     binary = directory / "queue"
     subprocess.run(["cc", "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined", str(c_file),
-                    "-lpthread", "-o", str(binary)], check=True)
+                    '-I'+str(root/'native'), "-lpthread", "-o", str(binary)], check=True)
     subprocess.run([str(binary)], check=True, timeout=10)
