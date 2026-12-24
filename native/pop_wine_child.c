@@ -698,8 +698,38 @@ ssize_t __wrap_write(int fd, const void *buffer, size_t size){
     return result;
 }
 
+/* 07.36 (07.35 run-0886: SocialClubHelper.exe, three starts on GTA IV's second launch, each vanished about 2 s
+ * after its renderer opened its cache, at the first descriptor >= 128: no exception, no PWEXIT, no abort trace, as
+ * if the kernel ended it): for the first 2 minutes, every 500 ms, the flexible and direct memory left and the
+ * highest open descriptor, logged when one moved (16 MiB, or any descriptor change), so the last line before a
+ * process disappears shows what was running out. Symbols by assembler name: no SDK header declares them here. */
+extern int pw_child_flexible_left(size_t *) __asm__("sceKernelAvailableFlexibleMemorySize");
+extern size_t pw_child_direct_size(void) __asm__("sceKernelGetDirectMemorySize");
+extern int32_t pw_child_direct_left(off_t, off_t, size_t, off_t *, size_t *) __asm__("sceKernelAvailableDirectMemorySize");
+static void child_resources(unsigned tick){
+    static size_t last_flexible = (size_t)-1, last_direct = (size_t)-1;
+    static int last_high = -2;
+    size_t flexible = 0, direct = 0;
+    off_t found = 0, total = (off_t)pw_child_direct_size();
+    int flex_rc = pw_child_flexible_left(&flexible), direct_rc = total > 0 ? pw_child_direct_left(0, total, 0, &found, &direct) : -1;
+    int high = -1, open_fds = 0;
+    for(int fd = 0; fd < 1024; fd++) if(fcntl(fd, F_GETFD) != -1){ high = fd; open_fds++; }
+    if(tick > 4 && high == last_high &&
+       (flexible > last_flexible ? flexible - last_flexible : last_flexible - flexible) < (16u << 20) &&
+       (direct > last_direct ? direct - last_direct : last_direct - direct) < (16u << 20)) return;
+    last_flexible = flexible; last_direct = direct; last_high = high;
+    clog("{\"build\":\"P036\",\"event\":\"resources\",\"tick\":%u,\"flexible_left_mib\":%zu,\"flex_rc\":%d,"
+         "\"direct_free_mib\":%zu,\"direct_rc\":%d,\"fds\":%d,\"highest_fd\":%d}",
+         tick, flexible >> 20, flex_rc, direct >> 20, direct_rc, open_fds, high);
+    fsync(child_log);
+}
+
 static void *child_heartbeat(void *arg){
     (void)arg;
+    for(unsigned tick = 1; tick <= 240; tick++){
+        child_resources(tick);
+        usleep(500000);
+    }
     for(unsigned beat = 1;; beat++){
         usleep(2000000);
         unsigned active = __atomic_load_n(&writes_active, __ATOMIC_RELAXED);

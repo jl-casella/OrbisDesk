@@ -159,14 +159,76 @@ void * WINAPI pw_native_prepare_simulate(void)
 '''),
     ('        NtTerminateProcess(GetCurrentProcess(), status);\n        RtlRaiseStatus(status);\n',
      '        pw_end_after_failure(status);\n        RtlRaiseStatus(status);\n'),
+    # OrbisDesk B1: the custom 32-bit world launch can allocate/reset the guest TEB after wow64.dll's
+    # process_init. Set the syscall gate at the last point before entering native 32-bit execution.
+    ('''    return (void *)(ULONG_PTR)params.state;
+}''',
+     '''    {
+        TEB *teb = NtCurrentTeb();
+        if (teb->WowTebOffset)
+        {
+            TEB32 *guest_teb = (TEB32 *)((char *)teb + teb->WowTebOffset);
+            ULONG previous = guest_teb->WOW32Reserved;
+            ULONG gate = PtrToUlong( &((struct thunk_opcodes *)code_buffer)->syscall_thunk );
+            static LONG logged;
+
+            guest_teb->WOW32Reserved = gate;
+            if (InterlockedIncrement( &logged ) <= 8)
+                WINE_MESSAGE( "PWNATIVE world_gate_ready tid=%lu teb=%p gate=%08lx previous=%08lx\\n",
+                              HandleToULong( teb->ClientId.UniqueThread ), guest_teb, gate, previous );
+        }
+    }
+    return (void *)(ULONG_PTR)params.state;
+}
+
+void WINAPI pw_native_set_world_syscall_gate(void)
+{
+    TEB *teb = NtCurrentTeb();
+    if (teb->WowTebOffset)
+    {
+        TEB32 *guest_teb = (TEB32 *)((char *)teb + teb->WowTebOffset);
+        ULONG previous = guest_teb->WOW32Reserved;
+        ULONG gate = PtrToUlong( &((struct thunk_opcodes *)code_buffer)->syscall_thunk );
+        static LONG logged;
+        if (previous != gate)
+        {
+            guest_teb->WOW32Reserved = gate;
+            if (InterlockedIncrement( &logged ) <= 8)
+                WINE_MESSAGE( "PWNATIVE world_gate_repaired tid=%lu teb=%p gate=%08lx previous=%08lx\\n",
+                              HandleToULong( teb->ClientId.UniqueThread ), guest_teb, gate, previous );
+        }
+    }
+}
+
+/* OrbisDesk GTA IV diagnostics: capture a bounded startup window from the
+ * native WoW64 service bridge, then keep reporting failures. */
+void WINAPI pw_native_trace_world_syscall( ULONG service, ULONG guest_eip, const ULONG *stack )
+{
+    static LONG logged;
+    LONG n;
+    n = InterlockedIncrement( &logged );
+    if (n <= 96)
+        WINE_MESSAGE( "PWNATIVE world_syscall n=%ld service=%#lx eip=%08lx stack=%08lx,%08lx,%08lx,%08lx system_call=%lu\\n",
+                      n, service, guest_eip, stack[0], stack[1], stack[2], stack[3],
+                      *(volatile ULONG *)(ULONG_PTR)0x7ffe0308 );
+}
+
+void WINAPI pw_native_trace_world_syscall_result( ULONG service, NTSTATUS status, ULONG guest_eip )
+{
+    static LONG logged;
+    if (status >= 0) return;
+    if (InterlockedIncrement( &logged ) <= 96)
+        WINE_MESSAGE( "PWNATIVE world_syscall_failed service=%#lx status=%#lx eip=%08lx\\n",
+                      service, status, guest_eip );
+}'''),
     # NFS MW (06.26): a 32-bit thread's first x87/SSE state was the FXSAVE of whatever the 64-bit side had left
     # in this thread (W262 "first state"), sticky exception flags included; NFS MW then unmasks exceptions with
     # _controlfp and its next x87 instruction traps on a stale invalid-operation flag. Windows starts a thread
     # with a clean x87/SSE state (FCW 0x27f, FSW 0, empty stack, MXCSR 0x1f80), as Wine's initial context says.
     # Only the thread's first BTCpuSimulate: re-entries (after an exception, for callbacks) keep the live state.
     # The marker is the last dword of cpu->Context.ExtendedRegisters, which Wine leaves alone for this thread.
-    ('                   "movl %eax,0xc8(%r13)\\n\\t"   /* context->SegSs */\n                   "jmp syscall_32to64_return\\n" )\n',
-     '                   "movl %eax,0xc8(%r13)\\n\\t"   /* context->SegSs */\n'
+    ('                   "movl ss32_sel(%rip),%eax\\n\\t"\n                   "movl %eax,0xc8(%r13)\\n\\t"   /* context->SegSs */\n                   "jmp syscall_32to64_return\\n" )\n',
+     '                   "movl ss32_sel(%rip),%eax\\n\\t"\n                   "movl %eax,0xc8(%r13)\\n\\t"   /* context->SegSs */\n'
      '                   "btsl $0,0x2c8(%r13)\\n\\t"    /* OrbisDesk: this thread\'s first simulate? */\n'
      '                   "jc 1f\\n\\t"\n'
      '                   "movw $0x27f,0x30(%rsp)\\n\\t" /* FCW */\n'
@@ -176,7 +238,11 @@ void * WINAPI pw_native_prepare_simulate(void)
      '                   "movq $0,0x38(%rsp)\\n\\t"     /* FIP */\n'
      '                   "movq $0,0x40(%rsp)\\n\\t"     /* FDP */\n'
      '                   "movl $0x1f80,0x48(%rsp)\\n"   /* MXCSR */\n'
-     '                   "1:\\tjmp syscall_32to64_return\\n" )\n'),
+     '                   "1:\\n\\t"'
+     '                   "subq $0x20,%rsp\\n\\t"\n'
+     '                   "call " __ASM_NAME("pw_native_set_world_syscall_gate") "\\n\\t"\n'
+     '                   "addq $0x20,%rsp\\n\\t"\n'
+     '                   "jmp syscall_32to64_return\\n" )\n'),
     # W262 (W261: NFS Underground 2 and Most Wanted unmask x87 exceptions; a pending one fired at an FWAIT in musl's
     # malloc, in 64-bit code, c0000090 that nothing could dispatch): the guest's x87/SSE state is saved at each
     # 32->64 transition and restored at each 64->32 one; the 64-bit side runs with this thread's own control words.
@@ -330,6 +396,20 @@ adaptations.append(adapt(WINE/'dlls/wow64/syscall.c',syscall_c,[
     else pBTCpuProcessInit();
 
     module = (HMODULE)(ULONG_PTR)pLdrSystemDllInitBlock->ntdll_handle;'''),
+    ('''    *p__wine_syscall_dispatcher = PtrToUlong( pBTCpuGetBopCode() );
+    *p__wine_unix_call_dispatcher = PtrToUlong( p__wine_get_unix_opcode() );''',
+     '''    *p__wine_syscall_dispatcher = PtrToUlong( pBTCpuGetBopCode() );
+    *p__wine_unix_call_dispatcher = PtrToUlong( p__wine_get_unix_opcode() );
+    /* OrbisDesk B1 launches its first 32-bit world thread directly instead of through
+     * Wow64LdrpInitialize(), so Wine's thread_init() never fills this syscall gate. Keep
+     * the custom world thread's TEB in sync with ntdll's dispatcher before guest code runs. */
+    if (pw_wow64_world)
+    {
+        NtCurrentTeb32()->WOW32Reserved = *p__wine_syscall_dispatcher;
+        ERR( "PWWOW world_gate_init thread=%04lx teb32=%p dispatcher=%08lx wow32=%08lx\\n",
+             HandleToULong( NtCurrentTeb()->ClientId.UniqueThread ), NtCurrentTeb32(),
+             *p__wine_syscall_dispatcher, NtCurrentTeb32()->WOW32Reserved );
+    }'''),
     ('#undef GET_PTR\n','#undef GET_CPU_PTRS\n#undef GET_PTR\n'),
     # B1 (pe32-en-explorer-plan.md P4): 32-bit threads of a 64-bit process (explorer's 32-bit guests).
     # The process's machine is AMD64 there, so the emulated one is i386 for a WoW64 thread; a failure
@@ -391,6 +471,20 @@ static void pw_wow64_fatal( NTSTATUS status )
         if (pw_traced())  /* alpha-1 */
             ERR( "PWWOW wow64 thread_init thread=%04lx\\n", HandleToULong( NtCurrentTeb()->ClientId.UniqueThread ) );  /* W236 */
     }'''),
+    ('''    if (pBTCpuThreadInit) pBTCpuThreadInit();
+''','''    if (pBTCpuThreadInit) pBTCpuThreadInit();
+    if (pw_wow64_world)
+        ERR( "PWWOW syscall_thunk_after_cpu_init thread=%04lx teb32=%p stored=%#lx bop=%p\\n",
+             GetCurrentThreadId(), NtCurrentTeb32(), NtCurrentTeb32()->WOW32Reserved, pBTCpuGetBopCode() );
+'''),
+    ('''    thread_init();
+    cpu_simulate();
+''','''    thread_init();
+    if (pw_wow64_world)
+        ERR( "PWWOW syscall_thunk_before_guest thread=%04lx teb32=%p stored=%#lx bop=%p\\n",
+             GetCurrentThreadId(), NtCurrentTeb32(), NtCurrentTeb32()->WOW32Reserved, pBTCpuGetBopCode() );
+    cpu_simulate();
+'''),
     # W236 (W235 run-0003.log: 207 nested c0000005 at wow64+0x11ACD): an exception whose 32-bit context has no
     # stack (esp 0) cannot reach 32-bit code; in the world it ends that thread instead of faulting again.
     ('''void WINAPI Wow64PassExceptionToGuest( EXCEPTION_POINTERS *ptrs )
@@ -631,7 +725,14 @@ static void pw_wait_note( UINT num, const UINT *args, LONGLONG took, NTSTATUS st
  */'''),
     ('''    status = wow64_syscall( args, table->ServiceTable[id] );
     free_temp_data();
-    return status;''','''    /* alpha-1: two clock reads around every 32-bit system call, for W272's wait lines: traces only */
+    return status;''','''    /* GTA IV (run-0815, run-0828): in the 32-bit world the calling thread's TEB32->WOW32Reserved (the
+     * syscall gate its next system call jumps through) read 0 after some system calls. Say which call
+     * changed the gate, Self or Peb of this thread's TEB32, and put a cleared gate back. */
+    TEB32 *pw_teb32 = pw_wow64_world ? NtCurrentTeb32() : NULL;
+    ULONG pw_gate = pw_teb32 ? pw_teb32->WOW32Reserved : 0;
+    ULONG pw_self = pw_teb32 ? pw_teb32->Tib.Self : 0, pw_peb = pw_teb32 ? pw_teb32->Peb : 0;
+
+    /* alpha-1: two clock reads around every 32-bit system call, for W272's wait lines: traces only */
     if (!pw_traced()) status = wow64_syscall( args, table->ServiceTable[id] );
     else
     {
@@ -642,6 +743,18 @@ static void pw_wait_note( UINT num, const UINT *args, LONGLONG took, NTSTATUS st
         NtQueryPerformanceCounter( &pw_end, NULL );
         if (pw_end.QuadPart - pw_start.QuadPart > 1000000)
             pw_wait_note( num, args, pw_end.QuadPart - pw_start.QuadPart, status );
+    }
+    if (pw_teb32 && (pw_teb32->WOW32Reserved != pw_gate || pw_teb32->Tib.Self != pw_self || pw_teb32->Peb != pw_peb))
+    {
+        static LONG pw_gate_logged;
+
+        if (InterlockedIncrement( &pw_gate_logged ) <= 64)
+            ERR( "PWWOW teb32_changed thread=%04lx syscall=%#x status=%#lx args=%x,%x,%x,%x teb32=%p "
+                 "gate %#lx->%#lx self %#lx->%#lx peb %#lx->%#lx\\n",
+                 HandleToULong( NtCurrentTeb()->ClientId.UniqueThread ), num, status, args[0], args[1], args[2],
+                 args[3], pw_teb32, pw_gate, pw_teb32->WOW32Reserved, pw_self, pw_teb32->Tib.Self, pw_peb,
+                 pw_teb32->Peb );
+        if (pw_gate && !pw_teb32->WOW32Reserved) pw_teb32->WOW32Reserved = pw_gate;
     }
     free_temp_data();
     return status;'''),
@@ -735,8 +848,138 @@ adaptations.append(adapt(WINE/'dlls/wow64/sync.c',sync_c,[
      '    NTSTATUS status;\n\n'
      '    if (pw_wow64_yield( &status )) return status;\n'
      '    return NtYieldExecution();')]))
+# OrbisDesk 07.19 (07.18 winhttp_probe3: select() -> WSAEINVAL in the 32-bit world): wow64's file.c
+file_c=work/'src/file.c'
+afd_poll='''/* OrbisDesk 07.19: wineserver reads IOCTL_AFD_POLL in the layout of the process's machine (server/sock.c). In a
+ * 64-bit process with 32-bit guests (pw_wow64_world) that is the 64-bit layout, while 32-bit ws2_32 sends the 32-bit
+ * one: every select() and WSAPoll() failed with WSAEINVAL (07.18: WinHTTP's connect, error 12029, so the Rockstar
+ * helper could not sign in). The request goes over in the 64-bit layout and the result comes back in the 32-bit one.
+ * Only for calls without an APC; the wait for a pending poll happens here, as ws2_32's own select() waits. */
+extern BOOL pw_wow64_world;  /* OrbisDesk B1, syscall.c */
+#define PW_IOCTL_AFD_POLL CTL_CODE(FILE_DEVICE_BEEP, 0x809, METHOD_BUFFERED, FILE_ANY_ACCESS)
+#include <pshpack4.h>
+struct pw_afd_poll32 { LONGLONG timeout; ULONG count; BOOLEAN exclusive; BOOLEAN padding[3];
+                       struct { ULONG socket; int flags; int status; } sockets[1]; };
+struct pw_afd_poll64 { LONGLONG timeout; ULONG count; BOOLEAN exclusive; BOOLEAN padding[3];
+                       struct { ULONGLONG socket; int flags; int status; } sockets[1]; };
+#include <poppack.h>
+
+static BOOL pw_afd_poll32( HANDLE handle, HANDLE event, IO_STATUS_BLOCK32 *io32, const void *in_buf, ULONG in_len,
+                           void *out_buf, ULONG out_len, NTSTATUS *ret )
+{
+    const struct pw_afd_poll32 *in32 = in_buf;
+    struct pw_afd_poll32 *out32 = out_buf;
+    struct pw_afd_poll64 *params;
+    IO_STATUS_BLOCK io;
+    IO_STATUS_BLOCK32 done32;
+    HANDLE wait;
+    ULONG count, size, i;
+    NTSTATUS status;
+
+    if (!in32 || in_len < offsetof( struct pw_afd_poll32, sockets[0] )) return FALSE;
+    count = in32->count;
+    if (count > 0x10000 || in_len < offsetof( struct pw_afd_poll32, sockets[count] )) return FALSE;
+    size = offsetof( struct pw_afd_poll64, sockets[count] );
+    if (!(params = RtlAllocateHeap( GetProcessHeap(), HEAP_ZERO_MEMORY, max( size, sizeof(*params) ) )))
+    {
+        *ret = STATUS_NO_MEMORY;
+        return TRUE;
+    }
+    params->timeout = in32->timeout;
+    params->count = count;
+    params->exclusive = in32->exclusive;
+    for (i = 0; i < count; i++)
+    {
+        params->sockets[i].socket = in32->sockets[i].socket;
+        params->sockets[i].flags = in32->sockets[i].flags;
+        params->sockets[i].status = in32->sockets[i].status;
+    }
+    if ((status = NtCreateEvent( &wait, EVENT_ALL_ACCESS, NULL, NotificationEvent, FALSE )))
+    {
+        RtlFreeHeap( GetProcessHeap(), 0, params );
+        *ret = status;
+        return TRUE;
+    }
+    /* 07.33 (07.32 run-0880: GTA IV's Social Club waited in select() for its connect to Rockstar and the thread died on
+     * a write to 0x107, "fault in a fault handler" in set_async_iosb): in a WoW64 call ntdll completes a pending request
+     * through io.Pointer, as a 32-bit status block (iosb_32to64), and io.Pointer shares its union with io.Status, which
+     * held STATUS_PENDING (0x103). It points at a status block of ours; a request done at once fills io itself.
+     * 07.34 (07.33: the headless Steam host, 32-bit steam.exe in its own process, exited before sign-in on every
+     * start): outside a WoW64 call ntdll completes into io itself, as a 64-bit block, and done32 stays pending;
+     * the result is read from whichever block was written. */
+    done32.Status = STATUS_PENDING;
+    done32.Information = 0;
+    io.Pointer = &done32;
+    io.Information = 0;
+    status = NtDeviceIoControlFile( handle, wait, NULL, NULL, &io, PW_IOCTL_AFD_POLL, params, size, params, size );
+    if (status == STATUS_PENDING)
+    {
+        NtWaitForSingleObject( wait, FALSE, NULL );
+        if (done32.Status != STATUS_PENDING)
+        {
+            status = done32.Status;
+            io.Information = done32.Information;
+        }
+        else status = io.Status;
+    }
+    NtClose( wait );
+    if (!status)
+    {
+        count = params->count;
+        if (!out32 || count > 0x10000 || out_len < offsetof( struct pw_afd_poll32, sockets[count] ))
+            status = STATUS_BUFFER_TOO_SMALL;
+        else
+        {
+            out32->timeout = params->timeout;
+            out32->count = count;
+            out32->exclusive = params->exclusive;
+            for (i = 0; i < count; i++)
+            {
+                out32->sockets[i].socket = (ULONG)params->sockets[i].socket;
+                out32->sockets[i].flags = params->sockets[i].flags;
+                out32->sockets[i].status = params->sockets[i].status;
+            }
+            io.Information = offsetof( struct pw_afd_poll32, sockets[count] );
+        }
+    }
+    {
+        /* 07.20 (07.19: the WinHTTP probe hung in WinHttpSendRequest, the Rockstar helper still had no ticket) */
+        static LONG logged;
+        if (status || InterlockedIncrement( &logged ) <= 40)
+            ERR( "PWAFD poll32 thread=%04lx sockets=%lu timeout=%s exclusive=%u -> status=%#lx signaled=%lu\\n",
+                 HandleToULong( NtCurrentTeb()->ClientId.UniqueThread ), in32->count,
+                 wine_dbgstr_longlong( in32->timeout ), in32->exclusive, status, status ? 0 : params->count );
+    }
+    RtlFreeHeap( GetProcessHeap(), 0, params );
+    io.Status = status;
+    if (io32) put_iosb( io32, &io );
+    if (event) NtSetEvent( event, NULL );
+    *ret = status;
+    return TRUE;
+}
+
+
+/**********************************************************************
+ *           wow64_NtDeviceIoControlFile
+ */'''
+adaptations.append(adapt(WINE/'dlls/wow64/file.c',file_c,[
+    ('''/**********************************************************************
+ *           wow64_NtDeviceIoControlFile
+ */''',afd_poll),
+    ('''    IO_STATUS_BLOCK io;
+    NTSTATUS status;
+
+    status = NtDeviceIoControlFile( handle, event, apc_32to64( apc ), apc_param_32to64( apc, apc_param ),''',
+     '''    IO_STATUS_BLOCK io;
+    NTSTATUS status;
+
+    if (pw_wow64_world && code == PW_IOCTL_AFD_POLL && !apc &&
+        pw_afd_poll32( handle, event, io32, in_buf, in_len, out_buf, out_len, &status ))
+        return status;
+    status = NtDeviceIoControlFile( handle, event, apc_32to64( apc ), apc_param_32to64( apc, apc_param ),''')]))
 recipe=subprocess.check_output(['make','-n','-W','../../source/dlls/wow64/syscall.c','-W','../../source/dlls/wow64/process.c',
                                 '-W','../../source/dlls/wow64/sync.c',
+                                '-W','../../source/dlls/wow64/file.c',
                                 '-W','../../source/dlls/wow64/system.c',
                                 'dlls/wow64/x86_64-windows/wow64.dll'],
                                cwd=HOST,text=True).replace('\\\n',' ').splitlines()
@@ -753,6 +996,9 @@ run([str(work/'pe/system.o') if arg=='dlls/wow64/x86_64-windows/system.o' else
 sync_line=next(line for line in recipe if 'dlls/wow64/x86_64-windows/sync.o' in line and ' -c ' in line)
 run([str(work/'pe/sync.o') if arg=='dlls/wow64/x86_64-windows/sync.o' else
      str(sync_c) if arg.endswith('dlls/wow64/sync.c') else arg for arg in shlex.split(sync_line)],cwd=HOST)
+file_line=next(line for line in recipe if 'dlls/wow64/x86_64-windows/file.o' in line and ' -c ' in line)
+run([str(work/'pe/file.o') if arg=='dlls/wow64/x86_64-windows/file.o' else
+     str(file_c) if arg.endswith('dlls/wow64/file.c') else arg for arg in shlex.split(file_line)],cwd=HOST)
 link_line=next(line for line in recipe if 'winegcc' in line and 'wow64.dll' in line)
 wow64=out/'x86_64-windows/wow64.dll'
 link_args=[str(wow64) if arg=='dlls/wow64/x86_64-windows/wow64.dll' else
@@ -760,6 +1006,7 @@ link_args=[str(wow64) if arg=='dlls/wow64/x86_64-windows/wow64.dll' else
            str(work/'pe/process.o') if arg=='dlls/wow64/x86_64-windows/process.o' else
            str(work/'pe/system.o') if arg=='dlls/wow64/x86_64-windows/system.o' else arg for arg in shlex.split(link_line)]
 link_args=[str(work/'pe/sync.o') if arg=='dlls/wow64/x86_64-windows/sync.o' else arg for arg in link_args]
+link_args=[str(work/'pe/file.o') if arg=='dlls/wow64/x86_64-windows/file.o' else arg for arg in link_args]
 run(link_args,cwd=HOST)
 
 # B1 (pe32-en-explorer-plan.md P4): wow64win.dll leaves the 64-bit PEB's callback table to 64-bit user32 in a

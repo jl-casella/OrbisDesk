@@ -1713,6 +1713,14 @@ UNIXLIB_STEMS={n.lower() for n in re.findall(r'\{"([A-Za-z0-9_]+)\.so"',(ROOT/'p
 if 'win32u' not in UNIXLIB_STEMS: raise SystemExit('pw_wine_unixlibs.c: no static Unix library table')
 def keep_library_copy(name):
     name=name.lower();return name in KEEP_LIBRARY_COPY or name.rsplit('.',1)[0] in UNIXLIB_STEMS
+# 07.29 (07.28 run-0875): no stage put a 32-bit secur32.dll in the i386 builtin folder, so a 32-bit program loaded
+# the syswow64 copy, which Wine gives no Unix side ("SECUR32_initSchannelSP no schannel support"). GTA IV's 32-bit
+# Social Club could not sign in over HTTPS, and saving needs that sign-in. From the builtin folder the static Unix
+# table above links it to the mbedTLS Schannel (platform/ps4/pw_schannel_mbedtls.c) through its WoW64 thunks.
+for name in ('secur32.dll',):
+    twin=prefix/'drive_c/windows/syswow64'/name;target=data/'wine/lib/wine/i386-windows'/name
+    if not twin.is_file() or b'Wine builtin DLL' not in twin.read_bytes():raise SystemExit('syswow64/'+name+': no Wine builtin')
+    if not target.is_file():shutil.copyfile(twin,target)
 library_copies_removed=[]
 for arch,windows in (('x86_64-windows','system32'),('i386-windows','syswow64')):
     for module in sorted((data/'wine/lib/wine'/arch).iterdir()):
@@ -1807,6 +1815,16 @@ for path in vcrt_files:
     vcrt_list+='%s %d %s\n'%(hashlib.sha256(body).hexdigest(),len(body),vcrt_fallback_path(path)[len(VCRT_FALLBACK_DIR):])
 (data/VCRT_FALLBACK_LIST).write_text(vcrt_list,encoding='utf-8',newline='\n')
 print(json.dumps({'vcrt_fallback_files':len(vcrt_files),'vcrt_fallback_mb':round(sum((data/p).stat().st_size for p in vcrt_files)/2**20,1)}))
+# W303: custom WoW64 provider modules are staged early so their exports and builtins can
+# participate in the later prefix setup. Re-stage them immediately before inventory as
+# later Wine closure staging can otherwise leave an older copy in the runtime pack.
+for e in native_cpu['modules'].values():
+    source=ROOT/'out/wow64native-ps4'/e['path']
+    for target in (data/'wine/lib/wine/x86_64-windows'/source.name,
+                   prefix/'drive_c/windows/system32'/source.name):
+        copy_verified(source,target,e['sha256'])
+        if sha(target)!=e['sha256']:
+            raise SystemExit('Final WoW64 provider staging mismatch: '+str(target))
 # The runtime's inventory (also the manifest's, below) and what the console must drop
 runtime_directories=[p.relative_to(data).as_posix() for p in sorted(data.rglob('*')) if p.is_dir()]
 runtime_files={p.relative_to(data).as_posix():{'sha256':sha(p),'bytes':p.stat().st_size} for p in sorted(data.rglob('*')) if p.is_file()}
