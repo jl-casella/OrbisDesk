@@ -75,6 +75,8 @@ jobs:
           python3 tests/test_steam_valve_host_host.py
           python3 tests/test_orbis_stat_fix_host.py
           python3 tests/test_steamstub_launch_mode_host.py
+          python3 tools/restore-dependencies.py --fetch --only playden-ps5
+          python3 tests/test_steam_release_update_host.py
   host:
     runs-on: ubuntu-22.04
     timeout-minutes: 10
