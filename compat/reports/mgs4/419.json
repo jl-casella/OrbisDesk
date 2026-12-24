@@ -1,0 +1,33 @@
+{
+  "schema": 1,
+  "game": "Metal Gear Solid 4: Guns of the Patriots",
+  "exe": "mgs4.exe",
+  "source": "other",
+  "bits": "64",
+  "status": "works",
+  "orbisdesk": {
+    "version": "04.07",
+    "release": "BETA-2"
+  },
+  "console": {
+    "model": "ps4-pro",
+    "firmware": "9.00"
+  },
+  "execution_mode": "auto",
+  "overlay": {
+    "fps_limit": "60",
+    "renderer": "default",
+    "controller": "dualsense",
+    "cursor": "game",
+    "key_mapping": "none",
+    "frame_gen": false,
+    "stretch": false,
+    "swap_sticks": false,
+    "swap_buttons": false,
+    "right_stick_mouse": false
+  },
+  "comment": "Tested on a dev version. not 4.07 I just couldn't change it for some reason",
+  "date": "2026-12-21",
+  "source_issue": 419,
+  "exported": true
+}
