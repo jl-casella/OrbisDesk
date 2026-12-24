@@ -25,6 +25,7 @@ extern "C" const char* pw_hw_restart_mode(const char* mode) __attribute__((weak)
 extern "C" void pw_hw_close_title(void) __attribute__((weak));
 extern "C" int pw_hw_open_programs(void) __attribute__((weak));
 extern "C" const char* pw_hw_app_version(void) __attribute__((weak));
+extern "C" int pw_hw_dev_build(void) __attribute__((weak));
 
 // ---- OrbisDesk published-release check ----
 // The checker reads published OrbisDesk releases, including the project's beta releases (which the
@@ -32,11 +33,17 @@ extern "C" const char* pw_hw_app_version(void) __attribute__((weak));
 // install: a verified PKG is saved under /data/pkg for Package Installer.
 // Update channel (docs/RELEASE_UPDATES.md): the default reads main's orbisdesk-NN.NN-<sha12> releases; "dev"
 // reads the orbisdesk-dev-NN.NN-<sha12> prereleases tools/ci/release.py publishes after a successful dev build.
-// The choice is the console's, in /data/orbisdesk/update-channel.txt ("channel=dev"); missing means the default.
+// The choice is the console's, in /data/orbisdesk/update-channel.txt ("channel=dev" or "channel=default"). Until
+// there is one, the channel is the installed package's own: dev for a dev build, the default for any other.
 constexpr char kUpdateChannelFile[] = ORBIS_DIR "/update-channel.txt";
 const char* ReleaseTagPrefix(bool dev) { return dev ? "orbisdesk-dev-" : "orbisdesk-"; }
 bool DevReleaseTag(const std::string& tag) { return tag.rfind("orbisdesk-dev-", 0) == 0; }
 bool DevUpdateChannel();
+bool DevBuildInstalled() { return pw_hw_dev_build && pw_hw_dev_build(); }
+std::string InstalledVersion() {
+  const char* version = pw_hw_app_version ? pw_hw_app_version() : nullptr;
+  return std::string(version ? version : "unknown") + (DevBuildInstalled() ? " (dev build)" : "");
+}
 
 enum class ReleaseUpdatePhase { kIdle, kChecking, kUpToDate, kNoRelease, kAvailable, kDownloading, kDownloaded, kFailed };
 struct ReleaseUpdateSnapshot {
@@ -505,9 +512,10 @@ bool StartupBigPicture() {
 bool DevUpdateChannel() {
   std::string text;
   int error = 0;
-  if (!ReadAll(kUpdateChannelFile, &text, &error)) return false;
+  if (!ReadAll(kUpdateChannelFile, &text, &error)) return DevBuildInstalled();
   while (!text.empty() && (text.back() == '\r' || text.back() == '\n')) text.pop_back();
-  return text == "channel=dev";
+  if (text == "channel=dev") return true;
+  return text != "channel=default" && DevBuildInstalled();
 }
 // Settings > OrbisDesk update channel. Refused while a check or download runs, so a result always matches the
 // channel shown; a change clears the last result and checks the new channel.

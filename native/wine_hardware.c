@@ -59,6 +59,13 @@
 /* the overlay's SHARE SETTINGS puts them in a compatibility report (native/hw_overlay.c, weak references) */
 const char *pw_hw_app_version(void);
 const char *pw_hw_app_version(void) {return HW_VERSION;}
+/* 1 in a package built for the dev update channel (tools/build-wine-hardware.py, ORBISDESK_RELEASE_CHANNEL=dev):
+ * Big Picture's update channel starts there until the user chooses one (docs/RELEASE_UPDATES.md) */
+#ifndef HW_DEV_BUILD
+#define HW_DEV_BUILD 0
+#endif
+int pw_hw_dev_build(void);
+int pw_hw_dev_build(void) {return HW_DEV_BUILD;}
 const char *pw_hw_app_release(void);
 const char *pw_hw_app_release(void) {return HW_RELEASE;}
 #define HW_DIR "/data/orbisdesk/w303"
