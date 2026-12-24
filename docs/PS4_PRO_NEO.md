@@ -95,6 +95,15 @@ description, while a newly created instance reads the current setting. Sharing t
 new programs to inherit an older instance's PS4 PRO MODE or RADV options. Successful device acquisitions log only
 when tracing is enabled; reference counting and last-user cleanup also run with tracing off.
 
+The programs on that device stay apart ([shared programs patcher](../tools/vk-h0/patch-crema-shared-programs.py)):
+
+- Each buffer, address range and queue context records the instance that made it. When an instance's last queue
+  goes, its freed buffers go back as soon as the GPU has finished with them. The compositor keeps its own queue for
+  the whole process, and it no longer holds them back. Programs with a queue share the 96 MB quarantine.
+- A wait reports a GPU hang only when a submission it is waiting for stays unfinished for 2 seconds, not when
+  another program's does.
+- `submit_batch` never combines submissions of different contexts.
+
 The host regression test uses the actual patched Crema wrappers and RADV create/query/destroy functions with
 modeled GPU queries and allocations. It covers independent 4/2/4-engine snapshots, destruction in a different
 order, initialization failure, trace-off/on reference counts and concurrent reuse; a non-PS4 control retains
@@ -102,7 +111,12 @@ Mesa's original winsys reuse. Run with the pinned inputs and a host compiler wit
 
 ```sh
 python3 tests/test_crema_shared_device_host.py --archive .deps/vk/mesa-26.0.8.tar.xz --crema upstream/Crema/port/mesa/ac_ps4_drm.c
+python3 tests/test_crema_shared_programs_host.py --archive .deps/vk/mesa-26.0.8.tar.xz --crema upstream/Crema/port/mesa/ac_ps4_drm.c
 ```
+
+The second test runs the patched context, deferred-free and wait functions. It covers three launches beside a
+compositor's queue, other programs' quarantine, release order, and waits while another program is busy or the GPU
+has stopped.
 
 These checks do not validate GPU execution or console performance. Console regression coverage must include
 changing the setting while an older graphical program remains open, then opening a new game, closing both in

@@ -16,7 +16,8 @@ patch-mesa-instance-winsys.py keeps RADV's configuration snapshot per instance, 
 a later PS4 PRO MODE change. Only the low-level device and its address windows are shared. The release work of
 patch-crema-release.py runs when the last user ends; the next user gets the same device back. A side effect is that
 address32_hi is the same for every device of the process, so the disk cache keyed by it (patch-mesa-cache-va32.py)
-gets hits across programs again.
+gets hits across programs again. patch-crema-shared-programs.py keeps the
+programs on it apart (freed buffers, hang reports, submission batches).
 
 Run by tools/vk-h0/build-mesa.sh (VARIANT=wine) after patch-crema-release.py, on a fresh copy of ac_ps4_drm.c.
 """

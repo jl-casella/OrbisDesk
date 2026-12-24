@@ -63,6 +63,8 @@ if [ "${VARIANT:-}" = wine ]; then
   python3 ${ORBISDESK_ROOT}/tools/vk-h0/patch-crema-shared-device.py "$MESA/src/amd/common/ac_ps4_drm.c"
   # Share Crema's address windows, but keep each instance's GPU/configuration snapshot independent.
   python3 ${ORBISDESK_ROOT}/tools/vk-h0/patch-mesa-instance-winsys.py "$MESA"
+  # The shared device's programs kept apart: each one's freed buffers, hang reports and submission batches.
+  python3 ${ORBISDESK_ROOT}/tools/vk-h0/patch-crema-shared-programs.py "$MESA"
   # W126: VK_EXT_map_memory_placed for Wine's 32-bit programs (DXVK x86)
   python3 ${ORBISDESK_ROOT}/tools/vk-h0/patch-mesa-placed.py "$MESA"
   # PEAK run-0084: a buffer with no free direct memory range of its size is made of pieces

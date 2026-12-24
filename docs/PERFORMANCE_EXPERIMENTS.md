@@ -26,7 +26,7 @@ Each optimization accepts `0` or `1`. Omitted GPU controls inherit the defaults 
 
 | Flag | Change | Boundary |
 | --- | --- | --- |
-| `submit_batch` | Combines queued GNM submissions. | Up to 8 jobs and 64 IBs; never waits to accumulate a batch or crosses device/flip boundaries. Fences and logical job failure handling remain. |
+| `submit_batch` | Combines queued GNM submissions. | Up to 8 jobs and 64 IBs; never waits to accumulate a batch or crosses device/context/flip boundaries. Fences and logical job failure handling remain. |
 | `copy_coalesce` | Merges adjacent regions within one buffer-copy call. | Preserves ordering and byte ranges; rejects gaps, overflow, same-buffer copies and extension chains. Barriers remain. |
 | `stream_updates` | Uses RADV upload allocation and GPU copies for small buffer updates. | Original allocation lifetime and synchronization remain; extra copying can cost performance. |
 | `upload_onion` | Uses coherent CPU-cached Onion for explicitly USWC GTT allocations up to 256 KiB. | VRAM, larger allocations and existing cached allocations retain their path. Benefit depends on workload. |

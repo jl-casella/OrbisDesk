@@ -97,6 +97,15 @@ obliga a programas nuevos a heredar el MODO PS4 PRO ni las opciones de RADV de u
 adquisiciones exitosas del dispositivo solo escriben logs con las trazas activadas; el conteo de referencias y la
 limpieza al salir el último usuario también funcionan con las trazas apagadas.
 
+Los programas de ese dispositivo se mantienen separados ([parcheador de programas compartidos](../tools/vk-h0/patch-crema-shared-programs.py)):
+
+- Cada búfer, rango de direcciones y contexto de cola registra la instancia que lo creó. Cuando se va la última cola
+  de una instancia, sus búferes liberados se devuelven en cuanto la GPU terminó con ellos. El compositor conserva su
+  propia cola durante todo el proceso, y ya no los retiene. Los programas con cola comparten la cuarentena de 96 MB.
+- Una espera informa un cuelgue de GPU solo cuando un envío que ella espera sigue sin terminar durante 2 segundos,
+  no cuando le pasa al de otro programa.
+- `submit_batch` nunca combina envíos de contextos distintos.
+
 La prueba de regresión host usa los wrappers de Crema y las funciones de creación, consulta y destrucción de RADV
 realmente parcheados, con consultas GPU y asignaciones modeladas. Cubre descripciones independientes de 4/2/4
 motores, destrucción en distinto orden, fallo de inicialización, referencias con trazas apagadas/encendidas y
@@ -105,7 +114,12 @@ las entradas fijadas y un compilador host con ASan/UBSan:
 
 ```sh
 python3 tests/test_crema_shared_device_host.py --archive .deps/vk/mesa-26.0.8.tar.xz --crema upstream/Crema/port/mesa/ac_ps4_drm.c
+python3 tests/test_crema_shared_programs_host.py --archive .deps/vk/mesa-26.0.8.tar.xz --crema upstream/Crema/port/mesa/ac_ps4_drm.c
 ```
+
+La segunda prueba ejecuta las funciones parcheadas de contextos, liberaciones diferidas y esperas. Cubre tres inicios
+junto a la cola de un compositor, la cuarentena de otros programas, el orden de liberación y las esperas mientras
+otro programa está ocupado o la GPU se detuvo.
 
 Estas comprobaciones no validan ejecución GPU ni rendimiento en consola. La regresión en consola debe incluir
 cambiar el ajuste mientras otro programa gráfico sigue abierto, abrir un juego nuevo, cerrar ambos en cualquiera
