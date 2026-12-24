@@ -60,8 +60,22 @@ int main(void){
  assert(!hw_install_note(path1) && hw_install_note(path2));
  assert(hw_install_key(path1,long1,sizeof(long1)) && hw_install_key(path2,long2,sizeof(long2)));
  assert(strlen(long1)==109 && strcmp(long1,long2) && strchr(long1,'@'));
- assert(hw_install_path_equal(path1,path1) && hw_install_path_equal("D:\\Games\\One\\Game.exe","d:/games/one/game.EXE"));
- assert(!hw_install_path_equal(path1,path2));
+ assert(hw_install_same(path1,path1) && hw_install_same("D:\\Games\\One\\Game.exe","d:/games/one/game.EXE"));
+ assert(hw_install_same("D:\\Games\\One\\bin\\..\\.\\Game.exe","\\\\?\\D:\\Games\\\\One\\Game.exe") && !hw_install_same(path1,path2));
+ assert(hw_install_same("D:\\..\\Game.exe","D:\\Game.exe") && !hw_install_same("D:\\a\\Game.exe","E:\\a\\Game.exe"));
+ /* the same disk in another USB port is the same install; C: and Z: are not USB drives */
+ assert(!hw_install_note("D:\\Usb\\Moved.exe") && !hw_install_note("E:\\Usb\\Moved.exe") && !hw_install_launcher("Moved.exe"));
+ assert(!hw_install_note("C:\\Usb\\Inner.exe") && hw_install_note("Z:\\Usb\\Inner.exe"));
+ assert(hw_install_key("D:\\Dos\\DOSBox.exe",long1,sizeof(long1)) && hw_install_key("K:\\Dos\\DOSBox.exe",long2,sizeof(long2)) && !strcmp(long1,long2));
+ /* installers unpacked to Temp are no installs, even once the name is shared */
+ assert(!hw_install_note("C:\\users\\orbis\\AppData\\Local\\Temp\\{1}\\setup.exe") && !hw_install_listed("setup.exe",value,sizeof(value)));
+ assert(!hw_install_note("D:\\One\\setup.exe") && hw_install_note("D:\\Two\\setup.exe"));
+ assert(!hw_install_key("C:\\users\\orbis\\Temp\\setup.exe",k,sizeof(k)) && !strcmp(k,"setup.exe"));
+ assert(hw_install_first("E:\\One\\setup.exe") && !hw_install_first("D:\\Two\\setup.exe"));
+ /* spaces, and an '@' of the EXE's own */
+ assert(!hw_install_note("D:\\A\\My Game.exe") && hw_install_note("D:\\B\\My Game.exe") && !hw_install_launcher("Game2.exe"));
+ assert(hw_install_key("D:\\B\\My Game.exe",k,sizeof(k)) && hw_install_shared_of(k,shared,sizeof(shared)) && !strcmp(shared,"My Game.exe"));
+ assert(!hw_install_shared_of("a@b.exe",shared,sizeof(shared)) && hw_install_shared_of("a@b.exe@gog-1",shared,sizeof(shared)) && !strcmp(shared,"a@b.exe"));
  FILE *f=fopen(HW_INSTALL_SHARED_FILE,"r");char text[512]={0};assert(f && fread(text,1,sizeof(text)-1,f));fclose(f);
  assert(strstr(text,"Game.exe ") && strstr(text,"GAME.EXE shared\n") && !strstr(text,"Rpg3"));
  /* the EXE a name is for */

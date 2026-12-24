@@ -19,6 +19,7 @@ static int pw_profile_allowed(const char *name)
     /* issue 386: an install of a shared launcher, "<exe>@<install>" (native/hw_install_key.h): the EXE's rules, then
      * [a-z0-9._-] after the @ */
     const char *install=name?strchr(name,'@'):NULL;
+    while(install && (install-name<5 || strncasecmp(install-4,".exe",4))) install=strchr(install+1,'@');  /* its own '@' */
     if(install) {
         if(!install[1] || n>=PW_PROFILE_NAME_MAX) return 0;
         for(const char *p=install+1;*p;p++)
@@ -27,7 +28,7 @@ static int pw_profile_allowed(const char *name)
     }
     if(n<=4 || n>=64 || strncasecmp(name+n-4,".exe",4) || name[0]==' ' || name[0]=='.') return 0;
     for(const unsigned char *p=(const unsigned char *)name;p<(const unsigned char *)name+n;p++)
-        if(*p<32 || *p==127 || *p=='@' || strchr("/\\:*?\"<>|=",*p)) return 0;
+        if(*p<32 || *p==127 || strchr("/\\:*?\"<>|=",*p)) return 0;
     for(unsigned i=0;i<sizeof(internal)/sizeof(internal[0]);i++)
         if(strlen(internal[i])==n && !strncasecmp(name,internal[i],n)) return 0;
     return 1;

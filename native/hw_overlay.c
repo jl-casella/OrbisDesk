@@ -2467,11 +2467,16 @@ void pw_hw_overlay_program_identity(const char *exe,int load,char *identity,size
     pthread_mutex_lock(&lock);
     /* Discovery can change hw_install_key while an earlier instance is still live.
      * Match its path first; never recompute its identity on exit. */
-    for(int i=0;i<program_count;i++)
-        if(program_launch_paths[i][0] && hw_install_path_equal(program_launch_paths[i],exe)) {
-            snprintf(name,sizeof(name),"%s",programs[i]);
-            break;
-        }
+    int live=-1;
+    for(int i=0;i<program_count && live<0;i++)
+        if(program_launch_paths[i][0] && hw_install_same(program_launch_paths[i],exe)) live=i;
+    /* started by a relative path (or one too long to keep), which its exit's full path can't match: by its EXE */
+    for(int i=program_count-1;!load && i>=0 && live<0;i--) {
+        char started[64];
+        hw_install_exe(programs[i],started,sizeof(started));
+        if(!hw_install_absolute(program_launch_paths[i]) && !strcasecmp(started,base)) live=i;
+    }
+    if(live>=0) snprintf(name,sizeof(name),"%s",programs[live]);
     if(identity && size) snprintf(identity,size,"%s",name);
     for(int i=0;i<program_count;i++)
         if(!strncasecmp(programs[i],name,sizeof(programs[0])-1)) {
@@ -2686,9 +2691,10 @@ static const char *program_path(const char *name)
     for(int i=0;i<PROGRAM_PATHS;i++) if(program_paths[i].name[0] && !strcasecmp(program_paths[i].name,name)) return program_paths[i].path;
     return "-";
 }
-/* lock held, issue 386: the name the program's key map goes by: "<exe>@<install>" for a shared launcher started from a
- * path this session saw (native/hw_install_key.h), else the EXE's own */
-static void program_key(const char *name,char *out,size_t size)
+/* lock held, issue 386: the name the Steam client keeps the program's layout by: "<exe>@<install>" for a shared launcher
+ * started from a path this session saw (native/hw_install_key.h), else the EXE's own. The key map goes by the
+ * program's own name, as the pad loads and clears it: they differ while a program that made its EXE shared runs. */
+static void program_layout_key(const char *name,char *out,size_t size)
 {
     const char *path=program_path(name);
     if(!strcmp(path,"-")) snprintf(out,size,"%s",name);
@@ -2699,9 +2705,9 @@ static void program_key(const char *name,char *out,size_t size)
 static void install_label(const char *name,const char *key,char *out,size_t size)
 {
     char shared[HW_INSTALL_KEY_MAX],file[160],text[1024];
-    const char *at=strchr(key,'@');
     out[0]=0;
-    if(!at || !hw_install_shared_of(key,shared,sizeof(shared))) return;
+    if(!hw_install_shared_of(key,shared,sizeof(shared))) return;
+    const char *at=key+strlen(shared);
     if(!strncmp(at+1,"gog-",4) && snprintf(file,sizeof(file),"/data/orbisdesk/gog-games/%s/goggame-%s.info",at+5,at+5)<(int)sizeof(file)) {
         FILE *info=fopen(file,"r");
         size_t got=info?fread(text,1,sizeof(text)-1,info):0;
@@ -3702,7 +3708,7 @@ static void map_open(void)
     const char *name=edit_program;
     if(!name[0]) {set_toast(str(S_T_KM_NO_PROGRAM));fprintf(stderr,"PWOVERLAY keymap: no program open\n");return;}
     snprintf(map_program,sizeof(map_program),"%s",name);
-    program_key(map_program,map_key_name,sizeof(map_key_name));
+    snprintf(map_key_name,sizeof(map_key_name),"%s",map_program);
     install_label(map_program,map_key_name,map_label,sizeof(map_label));
     map_load();
     view=VIEW_MAPPER;map_row=0;map_picking=0;map_app_editing=0;
@@ -3801,8 +3807,8 @@ static void map_steam(int ask)
     size_t n=0;
     memset(&result,0,sizeof(result));
     /* the XInput mark is the EXE's (native/hw_pad.c), also for an install of a shared launcher */
-    for(;map_program[n] && n<sizeof(exe_lower)-1;n++) exe_lower[n]=(char)tolower((unsigned char)map_program[n]);
-    exe_lower[n]=0;
+    hw_install_exe(map_program,exe_lower,sizeof(exe_lower));
+    for(;exe_lower[n];n++) exe_lower[n]=(char)tolower((unsigned char)exe_lower[n]);
     if(exe_lower[0] && snprintf(path,sizeof(path),"%s/%s.xinput",STEAM_LAYOUT_DIR,exe_lower)<(int)sizeof(path)) {
         /* "odxinput 1"; "odxinput 0 user" once STEAM APP was set for it (steam_layouts.inc.cpp) */
         char mark[24]="";
@@ -3818,11 +3824,12 @@ static void map_steam(int ask)
                snprintf(path,sizeof(path),"%s/steam_input.vdf",folder)>=(int)sizeof(path)) continue;
         } else {
             char lower[HW_INSTALL_KEY_MAX];
-            char exe[64];
+            char exe[64],key[HW_INSTALL_KEY_MAX];
             hw_install_exe(map_program,exe,sizeof(exe));
-            const char *name=pass==1?map_key_name:exe;
+            program_layout_key(map_program,key,sizeof(key));
+            const char *name=pass==1?key:exe;
             size_t i=0;
-            if(pass==2 && !strcasecmp(map_key_name,exe)) continue;
+            if(pass==2 && !strcasecmp(key,exe)) continue;
             for(;name[i] && i<sizeof(lower)-1;i++) lower[i]=(char)tolower((unsigned char)name[i]);
             lower[i]=0;
             if(xinput || !lower[0] || snprintf(path,sizeof(path),"%s/%s.vdf",STEAM_LAYOUT_DIR,lower)>=(int)sizeof(path)) continue;
@@ -4200,7 +4207,8 @@ static void steam_apply_spawn(unsigned long app)
 /* lock held: the STEAM tab's game for the EXE PROFILE shown (05.86) */
 static void steam_tab_refresh(void)
 {
-    const char *exe=edit_program;
+    char exe[64];
+    hw_install_exe(edit_program,exe,sizeof(exe));  /* issue 386: Steam knows an install of a shared launcher by its EXE */
     int live=steam_app && exe[0] && (steam_found_exe[0]?!strcasecmp(exe,steam_found_exe):profile_live());
     memset(&steam_tab,0,sizeof(steam_tab));
     steam_tab.now=steam_tab.rec=steam_tab.next=-1;
@@ -4284,7 +4292,7 @@ static void share_finish(void)
     share.rsmouse=profile_value_of(share_program,IT_MOUSE);
     /* issue 386: the install's own map, else the launcher's */
     char keys_key[HW_INSTALL_KEY_MAX],keys_shared[HW_INSTALL_KEY_MAX];
-    program_key(share_program,keys_key,sizeof(keys_key));
+    snprintf(keys_key,sizeof(keys_key),"%s",share_program);
     snprintf(keys_path,sizeof(keys_path),PADMAP_DIR "/%s.ini",keys_key);
     keys=fopen(keys_path,"r");
     if(!keys && hw_install_shared_of(keys_key,keys_shared,sizeof(keys_shared))) {

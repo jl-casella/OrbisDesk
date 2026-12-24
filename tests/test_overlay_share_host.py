@@ -173,6 +173,7 @@ OVERLAY_DRIVER = r'''
 #define PADMAP_DEFAULT_DIR "padmaps-default"
 #define COMPAT_DIR "compat"
 #define STEAM_LAUNCH_DIR "steam-launch"
+#define STEAM_LAYOUT_DIR "steam-layouts"
 #define WINE_DLL_ROOT "wine-dlls"
 #define WINE_WINDOWS_DIR "wine-windows"
 #include <stdio.h>
@@ -187,7 +188,9 @@ static int cpu_profile_clears;
 void pw_cpu_profile_set_active(const struct pw_cpu_profile *p){if(!p) cpu_profile_clears++;}
 int pw_hw_overlay_exit_title(int ask){return 0;}
 unsigned int pw_wine_vk_presents(void){return 0;}
-void pw_hw_pad_profile_reload(const char *exe){}
+static char reloaded[128];
+void pw_hw_pad_profile_reload(const char *exe){snprintf(reloaded,sizeof(reloaded),"%s",exe);}
+static void started(const char *path,char *id){hw_install_note(path);pw_hw_overlay_program_path(path);pw_hw_overlay_program_identity(path,1,id,HW_INSTALL_KEY_MAX);}
 const char *pw_hw_app_version(void){return "05.73";}
 const char *pw_hw_app_release(void){return "ALPHA-2";}
 static void reply_get(void){char b[128],c[128];pw_hw_overlay_render_poll(b,sizeof(b));assert(!strncmp(b,"get ",4));snprintf(c,sizeof(c),"get 0 0 %s",b+4);pw_hw_overlay_render_result(c);}
@@ -539,6 +542,32 @@ int main(int argc,char **argv){
   pw_hw_overlay_program_identity(b,1,second,sizeof(second));
   pw_hw_overlay_program_identity(b,0,ended,sizeof(ended));assert(!strcmp(ended,second));
   pw_hw_overlay_program_identity(a,0,ended,sizeof(ended));assert(!strcmp(ended,first) && !program_count && !fps_limit);
+ }
+ /* An EXE shared by a Steam game and another folder: the STEAM tab and the XInput mark know it by its EXE; a key map
+  * saved while it became shared is the one its exit clears; an exit's plain path ends a program started by another */
+ {
+  const char *a="D:\\Steam\\One\\Tab.exe",*b="D:\\Other\\Two\\Tab.exe";
+  char ia[HW_INSTALL_KEY_MAX],ib[HW_INSTALL_KEY_MAX],ended[HW_INSTALL_KEY_MAX];
+  program_count=0;mkdir("steam-launch",0777);mkdir("steam-layouts",0777);mkdir("padmaps",0777);
+  FILE *f=fopen("steam-launch/220.modes","w");assert(f);fputs("current=0\nrecommended=1\nunavailable=0\nexe=tab.exe\n",f);fclose(f);
+  f=fopen("steam-layouts/tab.exe.xinput","w");assert(f);fputs("odxinput 1\n",f);fclose(f);
+  started(a,ia);started(b,ib);assert(!strcmp(ia,"Tab.exe") && strchr(ib,'@'));
+  pw_hw_overlay_program_identity(b,0,ended,sizeof(ended));
+  render_request=wine_request=0;assert(profile_select(ia));reply_get();
+  map_open();snprintf(map_key[0],sizeof(map_key[0]),"space");reloaded[0]=0;assert(map_save());
+  pw_hw_overlay_program_identity(a,0,ended,sizeof(ended));assert(!strcmp(ended,reloaded) && !program_count);
+  started(a,ia);assert(strchr(ia,'@'));
+  render_request=wine_request=0;assert(profile_select(ia));reply_get();
+  steam_tab_refresh();assert(steam_tab.app==220 && steam_tab.live);
+  map_open();toast[0]=0;map_steam(0);assert(!strcmp(toast,str(S_T_KM_XINPUT)));
+  pw_hw_overlay_program_identity(a,0,ended,sizeof(ended));assert(!program_count);
+  started("D:\\Steam\\One\\bin\\..\\Tab.exe",ib);assert(!strcmp(ib,ia));
+  pw_hw_overlay_program_identity(a,0,ended,sizeof(ended));assert(!program_count && !fps_limit && !strcmp(ended,ia));
+  started("..\\Tab.exe",ib);started(b,ib);
+  pw_hw_overlay_program_identity(a,0,ended,sizeof(ended));assert(program_count==1 && !strcmp(programs[0],ib));
+  pw_hw_overlay_program_identity(a,0,ended,sizeof(ended));assert(program_count==1);
+  pw_hw_overlay_program_identity(b,0,ended,sizeof(ended));assert(!program_count);
+  assert(pw_profile_allowed("a@b.exe") && pw_profile_allowed("a@b.exe@gog-1") && !pw_profile_allowed("explorer.exe@gog-1"));
  }
  /* Long install keys remain independent in live state, paths, editor, maps and persisted history. */
  {

@@ -467,7 +467,8 @@ static uint32_t profile_vk(const char *name)
 }
 /* Issue 278: a pad map kept with the game, <name>.padmap.ini beside its EXE (FalloutNV.padmap.ini for FalloutNV.exe),
  * becomes the program's map when it has none yet: copied into C:\orbis\padmaps\<exe>.ini at its start, where KEY
- * MAPPING shows and edits it. A map already there (made on KEY MAPPING, or copied before) is never replaced. */
+ * MAPPING shows and edits it. A map already there (made on KEY MAPPING, or copied before) is never replaced, nor hidden:
+ * once an EXE becomes shared (issue 386), <exe>.ini is still the map of the first game folder it was seen in. */
 static void padmap_from_folder(const char *exe)
 {
     enum {PADMAP_FILE_MAX=8192};
@@ -480,6 +481,9 @@ static void padmap_from_folder(const char *exe)
     if(!exe || base==exe || !base[0] || !hw_windows_program_folder(exe,folder,sizeof(folder),stem,sizeof(stem))) return;
     hw_install_key(exe,key,sizeof(key));  /* issue 386: a shared launcher's goes to its install's name */
     if(snprintf(to,sizeof(to),"%s/%s.ini",dir,key)>=(int)sizeof(to) || !stat(to,&info)) return;
+    char shared[HW_INSTALL_KEY_MAX],theirs[256];
+    if(hw_install_shared_of(key,shared,sizeof(shared)) && hw_install_first(exe) &&
+       snprintf(theirs,sizeof(theirs),"%s/%s.ini",dir,shared)<(int)sizeof(theirs) && !stat(theirs,&info)) return;
     if(snprintf(from,sizeof(from),"%s/%s.padmap.ini",folder,stem)>=(int)sizeof(from)) return;
     FILE *in=fopen(from,"r");
     if(!in) return;

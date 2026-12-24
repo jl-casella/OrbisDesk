@@ -6,6 +6,8 @@
  *   Z:\orbisdesk\gog-games\<product id>\...            @gog-<product id>
  *   Z:\orbisdesk\epic-games\<folder>\..., ?:\Epic Games\<folder>\...   @epic-<folder, lower case>
  *   anything else                                    @<FNV-1a of the game folder, lower case, 8 hex digits>
+ * The hash leaves out a USB drive's letter: D: to K: are the console's USB ports, so the same disk in another port
+ * keeps its keys (two disks with the same folder share one).
  * The game folder is the EXE's, or its parent when the EXE sits in the launcher's own subfolder (DOSBOX\). Every
  * other program keeps its EXE name. Readers look for the install's file first, then the EXE's (hw_install_shared_of).
  *
@@ -28,19 +30,6 @@
 /* 63-byte EXE + '@' + longest install suffix (45 bytes) + NUL. */
 enum {HW_INSTALL_KEY_MAX = 128, HW_INSTALL_FILE_MAX = 16384};
 
-static inline int hw_install_path_equal(const char *a, const char *b)
-{
-    while (*a && *b) {
-        unsigned char x = (unsigned char)*a++, y = (unsigned char)*b++;
-        if (x == '/') x = '\\';
-        if (y == '/') y = '\\';
-        if (x >= 'A' && x <= 'Z') x = (unsigned char)(x - 'A' + 'a');
-        if (y >= 'A' && y <= 'Z') y = (unsigned char)(y - 'A' + 'a');
-        if (x != y) return 0;
-    }
-    return *a == *b;
-}
-
 static inline const char *hw_install_base(const char *path)
 {
     const char *base = path;
@@ -52,16 +41,20 @@ static inline const char *hw_install_base(const char *path)
 /* launchers.txt's line for `base` ("shared", or a folder hash) into `value`; 0 when it has none. The last line wins. */
 static inline int hw_install_listed(const char *base, char *value, size_t size)
 {
-    char line[160], name[100], word[24];
+    char line[160];
     int found = 0;
     FILE *file = fopen(HW_INSTALL_SHARED_FILE, "r");
     if (!file) return 0;
-    while (fgets(line, sizeof(line), file))
-        if (sscanf(line, "%99s %23s", name, word) == 2 && !strcasecmp(name, base)) {
-            snprintf(value, size, "%s", word);
-            found = 1;
-            if (!strcmp(word, "shared")) break;
-        }
+    while (fgets(line, sizeof(line), file)) {
+        char *word;
+        line[strcspn(line, "\r\n")] = 0;
+        if (!(word = strrchr(line, ' '))) continue;  /* an EXE's name can hold spaces: the word is the last one */
+        *word++ = 0;
+        if (!word[0] || strcasecmp(line, base)) continue;
+        snprintf(value, size, "%s", word);
+        found = 1;
+        if (!strcmp(word, "shared")) break;
+    }
     fclose(file);
     return found;
 }
@@ -90,7 +83,41 @@ static inline int hw_install_part(const char *from, size_t length, char *out, si
     return 1;
 }
 
-/* `path`'s folder, lower case with backslashes, into `folder`; 0 for a bare name or one too long */
+/* "D:\..." */
+static inline int hw_install_absolute(const char *path)
+{
+    return ((path[0] >= 'a' && path[0] <= 'z') || (path[0] >= 'A' && path[0] <= 'Z')) && path[1] == ':' &&
+           (path[2] == '\\' || path[2] == '/');
+}
+
+/* `folder` (backslashes) in place: no "\\?\", no empty or "." part, ".." applied. A program can be started by such a
+ * path, and Wine gives its plain one at its exit. */
+static inline void hw_install_plain(char *folder)
+{
+    char *in = folder, *out, *root;
+    if (!strncmp(in, "\\\\?\\", 4)) in += 4;
+    if (!hw_install_absolute(in) && !(in[0] && in[1] == ':' && !in[2])) return;
+    folder[0] = in[0];
+    folder[1] = ':';
+    in += 2;
+    root = out = folder + 2;
+    while (*in) {
+        size_t n;
+        while (*in == '\\') in++;
+        n = strcspn(in, "\\");
+        if (n == 2 && in[0] == '.' && in[1] == '.') {
+            while (out > root && *--out != '\\') ;
+        } else if (n && !(n == 1 && in[0] == '.')) {
+            *out++ = '\\';
+            memmove(out, in, n);
+            out += n;
+        }
+        in += n;
+    }
+    *out = 0;
+}
+
+/* `path`'s folder, plain, lower case with backslashes, into `folder`; 0 for a bare name or one too long */
 static inline int hw_install_folder(const char *path, const char *base, char *folder, size_t size)
 {
     size_t length;
@@ -102,7 +129,24 @@ static inline int hw_install_folder(const char *path, const char *base, char *fo
         folder[i] = c >= 'A' && c <= 'Z' ? (char)(c - 'A' + 'a') : c;
     }
     folder[length] = 0;
+    hw_install_plain(folder);
     return 1;
+}
+
+/* the same program: the same EXE name in the same folder */
+static inline int hw_install_same(const char *a, const char *b)
+{
+    char x[512], y[512];
+    const char *p = hw_install_base(a), *q = hw_install_base(b);
+    return !strcasecmp(p, q) && hw_install_folder(a, p, x, sizeof(x)) && hw_install_folder(b, q, y, sizeof(y)) && !strcmp(x, y);
+}
+
+/* a folder that is no game's: Windows' own, or a user's Temp, where installers unpack to a new folder each time */
+static inline int hw_install_ignored(const char *folder)
+{
+    char at[420];
+    snprintf(at, sizeof(at), "%s\\", folder);
+    return strstr(at, ":\\windows\\") || (strstr(at, ":\\users\\") && strstr(at, "\\temp\\"));
 }
 
 /* the game folder's hash: the EXE's folder, or its parent when the EXE sits in its own subfolder (DOSBOX\DOSBox.exe) */
@@ -117,7 +161,8 @@ static inline uint32_t hw_install_hash(const char *folder, const char *base)
         stem[stem_length] = 0;
         if (last && last > folder && !strcmp(last + 1, stem)) length = (size_t)(last - folder);
     }
-    for (size_t i = 0; i < length; i++) hash = (hash ^ (uint8_t)folder[i]) * 16777619u;
+    for (size_t i = folder[0] >= 'd' && folder[0] <= 'k' && folder[1] == ':'; i < length; i++)
+        hash = (hash ^ (uint8_t)folder[i]) * 16777619u;
     return hash;
 }
 
@@ -129,7 +174,8 @@ static inline int hw_install_key(const char *path, char *out, size_t size)
     const char *at;
     if (!size) return 0;
     snprintf(out, size, "%s", base);
-    if (base == path || !hw_install_folder(path, base, folder, sizeof(folder)) || !hw_install_launcher(base)) return 0;
+    if (base == path || !hw_install_folder(path, base, folder, sizeof(folder)) || hw_install_ignored(folder) ||
+        !hw_install_launcher(base)) return 0;
     id[0] = 0;
     if ((at = strstr(folder, "\\orbisdesk\\gog-games\\")) && (at += 21, hw_install_part(at, strcspn(at, "\\"), part, sizeof(part))))
         snprintf(id, sizeof(id), "gog-%s", part);
@@ -146,7 +192,7 @@ static inline int hw_install_key(const char *path, char *out, size_t size)
 }
 
 /* A program started from `path`: the first game folder an EXE runs from is noted in launchers.txt, and a second one
- * marks it shared. Windows' own folder (C:\windows\) is not a game's. 1 when this start made it shared. */
+ * marks it shared (hw_install_ignored's folders don't count). 1 when this start made it shared. */
 static inline int hw_install_note(const char *path)
 {
     const char *base = hw_install_base(path);
@@ -154,8 +200,9 @@ static inline int hw_install_note(const char *path)
     FILE *file;
     long size;
     int shared;
-    if (!path || base == path || !base[0] || strlen(base) > 63 || strpbrk(base, " \t\r\n") ||
-        !hw_install_folder(path, base, folder, sizeof(folder)) || strstr(folder, ":\\windows\\") || hw_install_launcher(base))
+    if (!path || base == path || strlen(base) < 5 || strlen(base) > 63 || strcasecmp(base + strlen(base) - 4, ".exe") ||
+        strpbrk(base, "\t\r\n") || !hw_install_folder(path, base, folder, sizeof(folder)) || hw_install_ignored(folder) ||
+        hw_install_launcher(base))
         return 0;
     snprintf(seen, sizeof(seen), "%08x", (unsigned)hw_install_hash(folder, base));
     if (hw_install_listed(base, value, sizeof(value)) && !strcmp(value, seen)) return 0;
@@ -168,11 +215,34 @@ static inline int hw_install_note(const char *path)
     return shared;
 }
 
+/* 1 when `path` is in the first game folder its EXE was seen in: the settings under the EXE's name were that game's */
+static inline int hw_install_first(const char *path)
+{
+    const char *base = hw_install_base(path);
+    char folder[400], line[160], seen[12];
+    int first = 0;
+    FILE *file;
+    if (!hw_install_folder(path, base, folder, sizeof(folder)) || !(file = fopen(HW_INSTALL_SHARED_FILE, "r"))) return 0;
+    snprintf(seen, sizeof(seen), "%08x", (unsigned)hw_install_hash(folder, base));
+    while (fgets(line, sizeof(line), file)) {
+        char *word;
+        line[strcspn(line, "\r\n")] = 0;
+        if (!(word = strrchr(line, ' '))) continue;
+        *word++ = 0;
+        if (strcasecmp(line, base)) continue;
+        first = !strcmp(word, seen);
+        break;
+    }
+    fclose(file);
+    return first;
+}
+
 /* the EXE name of a key: "DOSBox.exe@gog-1207658730" -> "DOSBox.exe" into `out`; 0 when `key` names no install */
 static inline int hw_install_shared_of(const char *key, char *out, size_t size)
 {
     const char *at = strchr(key, '@');
-    if (!at || at == key || (size_t)(at - key) >= size) return 0;
+    while (at && (at - key < 5 || strncasecmp(at - 4, ".exe", 4))) at = strchr(at + 1, '@');  /* an EXE's own '@' */
+    if (!at || (size_t)(at - key) >= size) return 0;
     snprintf(out, size, "%.*s", (int)(at - key), key);
     return 1;
 }
