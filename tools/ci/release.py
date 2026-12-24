@@ -230,6 +230,11 @@ def same_channel(channel, name):
     return channel == 'dev' or not name.startswith('orbisdesk-dev-')
 
 
+def release_marks(channel):
+    """main's release is the repository's Latest, which GitHub allows only without the prerelease mark."""
+    return {'prerelease': channel == 'dev', 'make_latest': 'false' if channel == 'dev' else 'true'}
+
+
 def publish():
     channel = release_channel(os.environ['GITHUB_REF'])
     repo = os.environ['GITHUB_REPOSITORY']
@@ -317,9 +322,7 @@ def publish():
             generated['body'] + '\n\n## Included commits\n\n' + commits)
     payload = {'tag_name': tag, 'target_commitish': source,
                'name': ('OrbisDesk dev ' if channel == 'dev' else 'OrbisDesk ') + version,
-               'body': body, 'draft': True, 'prerelease': True}
-    if channel == 'dev':
-        payload['make_latest'] = 'false'
+               'body': body, 'draft': True, **release_marks(channel)}
     if current:
         release = api(f'repos/{repo}/releases/{current["id"]}', 'PATCH', payload)
     else:
@@ -333,7 +336,7 @@ def publish():
     for asset in remote['assets']:
         if asset.get('digest') != 'sha256:' + sha(candidate / asset['name']):
             raise ValueError('Remote release digest differs: ' + asset['name'])
-    release = api(f'repos/{repo}/releases/{release["id"]}', 'PATCH', {'draft': False})
+    release = api(f'repos/{repo}/releases/{release["id"]}', 'PATCH', {'draft': False, **release_marks(channel)})
     print(release['html_url'])
     if os.environ.get('GITHUB_STEP_SUMMARY'):
         Path(os.environ['GITHUB_STEP_SUMMARY']).write_text('Published ' + release['html_url'] + '\n')

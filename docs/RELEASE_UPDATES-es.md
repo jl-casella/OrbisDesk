@@ -11,8 +11,8 @@ indica dónde encontrarla en Settings. Settings también incluye una fila **Orbi
 manualmente y descargar la actualización.
 
 Solo se consideran publicaciones de OrbisDesk ya publicadas: se ignoran los borradores, los artefactos de CI y las
-versiones con otras etiquetas. El flujo actual etiqueta las versiones beta publicadas como preliminares, así que esas
-publicaciones sí son válidas. La versión más reciente debe tener la etiqueta `orbisdesk-NN.NN-<12-hex-SHA>` y un
+versiones con otras etiquetas. No se mira la marca de versión preliminar de GitHub: una beta publicada
+es válida con o sin ella. La versión más reciente debe tener la etiqueta `orbisdesk-NN.NN-<12-hex-SHA>` y un
 archivo `OrbisDesk.pkg` con el resumen SHA-256 publicado.
 
 El usuario confirma la descarga. Se guarda como
@@ -23,9 +23,9 @@ hosts de archivos de GitHub Releases.
 
 ## Estado actual del canal de versiones
 
-Al implementar esta función, el flujo de publicación marcaba las versiones de OrbisDesk como preliminares. El
-actualizador lee la lista de publicaciones en lugar del endpoint `releases/latest`, que solo incluye versiones
-estables, así que puede ofrecer el paquete beta publicado y sigue ignorando los borradores.
+El flujo de publicación marca cada versión de `main` como Latest del repositorio; hasta la beta-1 eran preliminares.
+El actualizador lee la lista de publicaciones en lugar del endpoint `releases/latest`, así que encuentra ambos tipos
+y las preliminares del canal dev, y sigue ignorando los borradores.
 
 ## Canal de actualizaciones
 
