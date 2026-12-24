@@ -90,6 +90,27 @@ En cambio, el paquete lleva el bit Neo y, en una Pro, el ajuste elige qué usa R
 - RADV lee el ajuste al crearse cada dispositivo Vulkan, así que vale para los juegos y programas que se abran después del cambio; el escritorio mantiene el dispositivo con el que arrancó.
 - En una PS4 base, o con un paquete armado con `--no-neo`, la opción aparece en gris y apagada.
 
+La build gráfica de Wine comparte el dispositivo de bajo nivel de Crema y las ventanas de direcciones GPU entre
+instancias. RADV mantiene un winsys y una descripción de GPU por instancia: un escritorio o juego que siga abierto
+conserva su descripción original, mientras que una instancia nueva lee el ajuste actual. Compartir las reservas no
+obliga a programas nuevos a heredar el MODO PS4 PRO ni las opciones de RADV de una instancia anterior. Las
+adquisiciones exitosas del dispositivo solo escriben logs con las trazas activadas; el conteo de referencias y la
+limpieza al salir el último usuario también funcionan con las trazas apagadas.
+
+La prueba de regresión host usa los wrappers de Crema y las funciones de creación, consulta y destrucción de RADV
+realmente parcheados, con consultas GPU y asignaciones modeladas. Cubre descripciones independientes de 4/2/4
+motores, destrucción en distinto orden, fallo de inicialización, referencias con trazas apagadas/encendidas y
+reutilización concurrente; un control sin PS4 conserva la reutilización original de winsys de Mesa. Se ejecuta con
+las entradas fijadas y un compilador host con ASan/UBSan:
+
+```sh
+python3 tests/test_crema_shared_device_host.py --archive .deps/vk/mesa-26.0.8.tar.xz --crema upstream/Crema/port/mesa/ac_ps4_drm.c
+```
+
+Estas comprobaciones no validan ejecución GPU ni rendimiento en consola. La regresión en consola debe incluir
+cambiar el ajuste mientras otro programa gráfico sigue abierto, abrir un juego nuevo, cerrar ambos en cualquiera
+de los dos órdenes y comprobar que el escritorio e Inicio siguen respondiendo.
+
 ## Fuentes
 
 - La posición del bit sale de `PSFAttributes` de shadPS4 (`src/common/elf_info.h`: `BitField<23, 1, u32> support_neo_mode`). Su `sceKernelIsNeoMode` devuelve verdadero solo cuando la consola es una Pro **y** el bit está puesto (`src/core/libraries/kernel/process.cpp`). La corrida en hardware de arriba lo confirma.

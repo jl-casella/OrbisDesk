@@ -11,8 +11,9 @@ VK_ERROR_INITIALIZATION_FAILED. DXVK's dxgi then faulted (c0000005), and the nex
 process failed on its first device.
 
 Now the first device is kept and every later ac_drm_device_initialize returns it, with a count of its users. Mesa's
-amdgpu path works the same way (one amdgpu_device per GPU, counted). RADV keys its winsys on
-ac_drm_device_get_cookie, so instances that live at the same time share one winsys, as on Linux. The release work of
+amdgpu path works the same way (one amdgpu_device per GPU, counted). The companion
+patch-mesa-instance-winsys.py keeps RADV's configuration snapshot per instance, so an existing instance cannot hide
+a later PS4 PRO MODE change. Only the low-level device and its address windows are shared. The release work of
 patch-crema-release.py runs when the last user ends; the next user gets the same device back. A side effect is that
 address32_hi is the same for every device of the process, so the disk cache keyed by it (patch-mesa-cache-va32.py)
 gets hits across programs again.
@@ -50,8 +51,8 @@ ac_drm_device_initialize(int fd, bool is_virtio, uint32_t *major_version, uint32
                          ac_drm_device **out)
 {
    /* Black Mesa (run 0430): a device per instance reserved 24 GiB of address windows that never went back. The
-    * first device serves every instance of the process; RADV shares its winsys between instances that live at
-    * the same time (ac_drm_device_get_cookie). */
+    * first device serves every instance of the process. RADV keeps a separate winsys configuration snapshot
+    * per instance (patch-mesa-instance-winsys.py). */
    int r = 0;
    simple_mtx_lock(&ps4_shared_lock);
    if (!ps4_shared_device)
@@ -60,7 +61,8 @@ ac_drm_device_initialize(int fd, bool is_virtio, uint32_t *major_version, uint32
       *major_version = 3;
       *minor_version = 61;
       *out = ps4_shared_device;
-      if (++ps4_shared_users > 1 || ps4_traced())
+      ++ps4_shared_users;
+      if (ps4_traced())
          ps4_log("radv/ps4: device %p shared, users %u\\n", (void *)ps4_shared_device, ps4_shared_users);
    }
    simple_mtx_unlock(&ps4_shared_lock);
