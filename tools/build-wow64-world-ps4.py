@@ -814,7 +814,12 @@ replace('signal_x86_64','''                   "xrstor64 0xc0(%rcx)\\n\\t"
                    __ASM_NAME("pw_xrstor_at") ":\\n\\t"
                    "xrstor64 0xc0(%rcx)\\n\\t"
                    "movq %r11,%rax\\n\\t"''')
-replace('signal_x86_64','''                   "3:\\tfxrstor64 0xc0(%rcx)\\n"''','''                   "3:\\n"
+replace('signal_x86_64','''                   "3:\\tfxrstor64 0xc0(%rcx)\\n"''','''                   ".globl " __ASM_NAME("pw_xrstor_fallback") "\\n\\t"
+                   ".hidden " __ASM_NAME("pw_xrstor_fallback") "\\n"
+                   __ASM_NAME("pw_xrstor_fallback") ":\\n\\t"
+                   "movq %r11,%rax\\n\\t"  /* recover the syscall result, not the XSAVE feature mask */
+                   "movl 0xb4(%rcx),%edx\\n\\t"  /* frame->restore_flags */
+                   "3:\\n"
                    ".globl " __ASM_NAME("pw_fxrstor_at") "\\n\\t"
                    ".hidden " __ASM_NAME("pw_fxrstor_at") "\\n"
                    __ASM_NAME("pw_fxrstor_at") ":\\n\\t"
@@ -825,7 +830,7 @@ replace('signal_x86_64','''static void segv_handler( int signal, siginfo_t *sigi
     struct thread_data *data = init_handler( sigcontext );
     struct xcontext context;
     EXCEPTION_RECORD rec = { .ExceptionAddress = (void *)RIP_sig(sigcontext) };
-''','''extern char pw_xrstor_at[], pw_fxrstor_at[];
+''','''extern char pw_xrstor_at[], pw_fxrstor_at[], pw_xrstor_fallback[];
 
 /* 07.42: "<label>0x<hex>" into a line, without the C library's or Wine's formatting */
 static void pw_put( char *line, unsigned int *n, const char *label, UINT64 value )
@@ -887,7 +892,9 @@ static BOOL pw_restore_fault( int signal, ucontext_t *sigcontext )
     area->MxCsr &= 0xffff;  /* MXCSR's reserved bits stay clear */
     if (again)
     {
-        RIP_sig(sigcontext) = (ULONG_PTR)pw_fxrstor_at;  /* x87/SSE only; the upper halves of the YMM registers clear */
+        /* The failed XRSTOR has EDX:EAX set to the feature mask. Recover the
+         * syscall result and restore flags before taking the legacy FP path. */
+        RIP_sig(sigcontext) = (ULONG_PTR)pw_xrstor_fallback;  /* x87/SSE only; extended state is not restored */
         return TRUE;
     }
     if (xrstor)

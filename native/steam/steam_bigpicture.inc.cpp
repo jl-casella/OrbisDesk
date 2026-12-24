@@ -2078,6 +2078,14 @@ bool SyncCloudGame(Shell& shell, const Game& game, bool before_play, bool notify
 void AfterPlay(Shell& shell, const Game& game, const std::string& root, const orbisdesk::InstalledRecord& record,
                const LaunchOutcome& outcome, bool allow_post_play_sync = true,
                const char* post_play_sync_skip_reason = "play-without-sync") {
+  // A failed bridge request never reaches steam-open's cleanup. A resumed game
+  // still needs its credential; leave that session to steam-open until it ends.
+  if (game.app == 12210 && (!outcome.started || outcome.ended)) {
+    const std::string title_root = orbisdesk::rockstar::TitleRoot(root);
+    std::string reason;
+    if (!title_root.empty() && !orbisdesk::rockstar::RemoveTitleCredential(title_root, &reason))
+      note("PWSTEAM rockstar credential cleanup failed app=%u reason=%s", game.app, reason.c_str());
+  }
   if (!outcome.started) ReleaseSteamHost();
   auto state = ReadColdClient(root);
   state.last_seconds = outcome.seconds;
@@ -4092,7 +4100,6 @@ ShellExit TabButton(Shell& shell, unsigned button) {
         }
       } else if (kind == 12 && button == STEAM_UI_CROSS) {
         EpicAccountScreen(shell);
-      } else if (kind == 13 && button == STEAM_UI_CROSS) {
       } else if ((kind == 13 || kind == 15) && button == STEAM_UI_CROSS) {
         if (kind == 13) GogAccountScreen(shell);
         else RockstarAccountScreen(shell);

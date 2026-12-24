@@ -1303,23 +1303,10 @@ static int start_online(const char *how, unsigned long app, const char *extra)
 }
 
 /* Starts the plan of `app` with `extra` (UTF-8) after its command line. 0 started; 1 not (shown); 3 no plan. */
-static int start_plan(const char *how, unsigned long app, const char *extra, int rockstar_handoff)
+static int start_plan_impl(const char *how, unsigned long app, const char *extra, int rockstar_handoff,
+                           const char *plan)
 {
-    WCHAR path[MAX_PATH];
-    swprintf(path, MAX_PATH, PLAN_DIR L"%lu.plan", app);
-    char plan[8192] = {0};
-    HANDLE file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
-    DWORD got = 0;
-    if (file != INVALID_HANDLE_VALUE) {
-        ReadFile(file, plan, sizeof(plan) - 1, &got, NULL);
-        CloseHandle(file);
-    }
-    plan[got] = 0;
     const int args = extra && extra[0];
-    if (!got) {
-        report_run(how, app, args, "none", 0, 0);
-        return 3;
-    }
     char state[16], message[512], image[MAX_PATH * 3], command[3072], directory[MAX_PATH * 3], ini[8];
     char seed[MAX_PATH * 3] = {0}, seed_state[MAX_PATH * 3] = {0};
     char redist_plan[MAX_PATH * 3] = {0}, redist_done[MAX_PATH * 3] = {0};
@@ -1397,9 +1384,6 @@ static int start_plan(const char *how, unsigned long app, const char *extra, int
             !helper_credential[0] ||
             !MultiByteToWideChar(CP_UTF8, 0, helper_credential, -1, credential_wide,
                                  PW_ARRAY_SIZE(credential_wide))) {
-            if (helper_credential[0] && MultiByteToWideChar(CP_UTF8, 0, helper_credential, -1, credential_wide,
-                                                            PW_ARRAY_SIZE(credential_wide)))
-                DeleteFileW(credential_wide);
             report_run(how, app, args, "rockstar-helper", 0, ERROR_INVALID_DATA);
             show_utf8("The Rockstar launcher helper settings are invalid.", MB_ICONERROR);
             return 1;
@@ -1407,7 +1391,6 @@ static int start_plan(const char *how, unsigned long app, const char *extra, int
         const DWORD helper_error = start_rockstar_helper(helper_image, helper_directory, helper_ready, timeout,
                                                          &helper_process, &helper_pid);
         if (helper_error) {
-            DeleteFileW(credential_wide);
             report_run(how, app, args, "rockstar-helper", 0, helper_error);
             show_utf8("The Rockstar launcher helper could not start or become ready.", MB_ICONERROR);
             return 1;
@@ -1421,7 +1404,6 @@ static int start_plan(const char *how, unsigned long app, const char *extra, int
             stop_rockstar_helper(helper_process);
             launcher_process_id = 0;
             DeleteFileW(ready_wide);
-            DeleteFileW(credential_wide);
             report_run(how, app, args, "rockstar-helper", 0, ERROR_GEN_FAILURE);
             show_utf8("OrbisDesk could not monitor the Rockstar launcher helper.", MB_ICONERROR);
             return 1;
@@ -1431,7 +1413,6 @@ static int start_plan(const char *how, unsigned long app, const char *extra, int
             stop_rockstar_helper(helper_process);
             launcher_process_id = 0;
             DeleteFileW(ready_wide);
-            DeleteFileW(credential_wide);
             report_run(how, app, args, "rockstar-helper", 0, error);
             if (error != ERROR_INVALID_DATA) {
                 char text[160];
@@ -1446,7 +1427,6 @@ static int start_plan(const char *how, unsigned long app, const char *extra, int
         stop_rockstar_helper(helper_process);
         launcher_process_id = 0;
         DeleteFileW(ready_wide);
-        DeleteFileW(credential_wide);
         return 0;
     }
     const DWORD error = create_plan_process(image, command, directory, extra, 0, NULL);
@@ -1459,6 +1439,38 @@ static int start_plan(const char *how, unsigned long app, const char *extra, int
         return 1;
     }
     return 0;
+}
+
+/* Own the credential across every return from the handoff, including failures
+ * before the helper starts (registry seeds, blocked plans, loader settings). */
+static int start_plan(const char *how, unsigned long app, const char *extra, int rockstar_handoff)
+{
+    WCHAR path[MAX_PATH], credential[MAX_PATH * 3] = {0};
+    char plan[8192] = {0}, credential_path[MAX_PATH * 3] = {0};
+    DWORD got = 0;
+    int result;
+
+    swprintf(path, MAX_PATH, PLAN_DIR L"%lu.plan", app);
+    HANDLE file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (file != INVALID_HANDLE_VALUE) {
+        ReadFile(file, plan, sizeof(plan) - 1, &got, NULL);
+        CloseHandle(file);
+    }
+    plan[got] = 0;
+    if (!got) {
+        report_run(how, app, extra && extra[0], "none", 0, 0);
+        return 3;
+    }
+    // An ordinary shortcut may hand off to the native Online flow first; that
+    // flow owns its credential until the explicit Rockstar launch returns.
+    if (rockstar_handoff && app == 12210) {
+        plan_value(plan, "helper_credential", credential_path, sizeof(credential_path));
+        if (!MultiByteToWideChar(CP_UTF8, 0, credential_path, -1, credential, PW_ARRAY_SIZE(credential)))
+            credential[0] = 0;
+    }
+    result = start_plan_impl(how, app, extra, rockstar_handoff, plan);
+    if (credential[0]) DeleteFileW(credential);
+    return result;
 }
 
 /* Wine's own service and device hosts (as native/hw_overlay.c's program_background), the desktop, and this program:

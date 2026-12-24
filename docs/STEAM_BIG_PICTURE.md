@@ -223,6 +223,12 @@ python3 tests/test_steam_wikipedia_live.py --report /tmp/wiki.json
 
 The first draws every screen at 1280×720 and 1920×1080 with Tahoma and at 1280×720 with the bitmap fallback, checks each frame's text, and decodes, saves and reads back a cover. The second drives the real install location picker and move flow with simulated buttons and real files.
 
+### GTA IV publisher handoff cleanup
+
+The candidate Playden handoff for GTA IV Steam (app 12210) removes the staged Rockstar credential after a failed launch request, an early `steam-open.exe` error (including registry-seed failure), or the completed game session. The credential stays available while the game is still running, including a return to Big Picture. The GOG account, Rockstar account and update-channel settings have separate actions.
+
+`python3 tests/test_rockstar_review_fixes_host.py` executes the emitted legacy FP restore fallback, account-button routing and credential ownership paths with host launch shims. It checks that the restore preserves the syscall result and restore flags. These checks do not build a complete package or validate the game on PS4.
+
 ## Not verified yet
 
 Everything on the console: the hosted and standalone builds with these sources, sign-in and library in the new UI, a background download end to end, Play and the return after a game and after a launcher, the overlay entry over a running game, both restarts and the fallback marker, Close OrbisDesk, cover downloads, the clock, frame time on the PS4's CPU, and the Explorer changes (compiled only when the hardware package is built).

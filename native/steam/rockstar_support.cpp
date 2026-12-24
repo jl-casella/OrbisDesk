@@ -187,7 +187,7 @@ std::string TitleRoot(const std::string& install_root) {
   return std::string();
 }
 
-bool CredentialPath(const std::string& title_root, std::string* path, std::string* reason) {
+static bool LoadCachedManifest(runtime::PublisherStageManifest* manifest, std::string* reason) {
   const auto* release = runtime::PinnedPublisherRelease(runtime::Publisher::kRockstar);
   if (!release) return Fail(reason, "This OrbisDesk build has no pinned Rockstar pack.");
   std::string archive = release->archive;
@@ -195,8 +195,18 @@ bool CredentialPath(const std::string& title_root, std::string* path, std::strin
   constexpr std::size_t suffix_size = sizeof(suffix) - 1;
   if (archive.size() > suffix_size && archive.compare(archive.size() - suffix_size, suffix_size, suffix) == 0)
     archive.resize(archive.size() - suffix_size);
+  return LoadManifest(std::string(kPackCache) + "/" + archive, manifest, reason);
+}
+
+bool RemoveTitleCredential(const std::string& title_root, std::string* reason) {
   runtime::PublisherStageManifest manifest;
-  if (!LoadManifest(std::string(kPackCache) + "/" + archive, &manifest, reason)) return false;
+  if (!LoadCachedManifest(&manifest, reason)) return false;
+  return runtime::RemovePublisherCredential(manifest, title_root, reason);
+}
+
+bool CredentialPath(const std::string& title_root, std::string* path, std::string* reason) {
+  runtime::PublisherStageManifest manifest;
+  if (!LoadCachedManifest(&manifest, reason)) return false;
   if (manifest.credential_file.empty()) return Fail(reason, "The pinned Rockstar pack has no credential file path.");
   *path = orbisdesk::UnixToWindows(title_root + "/" + manifest.credential_file);
   return !path->empty() || Fail(reason, "The Rockstar credential file path cannot be mapped into Wine.");

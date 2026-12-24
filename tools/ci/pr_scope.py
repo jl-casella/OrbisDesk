@@ -37,6 +37,7 @@ OUTSIDE_MATRIX = (
 STEAM_INPUTS = (
     'native/steam/*', 'native/hw_pad.c', 'native/epic/*', 'tests/test_steam*', 'tests/steam_keyboard*', 'tests/test_epic*', 'tests/epic_*',
     'tests/test_orbis_stat_fix_host.py', 'tools/build-steam-hosted.py',
+    'tests/test_rockstar_review_fixes_host.py', 'tools/build-wow64-world-ps4.py',
     'dependencies.lock.json',
     '.github/workflows/ci-pr.yml', 'tools/ci/pr_scope.py', 'tools/ci/install-steam-tests.sh',
 )

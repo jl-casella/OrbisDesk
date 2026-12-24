@@ -226,6 +226,12 @@ python3 tests/test_steam_wikipedia_live.py --report /tmp/wiki.json
 
 La primera dibuja cada pantalla a 1280×720 y 1920×1080 con Tahoma y a 1280×720 con la letra de mapa de bits, revisa el texto de cada cuadro, y decodifica, guarda y vuelve a leer una portada. La segunda maneja el selector de lugar de instalación y el traslado reales con botones simulados y archivos reales.
 
+### Limpieza del arranque de GTA IV con el helper del editor
+
+El arranque candidato con Playden para GTA IV de Steam (app 12210) elimina la credencial Rockstar preparada si falla la solicitud de lanzamiento, si `steam-open.exe` termina con un error temprano (incluido un fallo al importar el registro), o cuando termina la sesión del juego. La credencial sigue disponible mientras el juego continúa ejecutándose, incluso al volver a Big Picture. Las opciones de cuenta GOG, cuenta Rockstar y canal de actualizaciones tienen acciones separadas.
+
+`python3 tests/test_rockstar_review_fixes_host.py` ejecuta el fallback generado de restauración de punto flotante, las acciones de los botones de cuenta y las rutas de control de la credencial con sustitutos de lanzamiento en el host. Comprueba que la restauración conserve el resultado y los flags de retorno de la syscall. Estas comprobaciones no construyen un paquete completo ni validan el juego en PS4.
+
 ## Sin verificar todavía
 
 Todo en la consola: las compilaciones alojada y aparte con estas fuentes, inicio de sesión y biblioteca en la interfaz nueva, una descarga en segundo plano completa, Jugar y la vuelta después de un juego y después de un lanzador, la entrada del overlay sobre un juego en marcha, ambos reinicios y la marca de respaldo, Close OrbisDesk, la descarga de portadas, el reloj, el tiempo por cuadro en la CPU de la PS4, y los cambios de Explorer (se compilan solo al construir el paquete de hardware).

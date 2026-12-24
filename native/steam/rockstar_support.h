@@ -27,6 +27,8 @@ bool SignOut(std::string* reason);
 // Rockstar's games. GTA IV's is GTAIV\, beside GTAIV.exe. "" when none holds it.
 std::string TitleRoot(const std::string& install_root);
 bool CredentialPath(const std::string& title_root, std::string* path, std::string* reason);
+// Also used when the Explorer launch request fails before steam-open can take ownership.
+bool RemoveTitleCredential(const std::string& title_root, std::string* reason);
 // title_root: TitleRoot(install_root). The Social Club runtime comes from the game's installer below install_root.
 bool PrepareTitle(const std::string& ca_bundle, const std::string& pack_dir,
                   const playden::runtime::PublisherStageManifest& manifest, const std::string& install_root,
