@@ -41,7 +41,7 @@ static volatile int hidden, show_request;
 enum { KEYBOARD_QUEUE = 32 };
 static struct steam_ui_keyboard_event keyboard_queue[KEYBOARD_QUEUE];
 static unsigned keyboard_head, keyboard_count;
-static int keyboard_text_active, keyboard_caps_lock;
+static int keyboard_text_active;
 
 static void keyboard_queue_clear(void)
 {
@@ -243,20 +243,32 @@ unsigned steam_ui_wait_keyboard(unsigned mask, struct steam_ui_keyboard_event *e
   return buttons & -buttons;
 }
 
-int steam_ui_keyboard_input(uint32_t vk, uint32_t modifiers, int down)
+static uint32_t keyboard_key(uint32_t vk, uint32_t modifiers, uint32_t locks)
+{
+  const int shift = (modifiers & ((1u << 1) | (1u << 5))) != 0;
+  const int numeric = ((locks & STEAM_UI_KEYBOARD_NUM_LOCK) != 0) != shift;
+  if (!numeric) {
+    static const uint8_t navigation[] = {0x2d,0x23,0x28,0x22,0x25,0x0c,0x27,0x24,0x26,0x21};
+    if (vk >= 0x60 && vk <= 0x69) return navigation[vk - 0x60];
+    if (vk == 0x6e) return 0x2e;
+  }
+  return vk;
+}
+
+int steam_ui_keyboard_input(uint32_t vk, uint32_t modifiers, uint32_t locks, int down)
 {
   static unsigned keyboard_probe_events;
   if (!down) return 1;
   pthread_mutex_lock(&lock);
-  if (vk == 0x14) keyboard_caps_lock = !keyboard_caps_lock;  /* VK_CAPITAL */
+  vk = keyboard_key(vk, modifiers, locks);
   if (keyboard_text_active) {
     if (keyboard_count < KEYBOARD_QUEUE) {
       const unsigned tail = (keyboard_head + keyboard_count) % KEYBOARD_QUEUE;
       keyboard_queue[tail].vk = vk;
-      keyboard_queue[tail].character = keyboard_character(vk, modifiers, keyboard_caps_lock);
+      keyboard_queue[tail].character = keyboard_character(vk, modifiers, (locks & STEAM_UI_KEYBOARD_CAPS_LOCK) != 0);
       ++keyboard_count;
     }
-    if (keyboard_probe_events < 16) {
+    if (pw_trace_on() && keyboard_probe_events < 16) {
       fprintf(stderr, "PWSTEAM keyboard_ui_probe event=%u text=1 queued=%u full=%d\n",
               keyboard_probe_events + 1, keyboard_count, keyboard_count == KEYBOARD_QUEUE);
       ++keyboard_probe_events;
@@ -280,7 +292,7 @@ int steam_ui_keyboard_input(uint32_t vk, uint32_t modifiers, int down)
     case 0x22: button = STEAM_UI_R1; break;  /* Page Down */
     default: break;
   }
-  if (keyboard_probe_events < 16) {
+  if (pw_trace_on() && keyboard_probe_events < 16) {
     fprintf(stderr, "PWSTEAM keyboard_ui_probe event=%u text=0 button=%u\n",
             keyboard_probe_events + 1, button);
     ++keyboard_probe_events;
@@ -494,10 +506,10 @@ void steam_ui_close(void)
 
 int pw_hw_steam_active(void) { return running && !hidden; }
 
-int pw_hw_steam_keyboard(uint32_t vk, uint32_t modifiers, int down)
+int pw_hw_steam_keyboard(uint32_t vk, uint32_t modifiers, uint32_t locks, int down)
 {
   if (!running || hidden) return 0;
-  return steam_ui_keyboard_input(vk, modifiers, down);
+  return steam_ui_keyboard_input(vk, modifiers, locks, down);
 }
 
 /* The sink, for every frame it shows: the client's last frame over the whole screen while it is open. 1 when

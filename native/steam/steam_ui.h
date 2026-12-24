@@ -24,6 +24,8 @@ enum {
 
 /* A physical keyboard press received while a Big Picture text-entry screen is active. `character` is
  * an ASCII character after Shift/Caps Lock; `vk` remains available for editing/navigation keys. */
+/* Snapshot bits from OrbisKeyboardData.locks, not inferred from locally received presses. */
+enum { STEAM_UI_KEYBOARD_NUM_LOCK = 1, STEAM_UI_KEYBOARD_CAPS_LOCK = 2 };
 struct steam_ui_keyboard_event {
   uint32_t vk, character;
 };
@@ -32,7 +34,7 @@ void steam_ui_keyboard_end(void);
 /* Returns one Big Picture button, or 0 and fills `event` for a physical key. */
 unsigned steam_ui_wait_keyboard(unsigned mask, struct steam_ui_keyboard_event *event);
 /* `down` is a key transition; the caller routes these only while Big Picture owns input. */
-int steam_ui_keyboard_input(uint32_t vk, uint32_t modifiers, int down);
+int steam_ui_keyboard_input(uint32_t vk, uint32_t modifiers, uint32_t locks, int down);
 
 /* A page line that starts with this byte is drawn highlighted (a list's selected entry). */
 #define STEAM_UI_MARK '\x01'
@@ -99,7 +101,7 @@ int pw_hw_steam_active(void);
 int pw_hw_steam_draw(uint32_t *pixels, unsigned pitch, unsigned width, unsigned height);
 struct OrbisPadData;
 int pw_hw_steam_pad(const struct OrbisPadData *data);
-int pw_hw_steam_keyboard(uint32_t vk, uint32_t modifiers, int down);
+int pw_hw_steam_keyboard(uint32_t vk, uint32_t modifiers, uint32_t locks, int down);
 #endif
 
 #ifdef __cplusplus
