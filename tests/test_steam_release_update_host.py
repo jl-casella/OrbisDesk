@@ -47,6 +47,8 @@ bool WriteText(const std::string& path,const std::string& value,int) {if(!write_
 __attribute__((noinline)) void note(const char* format,...) {char text[1024];va_list args;va_start(args,format);vsnprintf(text,sizeof(text),format,args);va_end(args);}
 void steam_ui_poke() {}
 extern "C" const char* pw_hw_app_version() {return "07.00";}
+static int dev_build=0;
+extern "C" int pw_hw_dev_build() {return dev_build;}
 namespace steam {
 namespace json = playden::steam::json;
 struct HttpResponse {int status_code=200;std::vector<unsigned char> body;std::vector<std::pair<std::string,std::string>> headers;bool ok()const{return status_code==200;}};
@@ -101,6 +103,13 @@ int main() {
  assert(SaveUpdateChannel(true));release_update.busy=true;assert(!SaveUpdateChannel(false)&&DevUpdateChannel());release_update.busy=false;
  write_ok=false;assert(!SaveUpdateChannel(false)&&DevUpdateChannel()&&!release_update.busy);write_ok=true;
  assert(SaveUpdateChannel(false)&&!DevUpdateChannel());
+ // Until the user chooses, the channel is the installed build's; a saved choice wins over it.
+ assert(InstalledVersion()=="07.00");dev_build=1;assert(InstalledVersion()=="07.00 (dev build)");
+ reset(false);assert(DevUpdateChannel());files[kUpdateChannelFile]="channel=dev2\n";assert(DevUpdateChannel());
+ reset(false);steam::pages={"["+entry(false,"07.05")+","+entry(true,"07.02")+"]"};assert(StartReleaseUpdateJob("",false));
+ assert(ReleaseUpdateStatus().dev&&ReleaseUpdateStatus().version=="07.02"&&!files.count(kUpdateChannelFile));
+ assert(SaveUpdateChannel(false)&&!DevUpdateChannel());dev_build=0;
+ reset(false);assert(!DevUpdateChannel());assert(SaveUpdateChannel(true)&&DevUpdateChannel());
  // Version ordering can differ from commit-date ordering across pages.
  reset(true);steam::pages={page(entry(true,"07.01"),100),page(entry(true,"07.03"))};
  assert(StartReleaseUpdateJob("",false));assert(!release_update.busy&&steam::requests.size()==2);auto state=ReleaseUpdateStatus();assert(state.phase==ReleaseUpdatePhase::kAvailable&&state.version=="07.03"&&state.dev);

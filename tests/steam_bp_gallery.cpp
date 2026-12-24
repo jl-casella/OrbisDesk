@@ -314,8 +314,8 @@ int main(int argc, char** argv) {
               {"OrbisDesk updates", "UP TO DATE", false, false}, {"Steam account", "orbis_player", false, false}};
     s.selected = 8;
     s.lead = "Check for the latest published OrbisDesk release. Drafts and CI artifacts are ignored.";
-    s.detail = "OrbisDesk 04.56 is up to date. Press X to check again.";
-    s.saved.clear();
+    s.detail = "No newer release was found (newest published: 04.56). Press X to check again.";
+    s.saved = "Installed: OrbisDesk 04.56.";
     shot("08b-settings-scroll", [&](Painter& p) { DrawSettings(p, s); }, {"OrbisDesk updates", "Steam account"});
   }
   {

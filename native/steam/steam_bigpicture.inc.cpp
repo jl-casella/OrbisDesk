@@ -535,6 +535,7 @@ std::string ReleaseUpdateValue(const ReleaseUpdateSnapshot& update) {
 }
 
 void DescribeReleaseUpdate(const ReleaseUpdateSnapshot& update, bp::SettingsView* view) {
+  view->saved = "Installed: OrbisDesk " + InstalledVersion() + ".";
   view->lead = update.dev ? "Check for new OrbisDesk development builds."
                           : "Check for the latest published OrbisDesk release. Drafts and CI artifacts are ignored.";
   switch (update.phase) {
@@ -545,8 +546,8 @@ void DescribeReleaseUpdate(const ReleaseUpdateSnapshot& update, bp::SettingsView
       view->detail = "Checking GitHub for the latest published OrbisDesk release...";
       break;
     case ReleaseUpdatePhase::kUpToDate:
-      view->detail = update.dev ? "No dev build newer than this OrbisDesk was found (newest: " + update.version + "). Press X to check again."
-                                : "OrbisDesk " + update.version + " is up to date. Press X to check again.";
+      view->detail = std::string(update.dev ? "No newer dev build was found" : "No newer release was found") +
+                     " (newest published: " + update.version + "). Press X to check again.";
       break;
     case ReleaseUpdatePhase::kNoRelease:
       view->detail = update.dev ? "There is no published OrbisDesk dev build with an installable package."
