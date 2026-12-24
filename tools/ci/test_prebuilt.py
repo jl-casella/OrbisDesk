@@ -3,11 +3,15 @@
 No network: the release download is replaced by a copy from a local "release" directory holding
 assets made by the real seal and split functions.
 """
+import base64
 import contextlib
+from datetime import datetime, timedelta, timezone
+import io
 import json
 import os
 from pathlib import Path
 import shutil
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -197,6 +201,154 @@ class WineBlockValidationTests(unittest.TestCase):
             with patch.object(cache, 'ROOT', root):
                 with self.assertRaisesRegex(ValueError, 'complete pinned host tree'):
                     cache.validate_outputs('wine')
+
+
+def lock_text(*tags):
+    """A valid lock naming `tags` (at most one per block)."""
+    blocks = {}
+    for tag in tags:
+        _, block, short, run = tag.split('-')
+        stem = f'{block}-{short}'
+        part = {'name': stem + '.payload.tar.gz.part000', 'sha256': '1' * 64, 'size': 5}
+        blocks[block] = {'key': short + '0' * 48, 'repository': 'owner/repo', 'tag': tag, 'run_id': run,
+                         'manifest': {'name': stem + '.manifest.json', 'sha256': '2' * 64, 'size': 3},
+                         'payload': {'sha256': '1' * 64, 'size': 5, 'parts': [part]}}
+    return json.dumps({'schema_version': 1, 'blocks': blocks})
+
+
+class CleanupTests(unittest.TestCase):
+    """`cleanup` against a GitHub simulated at the gh command line; a delete is only recorded."""
+    NOW = datetime(2026, 12, 24, tzinfo=timezone.utc)
+    MAIN, DEV, PULL, BRANCH, UNUSED = (f'prebuilt-wine-{n * 16}-{n}' for n in '12345')
+
+    def setUp(self):
+        self.addCleanup(patch.stopall)
+        self.releases = []
+        for tag in (self.MAIN, self.DEV, self.PULL, self.BRANCH, self.UNUSED):
+            self.release(tag)
+        self.locks = {'main': lock_text(self.MAIN), 'dev': lock_text(self.DEV),
+                      'pull': lock_text(self.PULL), 'branch': lock_text(self.BRANCH)}
+        self.pulls = [{'number': 9, 'head': {'sha': 'pull'}}]
+        self.branches = [{'ref': 'refs/heads/prebuilt-lock/4-1', 'object': {'sha': 'branch'}}]
+        self.truncated = False
+        self.broken = ''     # an endpoint that fails
+        self.deleted = []
+        patch.object(prebuilt.subprocess, 'check_output', side_effect=self.read).start()
+        patch.object(prebuilt.subprocess, 'run', side_effect=self.delete).start()
+
+    def release(self, tag, days=30, draft=False):
+        published = None if draft else (self.NOW - timedelta(days=days)).strftime('%Y-%m-%dT%H:%M:%SZ')
+        # created_at is the commit's date, as on GitHub: it must not count as the age.
+        self.releases.append({'id': len(self.releases) + 1, 'tag_name': tag, 'draft': draft,
+                              'created_at': '2020-01-01T00:00:00Z', 'published_at': published})
+
+    def read(self, command, **_):
+        endpoint = command[-1]
+        path = endpoint.removeprefix('repos/owner/repo/').split('?')[0]
+        if self.broken and path.startswith(self.broken):
+            raise subprocess.CalledProcessError(1, command)
+        listings = {'releases': self.releases, 'pulls': self.pulls,
+                    'git/matching-refs/heads/prebuilt-lock/': self.branches}
+        if path in listings:
+            self.assertIn('--paginate', command)
+            items = listings[path]
+            return json.dumps([items[:2], items[2:]])   # gh --slurp: one list per page
+        kind, name = path.rsplit('/', 1)
+        if kind == 'git/ref/heads':
+            return json.dumps({'object': {'sha': name}})
+        if kind == 'git/trees':
+            entries = [{'path': 'README.md', 'sha': 'x'}]
+            if self.locks[name] is not None:
+                entries.append({'path': 'prebuilt-blocks.lock.json', 'sha': name})
+            return json.dumps({'truncated': self.truncated, 'tree': entries})
+        self.assertEqual(kind, 'git/blobs')
+        return json.dumps({'encoding': 'base64', 'content': base64.b64encode(self.locks[name].encode()).decode()})
+
+    def delete(self, command, **options):
+        self.assertEqual(command[:4], ['gh', 'api', '--method', 'DELETE'])
+        self.assertTrue(options['check'])
+        self.deleted.append(command[4].removeprefix('repos/owner/repo/'))
+
+    def cleanup(self, delete=True):
+        with contextlib.redirect_stdout(io.StringIO()) as self.printed:
+            return prebuilt.cleanup('owner/repo', delete, self.NOW)
+
+    def assert_refused(self, error):
+        with self.assertRaises(error):
+            self.cleanup()
+        self.assertEqual(self.deleted, [])
+
+    def test_only_the_unused_release_and_its_tag_are_deleted(self):
+        self.assertEqual(self.cleanup(), [self.UNUSED])
+        self.assertEqual(self.deleted, ['releases/5', 'git/refs/tags/' + self.UNUSED])
+
+    def test_each_lock_place_keeps_its_tag(self):
+        for place, tag in (('main', self.MAIN), ('dev', self.DEV), ('pull', self.PULL), ('branch', self.BRANCH)):
+            with self.subTest(place=place), patch.dict(self.locks, {place: lock_text()}):
+                self.assertEqual(self.cleanup(delete=False), [tag, self.UNUSED])
+
+    def test_recent_releases_and_drafts_are_kept(self):
+        self.release('prebuilt-graphics-' + 'a' * 16 + '-6', days=6.9)
+        self.release('prebuilt-graphics-' + 'b' * 16 + '-7', draft=True)
+        self.release('prebuilt-graphics-' + 'c' * 16 + '-8', days=7)
+        self.assertEqual(self.cleanup(), ['prebuilt-graphics-' + 'c' * 16 + '-8', self.UNUSED])
+
+    def test_other_tags_are_never_touched(self):
+        for tag in ('orbisdesk-04.02-0123456789ab', 'orbisdesk-dev-04.02-0123456789ab', 'prebuilt-other-' + 'a' * 16 + '-1',
+                    'prebuilt-wine-' + 'A' * 16 + '-1', 'prebuilt-wine-' + 'a' * 15 + '-1', 'prebuilt-wine-' + 'a' * 16,
+                    'prebuilt-wine-' + 'a' * 16 + '-1-rc', 'x-prebuilt-wine-' + 'a' * 16 + '-1',
+                    'prebuilt-wine-' + 'a' * 16 + '-1\n'):
+            self.release(tag)
+        self.assertEqual(self.cleanup(), [self.UNUSED])
+        self.assertNotIn('orbisdesk', self.printed.getvalue())
+
+    def test_dry_run_is_the_default_and_deletes_nothing(self):
+        for arguments, expected in (([], 0), (['--delete'], 2)):
+            with self.subTest(arguments=arguments), contextlib.redirect_stdout(io.StringIO()) as printed:
+                prebuilt.main(['cleanup', '--repository', 'owner/repo', *arguments])
+                self.assertEqual(len(self.deleted), expected)
+                self.assertIn('unused ' + self.UNUSED, printed.getvalue())
+
+    def test_any_failed_read_deletes_nothing(self):
+        for endpoint in ('releases', 'pulls', 'git/matching-refs', 'git/ref/heads/main', 'git/ref/heads/dev',
+                         'git/trees/pull', 'git/trees/branch', 'git/blobs/main', 'git/blobs/pull'):
+            with self.subTest(endpoint=endpoint):
+                self.broken = endpoint
+                self.assert_refused(subprocess.CalledProcessError)
+
+    def test_unreadable_locks_delete_nothing(self):
+        wrong_tag = lock_text(self.PULL).replace(self.PULL, 'prebuilt-wine-other-3')
+        for place in self.locks:
+            for text in ('{', '[]', '{}', '{"schema_version": 2, "blocks": {}}', wrong_tag):
+                with self.subTest(place=place, text=text[:40]), patch.dict(self.locks, {place: text}):
+                    self.assert_refused(ValueError)
+        self.truncated = True
+        self.assert_refused(ValueError)
+
+    def test_a_missing_lock_is_accepted_only_in_a_pull_request(self):
+        for place in ('main', 'dev', 'branch'):
+            with self.subTest(place=place), patch.dict(self.locks, {place: None}):
+                self.assert_refused(ValueError)
+        self.locks['pull'] = None   # a PR branch older than the lock names no block
+        self.assertEqual(self.cleanup(delete=False), [self.PULL, self.UNUSED])
+
+    def test_a_listing_that_is_not_pages_of_items_is_rejected(self):
+        for text in ('[]', '{"message": "error"}', '[{"message": "error"}]'):
+            with self.subTest(text=text), patch.object(prebuilt.subprocess, 'check_output', return_value=text):
+                self.assert_refused(ValueError)
+
+    def test_a_failed_deletion_stops_and_fails(self):
+        self.locks['dev'] = lock_text()
+        with patch.object(prebuilt, 'api_delete', side_effect=subprocess.CalledProcessError(1, 'gh')) as delete:
+            with self.assertRaises(subprocess.CalledProcessError):
+                self.cleanup()
+        delete.assert_called_once()
+
+    def test_the_workflow_job_deletes_with_only_the_permissions_it_needs(self):
+        job = (prebuilt.ROOT / '.github/workflows/prebuilt-blocks.yml').read_text().split('\n  cleanup:\n')[1]
+        self.assertIn('    needs: [block, lock]\n', job)
+        self.assertIn('    permissions:\n      contents: write\n      pull-requests: read\n    steps:\n', job)
+        self.assertIn('run: python3 tools/ci/prebuilt.py cleanup --delete\n', job)
 
 
 class TreeFailureTests(unittest.TestCase):
