@@ -32,7 +32,6 @@ MENU={
 ORBIS='C:\\orbis\\'
 MANGOJUICE='C:\\Program Files\\MangoJuice\\'
 GRAPHICS=[('glxgears',ORBIS+'glxgears.exe','OpenGL gears through Zink and Vulkan','',ORBIS+'icons\\glxgears.ico'),
-          ('Performance benchmark',ORBIS+'perfbench64.exe','Fixed-work Vulkan performance checks','',''),
           ('vkcube',ORBIS+'vkcube.exe','Vulkan cube (Vulkan-Tools)','',ORBIS+'icons\\vkcube.ico'),
           ('vkspin',ORBIS+'vkspin64.exe','Vulkan spinning triangle','',ORBIS+'icons\\vkspin64.ico'),
           # MangoJuice (tools/build-mangojuice-hw.py, docs/MANGOJUICE.md) replaces "MangoHud Config", which

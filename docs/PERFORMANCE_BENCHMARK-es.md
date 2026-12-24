@@ -6,7 +6,7 @@ Este benchmark de desarrollo complementa los [experimentos independientes de ren
 
 ## Cargas y resultados
 
-`fixtures/win32/perfbench64.c` se compila como `C:\orbis\perfbench64.exe`. Inicio > Graphics Tools > Performance benchmark ejecuta las cinco cargas bajo la configuración actual. Esa ejecución manual no cambia flags ni reinicia el título. Su campo de flags esperados es desconocido (`UINT32_MAX`) salvo que se indique explícitamente; los marcadores nativos del backend identifican los flags reales.
+`fixtures/win32/perfbench64.c` se compila como `C:\orbis\perfbench64.exe`. Es una herramienta de desarrollo: no aparece en el menú Inicio del producto. Una actualización retira el acceso anterior de Graphics Tools. Para ejecutarlo manualmente, abrí `C:\\orbis\\perfbench64.exe` desde el administrador de archivos; ejecuta las cinco cargas bajo la configuración actual. Esa ejecución manual no cambia flags ni reinicia el título. Su campo de flags esperados es desconocido (`UINT32_MAX`) salvo que se indique explícitamente; los marcadores nativos del backend identifican los flags reales.
 
 | Carga | Trabajo fijo por iteración medida | Objetivo |
 | --- | --- | --- |

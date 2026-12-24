@@ -6,7 +6,7 @@ This development benchmark complements the [independent performance experiments]
 
 ## Workloads and results
 
-`fixtures/win32/perfbench64.c` builds as `C:\orbis\perfbench64.exe`. Start > Graphics Tools > Performance benchmark runs all five workloads under the current configuration. That manual run does not change flags or restart the title. Its expected-flags field is unknown (`UINT32_MAX`) unless supplied explicitly; native backend markers identify actual flags.
+`fixtures/win32/perfbench64.c` builds as `C:\orbis\perfbench64.exe`. It is a development tool and has no product Start-menu entry. An update removes the previous Graphics Tools shortcut. For a manual run, open `C:\\orbis\\perfbench64.exe` from the file manager; it runs all five workloads under the current configuration. That manual run does not change flags or restart the title. Its expected-flags field is unknown (`UINT32_MAX`) unless supplied explicitly; native backend markers identify actual flags.
 
 | Workload | Fixed work per measured iteration | Target |
 | --- | --- | --- |
