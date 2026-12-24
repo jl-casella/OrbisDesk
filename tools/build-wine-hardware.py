@@ -1732,6 +1732,8 @@ print(json.dumps({'library_copies_removed':len(library_copies_removed),
 # file a build stops shipping stays. W168's shortcut in the common Desktop showed File Manager
 # twice next to W169's one in the user's Desktop. upload-hardware.py deletes these paths.
 obsolete_files=['wine-prefix/drive_c/users/Public/Desktop/File Manager.lnk',
+    # Keep the developer benchmark available by path, without a product Start-menu entry.
+    'wine-prefix/drive_c/ProgramData/Microsoft/Windows/Start Menu/Graphics Tools/Performance benchmark.lnk',
     # MangoJuice replaces the "MangoHud Config" shortcut, which opened MangoHud.conf in Notepad (W090-W303)
     'wine-prefix/drive_c/ProgramData/Microsoft/Windows/Start Menu/Graphics Tools/MangoHud Config.lnk',
     # W179 (phase 9): iexplore cannot run in one process (it registers a local COM server, which
