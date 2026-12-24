@@ -28,8 +28,8 @@ extern "C" const char* pw_hw_app_version(void) __attribute__((weak));
 extern "C" int pw_hw_dev_build(void) __attribute__((weak));
 
 // ---- OrbisDesk published-release check ----
-// The checker reads published OrbisDesk releases, including the project's beta releases (which the
-// publisher marks prerelease=true). Drafts and workflow artifacts are excluded. It never stages an
+// The checker reads published OrbisDesk releases, including the project's beta releases (GitHub's
+// prerelease mark is not read). Drafts and workflow artifacts are excluded. It never stages an
 // install: a verified PKG is saved under /data/pkg for Package Installer.
 // Update channel (docs/RELEASE_UPDATES.md): the default reads main's orbisdesk-NN.NN-<sha12> releases; "dev"
 // reads the orbisdesk-dev-NN.NN-<sha12> prereleases tools/ci/release.py publishes after a successful dev build.

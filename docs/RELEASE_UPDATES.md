@@ -9,8 +9,8 @@ after networking and the CA bundle are ready. This does not block startup or lib
 found, a small banner appears in the top bar and points the user to Settings. Settings also has an **OrbisDesk updates**
 row for a manual check and the download action.
 
-Only published OrbisDesk releases are considered: drafts, CI artifacts, and releases for other tags are ignored. The
-project currently labels its published beta releases as prereleases, so those published releases are eligible. The
+Only published OrbisDesk releases are considered: drafts, CI artifacts, and releases for other tags are ignored. GitHub's
+prerelease mark is not read: a published beta is eligible with or without it. The
 newest matching release must have the `orbisdesk-NN.NN-<12-hex-SHA>` tag and an `OrbisDesk.pkg` asset with a published
 SHA-256 digest.
 
@@ -22,9 +22,9 @@ asset hosts.
 
 ## Current release-channel state
 
-At implementation time, the repository's publishing workflow marked published OrbisDesk releases as prereleases.
-The updater reads the published release list instead of GitHub's stable-only `releases/latest` endpoint, so the
-published beta package can be offered while draft releases remain invisible.
+The publishing workflow marks each release of `main` as the repository's Latest; up to beta-1 they were prereleases.
+The updater reads the published release list instead of GitHub's `releases/latest` endpoint, so it finds either kind
+and the dev channel's prereleases, while draft releases remain invisible.
 
 ## Update channel
 

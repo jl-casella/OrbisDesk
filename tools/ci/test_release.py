@@ -120,6 +120,10 @@ class ReleaseInputTests(unittest.TestCase):
         self.assertIn('repositories/wine-490f6d5dcbb2.tar.gz', listing)
         self.assertFalse((self.root / 'work/orbisdesk-04.02-0123456789ab-third-party-sources').exists())
 
+    def test_only_main_releases_are_latest(self):
+        self.assertEqual(release.release_marks('main'), {'prerelease': False, 'make_latest': 'true'})
+        self.assertEqual(release.release_marks('dev'), {'prerelease': True, 'make_latest': 'false'})
+
     def test_other_branches_cannot_publish(self):
         for ref in ('refs/heads/feature', 'refs/heads/dev2', 'refs/tags/orbisdesk-04.02-0123456789ab', 'refs/pull/1/merge'):
             with patch.dict(release.os.environ, {'GITHUB_REF': ref}, clear=True):
