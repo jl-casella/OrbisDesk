@@ -536,6 +536,10 @@ What stays:
 - The instance and its Crema device, with the buffers the program's leaked objects hold. For GTA San Andreas these
   were 9 MB in 160 buffers in run-0219. A later start reuses them through DXVK's instance.
 - A program whose instance nothing reuses keeps it until the console's process ends, as before run-0215.
+- Later change: the Crema device is now one for the whole process
+  ([shared device](../tools/vk-h0/patch-crema-shared-device.py)). The "has no queues" line then means that the
+  program's instance has no queue left, not the device
+  ([shared programs](../tools/vk-h0/patch-crema-shared-programs.py)).
 
 Risks:
 

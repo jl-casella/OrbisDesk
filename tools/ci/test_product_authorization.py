@@ -19,9 +19,14 @@ class ProductAuthorizationTests(unittest.TestCase):
         self.assertEqual(self.gate(), 0)
         self.assertEqual(self.gate(GITHUB_REF='refs/heads/main'), 0)
 
-    def test_publication_requires_main(self):
+    def test_publication_requires_main_or_dev(self):
         self.assertNotEqual(self.gate(PUBLISH_REQUESTED='true'), 0)
+        self.assertNotEqual(self.gate(PUBLISH_REQUESTED='true', GITHUB_REF='refs/heads/dev2'), 0)
         self.assertEqual(self.gate(PUBLISH_REQUESTED='true', GITHUB_REF='refs/heads/main'), 0)
+        # dev publishes the update channel's dev prereleases (docs/RELEASE_UPDATES.md)
+        self.assertEqual(self.gate(PUBLISH_REQUESTED='true', GITHUB_REF='refs/heads/dev'), 0)
+        # pushes to dev never build or publish
+        self.assertNotEqual(self.gate(EVENT='push', GITHUB_REF='refs/heads/dev', AUTO_ENABLED='true'), 0)
 
     def test_manual_actor_and_rerun_actor_must_be_owner(self):
         self.assertNotEqual(self.gate(ACTOR='writer'), 0)

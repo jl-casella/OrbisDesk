@@ -20,12 +20,12 @@ The tab bar holds Home, Library, Downloads, Storage and Settings, the download i
 | Screen | What it shows | Buttons |
 | --- | --- | --- |
 | Home | Continue playing (by last Play), then the installed games | Directions move, X opens, square marks a favorite |
-| Library | Views (All Games; Installed; one per store: Steam, Epic Games, Local; Favorites; one per drive holding games) and a 6×2 cover grid. It opens on All Games. A store filter (ALL, STEAM, EPIC, LOCAL, shown beside SORT) narrows All Games, Installed, Favorites and the drives | Left from the first column reaches the views; triangle changes the sort (name, size, last played); square on the views column cycles the store filter |
+| Library | Views (All Games; Installed; one per store: Steam, Epic Games, GOG, Local; Favorites; one per drive holding games) and a 6×2 cover grid. It opens on All Games. A store filter (ALL, STEAM, EPIC, GOG, LOCAL, shown beside SORT) narrows All Games, Installed, Favorites and the drives. The Epic Games and GOG views show while signed in to that store or while its games are listed ([Epic Games](STEAM_EPIC_GAMES.md), [GOG](STEAM_GOG.md)) | Left from the first column reaches the views; triangle changes the sort (name, size, last played), and on the Epic Games or GOG view reads that store's list again; square on the views column cycles the store filter |
 | Game page | Cover, state, a button row and the install's facts | Left/right choose a button; the old shortcuts stay: square language, triangle Steam API emulator, R1 move, OPTIONS uninstall |
 | Install location | The drives with free space and space after the install | X installs there, square makes it the default |
 | Move | Destination, confirmation, the five stages with progress, the result | Circle stops a move; the original stays |
 | Downloads | The download in progress, queued games, paused installs, what ended this session | Square pauses or removes, Cross starts a queued game when nothing downloads |
-| Storage | Each drive's use (Steam games, other files, free) and its games | Square makes the drive the default, triangle measures again |
+| Storage | Each drive's use (Steam games, Epic games, GOG games, other files, free) and its games | Square makes the drive the default, triangle measures again |
 | Settings | Startup mode, install location, Steam language, exit or restart, account | Left/right change a value |
 | Power | Exit to desktop (or Back to the desktop), Close OrbisDesk, Cancel | A game still running asks before it is closed, with Return to the game preselected |
 
@@ -34,6 +34,14 @@ The pages the client already had (sign-in with its QR code, the install plan, St
 ## Signing in
 
 The sign-in page shows a QR code for the Steam app on a phone. Square on it signs in with the account name and password instead, typed on the on-screen keyboard (Shift steps through lower case, upper case and symbols; the password shows as `*`). The password goes to Steam encrypted with Steam's key and is wiped at once; it is never saved or logged. Steam Guard then asks as it does in the Steam client: approve the sign-in in the Steam app or from Steam's email, or press Cross to type the code from the app or the email (a wrong code asks again). A refused sign-in says why (wrong name or password, too many attempts, not confirmed in time) and offers another try or the QR code. The log has `PWSTEAM guard prompt kind=N code=N rejected=N` and `PWSTEAM password result=<error> prompts=N ms=N`, never the name, password or code.
+
+## Physical keyboard in hosted Big Picture
+
+A USB keyboard navigates and types into Big Picture fields while it is visible. Enter/Space activate, Escape/Backspace go back, and Tab/Shift+Tab or Page Up/Down switch tabs. Inside a field, Enter accepts, Escape cancels and Backspace deletes. US-layout ASCII characters, Shift, Caps Lock, punctuation and the numeric keypad are supported, including operators and keypad Enter. Num Lock selects numbers or navigation; Shift temporarily reverses that choice.
+
+Each press uses the keyboard's reported lock state, so Caps Lock works when enabled before opening Big Picture or while a game owned input. Key releases retain the owner of their original press across hide/show transitions. Diagnostic probes respect the trace switch and do not log characters.
+
+`python3 tests/test_steam_keyboard_host.py` exercises actual poll/map and UI functions with simulated reports under ASan/UBSan, including absent/present diagnostics with tracing off/on. It does not validate the physical ABI or every keyboard layout. Pending on console: desktop → Big Picture → desktop; Big Picture → game → Big Picture; shortcut and home-tile starts, hosted Steam and separate-process clients where applicable; 32/64-bit DXVK/wined3d games and one/two controllers with USB connected. Check the keypad, Caps Lock enabled before/re-entry and held keys across each transition.
 
 ## Downloads in the background
 
@@ -73,7 +81,7 @@ On host Wine (2026-11-25) a 32-bit probe started by the loader with this ini fou
 
 Since 2026-11-26 a SteamStub game gets its Desktop and Start menu shortcuts too. They start `C:\orbis\steam-open.exe --play <app>` with the game's icon, not the exe: that program first names OrbisDesk as Steam in the prefix (as before Play), then runs the game's launch plan, `Z:\orbisdesk\steam\launch\<app>.plan`, through Explorer's title-launch request, the channel Play uses. The plan is what Play would start, decided as Play decides it: with full emulation on, gbe_fork's ColdClient loader with the game's ini (`<app>.ini`, copied over the loader's own); with it off, a message that says to turn it on, and nothing starts. The client writes every installed game's plan (not only SteamStub games') when it opens, rewriting only those that changed, and one game's when it is installed, before each Play, when its emulation changes, after a move and on Create shortcuts. A shortcut made before the plan exists says to open Big Picture once. Games without SteamStub keep shortcuts to their exe. Uninstall removes a launcher shortcut that names this game's `--play`, and leaves any other.
 
-Settings » Create shortcuts (in OrbisDesk) writes the shortcuts of every installed Steam game at once, as an install does, the SteamStub games' plans included: for OrbisDesk installed again over kept games, without a Verify per game. A shortcut with the same name is replaced; the games' files are untouched. The log: `PWSTEAM shortcut ... launcher=0|1`, `PWSTEAM launch_plan app=… state=ok|blocked coldclient=… saved=…`, `PWSTEAM shortcuts_all games=… made=… launchers=… none=… failed=… prefix=…`.
+Settings » Create shortcuts (in OrbisDesk) writes the shortcuts of every installed Steam, Epic and GOG game at once, as an install does, the SteamStub games' plans included (an Epic or GOG game's starts `steam-open.exe --store <app>`, see [Epic](STEAM_EPIC_GAMES.md) and [GOG](STEAM_GOG.md)): for OrbisDesk installed again over kept games, without a Verify per game. A shortcut with the same name is replaced; the games' files are untouched. The log: `PWSTEAM shortcut ... launcher=0|1`, `PWSTEAM launch_plan app=… state=ok|blocked coldclient=… saved=…`, `PWSTEAM shortcuts_all games=… made=… launchers=… none=… failed=… prefix=…`.
 
 ### Launch modes
 
@@ -214,6 +222,12 @@ python3 tests/test_steam_wikipedia_live.py --report /tmp/wiki.json
 `test_steam_nonsteam_host.py` also builds a tree like `E:\PC\00 Demo\VirtuaFighter3\`, an Unreal game's `Binaries\Win64`, redistributable folders, a link back up the tree and a game already listed, and checks the cover images found in a game's folder. `test_steam_storage_host.py` checks the chosen executable: Play's entry, the shortcut, SteamStub, a vanished exe, `..` refused and Steam's entry again. `test_steam_wikipedia_live.py` builds `tests/steam_wikipedia_driver.cpp` against both versions of `steam_nonsteam.cpp`, makes the requests Big Picture makes for about 45 real titles (with ":", roman numerals, ambiguous names, short names and folder names), downloads each first cover and checks it is a JPEG or PNG; it prints a before/after table and fails if the new code finds fewer than all but three, or loses one the old code found. With a worktree made on Windows, pass `--before-dir` with the two old files (WSL's git can't read the worktree).
 
 The first draws every screen at 1280×720 and 1920×1080 with Tahoma and at 1280×720 with the bitmap fallback, checks each frame's text, and decodes, saves and reads back a cover. The second drives the real install location picker and move flow with simulated buttons and real files.
+
+### GTA IV publisher handoff cleanup
+
+The candidate Playden handoff for GTA IV Steam (app 12210) removes the staged Rockstar credential after a failed launch request, an early `steam-open.exe` error (including registry-seed failure), or the completed game session. The credential stays available while the game is still running, including a return to Big Picture. The GOG account, Rockstar account and update-channel settings have separate actions.
+
+`python3 tests/test_rockstar_review_fixes_host.py` executes the emitted legacy FP restore fallback, account-button routing and credential ownership paths with host launch shims. It checks that the restore preserves the syscall result and restore flags. These checks do not build a complete package or validate the game on PS4.
 
 ## Not verified yet
 

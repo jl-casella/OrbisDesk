@@ -32,10 +32,13 @@ static uint64_t pw_op_read_tsc(void)
 }
 #define PW_OPTRACE_READ_TSC() pw_op_read_tsc()
 #endif
+static uint64_t pw_op_us(uint64_t ticks);
+#include "pw_cpu_diag.inc.c"
 void pw_optrace_configure(uint64_t hz,int enabled)
 {
     pw_op_hz=hz;
     __atomic_store_n(&pw_op_enabled,enabled&&hz>=100000000&&hz<=10000000000ull,__ATOMIC_RELEASE);
+    pw_cpu_diag_configure();
     if(pw_op_enabled) fprintf(stderr,"PWOP config enabled=%u tsc_hz=%llu clock=kernel-frequency nested=outer-only\n",pw_op_enabled,(unsigned long long)hz);
 }
 static uint64_t pw_op_us(uint64_t ticks)
@@ -44,7 +47,7 @@ static uint64_t pw_op_us(uint64_t ticks)
 }
 struct pw_opstamp pw_optrace_begin(void)
 {
-    struct pw_opstamp stamp={0,0};
+    struct pw_opstamp stamp={0};
     if(!__atomic_load_n(&pw_op_enabled,__ATOMIC_ACQUIRE)||pw_ops.busy)return stamp;
     pw_ops.busy=1;
     if(pw_wine_thread_busy)pw_wine_thread_busy(1);
@@ -139,6 +142,7 @@ void pw_optrace_end(struct pw_opstamp stamp,unsigned op,int32_t status,uint64_t 
     now=PW_OPTRACE_READ_TSC();
     if(op<PW_OP_COUNT&&now>=stamp.tsc) {
         ticks=now-stamp.tsc;us=pw_op_us(ticks);
+        pw_cpu_diag_wait_end(stamp,op,status,ticks);
         pw_ops.op[op].calls++;pw_ops.op[op].ticks+=ticks;
         if(ticks>pw_ops.op[op].max)pw_ops.op[op].max=ticks;
         pw_ops.op[op].requested+=requested;
@@ -156,5 +160,7 @@ void pw_optrace_report(unsigned wine_tid)
 {
     int saved=errno;
     if(!__atomic_load_n(&pw_op_enabled,__ATOMIC_ACQUIRE)||pw_ops.busy)return;
-    pw_ops.busy=1;pw_ops.wine_tid=wine_tid;pw_op_emit(PW_OPTRACE_READ_TSC());pw_read_emit(PW_OPTRACE_READ_TSC());pw_ops.busy=0;errno=saved;
+    pw_ops.busy=1;pw_ops.wine_tid=wine_tid;
+    pw_cpu_diag_identity(wine_tid);pw_cpu_diag_flush(PW_OPTRACE_READ_TSC(),wine_tid);
+    pw_op_emit(PW_OPTRACE_READ_TSC());pw_read_emit(PW_OPTRACE_READ_TSC());pw_ops.busy=0;errno=saved;
 }

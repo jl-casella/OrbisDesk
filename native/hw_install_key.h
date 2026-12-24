@@ -25,7 +25,21 @@
 #define HW_INSTALL_SHARED_FILE "/data/wine-prefix/drive_c/orbis/launchers.txt"
 #endif
 
-enum {HW_INSTALL_KEY_MAX = 96, HW_INSTALL_FILE_MAX = 16384};
+/* 63-byte EXE + '@' + longest install suffix (45 bytes) + NUL. */
+enum {HW_INSTALL_KEY_MAX = 128, HW_INSTALL_FILE_MAX = 16384};
+
+static inline int hw_install_path_equal(const char *a, const char *b)
+{
+    while (*a && *b) {
+        unsigned char x = (unsigned char)*a++, y = (unsigned char)*b++;
+        if (x == '/') x = '\\';
+        if (y == '/') y = '\\';
+        if (x >= 'A' && x <= 'Z') x = (unsigned char)(x - 'A' + 'a');
+        if (y >= 'A' && y <= 'Z') y = (unsigned char)(y - 'A' + 'a');
+        if (x != y) return 0;
+    }
+    return *a == *b;
+}
 
 static inline const char *hw_install_base(const char *path)
 {

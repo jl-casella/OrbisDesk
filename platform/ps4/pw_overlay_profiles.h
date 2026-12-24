@@ -5,8 +5,8 @@
 #include <string.h>
 #include <strings.h>
 #include <stdio.h>
-enum {PW_PROFILE_MAX=128};
-struct pw_profile {char name[64];int bits;};
+enum {PW_PROFILE_MAX=128, PW_PROFILE_NAME_MAX=128};
+struct pw_profile {char name[PW_PROFILE_NAME_MAX];int bits;};
 struct pw_profiles {struct pw_profile rows[PW_PROFILE_MAX];int count;};
 static int pw_profile_allowed(const char *name)
 {
@@ -20,7 +20,7 @@ static int pw_profile_allowed(const char *name)
      * [a-z0-9._-] after the @ */
     const char *install=name?strchr(name,'@'):NULL;
     if(install) {
-        if(!install[1] || n>=64) return 0;
+        if(!install[1] || n>=PW_PROFILE_NAME_MAX) return 0;
         for(const char *p=install+1;*p;p++)
             if(!((*p>='a' && *p<='z') || (*p>='0' && *p<='9') || *p=='.' || *p=='-' || *p=='_')) return 0;
         n=(size_t)(install-name);

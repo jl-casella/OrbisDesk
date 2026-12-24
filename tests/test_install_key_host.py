@@ -52,7 +52,17 @@ int main(void){
  assert(!hw_install_listed("rundll32.exe",value,sizeof(value)));
  assert(!hw_install_note("D:\\A\\DOSBox.exe") && !hw_install_listed("dosbox.exe",value,sizeof(value)));
  assert(!hw_install_note("Game.exe"));
- FILE *f=fopen(HW_INSTALL_SHARED_FILE,"r");char text[256]={0};assert(f && fread(text,1,sizeof(text)-1,f));fclose(f);
+ /* The largest valid EXE and install suffix must stay qualified, never fall back to the EXE. */
+ char long_exe[64],path1[260],path2[260],long1[HW_INSTALL_KEY_MAX],long2[HW_INSTALL_KEY_MAX];
+ memset(long_exe,'a',59);memcpy(long_exe+59,".exe",5);
+ snprintf(path1,sizeof(path1),"D:\\Epic Games\\1234567890123456789012345678901234567890\\%s",long_exe);
+ snprintf(path2,sizeof(path2),"D:\\Epic Games\\2234567890123456789012345678901234567890\\%s",long_exe);
+ assert(!hw_install_note(path1) && hw_install_note(path2));
+ assert(hw_install_key(path1,long1,sizeof(long1)) && hw_install_key(path2,long2,sizeof(long2)));
+ assert(strlen(long1)==109 && strcmp(long1,long2) && strchr(long1,'@'));
+ assert(hw_install_path_equal(path1,path1) && hw_install_path_equal("D:\\Games\\One\\Game.exe","d:/games/one/game.EXE"));
+ assert(!hw_install_path_equal(path1,path2));
+ FILE *f=fopen(HW_INSTALL_SHARED_FILE,"r");char text[512]={0};assert(f && fread(text,1,sizeof(text)-1,f));fclose(f);
  assert(strstr(text,"Game.exe ") && strstr(text,"GAME.EXE shared\n") && !strstr(text,"Rpg3"));
  /* the EXE a name is for */
  hw_install_exe("DOSBox.exe@gog-1",k,sizeof(k));assert(!strcmp(k,"DOSBox.exe"));

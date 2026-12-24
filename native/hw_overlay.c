@@ -151,7 +151,7 @@ enum {S_ENTRY_EXIT,S_ENTRY_STATS,S_ENTRY_KEYBOARD,S_ENTRY_MOUSE,S_ENTRY_CONTROL,
       S_KM_MOUSE,S_KM_SYSTEM,S_KM_AUTO,S_KEY_UP,S_KEY_DOWN,S_KEY_LEFT,S_KEY_RIGHT,S_KEY_PGUP,S_KEY_PGDN,
       S_KEY_MOUSE_LEFT,S_KEY_MOUSE_RIGHT,S_KEY_MOUSE_MIDDLE,S_KEY_WHEEL_UP,S_KEY_WHEEL_DOWN,
       S_T_KM_SAVED,S_T_KM_NOT_SAVED,S_T_KM_NO_PROGRAM,S_T_KM_SHARE,S_T_KM_DEFAULT,S_T_KM_NO_DEFAULT,
-      S_T_KM_STEAM,S_T_KM_STEAM_EMPTY,S_T_KM_NO_STEAM,
+      S_T_KM_STEAM,S_T_KM_STEAM_EMPTY,S_T_KM_NO_STEAM,S_T_KM_XINPUT,
       /* issue 278: STEAM APP (L1) and R1 asking Steam */
       S_KM_APP,S_KM_APP_NONE,S_KM_APP_CHANGE,S_KM_APP_ASKING,S_KM_APP_HELP,S_KM_APP_FOOT,
       S_T_KM_ASKING,S_T_KM_NO_APP,S_T_KM_NONE_KEYS,S_T_KM_SIGNED_OUT,S_T_KM_ASK_FAILED,S_T_KM_BUSY,S_T_KM_APP_ZERO,
@@ -389,6 +389,7 @@ static const char *const strings[LANGS][STRINGS]={
         [S_T_KM_DEFAULT]="PREDETERMINADO: OPTIONS LO GUARDA",[S_T_KM_NO_DEFAULT]="SIN PERFIL PREDETERMINADO: VACÍO",
         [S_T_KM_STEAM]="PERFIL DE STEAM: OPTIONS LO GUARDA",[S_T_KM_STEAM_EMPTY]="PERFIL DE STEAM SIN TECLAS",
         [S_T_KM_NO_STEAM]="SIN DISPOSICIÓN DE STEAM: JUEGA DESDE STEAM",
+        [S_T_KM_XINPUT]="EL JUEGO USA EL MANDO: SIN PERFIL DE STEAM",
         [S_KM_APP]="APP DE STEAM:",[S_KM_APP_NONE]="NINGUNA",[S_KM_APP_CHANGE]="L1: CAMBIAR",
         [S_KM_APP_ASKING]="PREGUNTANDO A STEAM...",
         [S_KM_APP_HELP]="EL ID DE LA APP DEL JUEGO EN STEAM: EL NÚMERO DE LA DIRECCIÓN DE SU PÁGINA EN LA TIENDA "
@@ -603,6 +604,7 @@ static const char *const strings[LANGS][STRINGS]={
         [S_T_KM_DEFAULT]="DEFAULT LOADED: OPTIONS SAVES IT",[S_T_KM_NO_DEFAULT]="NO DEFAULT PROFILE: ALL CLEARED",
         [S_T_KM_STEAM]="STEAM LAYOUT LOADED: OPTIONS SAVES IT",[S_T_KM_STEAM_EMPTY]="STEAM LAYOUT: NO KEYS TO MAP",
         [S_T_KM_NO_STEAM]="NO STEAM LAYOUT: PLAY IT FROM STEAM ONCE",
+        [S_T_KM_XINPUT]="THE GAME READS THE PAD: NO STEAM LAYOUT",
         [S_KM_APP]="STEAM APP:",[S_KM_APP_NONE]="NONE",[S_KM_APP_CHANGE]="L1: CHANGE",[S_KM_APP_ASKING]="ASKING STEAM...",
         [S_KM_APP_HELP]="THE GAME'S STEAM APP ID: THE NUMBER IN ITS STORE PAGE'S ADDRESS (STORE.STEAMPOWERED.COM/APP/22330). "
                         "R1 AND PLAY ASK STEAM FOR ITS LAYOUTS WITH IT.",
@@ -717,7 +719,7 @@ static const char *const strings[LANGS][STRINGS]={
         [S_T_KM_NOT_SAVED]="MAPA DE TECLAS: NÃO SALVO",[S_T_KM_NO_PROGRAM]="MAPA: NENHUM PROGRAMA ABERTO",
         [S_T_KM_SHARE]="SHARE É DO SISTEMA",[S_T_KM_DEFAULT]="PADRÃO CARREGADO: OPTIONS SALVA",
         [S_T_KM_NO_DEFAULT]="SEM PERFIL PADRÃO: TUDO LIMPO",[S_T_KM_STEAM]="LAYOUT STEAM CARREGADO: OPTIONS SALVA",
-        [S_T_KM_STEAM_EMPTY]="LAYOUT STEAM SEM TECLAS",[S_T_KM_NO_STEAM]="SEM LAYOUT STEAM: JOGUE PELO STEAM UMA VEZ",
+        [S_T_KM_STEAM_EMPTY]="LAYOUT STEAM SEM TECLAS",[S_T_KM_NO_STEAM]="SEM LAYOUT STEAM: JOGUE PELO STEAM UMA VEZ",[S_T_KM_XINPUT]="O JOGO LÊ O CONTROLE: SEM LAYOUT STEAM",
         [S_KM_APP]="APP DO STEAM:",[S_KM_APP_NONE]="NENHUM",[S_KM_APP_CHANGE]="L1: MUDAR",
         [S_KM_APP_ASKING]="CONSULTANDO O STEAM...",
         [S_KM_APP_HELP]="O ID DO APP DO JOGO NO STEAM: O NÚMERO NO ENDEREÇO DA PÁGINA DELE NA LOJA "
@@ -931,7 +933,7 @@ static const char *const strings[LANGS][STRINGS]={
         [S_T_KM_SHARE]="SHARE APPARTIENT AU SYSTÈME",[S_T_KM_DEFAULT]="PAR DÉFAUT: OPTIONS L'ENREGISTRE",
         [S_T_KM_NO_DEFAULT]="PAS DE PROFIL PAR DÉFAUT: VIDÉ",[S_T_KM_STEAM]="CONFIG STEAM: OPTIONS L'ENREGISTRE",
         [S_T_KM_STEAM_EMPTY]="CONFIG STEAM SANS TOUCHES",
-        [S_T_KM_NO_STEAM]="AUCUNE CONFIG STEAM: LANCEZ-LE DEPUIS STEAM",[S_KM_APP]="APP STEAM:",
+        [S_T_KM_NO_STEAM]="AUCUNE CONFIG STEAM: LANCEZ-LE DEPUIS STEAM",[S_T_KM_XINPUT]="LE JEU LIT LA MANETTE: PAS DE CONFIG STEAM",[S_KM_APP]="APP STEAM:",
         [S_KM_APP_NONE]="AUCUNE",[S_KM_APP_CHANGE]="L1: CHANGER",[S_KM_APP_ASKING]="DEMANDE À STEAM...",
         [S_KM_APP_HELP]="L'ID D'APP STEAM DU JEU: LE NUMÉRO DANS L'ADRESSE DE SA PAGE MAGASIN "
                         "(STORE.STEAMPOWERED.COM/APP/22330). R1 ET JOUER S'EN SERVENT POUR DEMANDER SES CONFIGS À "
@@ -1147,7 +1149,7 @@ static const char *const strings[LANGS][STRINGS]={
         [S_T_KM_SHARE]="SHARE GEHÖRT DEM SYSTEM",[S_T_KM_DEFAULT]="STANDARD: OPTIONS SPEICHERT",
         [S_T_KM_NO_DEFAULT]="KEIN STANDARDPROFIL: ALLES LEER",[S_T_KM_STEAM]="STEAM-LAYOUT: OPTIONS SPEICHERT",
         [S_T_KM_STEAM_EMPTY]="STEAM-LAYOUT OHNE TASTEN",
-        [S_T_KM_NO_STEAM]="KEIN STEAM-LAYOUT: ERST ÜBER STEAM SPIELEN",[S_KM_APP]="STEAM-APP:",
+        [S_T_KM_NO_STEAM]="KEIN STEAM-LAYOUT: ERST ÜBER STEAM SPIELEN",[S_T_KM_XINPUT]="DAS SPIEL LIEST DAS PAD: KEIN STEAM-LAYOUT",[S_KM_APP]="STEAM-APP:",
         [S_KM_APP_NONE]="KEINE",[S_KM_APP_CHANGE]="L1: ÄNDERN",[S_KM_APP_ASKING]="STEAM WIRD GEFRAGT...",
         [S_KM_APP_HELP]="DIE STEAM-APP-ID DES SPIELS: DIE ZAHL IN DER ADRESSE SEINER SHOPSEITE "
                         "(STORE.STEAMPOWERED.COM/APP/22330). R1 UND SPIELEN FRAGEN DAMIT STEAM NACH SEINEN LAYOUTS.",
@@ -1360,7 +1362,7 @@ static const char *const strings[LANGS][STRINGS]={
         [S_T_KM_NOT_SAVED]="MAPPATURA TASTI: NON SALVATA",[S_T_KM_NO_PROGRAM]="MAPPATURA: NESSUN PROGRAMMA",
         [S_T_KM_SHARE]="SHARE APPARTIENE AL SISTEMA",[S_T_KM_DEFAULT]="PREDEFINITO: OPTIONS LO SALVA",
         [S_T_KM_NO_DEFAULT]="NESSUN PROFILO PREDEF.: SVUOTATO",[S_T_KM_STEAM]="CONFIG. STEAM: OPTIONS LA SALVA",
-        [S_T_KM_STEAM_EMPTY]="CONFIG. STEAM SENZA TASTI",[S_T_KM_NO_STEAM]="NESSUNA CONFIG. STEAM: GIOCALO DA STEAM",
+        [S_T_KM_STEAM_EMPTY]="CONFIG. STEAM SENZA TASTI",[S_T_KM_NO_STEAM]="NESSUNA CONFIG. STEAM: GIOCALO DA STEAM",[S_T_KM_XINPUT]="IL GIOCO LEGGE IL PAD: NESSUNA CONFIG. STEAM",
         [S_KM_APP]="APP STEAM:",[S_KM_APP_NONE]="NESSUNA",[S_KM_APP_CHANGE]="L1: CAMBIA",
         [S_KM_APP_ASKING]="RICHIESTA A STEAM...",
         [S_KM_APP_HELP]="L'ID APP DEL GIOCO SU STEAM: IL NUMERO NELL'INDIRIZZO DELLA PAGINA NEL NEGOZIO "
@@ -1656,7 +1658,7 @@ static const char *const strings[LANGS][STRINGS]={
         [S_T_KM_NO_PROGRAM]="TUŞ ATAMA: AÇIK PROGRAM YOK",[S_T_KM_SHARE]="SHARE SİSTEME AİTTİR",
         [S_T_KM_DEFAULT]="VARSAYILAN YÜKLENDİ: OPTIONS KAYDEDER",[S_T_KM_NO_DEFAULT]="VARSAYILAN PROFİL YOK: TEMİZLENDİ",
         [S_T_KM_STEAM]="STEAM DÜZENİ YÜKLENDİ: OPTIONS KAYDEDER",[S_T_KM_STEAM_EMPTY]="STEAM DÜZENİ: ATANACAK TUŞ YOK",
-        [S_T_KM_NO_STEAM]="STEAM DÜZENİ YOK: STEAM'DEN 1 KEZ AÇIN",
+        [S_T_KM_NO_STEAM]="STEAM DÜZENİ YOK: STEAM'DEN 1 KEZ AÇIN",[S_T_KM_XINPUT]="OYUN KOLU OKUYOR: STEAM DÜZENİ YOK",
         [S_KM_APP]="STEAM APP:",[S_KM_APP_NONE]="YOK",[S_KM_APP_CHANGE]="L1: DEĞİŞTİR",
         [S_KM_APP_ASKING]="STEAM'E SORULUYOR...",
         [S_KM_APP_HELP]="OYUNUN STEAM APP ID'Sİ: MAĞAZA SAYFASI ADRESİNDEKİ SAYI (STORE.STEAMPOWERED.COM/APP/22330). "
@@ -1785,7 +1787,9 @@ enum {RESOLUTION_LOWER,RESOLUTION_CURRENT,RESOLUTION_1080,RESOLUTIONS};
 static const char *const resolution_words[RESOLUTIONS]={"960x540","current","1920x1080"};
 /* the desktop's size, shown on CURRENT: the output pw_hw_overlay_draw is given (the sink's, which the desktop fills) */
 static unsigned desktop_w=1280,desktop_h=720;
-static char programs[PROGRAMS][64];  /* the most recent last */
+static char programs[PROGRAMS][HW_INSTALL_KEY_MAX];  /* the most recent last */
+/* Keep launch identity until teardown, even if a second install makes its EXE shared. */
+static char program_launch_paths[PROGRAMS][512];
 static int program_count;
 /* Steam refuses to move an installed game while one of its launch entries is live. */
 int pw_hw_steam_exe_running(const char *name);
@@ -1793,7 +1797,10 @@ int pw_hw_steam_exe_running(const char *name)
 {
     int running=0;
     pthread_mutex_lock(&lock);
-    for(int i=0;i<program_count;i++) if(name && !strcasecmp(name,programs[i])) {running=1;break;}
+    for(int i=0;i<program_count;i++) {
+        char exe[64];hw_install_exe(programs[i],exe,sizeof(exe));
+        if(name && (!strcasecmp(name,programs[i]) || !strcasecmp(name,exe))) {running=1;break;}
+    }
     pthread_mutex_unlock(&lock);
     return running;
 }
@@ -1813,14 +1820,14 @@ enum {PROFILE_ROWS=PW_PROFILE_MAX+CURSOR_SAVED+PROGRAMS};
 static struct pw_profile profile_rows[PROFILE_ROWS];
 static char profile_labels[PROFILE_ROWS][48],edit_label[48];  /* issue 386: the install a row or edit_program names */
 static int profile_rows_count,profile_row,profile_scroll,profile_default_pad;
-static char edit_program[64],profile_name[64];
+static char edit_program[HW_INSTALL_KEY_MAX],profile_name[HW_INSTALL_KEY_MAX];
 static int profile_caret;
 static void reset_choices(void);
 static void init(void);
 
 /* overlay.ini: cursor, stretch, fpslimit, framegen; 04.26: pad (a TYPE_, -1 without a line) */
 /* dxvkmode: the execution mode the game had before DXVK 3.1.1 switched it to exclusive, -1 none */
-static struct {char name[64];int mode,stretch,fps,fg,pad,swapsticks,swapbuttons,rsmouse,dxvk,dxvkmode,scaler,resolution;char cpuid[24];} cursor_saved[CURSOR_SAVED];
+static struct {char name[HW_INSTALL_KEY_MAX];int mode,stretch,fps,fg,pad,swapsticks,swapbuttons,rsmouse,dxvk,dxvkmode,scaler,resolution;char cpuid[24];} cursor_saved[CURSOR_SAVED];
 static struct pw_cpu_profile cpu_profiles[PW_CPU_PROFILE_MAX];
 static int cpu_profile_count,cpu_profile_choice;
 static unsigned input_options; /* atomically published; no file reads in pad polling */
@@ -1835,7 +1842,7 @@ static int dxvk_choice;
 /* W303 06.36: 0 is the default runtime; the others run in exclusive mode (platform/ps4/pw_dxvk_root.inc.c) */
 enum {DXVK_VERSIONS=4};
 static const char *const dxvk_versions[DXVK_VERSIONS]={"2.7.1","3.1.1","2.7.1-async","3.1.1-async"};
-static char cursor_program[64];      /* the program cursor_mode is for, "" for none */
+static char cursor_program[HW_INSTALL_KEY_MAX]; /* the program cursor_mode is for, "" for none */
 /* LIMITE FPS for the last program opened: 0 off, 30, 60, -1 auto (pw_fps_limit.h's values). 04.18: 30 for a program
  * with no choice saved; with no program open (the desktop), off */
 enum {FPS_CHOICES=4,FPS_DEFAULT=30};
@@ -2436,11 +2443,18 @@ static int program_background(const char *base)
 }
 static void steam_program(const char *base,int load);
 void pw_hw_overlay_program(const char *exe,int load);
+void pw_hw_overlay_program_identity(const char *exe,int load,char *identity,size_t size);
 void pw_hw_overlay_program(const char *exe,int load)
+{
+    pw_hw_overlay_program_identity(exe,load,NULL,0);
+}
+/* Return the same launch identity for the pad's queued load/clear as the overlay uses. */
+void pw_hw_overlay_program_identity(const char *exe,int load,char *identity,size_t size)
 {
     const char *base=exe;
     int changed,want,clear_cpu_profile=0;
     for(const char *at=exe;at && *at;at++) if(*at=='\\' || *at=='/') base=at+1;
+    if(identity && size) identity[0]=0;
     if(!base || !base[0]) return;
     if(program_background(base)) {
         if(pw_trace_on()) fprintf(stderr,"PWOVERLAY program %s %s: background host, profile kept\n",base,load?"start":"exit");
@@ -2450,11 +2464,20 @@ void pw_hw_overlay_program(const char *exe,int load)
     /* issue 386: an install of a shared launcher (named by its path) is its own program: <exe>@<install> */
     char name[HW_INSTALL_KEY_MAX];
     hw_install_key(exe,name,sizeof(name));
-    if(strlen(name)>=sizeof(programs[0])) snprintf(name,sizeof(name),"%s",base);
     pthread_mutex_lock(&lock);
+    /* Discovery can change hw_install_key while an earlier instance is still live.
+     * Match its path first; never recompute its identity on exit. */
+    for(int i=0;i<program_count;i++)
+        if(program_launch_paths[i][0] && hw_install_path_equal(program_launch_paths[i],exe)) {
+            snprintf(name,sizeof(name),"%s",programs[i]);
+            break;
+        }
+    if(identity && size) snprintf(identity,size,"%s",name);
     for(int i=0;i<program_count;i++)
         if(!strncasecmp(programs[i],name,sizeof(programs[0])-1)) {
-            memmove(programs+i,programs+i+1,(size_t)(program_count-i-1)*sizeof(programs[0]));program_count--;break;
+            memmove(programs+i,programs+i+1,(size_t)(program_count-i-1)*sizeof(programs[0]));
+            memmove(program_launch_paths+i,program_launch_paths+i+1,(size_t)(program_count-i-1)*sizeof(program_launch_paths[0]));
+            program_count--;break;
         }
     if(!load && !program_count) clear_cpu_profile=1;
     if(load) {
@@ -2462,8 +2485,15 @@ void pw_hw_overlay_program(const char *exe,int load)
         for(int i=0;i<PROGRAM_BITS;i++) if(!strcasecmp(program_bits[i].name,base)) bits=program_bits[i].bits;
         if(pw_profiles_note(&profile_history,name,bits,0) && !write_config(lang))
             fprintf(stderr,"PWOVERLAY profile history save failed errno=%d\n",errno);
-        if(program_count==PROGRAMS) {memmove(programs,programs+1,(PROGRAMS-1)*sizeof(programs[0]));program_count--;}
-        snprintf(programs[program_count++],sizeof(programs[0]),"%s",name);
+        if(program_count==PROGRAMS) {
+            memmove(programs,programs+1,(PROGRAMS-1)*sizeof(programs[0]));
+            memmove(program_launch_paths,program_launch_paths+1,(PROGRAMS-1)*sizeof(program_launch_paths[0]));
+            program_count--;
+        }
+        snprintf(programs[program_count],sizeof(programs[0]),"%s",name);
+        if(snprintf(program_launch_paths[program_count],sizeof(program_launch_paths[0]),"%s",exe)>=(int)sizeof(program_launch_paths[0]))
+            program_launch_paths[program_count][0]=0;
+        program_count++;
     }
     changed=cursor_apply(load?"start":"exit");
     changed|=busy_program_event(base,load);  /* W293 */
@@ -2629,7 +2659,7 @@ static char dll_suggest[DLL_SUGGEST][32],dll_name[32];
 static int dll_suggest_count,dll_add_row,dll_add_scroll,dll_name_caret;
 static uint64_t wine_deadline_us;
 enum {PROGRAM_PATHS=16};
-static struct {char name[64],path[260];} program_paths[PROGRAM_PATHS];
+static struct {char name[HW_INSTALL_KEY_MAX],path[260];} program_paths[PROGRAM_PATHS];
 static int program_paths_next;
 void pw_hw_overlay_program_path(const char *path);
 void pw_hw_overlay_program_path(const char *path)
@@ -3538,7 +3568,7 @@ static const char *pick_label(const char *name,char *buffer,size_t size)
     for(char *c=buffer;*c;c++) if(*c>='a' && *c<='z') *c=(char)(*c-'a'+'A');
     return buffer;
 }
-static char map_program[64];                         /* the program the screen edits, fixed while it is open */
+static char map_program[HW_INSTALL_KEY_MAX]; /* the program the screen edits, fixed while it is open */
 static char map_key[MAPS][MAP_KEY],map_saved[MAPS][MAP_KEY];  /* the pending keys, and the file's */
 static char map_base[MAP_BASE],map_base_saved[MAP_BASE];      /* the file's other lines, kept as they are */
 static int map_row,map_picking,pick_row,pick_index,map_base_full;
@@ -3549,7 +3579,7 @@ extern unsigned pw_steam_layout_app(const char *exe_windows,unsigned set) __attr
 enum {APP_DIGITS=7};
 static int steam_fetch_state;  /* 0 idle, 1 asking, 2 answered (lock held to read or change) */
 static int steam_fetch_result;
-static char steam_fetch_message[32],steam_fetch_program[64],steam_fetch_exe[520];
+static char steam_fetch_message[32],steam_fetch_program[HW_INSTALL_KEY_MAX],steam_fetch_exe[520];
 static unsigned map_steam_app;
 static int map_app_editing,map_app_digit;
 static char map_key_name[HW_INSTALL_KEY_MAX],map_label[64];  /* issue 386: the file's name, and the install's */
@@ -3753,7 +3783,9 @@ static void map_default(void)
 }
 /* lock held: R1, READ FROM STEAM (issue 278): the Steam Input layout kept beside the program's EXE, steam_input.vdf,
  * converted (native/steam/steam_input_padmap.h) into pending keys; OPTIONS saves them as DEFAULT's do. A layout with
- * nothing a pad map can hold changes nothing. */
+ * nothing a pad map can hold changes nothing. A game that reads the pad as XInput itself (native/hw_pad.c marks it
+ * <exe>.xinput there) gets no community layout and Steam isn't asked: steam_input.vdf beside its EXE, which someone
+ * put there, is still read. */
 #ifndef STEAM_LAYOUT_DIR  /* a host test points it elsewhere */
 #define STEAM_LAYOUT_DIR "/data/wine-prefix/drive_c/orbis/steam-layouts"
 #endif
@@ -3763,9 +3795,20 @@ static void map_steam(int ask)
 {
     char folder[400],stem[96],path[520],text[MAP_BASE];
     struct sip_result result;
-    int found=0,mapped=0,full=0;
+    int found=0,mapped=0,full=0,xinput=0;
     const char *source="none";
+    char exe_lower[64];
+    size_t n=0;
     memset(&result,0,sizeof(result));
+    /* the XInput mark is the EXE's (native/hw_pad.c), also for an install of a shared launcher */
+    for(;map_program[n] && n<sizeof(exe_lower)-1;n++) exe_lower[n]=(char)tolower((unsigned char)map_program[n]);
+    exe_lower[n]=0;
+    if(exe_lower[0] && snprintf(path,sizeof(path),"%s/%s.xinput",STEAM_LAYOUT_DIR,exe_lower)<(int)sizeof(path)) {
+        /* "odxinput 1"; "odxinput 0 user" once STEAM APP was set for it (steam_layouts.inc.cpp) */
+        char mark[24]="";
+        FILE *file=fopen(path,"r");
+        if(file) {xinput=fgets(mark,sizeof(mark),file) && !strncmp(mark,"odxinput 1",10);fclose(file);}
+    }
     /* steam_input.vdf beside the EXE first; else the community layout the Steam client saved at Play
      * (steam_layouts.inc.cpp): STEAM_LAYOUT_DIR/<exe name, lower case>.vdf */
     /* issue 386: an install's layout (<exe>@<install>.vdf) before the EXE's */
@@ -3782,7 +3825,7 @@ static void map_steam(int ask)
             if(pass==2 && !strcasecmp(map_key_name,exe)) continue;
             for(;name[i] && i<sizeof(lower)-1;i++) lower[i]=(char)tolower((unsigned char)name[i]);
             lower[i]=0;
-            if(!lower[0] || snprintf(path,sizeof(path),"%s/%s.vdf",STEAM_LAYOUT_DIR,lower)>=(int)sizeof(path)) continue;
+            if(xinput || !lower[0] || snprintf(path,sizeof(path),"%s/%s.vdf",STEAM_LAYOUT_DIR,lower)>=(int)sizeof(path)) continue;
         }
         FILE *file=fopen(path,"rb");
         if(file) {
@@ -3821,8 +3864,9 @@ static void map_steam(int ask)
             map_rsmouse_pending=1;
         }
     }
-    fprintf(stderr,"PWOVERLAY keymap steam program=%s file=%s mapped=%d skipped=%d right_stick_mouse=%d layout=\"%s\"\n",
-            map_program,source,mapped,result.skipped,map_rsmouse_pending,result.title);
+    fprintf(stderr,"PWOVERLAY keymap steam program=%s file=%s mapped=%d skipped=%d right_stick_mouse=%d xinput=%d layout=\"%s\"\n",
+            map_program,source,mapped,result.skipped,map_rsmouse_pending,xinput,result.title);
+    if(!found && xinput) {set_toast(str(S_T_KM_XINPUT));return;}
     if(!found && ask && pw_steam_layout_fetch) {steam_fetch_start();return;}
     set_toast(str(mapped?S_T_KM_STEAM:found?S_T_KM_STEAM_EMPTY:S_T_KM_NO_STEAM));
 }
@@ -3880,7 +3924,8 @@ static void steam_fetch_take(void)
     if(steam_fetch_result>0) {
         if(here) map_steam(0);
         else set_toast(str(S_T_KM_STEAM));
-    } else if(!strcmp(steam_fetch_message,"no-app")) set_toast(str(S_T_KM_NO_APP));
+    } else if(!strcmp(steam_fetch_message,"xinput")) set_toast(str(S_T_KM_XINPUT));
+    else if(!strcmp(steam_fetch_message,"no-app")) set_toast(str(S_T_KM_NO_APP));
     else if(!strcmp(steam_fetch_message,"none-with-keys")) set_toast(str(S_T_KM_NONE_KEYS));
     else if(!strcmp(steam_fetch_message,"signed-out")) set_toast(str(S_T_KM_SIGNED_OUT));
     else if(!strcmp(steam_fetch_message,"busy")) set_toast(str(S_T_KM_BUSY));
@@ -3924,7 +3969,7 @@ static void map_app_input(uint32_t pressed,uint32_t nav)
  * through "<overlay-share-poll>" and "<overlay-share-result>" (native/hw_pad.c), as RENDERER's requests go. */
 enum {SHARE_IDLE,SHARE_WAITING,SHARE_READY};
 static char share_exe[64];  /* issue 386: share_program's EXE (an install's launcher), as Wine and the report know it */
-static char share_program[64],share_mode[16],share_dlls_raw[PW_SHARE_DLL_TEXT],share_snippet[2048],share_url[4096],share_path[160];
+static char share_program[HW_INSTALL_KEY_MAX],share_mode[16],share_dlls_raw[PW_SHARE_DLL_TEXT],share_snippet[2048],share_url[4096],share_path[256];
 static int share_state,share_taken,share_answered,share_render=-1,share_saved,share_qr_ok,share_qr_of_url;
 static uint64_t share_deadline_us;
 static struct pw_share share;

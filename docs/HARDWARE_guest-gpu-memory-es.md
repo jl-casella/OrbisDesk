@@ -566,6 +566,10 @@ Lo que se queda:
   DXVK.
 - Un programa cuya instancia nada reutiliza la conserva hasta que termina el proceso de la consola, como antes de
   run-0215.
+- Cambio posterior: el dispositivo de Crema ahora es uno para todo el proceso
+  ([dispositivo compartido](../tools/vk-h0/patch-crema-shared-device.py)). La línea "has no queues" significa
+  entonces que a la instancia del programa no le quedan colas, no al dispositivo
+  ([programas compartidos](../tools/vk-h0/patch-crema-shared-programs.py)).
 
 Riesgos:
 

@@ -299,7 +299,15 @@ CONTROLS → KEY MAPPING gives each button and stick direction a keyboard key or
 - **What Wine reads by the EXE's name stays the launcher's:** DXVK, RESOLUTION, the CPU profile, the renderer, EXECUTION MODE and DLL OVERRIDES. For an install, these rows edit the launcher's values.
 - EXE PROFILE lists an install as its EXE, with the install on the line below (e.g. `DOSBox.exe`, then `RUNNING  32-bit  Duke Nukem 3D`). The panel shows it the same way.
 
+A program keeps the identity captured at launch until it exits, even if starting another installation makes its
+EXE shared in the meantime. The overlay and the pad's ordered load/clear queue use that same identity, so the last
+exit restores the desktop settings and clears the active CPU profile. Install keys are stored without truncation
+through live state, saved settings, profile history, key maps and Steam layouts (128-byte storage, including the
+terminator); the EXE portion still follows the existing 63-byte limit. Existing EXE-only settings remain the fallback.
+
 **STEAM APP.** L1 edits the Steam app id whose layouts R1 and Play ask for. While editing, SQUARE clears the id shown, with the layout Steam gave for it: the install's own, else the launcher's. The Steam client wrote those files, so it removes them (the console's FTP server can't). Play then uses the game's own app id, or the one its name finds.
+
+**Games that read the pad themselves.** A program that keeps reading XInput for 30 seconds (game mode) plays the controller itself, and a Steam community layout, made of keys and a mouse, would only take that away (Titan Quest). It gets `<exe>.xinput` in `C:\orbis\steam-layouts\`: Play doesn't ask Steam for a layout, and R1 says THE GAME READS THE PAD: NO STEAM LAYOUT. A `steam_input.vdf` beside the EXE and pad maps already saved still work. An install of a shared launcher reads its EXE's mark. To use layouts for a marked game anyway (Prince of Persia polls XInput but plays better with keys), set its STEAM APP: the mark is then turned off and stays off.
 
 **The screen.**
 

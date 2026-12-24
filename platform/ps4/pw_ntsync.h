@@ -11,6 +11,7 @@
 #define PW_NTSYNC_H
 
 #include <stdint.h>
+#include "pw_sync_perf.h"
 
 typedef uint32_t pw_ntsync_u32;
 typedef uint64_t pw_ntsync_u64;

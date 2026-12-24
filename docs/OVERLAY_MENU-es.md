@@ -308,7 +308,16 @@ CONTROLES → MAPEO DE TECLAS le da a cada botón y dirección de stick una tecl
 - **Lo que Wine lee por el nombre del EXE sigue siendo del lanzador:** DXVK, RESOLUCIÓN, el perfil de CPU, el renderizador, EXECUTION MODE y DLL OVERRIDES. Para una instalación, esas filas editan los valores del lanzador.
 - EXE PROFILE muestra una instalación como su EXE, con la instalación en la línea de abajo (p. ej. `DOSBox.exe` y luego `EN EJECUCIÓN  32-bit  Duke Nukem 3D`). El panel la muestra igual.
 
+Un programa conserva la identidad capturada al arrancar hasta que sale, aunque abrir otra instalación haga que
+su EXE pase a ser compartido mientras tanto. La superposición y la cola ordenada de carga y limpieza del mando
+usan esa misma identidad, así que la última salida restaura los ajustes del escritorio y limpia el perfil de CPU
+activo. Las claves de instalación se guardan sin truncar en el estado activo, los ajustes, el historial, los mapas
+de teclas y los diseños de Steam (128 bytes de espacio, incluido el terminador); la parte del EXE conserva el límite
+de 63 bytes. Los ajustes anteriores guardados solo por EXE siguen siendo la alternativa por defecto.
+
 **APP DE STEAM.** L1 edita el id de la app de Steam con el que R1 y Jugar piden diseños. Mientras se edita, CUADRADO quita el id mostrado, con el diseño que Steam dio para él: el de la instalación o, si no, el del lanzador. Esos archivos los escribió el cliente de Steam, así que él los borra (el servidor FTP de la consola no puede). Jugar usa entonces el id de la app del juego, o el que encuentra su nombre.
+
+**Juegos que leen el mando por su cuenta.** Un programa que lee XInput durante 30 segundos seguidos (modo juego) maneja el mando él mismo, y un diseño de la comunidad de Steam, hecho de teclas y mouse, solo se lo quitaría (Titan Quest). Recibe `<exe>.xinput` en `C:\orbis\steam-layouts\`: Jugar no le pide un diseño a Steam, y R1 dice EL JUEGO USA EL MANDO: SIN PERFIL DE STEAM. Un `steam_input.vdf` junto al EXE y los mapas ya guardados siguen funcionando. Una instalación de un lanzador compartido usa la marca de su EXE. Para usar diseños igual en un juego marcado (Prince of Persia lee XInput pero se juega mejor con teclas), poné su APP DE STEAM: la marca se apaga y queda apagada.
 
 **La pantalla.**
 

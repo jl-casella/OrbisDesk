@@ -120,10 +120,35 @@ class ReleaseInputTests(unittest.TestCase):
         self.assertIn('repositories/wine-490f6d5dcbb2.tar.gz', listing)
         self.assertFalse((self.root / 'work/orbisdesk-04.02-0123456789ab-third-party-sources').exists())
 
-    def test_non_main_cannot_publish(self):
-        with patch.dict(release.os.environ, {'GITHUB_REF': 'refs/heads/dev'}, clear=True):
-            with self.assertRaises(ValueError):
+    def test_other_branches_cannot_publish(self):
+        for ref in ('refs/heads/feature', 'refs/heads/dev2', 'refs/tags/orbisdesk-04.02-0123456789ab', 'refs/pull/1/merge'):
+            with patch.dict(release.os.environ, {'GITHUB_REF': ref}, clear=True):
+                with self.assertRaises(ValueError):
+                    release.publish()
+
+    def test_dev_push_and_unrelated_events_cannot_publish(self):
+        for ref, event in (('refs/heads/dev', 'push'), ('refs/heads/main', 'pull_request')):
+            env = {'GITHUB_REF': ref, 'GITHUB_REPOSITORY': 'owner/project', 'GITHUB_EVENT_NAME': event}
+            with patch.dict(release.os.environ, env, clear=True), self.assertRaises(ValueError):
                 release.publish()
+
+    def test_channel_tags(self):
+        source = '0123456789abcdef0123456789abcdef01234567'
+        self.assertEqual(release.release_channel('refs/heads/main'), 'main')
+        self.assertEqual(release.release_channel('refs/heads/dev'), 'dev')
+        self.assertEqual(release.release_tag('main', '04.70', source), 'orbisdesk-04.70-0123456789ab')
+        self.assertEqual(release.release_tag('dev', '04.70', source), 'orbisdesk-dev-04.70-0123456789ab')
+        with self.assertRaises(ValueError):
+            release.release_tag('dev', '4.70', source)
+        with self.assertRaises(ValueError):
+            release.release_tag('feature', '04.70', source)
+
+    def test_main_notes_ignore_dev_releases(self):
+        self.assertTrue(release.same_channel('main', 'orbisdesk-04.68-fe6ea3233d1e'))
+        self.assertFalse(release.same_channel('main', 'orbisdesk-dev-04.70-0123456789ab'))
+        self.assertTrue(release.same_channel('dev', 'orbisdesk-dev-04.70-0123456789ab'))
+        self.assertTrue(release.same_channel('dev', 'orbisdesk-04.68-fe6ea3233d1e'))
+        self.assertFalse(release.same_channel('dev', 'prebuilt-wine-50275903e265ba58-1'))
 
 
 if __name__ == '__main__':

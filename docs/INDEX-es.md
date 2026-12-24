@@ -32,6 +32,7 @@ Regenerar ambos idiomas: `python3 tools/build-doc-index.py`.
 - [GAMES-es.md](GAMES-es.md) — W114: juegos en Start → Programs → Games
 - [STEAM_BIG_PICTURE-es.md](STEAM_BIG_PICTURE-es.md) — Steam Big Picture
 - [STEAM_EPIC_GAMES-es.md](STEAM_EPIC_GAMES-es.md) — La Epic Games Store en Big Picture
+- [STEAM_GOG-es.md](STEAM_GOG-es.md) — GOG en Big Picture
 - [STEAM_HOSTED-es.md](STEAM_HOSTED-es.md) — El cliente de Steam dentro de OrbisDesk
 - [STEAM_ONLINE-es.md](STEAM_ONLINE-es.md) — Modo de lanzamiento de Steam Online nativo
 - [STEAM_REGISTRY_SEEDS-es.md](STEAM_REGISTRY_SEEDS-es.md) — Semillas de registro por título
@@ -227,6 +228,7 @@ Regenerar ambos idiomas: `python3 tools/build-doc-index.py`.
 - [CI-es.md](CI-es.md) — Ejecutar CI y medir la matriz de plataforma
 - [COMPATIBILITY_REPORTS-es.md](COMPATIBILITY_REPORTS-es.md) — Reportes y sitio de compatibilidad
 - [CPU-IDENTITY-PROFILES-es.md](CPU-IDENTITY-PROFILES-es.md) — Perfiles de identidad de CPU por juego
+- [CS_EXPERIMENTS-es.md](CS_EXPERIMENTS-es.md) — Experimentos del hilo de comandos y validación automática
 - [DESKTOP_BACKGROUND-es.md](DESKTOP_BACKGROUND-es.md) — Diálogo de fondo de escritorio: tus propias imágenes como fondo (borrador)
 - [FILE_DATES-es.md](FILE_DATES-es.md) — Fechas de archivo anteriores a 1980
 - [FILE_PARKING-es.md](FILE_PARKING-es.md) — Aparcar archivos: juegos con muchos archivos abiertos
@@ -240,6 +242,9 @@ Regenerar ambos idiomas: `python3 tools/build-doc-index.py`.
 - [MANGOJUICE-es.md](MANGOJUICE-es.md) — MangoJuice: el programa de ajustes de MangoHud
 - [OBLIVION_MP3-es.md](OBLIVION_MP3-es.md) — Música MP3 de Oblivion sin GStreamer
 - [OVERLAY_MENU-es.md](OVERLAY_MENU-es.md) — El menú del overlay con L3+R3 (04.31)
+- [PARALLEL_EXPERIMENTS-es.md](PARALLEL_EXPERIMENTS-es.md) — Experimentos optativos de paralelismo en Wine y D3D9
+- [PERFORMANCE_BENCHMARK-es.md](PERFORMANCE_BENCHMARK-es.md) — Benchmark controlado de rendimiento Vulkan
+- [PERFORMANCE_EXPERIMENTS-es.md](PERFORMANCE_EXPERIMENTS-es.md) — Controles de rendimiento
 - [POP_SEPARATE_PROCESS-es.md](POP_SEPARATE_PROCESS-es.md) — Procesos de Windows separados (fases B–D de PoP)
 - [PROCESS_FAMILY_PROBES-es.md](PROCESS_FAMILY_PROBES-es.md) — Sondas de familias de procesos para launchers de base fija
 - [PS4_PRO_NEO-es.md](PS4_PRO_NEO-es.md) — Modo PS4 Pro (Neo)

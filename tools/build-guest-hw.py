@@ -81,9 +81,13 @@ struct ps4_guest
     DWORD_PTR affinity;             /* W275: the one core its threads run on, or 0 */
     INIT_ONCE version_once;          /* 04.59: version queries are cached per guest, not per desktop */
     RTL_OSVERSIONINFOEXW version_info;
+    /* A storefront helper is a separate Wine process. Keep its visible identity with this game guest because
+     * OrbisDesk runs unrelated programs as threads of the shared explorer process. */
+    DWORD launcher_pid;
+    WCHAR launcher_image[MAX_PATH];
 };
-/* TEB.UserReserved[0..1] holds the guest of the thread; [2] marks a guest image load; [4] asks ntdll for memory
- * below 4 GiB (05.91, PS4_GUEST_LOW_MEMORY below) */
+/* TEB.UserReserved[0..1] holds the guest; [2] marks a guest image load; [3] is ntdll's process-state counter;
+ * [4] asks ntdll for memory below 4 GiB (05.91, PS4_GUEST_LOW_MEMORY below). */
 #define PS4_GUEST_LOADING 0x47345350
 /* 05.91 (Crysis 64, W303 05.90 run-0142: CrySoundSystem.dll stored a heap pointer of 0x2_0ad1_6ef8 in 32 bits and
  * faulted on 0x0ad1_6ef8): Windows gives a 64-bit process whose EXE lacks IMAGE_DLLCHARACTERISTICS_HIGH_ENTROPY_VA
@@ -108,8 +112,27 @@ static inline ULONG ps4_guest_memory_mark( struct ps4_guest *guest )
 }
 static inline void ps4_guest_set( TEB *teb, struct ps4_guest *guest )
 {
+    /* 07.15 (07.14 run-0838: launcher_probe slot=0): the slot changes only for a thread that has or had a guest. The
+     * 32-bit bridge thread has none and carries the PID its 64-bit side put there (ps4_world_launch); starting the
+     * overlay closer set its guest to NULL twice and cleared the PID before the launch read it. */
+    BOOL had_guest = *(struct ps4_guest **)teb->UserReserved != NULL;
+
     *(struct ps4_guest **)teb->UserReserved = guest;
     teb->UserReserved[4] = ps4_guest_memory_mark( guest );  /* 05.91 */
+    /* The Unix NTDLL side cannot interpret the PE guest structure layout. Publish just the launcher PID, where
+     * tools/prepare-wine-boot.py reads it: the 64-bit TEB's UserReserved[5], the 4 bytes at 0xfc between the
+     * array and WOW32Reserved (0x100).
+     * 07.11 (GTA IV, run-0834): in a 32-bit TEB the same index is WOW32Reserved itself (0xc0), the gate the
+     * thread's next system call jumps through; every guest launch and new 32-bit thread set it to the PID, 0
+     * without a launcher, and GTAIV.exe's first NtQueryInformationProcess jumped to 0. 32-bit code writes the
+     * 64-bit TEB of its thread, which the Unix side reads for its system calls. */
+    if (!guest && !had_guest) return;
+#ifdef _WIN64
+    teb->UserReserved[5] = guest ? guest->launcher_pid : 0;
+#else
+    if (teb->WowTebOffset)
+        ((ULONG *)((char *)teb + teb->WowTebOffset + 0xe8))[5] = guest ? guest->launcher_pid : 0;
+#endif
 }
 /* W274 (W273: Max Payne's rlmfc.dll takes its folder from GetCommandLineA in its DllMain, while the guest EXE
  * loads): kernelbase process.c; the guest whose image a thread is loading */
@@ -174,6 +197,9 @@ static inline const WCHAR *ps4_log_cmdline( const WCHAR *cmd, WCHAR *out, SIZE_T
 }
 '''
 (overlay/'kernelbase').mkdir(parents=True,exist_ok=True);(overlay/'kernelbase/ps4_guest.h').write_text(GUEST_H)
+# ntdll reads launcher identity from the same guest object. Its UserReserved[3] slot is already
+# ntdll's process-state counter, so do not use it for per-guest identity.
+(overlay/'ntdll').mkdir(parents=True,exist_ok=True);(overlay/'ntdll/ps4_guest.h').write_text(GUEST_H)
 for header in ('pw_execution_mode.h','pw_execution_policy.h'):
     shutil.copyfile(ROOT/'platform/ps4'/header,overlay/'kernelbase'/header)
 
@@ -650,6 +676,9 @@ static UINT console_count;
 static RTL_SRWLOCK console_lock = RTL_SRWLOCK_INIT;
 
 static void ps4_guest_unload( struct ps4_guest *guest );
+#ifndef _WIN64
+static void ps4_main_module_release( HMODULE module );
+#endif
 
 /* end another guest from this thread. W064: a guest with a message loop (conhost) is
  * asked to quit, and exits and unloads itself through ps4_guest_exit_process; W063:
@@ -987,6 +1016,9 @@ static void ps4_guest_unload( struct ps4_guest *guest )
                     GetModuleHandleExW( GET_MODULE_HANDLE_EX_FLAG_PIN, resident[i], &pinned ))
                     ERR( "PWGUEST unload pinned %s at %p\\n", debugstr_w(resident[i]), pinned );
         }
+#ifndef _WIN64
+        ps4_main_module_release( guest->module );  /* 07.25 */
+#endif
         ERR( "PWGUEST unload_begin module=%p gl=%p gallium=%p hud=%p\\n", guest->module,
              GetModuleHandleW( L"opengl32.dll" ), GetModuleHandleW( L"libgallium_wgl.dll" ),
              GetModuleHandleW( L"libMangoHud.dll" ) );
@@ -999,12 +1031,105 @@ static void ps4_guest_unload( struct ps4_guest *guest )
     }
 }
 
+#ifndef _WIN64
+/* 07.17 (07.16 run-0842, GTA IV): MTLX.dll names the Rockstar launcher pipe after the process's main module, read from
+ * the loader rather than through an API: orbis32host.exe made it ORBIS32HOST_Pipe while the helper serves GTAIV_Pipe.
+ * A game started beside a launcher becomes the 32-bit world's main module (the loader's first entry and the PEB) once
+ * its image is loaded (07.18: 07.17 renamed before the load, and the loader then took orbis32host for the game).
+ * 07.20 (07.19 run-0852): the name alone was not enough; MTLX read GTAIV.exe's data at orbis32host's base 0x30000000
+ * and faulted, so the base, size and entry go over too, and the PEB's image base. The next game started here gets
+ * orbis32host's entry back before its load. */
+static void ps4_main_module_name( const LDR_DATA_TABLE_ENTRY *game )
+{
+    static LDR_DATA_TABLE_ENTRY host;
+    static void *host_image_base;
+    static UNICODE_STRING host_path;
+    static WCHAR *names;
+    PEB *peb = NtCurrentTeb()->Peb;
+    LDR_DATA_TABLE_ENTRY *main_module = CONTAINING_RECORD( peb->LdrData->InLoadOrderModuleList.Flink,
+                                                           LDR_DATA_TABLE_ENTRY, InLoadOrderLinks );
+    const WCHAR *image = game ? game->FullDllName.Buffer : NULL, *base = image, *p;
+    size_t length = image ? game->FullDllName.Length / sizeof(WCHAR) : 0;
+    WCHAR *copy = NULL;
+    ULONG_PTR magic;
+
+    if (game == main_module) return;
+    for (p = image; p && p < image + length; p++) if (*p == '\\\\' || *p == '/') base = p + 1;
+    if (image && length < 0x7fff && (copy = RtlAllocateHeap( GetProcessHeap(), 0, (length + 1) * sizeof(WCHAR) )))
+    {
+        memcpy( copy, image, length * sizeof(WCHAR) );
+        copy[length] = 0;
+    }
+    if (!names && !copy) return;
+    LdrLockLoaderLock( 0, NULL, &magic );
+    if (names)
+    {
+        main_module->FullDllName = host.FullDllName;
+        main_module->BaseDllName = host.BaseDllName;
+        main_module->DllBase = host.DllBase;
+        main_module->SizeOfImage = host.SizeOfImage;
+        main_module->EntryPoint = host.EntryPoint;
+        peb->ProcessParameters->ImagePathName = host_path;
+        peb->ImageBaseAddress = host_image_base;
+        RtlFreeHeap( GetProcessHeap(), 0, names );
+        names = NULL;
+    }
+    if (copy)
+    {
+        host = *main_module;
+        host_path = peb->ProcessParameters->ImagePathName;
+        host_image_base = peb->ImageBaseAddress;
+        names = copy;
+        main_module->FullDllName.Buffer = copy;
+        main_module->FullDllName.Length = length * sizeof(WCHAR);
+        main_module->FullDllName.MaximumLength = (length + 1) * sizeof(WCHAR);
+        main_module->BaseDllName.Buffer = copy + (base - image);
+        main_module->BaseDllName.Length = (length - (base - image)) * sizeof(WCHAR);
+        main_module->BaseDllName.MaximumLength = main_module->BaseDllName.Length + sizeof(WCHAR);
+        main_module->DllBase = game->DllBase;
+        main_module->SizeOfImage = game->SizeOfImage;
+        main_module->EntryPoint = game->EntryPoint;
+        peb->ProcessParameters->ImagePathName = main_module->FullDllName;
+        peb->ImageBaseAddress = game->DllBase;
+    }
+    LdrUnlockLoaderLock( 0, magic );
+    ERR( "PWGUEST main_module %s base=%p size=%#lx\\n", copy ? debugstr_w(copy) : "back to the host",
+         main_module->DllBase, main_module->SizeOfImage );
+}
+#endif
+
+#ifndef _WIN64
+/* 07.25 (07.23 run-0860, GTA IV): the game ends holding orbis32host's loader entry. The guest's cleanup then took that
+ * entry for one of the game's own modules (two "GTAIV.exe", refcount -1 and 1) and unloaded it, and the next start
+ * faulted copying TLS from the freed image, taking explorer with it. orbis32host gets its entry back first. */
+static void ps4_main_module_release( HMODULE module )
+{
+    PEB *peb = NtCurrentTeb()->Peb;
+    LDR_DATA_TABLE_ENTRY *main_module = CONTAINING_RECORD( peb->LdrData->InLoadOrderModuleList.Flink,
+                                                           LDR_DATA_TABLE_ENTRY, InLoadOrderLinks );
+
+    if (module && main_module->DllBase == module) ps4_main_module_name( NULL );
+}
+#endif
+
 static DWORD WINAPI ps4_guest_start( void *param )
 {
     struct ps4_guest *guest = param;
 
     ps4_guest_set( NtCurrentTeb(), guest );
 #ifndef _WIN64
+    if (guest->launcher_pid)
+    {
+        LDR_DATA_TABLE_ENTRY *mod;
+        if (!LdrFindEntryForAddress( guest->module, &mod ) && mod->FullDllName.Buffer)
+        {
+            /* 07.25 (07.23 run-0860): GTA IV's entry stub (.rkstr) reads the base from the loader's first entry at
+             * its first instruction and, after MTLX's hand-off, jumps to that base + 0x9f922b; taken over when MTLX
+             * loaded (07.21), the stub had kept orbis32host's 0x30000000. 07.20's fault at 00401051 with the takeover
+             * here was most likely the code still encrypted: the helper had no HTTPS then, so MTLX got no launch data. */
+            ps4_main_module_name( mod );
+        }
+    }
     /* W236 (W235: gui-window32's thread 0068 logged nothing): the program's entry is next */
     ERR( "PWWOW guest32 thread %04lx start: entry %p of module %p\\n", GetCurrentThreadId(), guest->entry, guest->module );
 #endif
@@ -1379,7 +1504,28 @@ revise('kernelbase','process','''    info->hThread = info->hProcess = 0;
         len = WideCharToMultiByte( CP_UTF8, 0, app_name, -1, text + n, sizeof(text) - n - 4, NULL, NULL );
         n += len > 0 ? len - 1 : 0; text[n++] = '\\n';
         len = WideCharToMultiByte( CP_UTF8, 0, tidy_cmdline ? tidy_cmdline : app_name, -1, text + n, sizeof(text) - n - 4, NULL, NULL );
-        n += len > 0 ? len - 1 : 0; text[n++] = '\\n';
+        n += len > 0 ? len - 1 : 0;
+        /* 07.30 (07.29 run-0877): the GPU process of GTA IV's Social Club browser (SocialClubHelper.exe
+         * --type=gpu-process) ended on a Chromium check (0x80000003) each time it started; the browser was restarted
+         * every minute and the in-game sign-in never completed. 07.31 (07.30 run-0878): with the GPU off, its network
+         * and utility processes ended on the same check at the same address. A separate process inherits no handles,
+         * so a Chromium child never gets the IPC pipe its parent passes it (--mojo-platform-channel-handle). Its
+         * browser process (no --type) runs those parts as threads (--single-process), drawing in software. */
+        {
+            static const WCHAR helper[] = L"\\\\SocialClubHelper.exe";
+            static const char software[] = " --single-process --disable-gpu --disable-gpu-compositing";
+            size_t name = lstrlenW( app_name ), tail = ARRAY_SIZE(helper) - 1;
+            const WCHAR *cmd = tidy_cmdline ? tidy_cmdline : app_name;
+
+            if (name >= tail && !lstrcmpiW( app_name + name - tail, helper ) && !wcsstr( cmd, L"--type=" ) &&
+                n + sizeof(software) < sizeof(text) - 4)
+            {
+                memcpy( text + n, software, sizeof(software) - 1 );
+                n += sizeof(software) - 1;
+                ERR( "PWSEP cef_software image=%s: browser process started with%s\\n", debugstr_w(app_name), software );
+            }
+        }
+        text[n++] = '\\n';
         len = WideCharToMultiByte( CP_UTF8, 0, dir, -1, text + n, sizeof(text) - n - 2, NULL, NULL );
         n += len > 0 ? len - 1 : 0; text[n++] = '\\n';
 
@@ -1855,12 +2001,29 @@ revise('kernelbase','process','''    info->hThread = info->hProcess = 0;
          * C:\\\\orbis\\\\pe32relaunch.txt exists, and when the world fails (the dialog says why) */
         if (pe32 && !ps4_runs_alone( app_name ) && !ps4_pe32_relaunch_forced())
         {
-            DWORD error = ps4_world_launch( app_name, tidy_cmdline, cur_dir, flags, info );
+            DWORD error;
+
+            ps4_world_launch_env = (flags & CREATE_UNICODE_ENVIRONMENT) ? env : NULL;  /* 07.12 */
+            error = ps4_world_launch( app_name, tidy_cmdline, cur_dir, flags, info );
+            ps4_world_launch_env = NULL;
 
             if (!error)
             {
                 status = STATUS_SUCCESS;
                 goto done;
+            }
+            /* A failed Big Picture Play must return to its launcher flow. Restarting OrbisDesk directly
+             * into this PE32 loses any live helper handoff (GTA IV's Rockstar launcher is one example). */
+            {
+                WCHAR play_thread[12] = {0};
+                if (GetEnvironmentVariableW( L"PW_PS4_PLAY_CONFIRMED_THREAD", play_thread, ARRAY_SIZE(play_thread) ) &&
+                    wcstoul( play_thread, NULL, 10 ) == GetCurrentThreadId())
+                {
+                    SetEnvironmentVariableW( L"PW_PS4_PLAY_CONFIRMED_THREAD", NULL );
+                    ERR( "PWOPEN play_failed_no_relaunch image=%s error=%lu\\n", debugstr_w(app_name), error );
+                    status = STATUS_NOT_SUPPORTED;
+                    goto done;
+                }
             }
             swprintf( world_text, ARRAY_SIZE(world_text),
                       L"No se pudo abrir este programa de 32 bits dentro del escritorio (error %lu).\\n\\n"
@@ -3236,6 +3399,129 @@ revise('kernelbase','process','''    UINT i;
 # W208 (W207: Pale Moon's unhandled fault took the whole title down through ntdll's
 # NtTerminateProcess): an unhandled exception on a guest thread ends the guest only.
 revise('kernelbase','debug','#include "kernelbase.h"','#include "kernelbase.h"\n#include "ps4_guest.h"','Guest state.')
+# Parent identity is consumed by the PS4 Unix NTDLL overlay (tools/prepare-wine-boot.py),
+# not the PE ntdll.dll built here.
+revise('kernelbase','debug','''/***********************************************************************
+ *         EnumProcessModulesEx   (kernelbase.@)''','''/* A separate launcher process cannot be read through the shared explorer address space. Report its identity as
+ * one synthetic module, and only to threads of the game that was started beside that launcher. */
+static BOOL ps4_is_launcher_process( HANDLE process )
+{
+    struct ps4_guest *guest = ps4_guest_current();
+    return guest && guest->launcher_pid && guest->launcher_image[0] && process != GetCurrentProcess() &&
+           GetProcessId( process ) == guest->launcher_pid;
+}
+
+static const WCHAR *ps4_launcher_image(void)
+{
+    struct ps4_guest *guest = ps4_guest_current();
+    return guest && guest->launcher_pid && guest->launcher_image[0] ? guest->launcher_image : NULL;
+}
+
+/***********************************************************************
+ *         EnumProcessModulesEx   (kernelbase.@)''',
+       'Add a game-scoped module identity for the external launcher.')
+revise('kernelbase','debug','''    TRACE( "(%p, %p, %ld, %p, %ld)\\n", process, module, count, needed, filter );
+
+    if (process != GetCurrentProcess())
+    {
+        if (!IsWow64Process( process, &target_wow64 )) return FALSE;
+    }
+    else target_wow64 = is_wow64;
+
+    if (filter & ~LIST_MODULES_ALL)
+    {
+        SetLastError( ERROR_INVALID_PARAMETER );
+        return FALSE;
+    }
+    list_mode = filter & LIST_MODULES_ALL;''','''    TRACE( "(%p, %p, %ld, %p, %ld)\\n", process, module, count, needed, filter );
+
+    if (process != GetCurrentProcess())
+    {
+        if (!IsWow64Process( process, &target_wow64 )) return FALSE;
+    }
+    else target_wow64 = is_wow64;
+
+    if (filter & ~LIST_MODULES_ALL)
+    {
+        SetLastError( ERROR_INVALID_PARAMETER );
+        return FALSE;
+    }
+    list_mode = filter & LIST_MODULES_ALL;
+
+    if (count && !module)
+    {
+        SetLastError( ERROR_NOACCESS );
+        return FALSE;
+    }
+    if (ps4_is_launcher_process( process ))
+    {
+        if (count >= sizeof(HMODULE) && module) module[0] = (HMODULE)0x10000000;
+        if (needed) *needed = sizeof(HMODULE);
+        return TRUE;
+    }
+
+    /* Can't access a 64-bit process from WOW64. */
+    if (is_wow64 && !target_wow64)
+    {
+        SetLastError( ERROR_PARTIAL_COPY );
+        return FALSE;
+    }''',
+       'Answer module enumeration for the scoped launcher process.')
+revise('kernelbase','debug','''DWORD WINAPI DECLSPEC_HOTPATCH GetModuleBaseNameW( HANDLE process, HMODULE module,
+                                                   WCHAR *name, DWORD size )
+{
+    BOOL wow64, found = FALSE;
+
+    if (!IsWow64Process( process, &wow64 )) return 0;''','''DWORD WINAPI DECLSPEC_HOTPATCH GetModuleBaseNameW( HANDLE process, HMODULE module,
+                                                   WCHAR *name, DWORD size )
+{
+    BOOL wow64, found = FALSE;
+
+    /* PSAPI callers may pass NULL for the executable module. The synthetic process has one image either way. */
+    if (ps4_is_launcher_process( process ))
+    {
+        const WCHAR *image = ps4_launcher_image(), *base = image, *p;
+        DWORD length;
+        if (!name || !size) { SetLastError( ERROR_INVALID_PARAMETER ); return 0; }
+        for (p = image; *p; p++) if (*p == '\\\\' || *p == '/') base = p + 1;
+        length = lstrlenW( base );
+        if (length >= size) length = size - 1;
+        memcpy( name, base, length * sizeof(WCHAR) );
+        name[length] = 0;
+        return length;
+    }
+
+    if (!IsWow64Process( process, &wow64 )) return 0;''',
+       'Answer the helper module basename without reading its address space.')
+revise('kernelbase','debug','''DWORD WINAPI DECLSPEC_HOTPATCH GetModuleFileNameExW( HANDLE process, HMODULE module,
+                                                     WCHAR *name, DWORD size )
+{
+    BOOL wow64, found = FALSE;
+    DWORD len = 0;
+
+    if (!size) return 0;
+
+    if (module)''','''DWORD WINAPI DECLSPEC_HOTPATCH GetModuleFileNameExW( HANDLE process, HMODULE module,
+                                                     WCHAR *name, DWORD size )
+{
+    BOOL wow64, found = FALSE;
+    DWORD len = 0;
+
+    if (!name || !size) { SetLastError( ERROR_INVALID_PARAMETER ); return 0; }
+
+    /* PSAPI callers may pass NULL for the executable module. The synthetic process has one image either way. */
+    if (ps4_is_launcher_process( process ))
+    {
+        const WCHAR *image = ps4_launcher_image();
+        len = lstrlenW( image );
+        if (len >= size) len = size - 1;
+        memcpy( name, image, len * sizeof(WCHAR) );
+        name[len] = 0;
+        return len;
+    }
+
+    if (module)''',
+       'Answer the helper module path without reading its address space.')
 revise('kernelbase','debug','''        if (top_filter && !nested)
         {
             LONG ret = top_filter( epointers );
@@ -3430,6 +3716,52 @@ revise('kernelbase','process','''    if (!(guest = RtlAllocateHeap( GetProcessHe
     }
     if (!(guest = RtlAllocateHeap( GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*guest) ))) return FALSE;''',
        'A guest starting its own program again (W210).')
+revise('kernelbase','process','''    if (!(guest = RtlAllocateHeap( GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*guest) ))) return FALSE;''','''    if (!(guest = RtlAllocateHeap( GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*guest) ))) return FALSE;
+    /* Capture this launch's helper identity before its temporary environment is restored. */
+    {
+        WCHAR pid_text[16], image[MAX_PATH], *end;
+        DWORD pid_chars = GetEnvironmentVariableW( L"PW_LAUNCHER_PID", pid_text, ARRAY_SIZE(pid_text) );
+        DWORD image_chars = GetEnvironmentVariableW( L"PW_LAUNCHER_IMAGE", image, ARRAY_SIZE(image) );
+        ULONG_PTR pid = pid_chars && pid_chars < ARRAY_SIZE(pid_text) ? wcstoul( pid_text, &end, 10 ) : 0;
+
+#ifndef _WIN64
+        /* 07.14 (07.13 run-0837: no launcher_from_bridge although the bridge wrote pid=376): every input */
+        ERR( "PWGUEST launcher_probe app=%s env_pid=%lu env_image=%lu wow_offset=%ld slot=%lu\\n", debugstr_w(app_name),
+             pid_chars, image_chars, NtCurrentTeb()->WowTebOffset,
+             NtCurrentTeb()->WowTebOffset ? ((ULONG *)((char *)NtCurrentTeb() + NtCurrentTeb()->WowTebOffset + 0xe8))[5] : 0 );
+        /* 07.12: a 32-bit game from the 64-bit side (ps4_world_launch) has the PID in this bridge thread's 64-bit
+         * TEB (UserReserved[5], see ps4_guest_set), and the image is the launcher process's own */
+        if (!pid_chars && NtCurrentTeb()->WowTebOffset)
+        {
+            HANDLE launcher;
+            DWORD chars = ARRAY_SIZE(image);
+
+            pid = ((ULONG *)((char *)NtCurrentTeb() + NtCurrentTeb()->WowTebOffset + 0xe8))[5];
+            pid_text[0] = '0';
+            pid_text[1] = 0;
+            end = pid_text + 1;
+            image_chars = 0;
+            if (pid && (launcher = OpenProcess( PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid )))
+            {
+                if (QueryFullProcessImageNameW( launcher, 0, image, &chars )) image_chars = chars;
+                CloseHandle( launcher );
+            }
+            if (pid) ERR( "PWGUEST launcher_from_bridge pid=%lu image=%s\\n", (DWORD)pid,
+                          image_chars ? debugstr_w(image) : "(none)" );
+        }
+#endif
+        if (pid && pid <= MAXDWORD && end != pid_text && !*end && image_chars && image_chars < ARRAY_SIZE(image))
+        {
+            guest->launcher_pid = (DWORD)pid;
+            lstrcpynW( guest->launcher_image, image, ARRAY_SIZE(guest->launcher_image) );
+            ERR( "PWGUEST launcher_identity app=%s pid=%lu image=%s\\n", debugstr_w(app_name),
+                 guest->launcher_pid, debugstr_w(guest->launcher_image) );
+        }
+    }
+#ifndef _WIN64
+    ps4_main_module_name( NULL );  /* 07.18: orbis32host's names back before this load */
+#endif''',
+       'Copy the separate launcher identity into only the matching game guest.')
 revise('kernelbase','process','''    ps4_guest_note_modules( guest );  /* W208 */''','''    ps4_guest_note_modules( guest );  /* W208 */
     guest->ended = CreateEventW( NULL, TRUE, FALSE, NULL );  /* W210 */''','The end of a guest, as an event (W210).')
 revise('kernelbase','process','''        ps4_guest_live_remove( guest );  /* W209 */''','''        ps4_guest_live_remove( guest );  /* W209 */
@@ -4030,6 +4362,72 @@ revise('ntdll','signal_x86_64','''                   "movq %gs:0x60,%rax\\n\\t" 
                    "7:\\tcall *(%rax,%r8,8)\\n\\t"  /* KernelCallbackTable[id] */''',
        "A WoW64 thread of a 64-bit process gets wow64win's callback table (B1).")
 
+# 07.40 (07.39 run-0892, GTA IV's SocialClubHelper.exe): the CEF helper dies after "call_seh_handlers invalid frame"
+# with nothing else in its log; the 07.38 trace in the Unix NtRaiseException never runs, so the process ends before
+# a second chance. This records, where the walk gives up, the exception, the module and offset it was raised in,
+# and every return address the walk passed (the last good one is where the stack stops making sense).
+revise('ntdll','signal_x86_64','''NTSTATUS call_seh_handlers( EXCEPTION_RECORD *rec, CONTEXT *orig_context )
+{''','''static void pw_seh_where( const char *what, ULONG_PTR pc )
+{
+    LDR_DATA_TABLE_ENTRY *mod;
+
+    if (!LdrFindEntryForAddress( (void *)pc, &mod ) && mod->BaseDllName.Buffer)
+        ERR( "PWSEHINV %s %p %s+0x%Ix\\n", what, (void *)pc, debugstr_w(mod->BaseDllName.Buffer),
+             pc - (ULONG_PTR)mod->DllBase );
+    else ERR( "PWSEHINV %s %p (no module)\\n", what, (void *)pc );
+}
+
+/* 07.40: the exception and the walk that left the stack (at most 4 reports a process) */
+static void pw_seh_invalid( const EXCEPTION_RECORD *rec, const CONTEXT *orig, const CONTEXT *at,
+                            const DISPATCHER_CONTEXT *dispatch, const ULONG_PTR *pcs, unsigned int count )
+{
+    static LONG reports;
+    unsigned int i;
+
+    if (InterlockedIncrement( &reports ) > 4) return;
+    ERR( "PWSEHINV code=%08lx flags=%lx addr=%p params=%lu info0=%Ix info1=%Ix info2=%Ix\\n",
+         rec->ExceptionCode, rec->ExceptionFlags, rec->ExceptionAddress, rec->NumberParameters,
+         rec->NumberParameters > 0 ? rec->ExceptionInformation[0] : 0,
+         rec->NumberParameters > 1 ? rec->ExceptionInformation[1] : 0,
+         rec->NumberParameters > 2 ? rec->ExceptionInformation[2] : 0 );
+    ERR( "PWSEHINV raised rsp=%I64x rbp=%I64x; walk stopped at rsp=%I64x frame=%Ix control=%Ix image=%Ix steps=%u\\n",
+         orig->Rsp, orig->Rbp, at->Rsp, (ULONG_PTR)dispatch->EstablisherFrame, (ULONG_PTR)dispatch->ControlPc,
+         (ULONG_PTR)dispatch->ImageBase, count );
+    pw_seh_where( "rip", orig->Rip );
+    for (i = 0; i < count && i < 24; i++)
+    {
+        char what[16];
+        what[0] = 'p'; what[1] = 'c'; what[2] = '0' + i / 10; what[3] = '0' + i % 10; what[4] = 0;
+        pw_seh_where( what, pcs[i] );
+    }
+    pw_seh_where( "at", at->Rip );
+}
+
+NTSTATUS call_seh_handlers( EXCEPTION_RECORD *rec, CONTEXT *orig_context )
+{
+    ULONG_PTR pw_pcs[24];
+    unsigned int pw_count = 0;''',"The CEF helper's exception and walk are recorded where the walk leaves the stack (07.40).")
+revise('ntdll','signal_x86_64','''        if (status != STATUS_SUCCESS) return status;
+
+    unwind_done:
+        if (!dispatch.EstablisherFrame) break;
+
+        if (!is_valid_frame( dispatch.EstablisherFrame ))
+        {
+            ERR( "invalid frame %p (%p-%p)\\n", (void *)dispatch.EstablisherFrame,
+                 NtCurrentTeb()->Tib.StackLimit, NtCurrentTeb()->Tib.StackBase );''','''        if (status != STATUS_SUCCESS) return status;
+        if (pw_count < 24) pw_pcs[pw_count] = dispatch.ControlPc;
+        pw_count++;
+
+    unwind_done:
+        if (!dispatch.EstablisherFrame) break;
+
+        if (!is_valid_frame( dispatch.EstablisherFrame ))
+        {
+            ERR( "invalid frame %p (%p-%p)\\n", (void *)dispatch.EstablisherFrame,
+                 NtCurrentTeb()->Tib.StackLimit, NtCurrentTeb()->Tib.StackBase );
+            pw_seh_invalid( rec, orig_context, &context, &dispatch, pw_pcs, pw_count );''','The walk keeps its return addresses for that record (07.40).')
+
 # W235 (pe32-en-explorer-plan.md P7): the bridge from explorer's 64-bit kernelbase to its 32-bit world.
 revise('kernelbase','process','''/**********************************************************************
  *           CreateProcessInternalW   (kernelbase.@)
@@ -4241,10 +4639,37 @@ done:
 
 /* a PE32 as a guest of the 32-bit world; 0 or why not. info as for a 64-bit guest: a handle to this
  * process and the guest's first thread */
+/* 07.12 (GTA IV, run-0835: "The Rockstar Games Launcher is required"): steam-open hands the Rockstar helper's
+ * identity to GTAIV.exe in its CreateProcess environment block (PW_LAUNCHER_PID, PW_LAUNCHER_IMAGE), which a 64-bit
+ * guest launch reads. The request to orbis32host carries only the command line, so a 32-bit game never had a
+ * launcher. The bridge thread now starts suspended with the PID in its 64-bit TEB (UserReserved[5], the ULONG at 0xfc
+ * that the Unix side reads for the parent), and the 32-bit guest launch takes it from there (launcher_identity). */
+static const WCHAR *ps4_world_launch_env;  /* the caller's CREATE_UNICODE_ENVIRONMENT block, or NULL */
+
+static DWORD ps4_world_launcher_pid(void)
+{
+    static const WCHAR name[] = L"PW_LAUNCHER_PID=";
+    WCHAR text[16], *end;
+    const WCHAR *entry, *value = NULL;
+    DWORD pid;
+
+    if (ps4_world_launch_env)
+    {
+        for (entry = ps4_world_launch_env; *entry && !value; entry += lstrlenW( entry ) + 1)
+            if (!wcsnicmp( entry, name, ARRAY_SIZE(name) - 1 )) value = entry + ARRAY_SIZE(name) - 1;
+    }
+    else if (GetEnvironmentVariableW( L"PW_LAUNCHER_PID", text, ARRAY_SIZE(text) ) - 1 < ARRAY_SIZE(text) - 1)
+        value = text;
+    if (!value || !*value) return 0;
+    pid = wcstoul( value, &end, 10 );
+    return *end ? 0 : pid;
+}
+
 static DWORD ps4_world_launch( const WCHAR *app_name, const WCHAR *cmd_line, const WCHAR *cur_dir, DWORD flags,
                                PROCESS_INFORMATION *info )
 {
     struct ps4_guest32_launch *req = NULL;
+    DWORD launcher_pid = ps4_world_launcher_pid();  /* 07.12 */
     ULONG_PTR host, entry;
     const WCHAR *slash;
     HANDLE thread;
@@ -4301,8 +4726,27 @@ static DWORD ps4_world_launch( const WCHAR *app_name, const WCHAR *cmd_line, con
             ERR( "PWWOW bridge console32 console=%#lx out=%#lx\\n", req->console, req->std_output );
         }
     }
-    status = NtCreateThreadEx( &thread, THREAD_ALL_ACCESS, NULL, GetCurrentProcess(), (void *)entry, req,
-                               PS4_THREAD_CREATE_WOW64, 0, 0, 0x200000, NULL );
+    /* 07.13 (07.12 run-0836: teb=0): a thread that has not run yet has no TEB in the server, so
+     * ThreadBasicInformation cannot give it; NtCreateThreadEx returns it (PS_ATTRIBUTE_TEB_ADDRESS) */
+    {
+        PS_ATTRIBUTE_LIST attr;
+        TEB *bridge_teb = NULL;
+
+        attr.TotalLength = sizeof(attr);
+        attr.Attributes[0].Attribute = PS_ATTRIBUTE_TEB_ADDRESS;
+        attr.Attributes[0].Size = sizeof(bridge_teb);
+        attr.Attributes[0].ValuePtr = &bridge_teb;
+        attr.Attributes[0].ReturnLength = NULL;
+        status = NtCreateThreadEx( &thread, THREAD_ALL_ACCESS, NULL, GetCurrentProcess(), (void *)entry, req,
+                                   PS4_THREAD_CREATE_WOW64 | (launcher_pid ? THREAD_CREATE_FLAGS_CREATE_SUSPENDED : 0),
+                                   0, 0, 0x200000, launcher_pid ? &attr : NULL );
+        if (!status && launcher_pid)  /* 07.12 */
+        {
+            if (bridge_teb) bridge_teb->UserReserved[5] = launcher_pid;
+            ERR( "PWWOW bridge launcher pid=%lu teb=%p image=%s\\n", launcher_pid, bridge_teb, debugstr_w(app_name) );
+            NtResumeThread( thread, NULL );
+        }
+    }
     if (status)
     {
         ERR( "PWWOW bridge thread status=%#lx image=%s\\n", status, debugstr_w(app_name) );
