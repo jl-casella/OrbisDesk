@@ -513,7 +513,7 @@ bp::Frame FrameFor(Shell& shell, int tab) {
   }
   if (InOrbisDesk()) {
     const auto update = ReleaseUpdateStatus();
-    if (update.phase == ReleaseUpdatePhase::kAvailable) frame.update_banner = "UPDATE " + update.version;
+    if (update.phase == ReleaseUpdatePhase::kAvailable) frame.update_banner = (update.dev ? "DEV UPDATE " : "UPDATE ") + update.version;
   }
   return frame;
 }
@@ -535,7 +535,8 @@ std::string ReleaseUpdateValue(const ReleaseUpdateSnapshot& update) {
 }
 
 void DescribeReleaseUpdate(const ReleaseUpdateSnapshot& update, bp::SettingsView* view) {
-  view->lead = "Check for the latest published OrbisDesk release. Drafts and CI artifacts are ignored.";
+  view->lead = update.dev ? "Check for new OrbisDesk development builds."
+                          : "Check for the latest published OrbisDesk release. Drafts and CI artifacts are ignored.";
   switch (update.phase) {
     case ReleaseUpdatePhase::kIdle:
       view->detail = "Press X to check GitHub. An available package is downloaded only after you choose it.";
@@ -544,13 +545,16 @@ void DescribeReleaseUpdate(const ReleaseUpdateSnapshot& update, bp::SettingsView
       view->detail = "Checking GitHub for the latest published OrbisDesk release...";
       break;
     case ReleaseUpdatePhase::kUpToDate:
-      view->detail = "OrbisDesk " + update.version + " is up to date. Press X to check again.";
+      view->detail = update.dev ? "No dev build newer than this OrbisDesk was found (newest: " + update.version + "). Press X to check again."
+                                : "OrbisDesk " + update.version + " is up to date. Press X to check again.";
       break;
     case ReleaseUpdatePhase::kNoRelease:
-      view->detail = "There is no published OrbisDesk release with an installable package.";
+      view->detail = update.dev ? "There is no published OrbisDesk dev build with an installable package."
+                                : "There is no published OrbisDesk release with an installable package.";
       break;
     case ReleaseUpdatePhase::kAvailable:
-      view->detail = "Version " + update.version + " is available (" + Size(update.size) + "). Press X to download it to /data/pkg.";
+      view->detail = std::string(update.dev ? "Dev build " : "Version ") + update.version + " is available (" + Size(update.size) +
+                     "). Press X to download it to /data/pkg.";
       break;
     case ReleaseUpdatePhase::kDownloading:
       if (update.size && update.done >= update.size) {
@@ -3692,7 +3696,7 @@ void DrawTab(Shell& shell) {
         for (const auto& drive : shell.drives)
           if (drive.id == id) location = Upper(DriveShort(drive));
       }
-      std::vector<int> kinds;  // ... 12 Epic, 13 GOG account, 14 Rockstar account (8 and 9: #171)
+      std::vector<int> kinds;  // 0 startup, 1 location, 2 language, 3 switch, 4 account, 5 non-Steam, 6 shortcuts, 7 Steam Online, 10 release updates, 14 update channel, 11 download connections, 12 Epic account, 13 GOG account, 15 Rockstar account (8 and 9: #171)
       if (InOrbisDesk()) {
         view.rows.push_back({"Start OrbisDesk in", StartupBigPicture() ? "STEAM BIG PICTURE" : "DESKTOP", true, false});
         kinds.push_back(0);
@@ -3718,6 +3722,8 @@ void DrawTab(Shell& shell) {
         view.rows.push_back({"Steam Online", host_in_use ? "IN USE" : host_active ? "SIGNED IN \xc2\xb7 CROSS STOPS IT" : "NOT RUNNING",
                              false, !host_active});
         kinds.push_back(7);
+        view.rows.push_back({"OrbisDesk update channel", DevUpdateChannel() ? "DEV BUILDS" : "RELEASES", true, false});
+        kinds.push_back(14);
         const auto update = ReleaseUpdateStatus();
         view.rows.push_back({"OrbisDesk updates", ReleaseUpdateValue(update), false,
                              update.phase == ReleaseUpdatePhase::kChecking || update.phase == ReleaseUpdatePhase::kDownloading});
@@ -3733,7 +3739,7 @@ void DrawTab(Shell& shell) {
       }
       if (InOrbisDesk()) {
         view.rows.push_back({"Rockstar Games account", RockstarSettingValue(), false, true});
-        kinds.push_back(14);
+        kinds.push_back(15);
       }
       view.rows.push_back({"Steam account", shell.session.account_name.empty() ? "SIGN OUT" : shell.session.account_name, false, false});
       kinds.push_back(4);
@@ -3788,13 +3794,23 @@ void DrawTab(Shell& shell) {
         case 10:
           DescribeReleaseUpdate(ReleaseUpdateStatus(), &view);
           break;
+        case 14:
+          if (DevUpdateChannel()) {
+            view.lead = "OrbisDesk updates come from dev builds.";
+            view.detail = "Development builds may have problems. Choose Releases to return to the regular update channel.";
+          } else {
+            view.lead = "OrbisDesk updates come from the published releases.";
+            view.detail = "Choose Dev builds to try newer development versions that may have problems.";
+          }
+          view.saved = "Your choice is saved on this console. The next check uses it.";
+          break;
         case 12:
           EpicSettingText(&view);
           break;
         case 13:
           GogSettingText(&view);
           break;
-        case 14:
+        case 15:
           view.lead = "Sign in to Rockstar Games on your phone for games that use Social Club.";
           view.detail = "Steam ownership checks remain enabled. OrbisDesk uses the Playden helper instead of running "
                         "Rockstar's launcher. Your sign-in is stored privately on this console.";
@@ -3974,10 +3990,10 @@ ShellExit TabButton(Shell& shell, unsigned button) {
       kinds.push_back(1);
       kinds.push_back(2);
       kinds.push_back(11);
-      if (InOrbisDesk()) kinds.push_back(3), kinds.push_back(5), kinds.push_back(6), kinds.push_back(7), kinds.push_back(10);
+      if (InOrbisDesk()) kinds.push_back(3), kinds.push_back(5), kinds.push_back(6), kinds.push_back(7), kinds.push_back(14), kinds.push_back(10);
       if (EpicAvailable()) kinds.push_back(12);
       if (GogAvailable()) kinds.push_back(13);
-      if (InOrbisDesk()) kinds.push_back(14);
+      if (InOrbisDesk()) kinds.push_back(15);
       kinds.push_back(4);
       const int n = static_cast<int>(kinds.size());
       int& row = shell.set_row;
@@ -4031,6 +4047,15 @@ ShellExit TabButton(Shell& shell, unsigned button) {
         const bool saved = WriteText(kDownloadWorkersFile, std::to_string(chosen) + "\n", 0644);
         note("PWSTEAM download_workers set=%d saved=%d errno=%d", chosen, saved, saved ? 0 : errno);
         if (!saved) StorageMessage("DOWNLOAD CONNECTIONS\nCOULD NOT SAVE THE SETTING.");
+      } else if (kind == 14 && (button & (STEAM_UI_LEFT | STEAM_UI_RIGHT | STEAM_UI_CROSS))) {
+        const auto update = ReleaseUpdateStatus();
+        if (update.phase == ReleaseUpdatePhase::kChecking || update.phase == ReleaseUpdatePhase::kDownloading) {
+          StorageMessage("ORBISDESK UPDATE CHANNEL\nWAIT FOR THE UPDATE CHECK OR DOWNLOAD TO FINISH.");
+        } else if (!SaveUpdateChannel(!DevUpdateChannel())) {
+          StorageMessage("ORBISDESK UPDATE CHANNEL\nCOULD NOT SAVE THE SETTING.");
+        } else {
+          StartReleaseUpdateJob(shell.context.ca, false);  // the new channel's newest package
+        }
       } else if (kind == 3 && button == STEAM_UI_CROSS) {
         if (shell.big_picture) {
           const int go = GameStillRunning(shell, "EXIT TO DESKTOP", "CLOSE THE GAME AND EXIT TO DESKTOP", Shelves(shell));
@@ -4058,7 +4083,7 @@ ShellExit TabButton(Shell& shell, unsigned button) {
         if (update.phase == ReleaseUpdatePhase::kAvailable) {
           const std::string prompt = "DOWNLOAD ORBISDESK " + update.version + "?\n\n" + Size(update.size) +
                                      " WILL BE SAVED TO /DATA/PKG. THE PACKAGE IS SHA-256 VERIFIED. IT WILL NOT BE INSTALLED AUTOMATICALLY.";
-          if (Confirm("ORBISDESK UPDATE", "DOWNLOAD PUBLISHED RELEASE", prompt, "DOWNLOAD", "CANCEL", false))
+          if (Confirm("ORBISDESK UPDATE", update.dev ? "DOWNLOAD DEV BUILD" : "DOWNLOAD PUBLISHED RELEASE", prompt, "DOWNLOAD", "CANCEL", false))
             StartReleaseUpdateJob(shell.context.ca, true);
         } else if (update.phase == ReleaseUpdatePhase::kDownloaded) {
           StorageMessage("ORBISDESK UPDATE\nPACKAGE VERIFIED AT:\n" + update.path + "\nINSTALL IT WITH GOLDHEN PACKAGE INSTALLER.");
@@ -4068,7 +4093,7 @@ ShellExit TabButton(Shell& shell, unsigned button) {
       } else if (kind == 12 && button == STEAM_UI_CROSS) {
         EpicAccountScreen(shell);
       } else if (kind == 13 && button == STEAM_UI_CROSS) {
-      } else if ((kind == 13 || kind == 14) && button == STEAM_UI_CROSS) {
+      } else if ((kind == 13 || kind == 15) && button == STEAM_UI_CROSS) {
         if (kind == 13) GogAccountScreen(shell);
         else RockstarAccountScreen(shell);
       } else if (kind == 4 && button == STEAM_UI_CROSS) {

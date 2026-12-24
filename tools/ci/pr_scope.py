@@ -35,7 +35,7 @@ OUTSIDE_MATRIX = (
 
 # What the Steam host tests read, and what decides how they run. When in doubt, add a path: it then runs.
 STEAM_INPUTS = (
-    'native/steam/*', 'native/epic/*', 'tests/test_steam*', 'tests/test_epic*', 'tests/epic_*',
+    'native/steam/*', 'native/hw_pad.c', 'native/epic/*', 'tests/test_steam*', 'tests/steam_keyboard*', 'tests/test_epic*', 'tests/epic_*',
     'tests/test_orbis_stat_fix_host.py', 'tools/build-steam-hosted.py',
     'dependencies.lock.json',
     '.github/workflows/ci-pr.yml', 'tools/ci/pr_scope.py', 'tools/ci/install-steam-tests.sh',

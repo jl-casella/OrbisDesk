@@ -44,7 +44,12 @@ LIBS={# Phase 8: ws2_32 with getaddrinfo and the other resolver calls answered b
       # ps4-unix configure found no CUPS, so every call answers STATUS_NOT_SUPPORTED (no printers),
       # as Wine on a Linux without CUPS. Without it winspool.drv's DllMain called enum_printers with
       # unixlib handle 0 and the title died at a NULL+8 read in __wine_unix_call_dispatcher.
-      'winspool':['dlls/winspool.drv/cups']}
+      'winspool':['dlls/winspool.drv/cups'],
+      # 07.21 (GTA IV's Rockstar helper: "no schannel support", every HTTPS request through WinHTTP failed): Schannel's
+      # Unix side on Mbed TLS, the library OrbisDesk's own clients use (platform/ps4/pw_schannel_mbedtls.c). The
+      # source is that file with Wine's WoW64 thunks from schannel_gnutls.c appended (below), compiled with the
+      # schannel_gnutls recipe; Mbed TLS is the console build of tools/build-steam-deps.py, linked in privately.
+      'secur32':[('dlls/secur32/schannel_gnutls','platform/ps4/pw_schannel_mbedtls.c')]}
 # FreeType headers for dwrite, as tools/build-win32u-ps4.py compiles win32u's freetype.c
 FREETYPE_INCLUDE=['-I'+str(ROOT/'build/freetype-ps4/include'),'-I'+str(ROOT/'.deps/shadPS4-fork/externals/freetype/include')]
 DEFINES={'ws2_32':['-DHAVE_GETADDRINFO=1','-Dgetaddrinfo=pw_ws2_getaddrinfo','-Dfreeaddrinfo=pw_ws2_freeaddrinfo',
@@ -57,6 +62,8 @@ DEFINES={'ws2_32':['-DHAVE_GETADDRINFO=1','-Dgetaddrinfo=pw_ws2_getaddrinfo','-D
          # the ps4-unix configure found no FreeType; Wine's dlopen path, unchanged, reaches the static one
          'dwrite':['-DHAVE_FT2BUILD_H=1','-DSONAME_LIBFREETYPE="static-orbis-freetype"','-Ddlopen=pw_dwrite_dlopen',
                    '-Ddlsym=pw_dwrite_dlsym','-Ddlclose=pw_dwrite_dlclose',*FREETYPE_INCLUDE]}
+MBEDTLS=ROOT/'build/steam-deps-ps4/prefix'
+DEFINES['secur32']=['-I'+str(MBEDTLS/'include'),'-DMBEDTLS_USER_CONFIG_FILE="mbedtls_user_config.h"']
 DEFINES['winedmo']=['-DHAVE_FFMPEG=1','-DHAVE_LIBAVCODEC_BSF_H=1',
                     '-I'+str(ROOT/'build/winedmo-ps4/build'),
                     '-I'+str(ROOT/'build/winedmo-ps4/src/ffmpeg-9.1')]
@@ -75,6 +82,16 @@ _crypt32_selected=work/'crypt32_unixlib.c'
 _crypt32_selected.write_text(_crypt32_text.replace(_crypt32_list,_crypt32_list+
     ' "/data/wine-prefix/drive_c/orbis/steam/cacert.pem",  /* OrbisDesk 05.58: the bundle build-steam-hosted.py installs */\n'))
 LIBS['crypt32'][0]=('dlls/crypt32/unixlib',str(_crypt32_selected.relative_to(ROOT)))
+# 07.21: pw_schannel_mbedtls.c and Wine's own WoW64 thunks for its calls (schannel_gnutls.c, from #ifdef _WIN64 to
+# its #endif), which only convert parameters and call the schan_* functions by name.
+_schannel_text=(SOURCE/'dlls/secur32/schannel_gnutls.c').read_text()
+_schannel_start='#ifdef _WIN64\n\ntypedef ULONG PTR32;\n';_schannel_end='#endif /* _WIN64 */\n'
+if _schannel_text.count(_schannel_start)!=1 or _schannel_text.count(_schannel_end)!=1:
+    raise SystemExit('secur32: the WoW64 thunks of schannel_gnutls.c not found once')
+_schannel_thunks=_schannel_text[_schannel_text.index(_schannel_start):_schannel_text.index(_schannel_end)+len(_schannel_end)]
+_schannel_selected=work/'pw_schannel_mbedtls.c'
+_schannel_selected.write_text((ROOT/'platform/ps4/pw_schannel_mbedtls.c').read_text()+'\n'+_schannel_thunks)
+LIBS['secur32'][0]=('dlls/secur32/schannel_gnutls',str(_schannel_selected.relative_to(ROOT)))
 def sha(path):return hashlib.sha256(pathlib.Path(path).read_bytes()).hexdigest()
 commit=subprocess.check_output(['git','-C',str(SOURCE),'rev-parse','HEAD'],text=True).strip()
 if commit!=json.loads((ROOT/'sources.lock.json').read_text())['sources']['wine']['commit']:
@@ -133,6 +150,8 @@ for lib,units in LIBS.items():
             if sha(archive)!=entry['sha256']:
                 raise SystemExit('winedmo FFmpeg archive changed after its build')
             extra.append(str(archive))
+    if lib=='secur32':
+        extra.append(str(MBEDTLS/'lib/libmbedtls.a'))
     subprocess.run(['ld.lld','-r','-o',str(combined),*map(str,objects),*extra],check=True)
     subprocess.run(['objcopy','--localize-hidden',
                     '--redefine-sym','__wine_unix_call_funcs=pw_%s_unix_call_funcs'%lib,
@@ -140,6 +159,9 @@ for lib,units in LIBS.items():
                     # the kernel's pthread_once overflows the 4-byte pthread_once_t (platform/ps4/pw_wine_once.c)
                     '--redefine-sym','pthread_once=pw_wine_pthread_once',
                     str(combined),str(final)],check=True)
+    if lib=='secur32':
+        subprocess.run(['objcopy','-G','pw_secur32_unix_call_funcs','-G','pw_secur32_unix_call_wow64_funcs',
+                        str(final)],check=True)
     report['libraries'][lib]={'object':str(final.relative_to(ROOT)),'sha256':sha(final)}
 (work/'report.json').write_text(json.dumps(report,indent=2)+'\n')
 report['builder_sha256']=sha(pathlib.Path(__file__))
