@@ -367,6 +367,15 @@ static int vblank_status(struct pw_vblank_status *status)
  * The vblank count is trusted once it has been seen to advance at about the refresh rate over a second; until then
  * (or if it stops) the hold is by time from the last release. */
 #include "pw_fps_limit.h"
+#ifdef PW_SINK_GPU
+#include "pw_perf_experiments.h"
+static int sink_exp_limit(int value) {return pw_exp_limit(value);}
+static int sink_exp_fg(int value) {return pw_exp_fg(value);}
+#else
+/* Basic diagnostic/boot links do not contain wine_vk_runtime.c or RADV. */
+static int sink_exp_limit(int value) {return value;}
+static int sink_exp_fg(int value) {return value;}
+#endif
 #include "pw_present_trace.h"
 extern int pw_hw_overlay_fps_limit(void);
 enum {FL_CHAINS=4,FL_REPORT_US=5000000,FL_POLL_US=250,FL_EARLY_US=1500,FL_SLACK_US=4000,FL_TRUST_US=1000000};
@@ -417,7 +426,7 @@ static void fl_report(uint64_t now)
  * known (no limit, no previous release, the vblank count not trusted): frame generation's display needs 2. */
 static int fl_present(const void *swapchain)
 {
-    int setting=pw_hw_overlay_fps_limit(),cap,was,span=0;
+    int setting=sink_exp_limit(pw_hw_overlay_fps_limit()),cap,was,span=0;
     if(setting==FPSL_OFF && fl_auto.setting==FPSL_OFF) return 0;  /* no lock */
     uint64_t now=sceKernelGetProcessTime(),target_vb=0,target_us=0,start=now;
     struct pw_vblank_status vb;memset(&vb,0,sizeof(vb));
@@ -646,6 +655,8 @@ static void fg_read_config(void)
     /* stage 5: the overlay's GENERAR CUADROS decides per program; the file, when present, overrides it for debugging */
     fg_file_mode=!found?-1:!strcmp(word,"off")?FG_OFF:!strcmp(word,"shadow")?FG_SHADOW:!strcmp(word,"display")?FG_DISPLAY
                 :FG_TIMING;
+    /* The experiment overrides debugging files as well as the overlay, without saving either. */
+    if(sink_exp_fg(-1)>=0) fg_file_mode=sink_exp_fg(0)?FG_DISPLAY:FG_OFF;
     ft_logging=found;
     fprintf(stderr,"PWFG config mode=%s logging=%d kernel_open=%#x libc_errno=%d\n",
             fg_file_mode<0?"overlay":fg_mode_words[fg_file_mode],ft_logging,(unsigned)fd,open_errno);

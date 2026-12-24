@@ -31,6 +31,14 @@
 #include "pw_wine_context.h"
 #include "pw_wine_net.h"
 #include "pw_trace.h"
+#include "hw_perf_experiments.h"
+#include "hw_cs_experiments.h"
+#include "../platform/ps4/pw_sync_perf.h"
+#include "../platform/ps4/pw_parallel_perf.h"
+#include "hw_cpu_profile.h"
+#include "hw_perf_benchmark.h"
+#include "hw_parallel_benchmark.h"
+#include "hw_cs_benchmark.h"
 #include "pop_loader_spawn.h"
 #include "hw_gpu_env.h"  /* 05.09: RADV/ACO/DXVK switches without a rebuild */
 #include "hw_dxvk_defaults.h"  /* 05.18: DXVK options for every program in the title */
@@ -127,6 +135,7 @@ static void record_exit(int status,const char *method)
 {
     extern void pw_vk_perf_flush(const char *);
     pw_vk_perf_flush("process-exit");
+    pw_exp_flush("process-exit");
     char message[160];int n=snprintf(message,sizeof(message),HW_BUILD " process_exit method=%s status=0x%08x t_ms=%llu\n",method,(unsigned)status,
                                      (unsigned long long)(sceKernelGetProcessTime()/1000));
     if(log_fd>=0){write(log_fd,message,(size_t)n);fsync(log_fd);}
@@ -1612,12 +1621,21 @@ int main(void)
     install_crash_handler();
     hang_start();
     trace_setup();
+    /* An explicitly armed benchmark advances only across fresh title boots. */
+    if(!cb_campaign_boot()&&!xb_campaign_boot())pb_campaign_boot();
+    /* A frozen experiment manifest precedes the first RADV device and every guest. */
+    struct hw_perf_experiments experiments=hw_perf_experiments_load();
+    hw_perf_experiments_export(&experiments);
+    struct hw_cs_config cs_experiments=hw_cs_load();
+    pw_sync_perf_configure();
+    pw_parallel_configure();
     /* Deliberately independent of trace.txt: bounded performance summaries, no verbose Wine channels. */
     {
         extern int pw_perf_level;
 #if PW_PERF_DIAGNOSTICS
         pw_perf_level=1;
 #endif
+        if(experiments.active) pw_perf_level=experiments.trace;
         struct stat control;
         int cpu=stat("/data/orbisdesk/perf-empty-submit-cpu.txt",&control)==0;
         /* Experimental process-local alert path. Control is read only at boot. */
@@ -1695,7 +1713,7 @@ int main(void)
      * with controller input (native/hw_pad.c); explorer runs until the app closes. */
     enum {MAX_LAUNCH_ARGS=16};  /* W265 (W263: PoP, Worms 3D): was 6, as the switch's */
     static char exe_arg[300],wine_args[MAX_LAUNCH_ARGS][300];
-    char *args[30+MAX_LAUNCH_ARGS+MAX_SWITCH_ENV+HW_GPU_ENV_MAX]={"wine-" HW_BUILD,"--prepared-prefix",exe_arg,"--env=WINE_PS5_DESKTOP=1280x720"};
+    char *args[37+MAX_LAUNCH_ARGS+MAX_SWITCH_ENV+HW_GPU_ENV_MAX]={"wine-" HW_BUILD,"--prepared-prefix",exe_arg,"--env=WINE_PS5_DESKTOP=1280x720"};
     int argc=4;
     snprintf(exe_arg,sizeof(exe_arg),"--wine-exe=" HW_EXE);
     /* W043: a program started from the desktop (HW_NEXT) comes first, once */
@@ -1836,7 +1854,7 @@ int main(void)
     dxvk_worker_trace=pw_perf_on();
 #endif
     args[argc++]=dxvk_path;
-    args[argc++]=dxvk_worker_trace?dxvk_info:pw_trace_on()?dxvk_warn:dxvk_error;
+    args[argc++]=(dxvk_worker_trace||cs_experiments.trace)?dxvk_info:pw_trace_on()?dxvk_warn:dxvk_error;
     if(dxvk_worker_trace)args[argc++]=dxvk_workers;
     /* W086: the MangoHud Vulkan layer (implicit, registered in the prefix) is on for every
      * Vulkan and OpenGL (Zink) program */
@@ -1952,6 +1970,32 @@ int main(void)
         if(pw_trace_on()) args[debug_arg]=pe32_log;args[d3d_arg]=d3d_vulkan;
         if(!translator) args[argc++]=native_signals;
         args[argc++]=fit;args[argc++]=vk_batch;
+        /* The opt-in direct PE32 profile uses kernel TSC frequency. Its elapsed
+         * categories include blocking; PWTHREADPERF carries actual CPU time. */
+        {
+            char config[128];size_t used=0;int failed=0;
+            int fd=sceKernelOpen(HW_CPU_PROFILE_FILE,0,0);
+            static char native_profile[]="--env=PW_NATIVE_PROFILE=1",profile_tsc[64];
+            if(fd>=0) {
+                while(used<sizeof(config)) {
+                    int64_t n=(int64_t)sceKernelRead(fd,config+used,sizeof(config)-used);
+                    if(n<0||(uint64_t)n>sizeof(config)-used) {failed=1;break;}
+                    if(!n)break;
+                    used+=(size_t)n;
+                }
+                sceKernelClose(fd);
+            }
+            uint64_t hz=sceKernelGetTscFrequency();
+            int enabled=pw_perf_level>0&&!failed&&hw_cpu_profile_select(config,used,exe_arg+11,!translator,hz,profile_tsc,sizeof(profile_tsc));
+            if(enabled) {
+                extern int pw_vk_perf_monitor_start(void);
+                pw_perf_level=1;
+                note(HW_BUILD " PWCPUPROFILE monitor_rc=%d\n",pw_vk_perf_monitor_start());
+                args[argc++]=native_profile;args[argc++]=profile_tsc;
+            }
+            note(HW_BUILD " PWCPUPROFILE enabled=%d control=%s bytes=%u read_failed=%d provider=%s program=%s tsc_hz=%llu\n",
+                 enabled,HW_CPU_PROFILE_FILE,(unsigned)used,failed,backend,exe_arg+11,(unsigned long long)hz);
+        }
     }
     /* B0 of the plan for 32-bit guests of explorer (pe32-en-explorer-plan.md): explorer with the raw
      * signal entry 32-bit code needs, while C:\orbis\wow64probe.txt exists; C:\orbis\wow64probe64.exe
@@ -1978,7 +2022,7 @@ int main(void)
             /* 04.35: batching is on by default in the world (04.33 run-0275: zink's calls -58%, no PW_VK_BATCH
              * fatal in Alan Wake or GTA SA); C:\orbis\vkbatch32.off turns it off. vkbatch32.txt is no longer needed. */
             const int world_batch=sceKernelStat("/data/wine-prefix/drive_c/orbis/vkbatch32.off",&world_marker)!=0;
-            const int world_prof=pw_perf_level>0 || sceKernelStat("/data/wine-prefix/drive_c/orbis/nativeprofile.txt",&world_marker)==0;
+            const int world_prof=pw_perf_level>0;
             if(world_batch) args[argc++]=world_vk_batch;
             if(world_prof) args[argc++]=world_profile;
             /* 04.30: without PW_QPC_TSC_HZ wow64native times its profile against a 20 ms measurement, which said
@@ -1994,6 +2038,19 @@ int main(void)
                  world_prof?world_tsc+20:"-");
         } else note(HW_BUILD " wow64world off: pe32relaunch.txt\n");
     }
+    static char cpu_sync_arg[48];
+    unsigned cpu_sync_effective=pw_sync_perf_flags();
+    if(machine!=0x14c||strcmp(cpu,"wow64native"))cpu_sync_effective&=~PW_SYNC_PE;
+    snprintf(cpu_sync_arg,sizeof(cpu_sync_arg),"--env=PW_CPU_SYNC_FLAGS=%u",cpu_sync_effective);
+    note(HW_BUILD " PWCPUSYNC pe_gate enabled=%u effective_env=%u scope=native_direct_pe32_only\n",!!(cpu_sync_effective&PW_SYNC_PE),cpu_sync_effective);
+    args[argc++]=cpu_sync_arg;
+    static char cs_args[4][64];
+    const char *cs_env[]={"PW_CS_CODEC_FIXED","PW_CS_FORMAT_CACHE","PW_CS_WEAK_FLUSH","PW_CS_TRACE"};
+    for(unsigned i=0;i<4;i++){
+        snprintf(cs_args[i],sizeof(cs_args[i]),"--env=%s=%u",cs_env[i],i==3?cs_experiments.trace:!!(cs_experiments.flags&(1u<<i)));
+        args[argc++]=cs_args[i];
+    }
+    static char parallel_arg[48];snprintf(parallel_arg,sizeof(parallel_arg),"--env=PW_PARALLEL_FLAGS=%u",pw_parallel_flags());args[argc++]=parallel_arg;
     /* W256: C:\orbis\winedebug.txt adds Wine debug channels to this run (W254: Vice City's second filter
      * graph, "trace+quartz,trace+devenum"); its first line, letters, digits and "+-,_" only */
     {

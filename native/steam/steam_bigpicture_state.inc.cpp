@@ -30,9 +30,18 @@ extern "C" const char* pw_hw_app_version(void) __attribute__((weak));
 // The checker reads published OrbisDesk releases, including the project's beta releases (which the
 // publisher marks prerelease=true). Drafts and workflow artifacts are excluded. It never stages an
 // install: a verified PKG is saved under /data/pkg for Package Installer.
+// Update channel (docs/RELEASE_UPDATES.md): the default reads main's orbisdesk-NN.NN-<sha12> releases; "dev"
+// reads the orbisdesk-dev-NN.NN-<sha12> prereleases tools/ci/release.py publishes after a successful dev build.
+// The choice is the console's, in /data/orbisdesk/update-channel.txt ("channel=dev"); missing means the default.
+constexpr char kUpdateChannelFile[] = ORBIS_DIR "/update-channel.txt";
+const char* ReleaseTagPrefix(bool dev) { return dev ? "orbisdesk-dev-" : "orbisdesk-"; }
+bool DevReleaseTag(const std::string& tag) { return tag.rfind("orbisdesk-dev-", 0) == 0; }
+bool DevUpdateChannel();
+
 enum class ReleaseUpdatePhase { kIdle, kChecking, kUpToDate, kNoRelease, kAvailable, kDownloading, kDownloaded, kFailed };
 struct ReleaseUpdateSnapshot {
   ReleaseUpdatePhase phase = ReleaseUpdatePhase::kIdle;
+  bool dev = false;  // the channel this result came from; a channel change resets it to kIdle
   std::string version, tag, url, sha256, path, error;
   std::uint64_t size = 0, done = 0;
 };
@@ -86,14 +95,15 @@ struct OrbisDeskReleaseAsset {
   std::uint64_t size = 0;
 };
 
-std::optional<OrbisDeskReleaseAsset> ParseOrbisDeskReleases(const std::string& body, std::string* error) {
+std::optional<OrbisDeskReleaseAsset> ParseOrbisDeskReleases(const std::string& body, bool dev, std::string* error) {
   steam::json::Limits limits;
   limits.max_bytes = 8 << 20;
   limits.max_values = 262144;
   limits.max_string_bytes = 2 << 20;
   const auto json = steam::json::Parse(body, limits);
   if (!json || !json->is_array()) { *error = "GitHub release list could not be read"; return std::nullopt; }
-  constexpr char tag_prefix[] = "orbisdesk-";
+  const std::string tag_prefix = ReleaseTagPrefix(dev);
+  const std::size_t prefix = tag_prefix.size();
   // GitHub orders releases by their commit's date, not by version, and one bad entry must not hide
   // the others; every valid published release is considered and the highest version wins.
   std::optional<OrbisDeskReleaseAsset> best;
@@ -102,19 +112,21 @@ std::optional<OrbisDeskReleaseAsset> ParseOrbisDeskReleases(const std::string& b
     const auto* draft = entry.Find("draft");
     const auto* tag = entry.Find("tag_name");
     if (!draft || !draft->is_bool() || draft->boolean() || !tag || !tag->is_string() ||
-        tag->text().compare(0, sizeof(tag_prefix) - 1, tag_prefix) != 0)
+        tag->text().compare(0, prefix, tag_prefix) != 0)
       continue;
+    // the default channel's prefix also starts the dev tags: those belong to the dev channel only
+    if (!dev && DevReleaseTag(tag->text())) continue;
 
     OrbisDeskReleaseAsset release;
     release.tag = tag->text();
-    if (release.tag.size() != sizeof(tag_prefix) - 1 + 5 + 1 + 12 || release.tag[15] != '-') {
+    if (release.tag.size() != prefix + 5 + 1 + 12 || release.tag[prefix + 5] != '-') {
       *error = "The newest published OrbisDesk release has an invalid tag";
       continue;
     }
-    release.version = release.tag.substr(sizeof(tag_prefix) - 1, 5);
+    release.version = release.tag.substr(prefix, 5);
     if (!ValidOrbisVersion(release.version)) { *error = "The published OrbisDesk version is invalid"; continue; }
     bool tag_ok = true;
-    for (std::size_t i = 16; i < release.tag.size(); ++i)
+    for (std::size_t i = prefix + 6; i < release.tag.size(); ++i)
       if (!isxdigit(static_cast<unsigned char>(release.tag[i]))) tag_ok = false;
     if (!tag_ok) { *error = "The published OrbisDesk release tag is invalid"; continue; }
     const auto* assets = entry.Find("assets");
@@ -153,7 +165,7 @@ std::optional<OrbisDeskReleaseAsset> ParseOrbisDeskReleases(const std::string& b
     if (!best || release.version > best->version) best = release;
   }
   if (best) { error->clear(); return best; }
-  if (error->empty()) *error = "No published OrbisDesk release was found";
+  if (error->empty()) *error = dev ? "No published OrbisDesk dev build was found" : "No published OrbisDesk release was found";
   return std::nullopt;
 }
 
@@ -221,7 +233,7 @@ std::string Sha256Hex(const std::string& path, bool* ok) {
   return result;
 }
 
-struct ReleaseUpdateJob { std::string ca; bool download = false; OrbisDeskReleaseAsset asset; };
+struct ReleaseUpdateJob { std::string ca; bool download = false, dev = false; OrbisDeskReleaseAsset asset; };
 
 void ReleaseUpdateFailed(const std::string& message) {
   SetReleaseUpdate([&](ReleaseUpdateSnapshot& s) { s.phase = ReleaseUpdatePhase::kFailed; s.error = message; });
@@ -239,7 +251,7 @@ void DownloadOrbisDeskRelease(steam::HttpClient& http, const OrbisDeskReleaseAss
     if (directory < 0) { ReleaseUpdateFailed("/data/pkg is not a directory"); return; }
     close(directory);
   }
-  const std::string path = "/data/pkg/OrbisDesk-" + release.version + "-" + release.tag.substr(release.tag.size() - 12) + ".pkg";
+  const std::string path = std::string(DevReleaseTag(release.tag) ? "/data/pkg/OrbisDesk-dev-" : "/data/pkg/OrbisDesk-") + release.version + "-" + release.tag.substr(release.tag.size() - 12) + ".pkg";
   const std::string part = path + ".part";
   {
     // a package already downloaded and verified is not fetched again
@@ -365,40 +377,68 @@ void* ReleaseUpdateWorker(void* opaque) {
     DownloadOrbisDeskRelease(http, job->asset);
     return nullptr;
   }
-  steam::HttpRequest request;
-  request.url = "https://api.github.com/repos/jl-casella/OrbisDesk/releases?per_page=100";
-  request.timeout_ms = 20'000;
-  request.max_response_bytes = 8 << 20;
-  request.headers = {{"User-Agent", "OrbisDesk"}, {"Accept", "application/vnd.github+json"}, {"X-GitHub-Api-Version", "2022-11-28"}};
-  static const std::atomic<bool> never_cancel{false};
-  const auto response = http.Perform(request, never_cancel);
-  if (!response.ok() || response.status_code != 200) {
-    ReleaseUpdateFailed("Could not check GitHub releases (HTTP " + std::to_string(response.status_code) + ", " +
-                        steam::HttpFailureName(response) + ")");
+  // GitHub lists releases newest first, 100 a page, mixed with the prebuilt dependency blocks and the other
+  // channel's releases. Commit ordering does not guarantee increasing package versions: keep the highest
+  // valid version across up to five pages, stopping only at the end of the list.
+  std::optional<OrbisDeskReleaseAsset> release;
+  std::string error;
+  for (int page = 1; page <= 5; ++page) {
+    steam::HttpRequest request;
+    request.url = "https://api.github.com/repos/jl-casella/OrbisDesk/releases?per_page=100&page=" + std::to_string(page);
+    request.timeout_ms = 20'000;
+    request.max_response_bytes = 8 << 20;
+    request.headers = {{"User-Agent", "OrbisDesk"}, {"Accept", "application/vnd.github+json"}, {"X-GitHub-Api-Version", "2022-11-28"}};
+    static const std::atomic<bool> never_cancel{false};
+    const auto response = http.Perform(request, never_cancel);
+    if (!response.ok() || response.status_code != 200) {
+      ReleaseUpdateFailed("Could not check GitHub releases (HTTP " + std::to_string(response.status_code) + ", " +
+                          steam::HttpFailureName(response) + ")");
+      return nullptr;
+    }
+    const std::string body(response.body.begin(), response.body.end());
+    std::string page_error;
+    const auto candidate = ParseOrbisDeskReleases(body, job->dev, &page_error);
+    if (candidate && (!release || candidate->version > release->version)) release = candidate;
+    // a specific problem (a bad tag, a missing checksum) is kept over a later page's "No ... found"
+    if (error.empty() || page_error.compare(0, 3, "No ") != 0) error = page_error;
+    std::size_t entries = 0;
+    {
+      steam::json::Limits limits;
+      limits.max_bytes = 8 << 20;
+      limits.max_values = 262144;
+      limits.max_string_bytes = 2 << 20;
+      const auto json = steam::json::Parse(body, limits);
+      if (!json || !json->is_array()) { ReleaseUpdateFailed("GitHub release list could not be read"); return nullptr; }
+      entries = json->array().size();
+    }
+    if (entries < 100) break;
+  }
+  if (!release) { ReleaseUpdateFailed(error); return nullptr; }
+  if (job->dev != DevUpdateChannel()) {  // the channel changed during the check: its result is not shown
+    SetReleaseUpdate([](ReleaseUpdateSnapshot& s) { s = ReleaseUpdateSnapshot(); });
+    release_update.busy = false;
+    steam_ui_poke();
     return nullptr;
   }
-  const std::string body(response.body.begin(), response.body.end());
-  std::string error;
-  const auto release = ParseOrbisDeskReleases(body, &error);
-  if (!release) { ReleaseUpdateFailed(error); return nullptr; }
   const char* current = pw_hw_app_version ? pw_hw_app_version() : nullptr;
   if (!current || !ValidOrbisVersion(current)) { ReleaseUpdateFailed("Could not read this OrbisDesk version"); return nullptr; }
   if (release->version <= current) {
     SetReleaseUpdate([&](ReleaseUpdateSnapshot& s) {
-      s.phase = ReleaseUpdatePhase::kUpToDate; s.version = release->version; s.tag = release->tag; s.error.clear();
+      s.phase = ReleaseUpdatePhase::kUpToDate; s.dev = job->dev; s.version = release->version; s.tag = release->tag; s.error.clear();
     });
     release_update.busy = false;
-    note("PWSTEAM release-update current=%s latest=%s", current, release->version.c_str());
+    note("PWSTEAM release-update channel=%s current=%s latest=%s tag=%s", job->dev ? "dev" : "default", current,
+         release->version.c_str(), release->tag.c_str());
     steam_ui_poke();
     return nullptr;
   }
   SetReleaseUpdate([&](ReleaseUpdateSnapshot& s) {
-    s.phase = ReleaseUpdatePhase::kAvailable; s.version = release->version; s.tag = release->tag;
+    s.phase = ReleaseUpdatePhase::kAvailable; s.dev = job->dev; s.version = release->version; s.tag = release->tag;
     s.url = release->url; s.sha256 = release->sha256; s.size = release->size; s.done = 0; s.error.clear();
   });
   release_update.busy = false;
-  note("PWSTEAM release-update available version=%s bytes=%llu", release->version.c_str(),
-       static_cast<unsigned long long>(release->size));
+  note("PWSTEAM release-update available channel=%s version=%s tag=%s bytes=%llu", job->dev ? "dev" : "default",
+       release->version.c_str(), release->tag.c_str(), static_cast<unsigned long long>(release->size));
   steam_ui_poke();
   return nullptr;
 }
@@ -409,14 +449,16 @@ bool StartReleaseUpdateJob(const std::string& ca, bool download) {
   auto* job = new ReleaseUpdateJob;
   job->ca = ca;
   job->download = download;
+  job->dev = DevUpdateChannel();
   if (download) {
     const auto state = ReleaseUpdateStatus();
-    if (state.phase != ReleaseUpdatePhase::kAvailable) { delete job; release_update.busy = false; return false; }
+    if (state.phase != ReleaseUpdatePhase::kAvailable || state.dev != job->dev) { delete job; release_update.busy = false; return false; }
     job->asset = {state.version, state.tag, state.url, state.sha256, state.size};
     SetReleaseUpdate([](ReleaseUpdateSnapshot& s) { s.phase = ReleaseUpdatePhase::kDownloading; s.size = 0; s.done = 0; });  // "DOWNLOADING..." until the worker reads the partial file
   } else {
-    SetReleaseUpdate([](ReleaseUpdateSnapshot& s) { s.phase = ReleaseUpdatePhase::kChecking; s.error.clear(); });
+    SetReleaseUpdate([&](ReleaseUpdateSnapshot& s) { s.phase = ReleaseUpdatePhase::kChecking; s.dev = job->dev; s.error.clear(); });
   }
+  const bool dev = job->dev;  // ownership transfers to a worker that may finish before pthread_create returns
   pthread_t thread{};
   pthread_attr_t attributes;
   pthread_attr_init(&attributes);
@@ -430,7 +472,7 @@ bool StartReleaseUpdateJob(const std::string& ca, bool download) {
     ReleaseUpdateFailed("Could not start the release check worker");
     return false;
   }
-  note("PWSTEAM release-update job=%s started=1", download ? "download" : "check");
+  note("PWSTEAM release-update job=%s channel=%s started=1", download ? "download" : "check", dev ? "dev" : "default");
   return true;
 }
 
@@ -458,6 +500,24 @@ bool StartupBigPicture() {
   int error = 0;
   if (!ReadAll(kStartupFile, &text, &error)) return false;
   return text.find("mode=bigpicture") != std::string::npos;
+}
+bool DevUpdateChannel() {
+  std::string text;
+  int error = 0;
+  if (!ReadAll(kUpdateChannelFile, &text, &error)) return false;
+  while (!text.empty() && (text.back() == '\r' || text.back() == '\n')) text.pop_back();
+  return text == "channel=dev";
+}
+// Settings > OrbisDesk update channel. Refused while a check or download runs, so a result always matches the
+// channel shown; a change clears the last result and checks the new channel.
+bool SaveUpdateChannel(bool dev) {
+  bool expected = false;
+  if (!release_update.busy.compare_exchange_strong(expected, true)) return false;
+  const bool ok = WriteText(kUpdateChannelFile, dev ? "channel=dev\n" : "channel=default\n", 0644);
+  note("PWSTEAM release-update channel=%s saved=%d", dev ? "dev" : "default", ok);
+  if (ok) SetReleaseUpdate([&](ReleaseUpdateSnapshot& s) { s = ReleaseUpdateSnapshot(); s.dev = dev; });
+  release_update.busy = false;
+  return ok;
 }
 bool SaveStartupMode(bool bigpicture) {
   const bool ok = WriteText(kStartupFile, bigpicture ? "mode=bigpicture\n" : "mode=desktop\n", 0644);
