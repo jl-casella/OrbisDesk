@@ -1,0 +1,33 @@
+{
+  "schema": 1,
+  "game": "Friday Night Funkin' (vanilla)",
+  "exe": "funkin.exe",
+  "source": "other",
+  "bits": "64",
+  "status": "works",
+  "orbisdesk": {
+    "version": "04.68",
+    "release": "BETA-2"
+  },
+  "console": {
+    "model": "ps4-slim",
+    "firmware": "13.52"
+  },
+  "execution_mode": "auto",
+  "overlay": {
+    "fps_limit": "30",
+    "renderer": "default",
+    "controller": "generic",
+    "cursor": "game",
+    "key_mapping": "none",
+    "frame_gen": false,
+    "stretch": false,
+    "swap_sticks": false,
+    "swap_buttons": false,
+    "right_stick_mouse": false
+  },
+  "comment": "Works just out of the box. 60 FPS.",
+  "date": "2026-12-23",
+  "source_issue": 424,
+  "exported": false
+}
