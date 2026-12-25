@@ -1,0 +1,41 @@
+{
+  "schema": 1,
+  "game": "Zenless Zone Zero",
+  "exe": "zenlesszonezero.exe",
+  "steam_app_id": 4162040,
+  "source": "steam",
+  "bits": "64",
+  "status": "does-not-start",
+  "orbisdesk": {
+    "version": "04.68",
+    "release": "BETA-2"
+  },
+  "console": {
+    "model": "ps4-slim",
+    "firmware": "14.02"
+  },
+  "execution_mode": "auto",
+  "steam": {
+    "launch_mode": "direct",
+    "launch_exe": "4162040\\games\\ZenlessZoneZero Game\\ZenlessZoneZero.exe"
+  },
+  "dll_overrides": {
+    "dll": "disabled"
+  },
+  "overlay": {
+    "fps_limit": "30",
+    "renderer": "default",
+    "controller": "generic",
+    "cursor": "game",
+    "key_mapping": "none",
+    "frame_gen": false,
+    "stretch": false,
+    "swap_sticks": false,
+    "swap_buttons": false,
+    "right_stick_mouse": false
+  },
+  "comment": "**No matter what i do, the game just never launches. I tried the HoyoPlay version, didn't launch. i tried the steam version, didn't launch. not even direct from the desktop or in Steam Big Picture mode. every attempt except the default hyp.exe executable just crashed OrbisDesk Entirely. This is the same exact case for WinePS4 as well, without WinePS4 itself crashing though.**",
+  "date": "2026-12-18",
+  "source_issue": 400,
+  "exported": false
+}
