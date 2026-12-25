@@ -1,0 +1,33 @@
+{
+  "schema": 1,
+  "game": "Mouthwashing",
+  "exe": "mouthwashing.exe",
+  "source": "other",
+  "bits": "64",
+  "status": "works",
+  "orbisdesk": {
+    "version": "04.72",
+    "release": "BETA-3"
+  },
+  "console": {
+    "model": "ps4-pro",
+    "firmware": "9.00"
+  },
+  "execution_mode": "guest",
+  "overlay": {
+    "fps_limit": "off",
+    "renderer": "default",
+    "controller": "dualsense",
+    "cursor": "game",
+    "key_mapping": "none",
+    "frame_gen": false,
+    "stretch": false,
+    "swap_sticks": false,
+    "swap_buttons": false,
+    "right_stick_mouse": false
+  },
+  "comment": "",
+  "date": "2026-12-25",
+  "source_issue": 445,
+  "exported": true
+}
