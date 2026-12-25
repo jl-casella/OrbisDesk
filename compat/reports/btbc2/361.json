@@ -1,0 +1,36 @@
+{
+  "schema": 1,
+  "game": "battlefield bad company 2",
+  "exe": "btbc2.exe",
+  "source": "steam",
+  "bits": "32",
+  "status": "works",
+  "orbisdesk": {
+    "version": "04.68",
+    "release": "BETA-2"
+  },
+  "console": {
+    "model": "ps4",
+    "firmware": "14.00"
+  },
+  "execution_mode": "guest",
+  "steam": {
+    "launch_mode": "direct"
+  },
+  "overlay": {
+    "fps_limit": "30",
+    "renderer": "default",
+    "controller": "generic",
+    "cursor": "game",
+    "key_mapping": "none",
+    "frame_gen": false,
+    "stretch": false,
+    "swap_sticks": false,
+    "swap_buttons": false,
+    "right_stick_mouse": false
+  },
+  "comment": "",
+  "date": "2026-12-15",
+  "source_issue": 361,
+  "exported": false
+}
