@@ -1,0 +1,36 @@
+{
+  "schema": 1,
+  "game": "Resident Evil 5",
+  "exe": "launcher.exe",
+  "source": "other",
+  "bits": "unknown",
+  "status": "does-not-start",
+  "orbisdesk": {
+    "version": "04.68",
+    "release": "BETA-2"
+  },
+  "console": {
+    "model": "ps4-pro",
+    "firmware": "12.00"
+  },
+  "execution_mode": "auto",
+  "steam": {
+    "launch_mode": "direct"
+  },
+  "overlay": {
+    "fps_limit": "auto",
+    "renderer": "dxvk-vulkan",
+    "controller": "generic",
+    "cursor": "game",
+    "key_mapping": "none",
+    "frame_gen": false,
+    "stretch": false,
+    "swap_sticks": false,
+    "swap_buttons": false,
+    "right_stick_mouse": false
+  },
+  "comment": "Tested the Gold Edition. The game\n\nlaunches properly and displays the Capcom logo along with the initial startup/warning screens, but right after that, it crashes/freezes on a\n\n.black screen",
+  "date": "2026-12-17",
+  "source_issue": 375,
+  "exported": false
+}
