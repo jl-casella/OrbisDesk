@@ -254,11 +254,13 @@ static int heap_direct_pieces(size_t size, int prot, void **result)
     void *range = NULL;
     unsigned first = heap_direct_count;
     size_t done = 0, piece = (size / 2) & ~(size_t)(HEAP_DIRECT_PAGE - 1);
-    int rc = sceKernelReserveVirtualRange(&range, size, 0, HEAP_DIRECT_PAGE);
+    int rc;
 
-    if (rc)  /* as the map below: past Wine's high reservations */
+    range = (void *)0x10000000000ULL;  /* as heap_mmap: from 1 TiB, out of Wine's low range */
+    rc = sceKernelReserveVirtualRange(&range, size, 0, HEAP_DIRECT_PAGE);
+    if (rc)
     {
-        range = (void *)0x10000000000ULL;
+        range = NULL;
         rc = sceKernelReserveVirtualRange(&range, size, 0, HEAP_DIRECT_PAGE);
     }
     if (rc) return rc;
@@ -302,10 +304,33 @@ static int heap_direct_pieces(size_t size, int prot, void **result)
     *result = range;
     return 0;
 }
+/* Queen's Domain (runs 0932-0941): native threads faulted on fresh musl heap pages ("not present", and nothing
+ * had unmapped them), or the title ended without a line, with the flexible pool at ~63 MB and falling. W174
+ * (tools/build-audio-ps4.py) saw the kernel accept a flexible map with ~1 MB left whose pages were then never
+ * there. The heap now leaves the last HEAP_FLEXIBLE_FLOOR of the pool alone: below it an anonymous map takes
+ * direct memory at once, by the same path as a map the pool refuses. The first 24 such decisions write a
+ * PWHEAP flexible_floor line with the pool's level. */
+#define HEAP_FLEXIBLE_FLOOR (160u << 20)  /* 48 MiB was not enough for Queen's Domain */
+extern int sceKernelAvailableFlexibleMemorySize(size_t *size);
+static unsigned heap_floor_lines;
+static int heap_flexible_low(size_t len)
+{
+    size_t flexible = 0;
+    if (sceKernelAvailableFlexibleMemorySize(&flexible) || flexible >= HEAP_FLEXIBLE_FLOOR + len) return 0;
+    /* as heap_failure: the raw write is there only once the signal setup has found the syscall entry */
+    if (pw_native_log_fd >= 0 && pw_native_raw_syscall &&
+        __atomic_add_fetch(&heap_floor_lines, 1, __ATOMIC_RELAXED) <= 24) {
+        static const char *const names[] = {"available", "len"};
+        const uint64_t values[] = {flexible, len};
+        heap_line("PWHEAP flexible_floor (direct memory instead)", names, values, 2);
+    }
+    return 1;
+}
 void *__wrap___mmap(void *addr, size_t len, int prot, int flags, int fd, long off)
 {
-    void *result = __real___mmap(addr, len, prot, flags, fd, off);
-    int error = errno;
+    int floor = !addr && fd == -1 && (flags & HEAP_MAP_ANONYMOUS) && len && heap_flexible_low(len);
+    void *result = floor ? (void *)-1 : __real___mmap(addr, len, prot, flags, fd, off);
+    int error = floor ? ENOMEM : errno;
     size_t size = (len + HEAP_DIRECT_PAGE - 1) & ~(size_t)(HEAP_DIRECT_PAGE - 1);
     long offset = 0;
     void *at = NULL;
@@ -318,17 +343,16 @@ void *__wrap___mmap(void *addr, size_t len, int prot, int flags, int fd, long of
     else if (!(rc = sceKernelAllocateDirectMemory(0, (long)sceKernelGetDirectMemorySize(), size, HEAP_DIRECT_PAGE,
                                                   0 /* WB_ONION */, &offset)))
     {
+        /* Queen's Domain (runs 0951, 0953): left to the kernel, a 32 MiB block landed at 0x23e590000, in the low
+         * range where Wine places the Windows program's memory, and the console went down within 150 ms. Asked
+         * from 1 TiB first; the kernel's own pick only when that fails.
+         * The 1 TiB address is a hint, not fixed: the kernel searches upward from there for free space, so
+         * Wine's high reservations (64 GiB up, tools/build-audio-ps4.py) that reach past 1 TiB are skipped
+         * instead of refused. Cyberpunk 2077 (run-0123), whose reservations filled the range the kernel picks
+         * from, needed that hint when the kernel's pick came first. */
+        at = (void *)0x10000000000ULL;
         rc = sceKernelMapDirectMemory(&at, size, prot, 0, offset, HEAP_DIRECT_PAGE);
-        /* Cyberpunk 2077 (run-0123): the game's reservations filled the range the
-         * kernel picks addresses from, and this map failed with ENOMEM although direct memory was free.
-         * Then it is asked once more with an address hint of 1 TiB, not fixed: the kernel searches upward
-         * from there for free space, so Wine's high reservations (64 GiB up, tools/build-audio-ps4.py) that
-         * reach past 1 TiB are skipped instead of refused. */
-        if (rc)
-        {
-            at = (void *)0x10000000000ULL;
-            rc = sceKernelMapDirectMemory(&at, size, prot, 0, offset, HEAP_DIRECT_PAGE);
-        }
+        if (rc) {at = NULL;rc = sceKernelMapDirectMemory(&at, size, prot, 0, offset, HEAP_DIRECT_PAGE);}
         if (rc) sceKernelReleaseDirectMemory(offset, size);
         if (!rc) heap_directs[heap_direct_count++] = (struct heap_direct){(uintptr_t)at, size, offset, (uintptr_t)at};
     }
@@ -339,6 +363,7 @@ void *__wrap___mmap(void *addr, size_t len, int prot, int flags, int fd, long of
     unsigned count = heap_direct_count;
     heap_direct_leave();
     heap_direct_line(size, error, rc, rc ? 0 : (uintptr_t)at, total, count);
+    if (rc && floor) return __real___mmap(addr, len, prot, flags, fd, off);  /* no direct memory: the pool after all */
     if (rc)
     {
         errno = error;
