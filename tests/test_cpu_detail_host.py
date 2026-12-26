@@ -7,6 +7,12 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 
+if 'pw_cpu_diag.inc.c' not in (ROOT/'platform/ps4/pw_optrace.inc.c').read_text():
+    # The CPU detail recorder needs #426's operation trace, which is out while it stops the Rockstar
+    # Social Club sign-in (pw_ntsync.inc.c). This test returns with it.
+    print('SKIP: CPU detail recorder not in the operation trace')
+    raise SystemExit(0)
+
 
 def function(text, name):
     at = text.index(name+'( void )')
