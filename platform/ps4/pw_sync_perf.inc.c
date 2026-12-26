@@ -4,6 +4,15 @@
 #include "pw_perf_defaults.h"
 #include <sched.h>
 #include <stdlib.h>
+/* The console build does not link the native PE fast sync (pw_ntsync.inc.c), so it is never reported or exported as
+ * active there, whatever the control file asks for. Set this back to 1 when tools/build-wine-optrace.py links it again. */
+#ifndef PW_SYNC_PE_LINKED
+#ifdef __ORBIS__
+#define PW_SYNC_PE_LINKED 0
+#else
+#define PW_SYNC_PE_LINKED 1
+#endif
+#endif
 static unsigned pw_sync_flags,pw_sync_configured;
 static int pw_parallel_signal_defer(unsigned bits);
 static uint64_t pw_sync_guard;
@@ -55,14 +64,16 @@ void pw_sync_perf_configure(void)
 #endif
     int parsed=!exists||(!failed&&pw_sync_perf_parse(text,used,&requested));
     int accepted=parsed&&pw_sync_perf_valid(requested);
-    pw_sync_flags=accepted?requested:0;pw_sync_configured=1;
+    pw_sync_flags=accepted?requested:0;
+    if(!PW_SYNC_PE_LINKED)pw_sync_flags&=~PW_SYNC_PE;
+    pw_sync_configured=1;
     char value[16];snprintf(value,sizeof(value),"%u",pw_sync_flags);setenv("PW_CPU_SYNC_FLAGS",value,1);
 #ifdef __ORBIS__
     extern int (*pw_wine_sync_defer_hook)(unsigned);
     __atomic_store_n(&pw_wine_sync_defer_hook,pw_sync_perf_defer,__ATOMIC_RELEASE);
 #endif
-    fprintf(stderr,"PWCPUSYNC version=1 control=%s present=%d parsed=%d accepted=%d requested=%u flags=%u atomic_lock=%u defer_signals=%u pe_fast_sync=%u dependencies=defer_requires_atomic,pe_requires_both\n",
-        PW_SYNC_PERF_FILE,exists,parsed,accepted,requested,pw_sync_flags,!!(pw_sync_flags&1),!!(pw_sync_flags&2),!!(pw_sync_flags&4));
+    fprintf(stderr,"PWCPUSYNC version=1 control=%s present=%d parsed=%d accepted=%d requested=%u flags=%u atomic_lock=%u defer_signals=%u pe_fast_sync=%u pe_linked=%d dependencies=defer_requires_atomic,pe_requires_both\n",
+        PW_SYNC_PERF_FILE,exists,parsed,accepted,requested,pw_sync_flags,!!(pw_sync_flags&1),!!(pw_sync_flags&2),!!(pw_sync_flags&4),PW_SYNC_PE_LINKED);
 }
 unsigned pw_sync_perf_flags(void) {return pw_sync_flags;}
 static uint64_t pw_sync_cookie(void)
