@@ -1123,11 +1123,23 @@ enum {WAKE_SLOTS=256};
 static struct {pthread_t thread;int read,write;} wakes[WAKE_SLOTS];
 static unsigned wake_count;
 static pthread_mutex_t wake_lock=PTHREAD_MUTEX_INITIALIZER;
+/* Issue 416: the SDK's MSG_DONTWAIT is Linux's 0x40, which the PS4 kernel reads as FreeBSD's MSG_WAITALL
+ * (platform/ps4/pw_wine_net.c maps them for Wine). A thread that stopped reading its socket (a program that was
+ * closed leaves its threads' sockets here) filled it after some minutes of input; the next send then waited for
+ * good and every pad, mouse and keyboard stopped (hang.log 07.84: input_step=wake, wait=sbwait). A full socket
+ * already has a wake waiting, so the byte is dropped. */
+enum {KERNEL_MSG_DONTWAIT=0x80,KERNEL_MSG_NOSIGNAL=0x20000};
 static void wake_all(void)
 {
     char byte=1;
+    static unsigned full_logged;
     pthread_mutex_lock(&wake_lock);
-    for(unsigned i=0;i<wake_count;i++) send(wakes[i].write,&byte,1,MSG_DONTWAIT);
+    for(unsigned i=0;i<wake_count;i++) {
+        errno=0;
+        if(send(wakes[i].write,&byte,1,KERNEL_MSG_DONTWAIT|KERNEL_MSG_NOSIGNAL)<0 && full_logged<4) {
+            ++full_logged;fprintf(stderr,"PWPAD wake_full slot=%u errno=%d\n",i,errno);
+        }
+    }
     pthread_mutex_unlock(&wake_lock);
 }
 /* W236: the overlay's keys (on-screen keyboard, Salir's F24) go to the focused window as the USB
@@ -1309,6 +1321,9 @@ int pw_wine_input_fd(void)
         int pair[2];struct timeval timeout={0,1000};
         errno=0;int rc=socketpair(AF_UNIX,SOCK_STREAM,0,pair);int pair_errno=errno;
         errno=0;int rcvtimeo=rc?-1:setsockopt(pair[0],SOL_SOCKET,SO_RCVTIMEO,&timeout,sizeof(timeout));int rcvtimeo_errno=errno;
+        /* issue 416: and a send can never wait long, whatever its flags (wake_all) */
+        errno=0;int sndtimeo=rc?-1:setsockopt(pair[1],SOL_SOCKET,SO_SNDTIMEO,&timeout,sizeof(timeout));int sndtimeo_errno=errno;
+        if(sndtimeo && wake_count<8) fprintf(stderr,"PWBOOT input_wake_sndtimeo n=%u rc=%d errno=%d\n",wake_count,sndtimeo,sndtimeo_errno);
         if(wake_count<8) fprintf(stderr,"PWBOOT input_wake n=%u pair=%d errno=%d rcvtimeo=%d errno=%d\n",
                                  wake_count,rc,pair_errno,rcvtimeo,rcvtimeo_errno);
         if(!rc && !rcvtimeo) {wakes[wake_count].thread=self;wakes[wake_count].read=pair[0];wakes[wake_count].write=pair[1];wake_count++;fd=pair[0];}
