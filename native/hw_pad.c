@@ -282,10 +282,18 @@ int pw_wine_pad(struct PwXinputPad *state)
 enum {EXTRA_PADS=3,USER_SCAN_READS=62};
 static struct {int handle,user;OrbisPadData last;uint32_t packet;int connected;} extra[EXTRA_PADS];
 static int extra_count,extra_taken;  /* extra_taken: the overlay or Big Picture has pad 1 (poll_controller) */
+/* issue 416: the step each input thread is in, for the freeze report (native/hw_hang.inc.c). A user's input
+ * stopped for good while the game ran on (hang.log: the poll thread asleep in a socket wait, sbwait), so the
+ * report names the call it is in. */
+static const char *volatile input_step="start",*volatile scan_step="-";
+static volatile uint64_t scan_done_us;
 static void scan_users(void)
 {
     OrbisUserServiceLoginUserIdList list;memset(&list,0,sizeof(list));
-    if(sceUserServiceGetLoginUserIdList(&list)) return;
+    scan_step="user list";
+    int rc=sceUserServiceGetLoginUserIdList(&list);
+    scan_step="-";
+    if(rc) return;
     for(int u=0;u<ORBIS_USER_SERVICE_MAX_LOGIN_USERS;u++) {
         int user=list.userId[u],known=user==pad_user;
         if(user==-1 || user==0) continue;
@@ -296,7 +304,9 @@ static void scan_users(void)
             if(!full_logged++) fprintf(stderr,"PWPAD extra_full user=%d\n",user);
             continue;
         }
+        scan_step="pad open";
         int handle=scePadOpen(user,0,0,NULL);
+        scan_step="-";
         /* a refused open is tried again at the next scan (about once a second), logged once per user */
         static int refused[ORBIS_USER_SERVICE_MAX_LOGIN_USERS],refused_count;
         int logged_before=0;
@@ -308,13 +318,15 @@ static void scan_users(void)
             continue;
         }
         pthread_mutex_lock(&pad_state_lock);
-        extra[extra_count].handle=handle;extra[extra_count].user=user;++extra_count;
+        extra[extra_count].handle=handle;extra[extra_count].user=user;
+        __atomic_store_n(&extra_count,extra_count+1,__ATOMIC_RELEASE);  /* the poll thread reads it without the lock */
         pthread_mutex_unlock(&pad_state_lock);
     }
 }
 static void poll_extra(unsigned input)
 {
-    for(int i=0;i<extra_count;i++) {
+    const int count=__atomic_load_n(&extra_count,__ATOMIC_ACQUIRE);
+    for(int i=0;i<count;i++) {
         OrbisPadData data;memset(&data,0,sizeof(data));
         if(scePadReadState(extra[i].handle,&data)) data.connected=0;
         /* while the overlay or Big Picture has pad 1 the game is behind it: the other pads read neutral too, as pad 1 does */
@@ -1185,6 +1197,32 @@ void pw_wine_set_lightbar(unsigned int r,unsigned int g,unsigned int b)
     int rc=pad>=0?scePadSetLightBar(pad,&color):-1;
     if(rc && logged<4) {++logged;fprintf(stderr,"PWPAD lightbar_failed rc=0x%08x handle=%d\n",(unsigned)rc,pad);}
 }
+/* issue 416: the other users are looked for on their own thread. sceUserServiceGetLoginUserIdList and scePadOpen
+ * ask the system's services; while one did not answer, the poll thread waited with it and every pad, mouse and
+ * keyboard stopped (the game kept the last state) until OrbisDesk was restarted. */
+static void *scan_thread(void *unused)
+{
+    (void)unused;
+    for(;;) {
+        scan_users();
+        scan_done_us=sceKernelGetProcessTime();
+        sceKernelUsleep(USER_SCAN_READS*POLL_US);
+    }
+    return NULL;
+}
+static void start_user_scan(void)
+{
+    pthread_t thread;int rc=pthread_create(&thread,NULL,scan_thread,NULL);
+    fprintf(stderr,"PWPAD user_scan_thread rc=%d\n",rc);
+    if(rc) scan_step="no thread";
+}
+void pw_hw_pad_input_steps(char *text,size_t size);
+void pw_hw_pad_input_steps(char *text,size_t size)
+{
+    const uint64_t done=scan_done_us;
+    snprintf(text,size,"input_step=%s user_scan=%s user_scan_s_ago=%.1f",input_step,scan_step,
+             done?(sceKernelGetProcessTime()-done)/1e6:-1.0);
+}
 static void *poll_input(void *unused)
 {
     (void)unused;
@@ -1193,18 +1231,26 @@ static void *poll_input(void *unused)
         int moved=0,changed=0;
         ++reads;
         /* W031 showed the USB modules do not disturb the controller: open them at once. */
-        if(reads==1) open_usb_devices();
+        /* issue 283: the other signed-in users' pads, looked for about once a second on their own thread */
+        if(reads==1) {input_step="usb open";open_usb_devices();start_user_scan();}
+        input_step="profile";
         if(profile_request_count) profile_apply_request(&pad_buttons);  /* W213: guest profiles */
+        input_step="pointer";
         take_pointer();  /* 04.26: the stick and touchpad move from where the cursor is */
+        input_step="pad";
         if(pad>=0) changed|=poll_controller(reads,&pad_buttons,&moved);
-        /* issue 283: the other signed-in users' pads, looked for about once a second */
-        if(reads%USER_SCAN_READS==1) scan_users();
-        if(extra_count) {extern unsigned pw_hw_overlay_input_options(void);poll_extra(pw_hw_overlay_input_options());}
+        input_step="extra pads";
+        if(__atomic_load_n(&extra_count,__ATOMIC_ACQUIRE)) {extern unsigned pw_hw_overlay_input_options(void);poll_extra(pw_hw_overlay_input_options());}
+        input_step="mouse";
         if(mouse>=0) changed|=poll_mouse(&mouse_buttons,&moved);
+        input_step="keyboard";
         if(keyboard>=0) changed|=poll_keyboard(held,held_steam,&held_count,&mods,&forwarded_mods);
+        input_step="cursor";
         if(moved) {flush_moves();pw_hw_cursor_moved();}  /* 04.26: relative motion, not the position */
+        input_step="wake";
         if(moved || changed) wake_all();
         {extern void pw_hw_hang_input(int changed);pw_hw_hang_input(moved || changed);}  /* issue 284 */
+        input_step="sleep";
         sceKernelUsleep(POLL_US);
     }
     return NULL;
