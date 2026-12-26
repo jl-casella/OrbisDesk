@@ -18,6 +18,7 @@ separate output; the other objects of the module are the pinned build's own.
 """
 import argparse,hashlib,json,pathlib,re,shutil,subprocess
 from wine_steamstub_startup import patch_root_loader
+import wine_wait_address
 parser=argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--prepare-only', action='store_true', help='generate private overlays without compiling or linking')
 parser.add_argument('--process32-only', action='store_true', help='build only stock PE32 ntdll with the opt-in process startup helper')
@@ -10060,6 +10061,30 @@ revise('ntdll','loader','''        if ( free_lib_count <= 1 )
             __ENDTRY
         }''','A fault during an unload still releases the loader lock (W303 06.61, DMC run-0388).')
 
+# RtlWaitOnAddress's waiter could return while its waker still used the entry on its stack (tools/wine_wait_address.py)
+for old,new in wine_wait_address.PAIRS:revise('ntdll','sync',old,new,wine_wait_address.WHY)
+
+# fast_qpc=1: RtlQueryPerformanceCounter from the TSC in 64-bit programs, no system call (platform/ps4/pw_qpc64.inc.c)
+shutil.copyfile(ROOT/'platform/ps4/pw_qpc64.inc.c',overlay/'ntdll/pw_qpc64.inc.c')
+revise('ntdll','time','''/******************************************************************************
+ *  RtlQueryPerformanceCounter   [NTDLL.@]
+ */
+BOOL WINAPI DECLSPEC_HOTPATCH RtlQueryPerformanceCounter( LARGE_INTEGER *counter )
+{
+''','''#ifdef _WIN64
+#include "pw_qpc64.inc.c"
+#endif
+
+/******************************************************************************
+ *  RtlQueryPerformanceCounter   [NTDLL.@]
+ */
+BOOL WINAPI DECLSPEC_HOTPATCH RtlQueryPerformanceCounter( LARGE_INTEGER *counter )
+{
+#ifdef _WIN64
+    if (pw_qpc64( counter )) return TRUE;
+#endif
+''','The performance counter of 64-bit programs can come from the TSC (fast_qpc, off by default).')
+
 def prepare_dxvk_loader():
     helper = 'pw_dxvk_root.inc.c'
     shutil.copyfile(ROOT/'platform/ps4'/helper, overlay/'ntdll'/helper)
@@ -10106,6 +10131,8 @@ def build(arch,work,out):
         modules[name]={'path':name,'sha256':sha(out/name),'units':units,'commands':commands}
     manifest={'schema_version':1,'wine_commit':commit,'modules':modules,'revisions':revisions,
               'startup_sources':{'tools/wine_steamstub_startup.py':sha(ROOT/'tools/wine_steamstub_startup.py'),
+                                 'tools/wine_wait_address.py':sha(ROOT/'tools/wine_wait_address.py'),
+                                 'platform/ps4/pw_qpc64.inc.c':sha(ROOT/'platform/ps4/pw_qpc64.inc.c'),
                                  'platform/ps4/pw_dxvk_root.inc.c':sha(ROOT/'platform/ps4/pw_dxvk_root.inc.c'),
                                  'platform/ps4/pw_regworker_start.inc.c':sha(ROOT/'platform/ps4/pw_regworker_start.inc.c')},
               'quiescence_sources':{name:sha(ROOT/name) for name in ('platform/ps4/pw_thread_quiesce.h','platform/ps4/pw_guest_quiesce.inc.c')},
@@ -10134,7 +10161,8 @@ if guest_cli.process32_only:
     for header in ('pw_guest_steamstub.inc.c','pw_steamstub_profile.h','pw_regworker_start.inc.c'):
         shutil.copyfile(ROOT/'platform/ps4'/header,overlay/'ntdll'/header)
     (overlay/'ntdll/loader.c').write_text(patch_root_loader((SOURCE/'dlls/ntdll/loader.c').read_text()))
-    sources={'ntdll':{'loader':'dlls/ntdll/loader.c'}}
+    (overlay/'ntdll/sync.c').write_text(wine_wait_address.patch_sync((SOURCE/'dlls/ntdll/sync.c').read_text()))
+    sources={'ntdll':{'loader':'dlls/ntdll/loader.c','sync':'dlls/ntdll/sync.c'}}
     prepare_dxvk_loader()
     process_modules=build('i386',ROOT/'build/steamstub-process32',ROOT/'out/steamstub-process32')
     print(json.dumps({'process32':process_modules,'classification':'built, hardware pending'}))

@@ -1959,12 +1959,13 @@ manifest['performance_diagnostics']={'enabled':args.performance_diagnostics,
     'mesa_async_patch_sha256':sha(ROOT/'tools/vk-h0/patch-mesa-async-empty-submit.py')}
 manifest['source_hashes']['native/wine_vk_runtime.c']=sha(ROOT/'native/wine_vk_runtime.c')
 for source in ('native/hw_perf_experiments.h','native/hw_cs_experiments.h','native/hw_cpu_profile.h','platform/ps4/pw_perf_experiments.h',
-               'platform/ps4/pw_perf_experiments.inc.c','tools/vk-h0/patch-mesa-perf-experiments.py'):
+               'platform/ps4/pw_perf_experiments.inc.c','tools/vk-h0/patch-mesa-perf-experiments.py',
+               'tools/vk-h0/patch-mesa-pipeline-switch.py','tools/vk-h0/patch-mesa-raster-8rb.py','platform/ps4/pw_qpc64.inc.c'):
     manifest['source_hashes'][source]=sha(ROOT/source)
 manifest['performance_experiments']={'schema':1,'default_flags':31,'default_trace':0,
     'compiled_source_rev':experiment_source_rev,'compiled_code_hash':experiment_code_hash,
     'control_file':'/data/orbisdesk/perf-experiments.txt',
-    'flags':['submit_batch','copy_coalesce','stream_updates','upload_onion','wait_spin'],
+    'flags':['submit_batch','copy_coalesce','stream_updates','upload_onion','wait_spin','pipe_switch','raster_8rb','fast_qpc'],
     'restart_required':True,'hardware_validation':'pending'}
 manifest['performance_experiments']['mesa_proof']=experiment_proof
 manifest['performance_benchmark']={**benchmark_build,'campaign_controller_sha256':sha(ROOT/'native/hw_perf_benchmark.h'),
@@ -2227,7 +2228,7 @@ manifest['source_hashes'][str(request_writer_source.relative_to(ROOT))]=sha(requ
 for source in ('platform/ps4/pw_brand.h','tools/project_brand.py','tools/orbis_package.py'):
     manifest['source_hashes'][source]=sha(ROOT/source)
 manifest['steamstub_process32']=startup32
-for source in ('platform/ps4/pw_guest_steamstub.inc.c','platform/ps4/pw_steamstub_profile.h','tools/wine_steamstub_startup.py',
+for source in ('platform/ps4/pw_guest_steamstub.inc.c','platform/ps4/pw_steamstub_profile.h','tools/wine_steamstub_startup.py','tools/wine_wait_address.py',
                'platform/ps4/pw_regworker_start.inc.c','native/pwregworker.c'):
     manifest['source_hashes'][source]=sha(ROOT/source)
 (out/'manifest.json').write_text(json.dumps(manifest,indent=2)+'\n')

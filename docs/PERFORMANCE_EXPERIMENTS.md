@@ -18,9 +18,12 @@ copy_coalesce=1
 stream_updates=1
 upload_onion=1
 wait_spin=1
+pipe_switch=0
+raster_8rb=0
+fast_qpc=0
 ```
 
-Each optimization accepts `0` or `1`. Omitted GPU controls inherit the defaults above. Explicit zero disables a control. Unknown or duplicate keys, invalid values, overlong lines and read errors reject the whole configuration and disable these five experiments. Empty lines and `#` comments are allowed. `run` accepts up to 48 ASCII letters, digits, underscores or hyphens.
+Each optimization accepts `0` or `1`. Omitted GPU controls inherit the defaults above. Explicit zero disables a control. Unknown or duplicate keys, invalid values, overlong lines and read errors reject the whole configuration and disable all of them. Empty lines and `#` comments are allowed. `run` accepts up to 48 ASCII letters, digits, underscores or hyphens.
 
 `limit` accepts `keep`, `off`, `30` or `60`; `fg` accepts `keep`, `0` or `1`. Defaults preserve saved presentation preferences. For uncapped comparisons explicitly set `limit=off` and `fg=0`; a game may still impose its own cap or vsync. The helper has no limiter or frame-generation implementation. No default changes saved preferences.
 
@@ -31,6 +34,9 @@ Each optimization accepts `0` or `1`. Omitted GPU controls inherit the defaults 
 | `stream_updates` | Uses RADV upload allocation and GPU copies for small buffer updates. | Original allocation lifetime and synchronization remain; extra copying can cost performance. |
 | `upload_onion` | Uses coherent CPU-cached Onion for explicitly USWC GTT allocations up to 256 KiB. | VRAM, larger allocations and existing cached allocations retain their path. Benefit depends on workload. |
 | `wait_spin` | Spins with PAUSE for up to 20 microseconds before parking. | Preserves readiness and deadline checks; busy spinning can compete with other threads. |
+| `pipe_switch` (off by default) | A graphics pipeline switch binds and emits only the shaders that change, instead of all of them. | Never with tessellation, mesh, prologs or epilogs; descriptor sets and push constants stay only when both pipelines lay them out alike; the switch after secondary command buffers binds everything. Not measured on the console yet. |
+| `raster_8rb` (off by default) | Uses all 8 render backends instead of 4 when RADV drives 2 shader engines: a base PS4, or a Pro with PS4 PRO MODE off. | No effect with PS4 PRO MODE on, which already uses 8. Only helps programs held back by pixel output. Not run on a base PS4; speed not measured. |
+| `fast_qpc` (off by default) | `QueryPerformanceCounter` of 64-bit programs reads the CPU's time stamp counter, without a system call. | Checked against Wine's clock about four times a second; a counter that disagrees is not used. Never returns a smaller value than before. 32-bit programs are unchanged. Not measured on the console yet. |
 
 The asynchronous submit worker, shader-cache identity/window protection, descriptor policy, Neo controls and existing in-process synchronization remain. No draw, instruction, wait or fence is omitted. Runtime flags do not weaken graphics source/cache identity.
 
