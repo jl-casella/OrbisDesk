@@ -2,6 +2,7 @@
 // Exercise the production storage, install-record and shortcut implementations.
 #include "steam_storage.h"
 #include "steam_shortcut.h"
+#include "steam_known_games.h"
 #include <cassert>
 #include <filesystem>
 #include <fstream>
@@ -296,6 +297,28 @@ int main(int argc,char**argv){
     fs::remove(target);fs::remove(root+"/LOW.INI");assert(!WriteKnownSettings(root,489830,note)&&!fs::exists(target));
     fs::current_path(cwd);
     pass("known settings file: default, preset and lines merged, only when missing");
+  }
+  {
+    // Fallout: New Vegas (Steam) and Fallout 3 (GOG): the launcher's preset is the whole file, plus the display lines
+    const std::string work=home+"/known-fallout",nv=work+"/22380",fo3=work+"/fo3";
+    fs::create_directories(work);const auto cwd=fs::current_path();fs::current_path(work);
+    put(nv+"/low.ini","[Display]\r\niSize W=1024\r\nbFull Screen=0\r\niShadowMapResolution=256\r\n[Audio]\r\nfMusicVolume=0.5\r\n");
+    const std::string documents=work+"/wine-prefix/drive_c/users/orbis/Documents/My Games/";
+    assert(WriteKnownSettings(nv,22380,note));
+    const std::string prefs=get(documents+"FalloutNV/FalloutPrefs.ini");
+    assert(prefs.find("iSize W=1280\r\n")!=std::string::npos&&prefs.find("iSize H=720\r\n")!=std::string::npos);
+    assert(prefs.find("bFull Screen=1\r\n")!=std::string::npos&&prefs.find("iShadowMapResolution=256\r\n")!=std::string::npos);
+    assert(prefs.find("[Audio]\r\nfMusicVolume=0.5\r\n")!=std::string::npos);
+    assert(std::string(KnownExecutableProgram(22380))=="FalloutNV.exe"&&std::string(KnownLaunchModeName(22380))=="online");
+    const KnownSettings* gog=KnownGogSettingsFor(1454315831);
+    assert(gog&&!KnownGogSettingsFor(22380));
+    assert(!WriteSettingsFile(fo3,*gog,"gog",1454315831,note));  // no preset: left to the game
+    put(fo3+"/High.ini","[Display]\r\niMultiSample=4\r\n");
+    assert(WriteSettingsFile(fo3,*gog,"gog",1454315831,note));
+    const std::string fo3_prefs=get(documents+"Fallout3/FalloutPrefs.ini");
+    assert(fo3_prefs.find("iMultiSample=4\r\n")!=std::string::npos&&fo3_prefs.find("iSize H=720\r\n")!=std::string::npos);
+    fs::current_path(cwd);
+    pass("Fallout settings: the preset as the whole file, Steam and GOG");
   }
   StorageTestHook({});fs::current_path("/");fs::remove_all(home);std::cout<<"Storage cases passed: "<<cases<<std::endl;
 }

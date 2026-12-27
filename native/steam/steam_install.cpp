@@ -1071,17 +1071,25 @@ std::string MergeIni(const std::string& base, const std::string& over) {
 
 bool WriteKnownSettings(const std::string& root, std::uint32_t app, NoteFn note) {
   const KnownSettings* known = KnownSettingsFor(app);
-  if (!known) return false;
+  return known && WriteSettingsFile(root, *known, "steam", app, note);
+}
+
+bool WriteSettingsFile(const std::string& root, const KnownSettings& settings, const char* store, std::uint64_t id,
+                       NoteFn note) {
+  const KnownSettings* known = &settings;
   const std::string target = std::string(kInstallPrefix) + "/drive_c/users/orbis/Documents/" + known->target;
   if (PathExists(target)) return false;
   std::string base, preset;
-  const std::string base_path = GameFile(root, known->base), preset_path = GameFile(root, known->preset);
-  const bool read_base = !base_path.empty() && ReadSmall(base_path, &base),
+  const std::string base_path = known->base ? GameFile(root, known->base) : std::string(),
+                    preset_path = GameFile(root, known->preset);
+  // no base: the preset is the launcher's whole file (Fallout's copy it as it is)
+  const bool read_base = !known->base || (!base_path.empty() && ReadSmall(base_path, &base)),
              read_preset = !preset_path.empty() && ReadSmall(preset_path, &preset);
   // without the game's own default file the preset alone is not the launcher's whole file: leave it to the game
   const bool written = read_base && read_preset && MakeParents(target) &&
                        WriteSmall(target, MergeIni(MergeIni(base, preset), known->lines));
-  note("PWSTEAM known_settings app=%u base=%d preset=%d written=%d", app, read_base, read_preset, written);
+  note("PWSTEAM known_settings %s=%llu base=%d preset=%d written=%d", store, static_cast<unsigned long long>(id),
+       read_base, read_preset, written);
   return written;
 }
 
