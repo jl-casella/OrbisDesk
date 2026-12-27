@@ -1078,7 +1078,10 @@ bool WriteSettingsFile(const std::string& root, const KnownSettings& settings, c
                        NoteFn note) {
   const KnownSettings* known = &settings;
   const std::string target = std::string(kInstallPrefix) + "/drive_c/users/orbis/Documents/" + known->target;
-  if (PathExists(target)) return false;
+  if (PathExists(target)) {
+    note("PWSTEAM known_settings %s=%llu kept=1", store, static_cast<unsigned long long>(id));
+    return false;
+  }
   std::string base, preset;
   const std::string base_path = known->base ? GameFile(root, known->base) : std::string(),
                     preset_path = GameFile(root, known->preset);
