@@ -299,33 +299,25 @@ int main(int argc,char**argv){
     pass("known settings file: default, preset and lines merged, only when missing");
   }
   {
-    // Fallout: New Vegas (Steam) and Fallout 3 (GOG): the default file with the launcher's preset and its lines over it
-    const std::string work=home+"/known-fallout",nv=work+"/22380",fo3=work+"/fo3";
+    // Fallout: the launcher until it wrote FalloutPrefs.ini, then the game, Steam and GOG
+    const std::string work=home+"/launcher-first",nv=work+"/22380";
     fs::create_directories(work);const auto cwd=fs::current_path();fs::current_path(work);
-    put(nv+"/low.ini","[Display]\r\niSize W=1024\r\nbFull Screen=0\r\niShadowMapResolution=256\r\n[Audio]\r\nfMusicVolume=0.5\r\n");
-    const std::string documents=work+"/wine-prefix/drive_c/users/orbis/Documents/My Games/";
-    assert(!WriteKnownSettings(nv,22380,note));  // no default file: left to the launcher
-    put(nv+"/Fallout_default.ini","[General]\r\nsStartingCell=\r\n[Display]\r\niShadowMapResolution=1024\r\n");
-    assert(WriteKnownSettings(nv,22380,note));
-    const std::string prefs=get(documents+"FalloutNV/FalloutPrefs.ini");
-    assert(prefs.find("iSize W=1280\r\n")!=std::string::npos&&prefs.find("iSize H=720\r\n")!=std::string::npos);
-    assert(prefs.find("bFull Screen=1\r\n")!=std::string::npos&&prefs.find("iShadowMapResolution=256\r\n")!=std::string::npos);
-    assert(prefs.find("[Audio]\r\nfMusicVolume=0.5\r\n")!=std::string::npos&&prefs.find("[General]\r\nsStartingCell=\r\n")!=std::string::npos);
-    assert(prefs.find("iShadowMapResolution=1024")==std::string::npos&&prefs.find("sD3DDevice=\"AMD Liverpool")!=std::string::npos);
-    assert(prefs.find("[Launcher]\r\nbShowAllResolutions=1\r\nuLastAspectRatio=3\r\n")!=std::string::npos);
-    assert(std::string(KnownExecutableProgram(22380))=="FalloutNV.exe"&&std::string(KnownLaunchModeName(22380))=="online");
-    const KnownSettings* gog=KnownGogSettingsFor(1454315831);
-    assert(gog&&!KnownGogSettingsFor(22380));
-    put(fo3+"/Fallout_default.ini","[Display]\r\niMultiSample=0\r\n");
-    assert(!WriteSettingsFile(fo3,*gog,"gog",1454315831,note));  // no preset: left to the game
-    put(fo3+"/high.ini","[Display]\r\niMultiSample=4\r\n");
-    assert(WriteSettingsFile(fo3,*gog,"gog",1454315831,note));
-    const std::string fo3_prefs=get(documents+"Fallout3/FalloutPrefs.ini");
-    assert(fo3_prefs.find("iMultiSample=4\r\n")!=std::string::npos&&fo3_prefs.find("iSize H=720\r\n")!=std::string::npos);
-    assert(fo3_prefs.find("[BlurShader]\r\nbUseBlurShader=0\r\n")!=std::string::npos&&fo3_prefs.find("b30GrassVS=0\r\n")!=std::string::npos);
-    assert(prefs.find("bUseBlurShader=0\r\n")!=std::string::npos&&prefs.find("b30GrassVS")==std::string::npos);
+    put(nv+"/FalloutNVLauncher.exe","MZ");put(nv+"/falloutnv.exe","MZ");
+    const KnownLauncherFirst* steam=KnownSteamLauncherFirst(22380);
+    const KnownLauncherFirst* gog=KnownGogLauncherFirst(1454315831);
+    assert(steam&&gog&&!KnownSteamLauncherFirst(1454315831)&&!KnownGogLauncherFirst(22380));
+    assert(std::string(gog->launcher)=="FalloutLauncher.exe"&&std::string(KnownLaunchModeName(22380))=="online");
+    ApplyLauncherFirst(nv,22380,note);assert(!ReadLaunchOverride(nv).set&&!LauncherFirstDone(*steam));  // Steam's entry: the launcher
+    const std::string prefs=work+"/wine-prefix/drive_c/users/orbis/Documents/"+steam->prefs;
+    fs::create_directories(fs::path(prefs).parent_path());put(prefs,"[General]\r\n");
+    assert(LauncherFirstDone(*steam)&&!LauncherFirstDone(*gog));
+    ApplyLauncherFirst(nv,22380,note);
+    auto chosen=ReadLaunchOverride(nv);assert(chosen.set&&chosen.program=="falloutnv.exe");
+    LaunchOverride mine;mine.set=true;mine.program="FalloutNVLauncher.exe";assert(WriteLaunchOverride(nv,mine));
+    ApplyLauncherFirst(nv,22380,note);assert(ReadLaunchOverride(nv).program=="FalloutNVLauncher.exe");  // a chosen one stays
+    ApplyLauncherFirst(nv,70,note);
     fs::current_path(cwd);
-    pass("Fallout settings: default, preset and the launcher's lines, Steam and GOG");
+    pass("launcher first: the game once the launcher wrote its settings file");
   }
   StorageTestHook({});fs::current_path("/");fs::remove_all(home);std::cout<<"Storage cases passed: "<<cases<<std::endl;
 }

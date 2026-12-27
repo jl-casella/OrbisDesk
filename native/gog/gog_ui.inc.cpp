@@ -661,7 +661,18 @@ bool GogPlay(Shell& shell, const Game& game) {
     return false;
   }
   record = og::WithInfoLaunch(root, *record);  // 07.08: an install from before the launcher rule plays its game
-  const GogProgram program = GogLaunchProgram(root, *record);
+  GogProgram program = GogLaunchProgram(root, *record);
+  // a game whose launcher runs first (Fallout 3): the launcher until it wrote the game's settings file
+  if (const auto* known = orbisdesk::KnownGogLauncherFirst(record->product_id); known && !program.chosen) {
+    const bool done = orbisdesk::LauncherFirstDone(*known);
+    const std::string launcher = done ? std::string() : GogOnDisk(root, known->launcher);
+    if (!launcher.empty()) {
+      program.exe = launcher;
+      program.folder.clear();
+      program.arguments.clear();
+    }
+    note("PWGOG play launcher_first prefs=%d launcher=%d", done, !launcher.empty());
+  }
   if (program.exe.empty() || !orbisdesk::PathExists(root + "/" + program.exe)) {
     note("PWGOG play no_program record_exe=%d chosen_missing=%d", !record->launch_exe.empty(), program.chosen_missing);
     StorageMessage("PLAY\n" + game.name +
@@ -735,10 +746,6 @@ bool GogPlay(Shell& shell, const Game& game) {
            seed ? record->registry_values : 0, pending.size());
     }
   }
-  // the settings file the game's launcher would write, when OrbisDesk knows it (steam_known_games.h): Fallout 3
-  // starts its launcher while it is missing
-  if (const auto* settings = orbisdesk::KnownGogSettingsFor(record->product_id))
-    orbisdesk::WriteSettingsFile(root, *settings, "gog", record->product_id, note);
   note("PWGOG play start generation=%d chosen=%d", record->generation, program.chosen);
   gog_playing_app = game.app;
   const auto outcome = LaunchAndWait(shell, game, entry);

@@ -21,8 +21,7 @@ inline constexpr KnownLaunchMode kKnownLaunchModes[] = {
     // The Elder Scrolls V: Skyrim Special Edition. SkyrimSE.exe has SteamStub and asks Steam for Valve's signed
     // ownership ticket: ColdClient's steamclient was refused (exit 51, W303 run-0228/run-0244); Online ran (run-0248).
     {489830, "online"},
-    // Fallout: New Vegas. FalloutNV.exe has SteamStub; with FalloutNV.exe chosen, Online started the game
-    // (07.77, run-1002).
+    // Fallout: New Vegas: started without Steam online it does not get past its start (console, 07.77).
     {22380, "online"},
 };
 
@@ -38,11 +37,6 @@ inline constexpr KnownExecutable kKnownExecutables[] = {
     // the title restarts and Online's Valve client host goes with it (SkyrimSE.exe then exited 53, run-0246). The
     // launcher writes SkyrimPrefs.ini from its quality presets (Low.ini...), which the game reads.
     {489830, "SkyrimSE.exe"},
-    // Fallout: New Vegas: Steam's entry is FalloutNVLauncher.exe, which failed SteamStub's check ("Application load
-    // error 5:0000065434") and whose Play crashed FalloutNV.exe (c0000005); FalloutNV.exe chosen with EXECUTABLE
-    // started the game in Online mode (07.77, run-1002). It starts the launcher itself while FalloutPrefs.ini is
-    // missing, which kKnownSettings writes.
-    {22380, "FalloutNV.exe"},
 };
 
 // A settings file written in the Wine user's Documents when it is not there, at install and before each Play (the
@@ -52,42 +46,17 @@ inline constexpr KnownExecutable kKnownExecutables[] = {
 // file.
 struct KnownSettings {
   std::uint32_t app;
-  const char* base;    // game-relative: the game's default settings file; nullptr: the preset is the whole file
+  const char* base;    // game-relative: the game's default settings file
   const char* preset;  // game-relative: a quality preset the game ships, on top
   const char* target;  // below Documents, '/' separators
   const char* lines;   // INI text on top of both: "[Section]\nkey=value\n"
 };
-// What Fallout 3's and New Vegas's launchers add on the console: full screen at the title's 1280x720, what their
-// hardware detection turned off, the device they detected and their own section. With the preset's values alone the
-// game starts its launcher to detect the hardware again ("Detecting hardware", 07.86 run-1026, 07.87 run-1031); every
-// file a launcher wrote on the console has bUseBlurShader=0, Fallout 3's also b30GrassVS=0.
-#define ORBISDESK_FALLOUT_LINES                                                                                       \
-  "[Display]\nbFull Screen=1\niSize W=1280\niSize H=720\nsD3DDevice=\"AMD Liverpool (PS4) (RADV BONAIRE)\"\n"  \
-  "[BlurShader]\nbUseBlurShader=0\n[Launcher]\nbShowAllResolutions=1\nuLastAspectRatio=3\n"
-inline constexpr const char* kFalloutNVLines = ORBISDESK_FALLOUT_LINES;
-inline constexpr const char* kFallout3Lines = ORBISDESK_FALLOUT_LINES "[Grass]\nb30GrassVS=0\n";
-#undef ORBISDESK_FALLOUT_LINES
 inline constexpr KnownSettings kKnownSettings[] = {
     // Skyrim SE: its launcher's Low preset at 1280x720, borderless full screen, as its launcher wrote it on the console
     // (run-0237); the game ran with it, with sound, in run-0248. Started without the launcher, the game writes its own
     // SkyrimPrefs.ini: 1920x1080, windowed (06.10, run-0253).
     {489830, "Skyrim/SkyrimPrefs.ini", "Low.ini", "My Games/Skyrim Special Edition/SkyrimPrefs.ini",
      "[Display]\nbFull Screen=1\nbBorderless=1\niSize W=1280\niSize H=720\n"},
-    // Fallout: New Vegas: its launcher writes Fallout_default.ini with a preset over it; on the console it chose Low,
-    // full screen at 1280x720 (Documents/My Games/FalloutNV/FalloutPrefs.ini, 07.77, run-1002).
-    {22380, "Fallout_default.ini", "Low.ini", "My Games/FalloutNV/FalloutPrefs.ini", kFalloutNVLines},
-};
-
-// The same for a GOG game, by GOG product id (native/gog/gog_ui.inc.cpp GogPlay, before each Play).
-struct KnownGogSettings {
-  std::uint64_t product;
-  KnownSettings settings;  // its `app` is unused
-};
-inline constexpr KnownGogSettings kKnownGogSettings[] = {
-    // Fallout 3 GOTY: Fallout3.exe starts FalloutLauncher.exe while FalloutPrefs.ini is missing, and the launcher
-    // can't run beside it in the 32-bit world (#397). The launcher chose High on the console, full screen at
-    // 1280x720 (Documents/My Games/Fallout3/FalloutPrefs.ini, 07.85, run-1024): Fallout_default.ini with High over it.
-    {1454315831, {0, "Fallout_default.ini", "High.ini", "My Games/Fallout3/FalloutPrefs.ini", kFallout3Lines}},
 };
 
 // Arguments added to Steam's launch entry when nobody chose an executable with EXECUTABLE (whose own arguments
@@ -110,12 +79,6 @@ inline const char* KnownArgumentsFor(std::uint32_t app) {
   return nullptr;
 }
 
-inline const KnownSettings* KnownGogSettingsFor(std::uint64_t product) {
-  for (const auto& known : kKnownGogSettings)
-    if (known.product == product) return &known.settings;
-  return nullptr;
-}
-
 inline const KnownSettings* KnownSettingsFor(std::uint32_t app) {
   for (const auto& known : kKnownSettings)
     if (known.app == app) return &known;
@@ -125,6 +88,38 @@ inline const KnownSettings* KnownSettingsFor(std::uint32_t app) {
 inline const char* KnownLaunchModeName(std::uint32_t app) {
   for (const auto& known : kKnownLaunchModes)
     if (known.app == app) return known.mode;
+  return nullptr;
+}
+
+// Games whose launcher has to run once before the game, started by Play as a program of its own. The game starts its
+// launcher itself while its settings file is missing or names another graphics device than the one it sees, and the
+// launcher started that way runs apart, with no 3D: Fallout 3's wrote "WineD3D DirectDraw Emulation" as the device
+// and crashed (07.87 run-1031). A settings file OrbisDesk writes can't name the device either: the game's DXVK named
+// it "PS5 (radv 26.0.8)" in one session and the launcher "AMD Liverpool (PS4) (RADV BONAIRE)" in another (07.88).
+// So Play starts `launcher` while `prefs` (in the Wine user's Documents) is missing, and `game` once the launcher
+// wrote it. A program chosen with EXECUTABLE goes first.
+struct KnownLauncherFirst {
+  std::uint64_t id;  // Steam app id or GOG product id
+  const char* launcher;
+  const char* game;
+  const char* prefs;
+};
+inline constexpr KnownLauncherFirst kKnownSteamLauncherFirst[] = {
+    // Fallout: New Vegas: Steam's entry is its launcher; Online mode ran FalloutNV.exe after it (console, 07.77)
+    {22380, "FalloutNVLauncher.exe", "FalloutNV.exe", "My Games/FalloutNV/FalloutPrefs.ini"},
+};
+inline constexpr KnownLauncherFirst kKnownGogLauncherFirst[] = {
+    // Fallout 3 GOTY: GOG names Fallout3.exe (#397's launch rule); its launcher run by hand, then the game, ran (07.87)
+    {1454315831, "FalloutLauncher.exe", "Fallout3.exe", "My Games/Fallout3/FalloutPrefs.ini"},
+};
+inline const KnownLauncherFirst* KnownSteamLauncherFirst(std::uint64_t app) {
+  for (const auto& known : kKnownSteamLauncherFirst)
+    if (known.id == app) return &known;
+  return nullptr;
+}
+inline const KnownLauncherFirst* KnownGogLauncherFirst(std::uint64_t product) {
+  for (const auto& known : kKnownGogLauncherFirst)
+    if (known.id == product) return &known;
   return nullptr;
 }
 
