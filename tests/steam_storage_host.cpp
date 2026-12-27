@@ -322,6 +322,8 @@ int main(int argc,char**argv){
     assert(WriteSettingsFile(fo3,*gog,"gog",1454315831,note));
     const std::string fo3_prefs=get(documents+"Fallout3/FalloutPrefs.ini");
     assert(fo3_prefs.find("iMultiSample=4\r\n")!=std::string::npos&&fo3_prefs.find("iSize H=720\r\n")!=std::string::npos);
+    assert(fo3_prefs.find("[BlurShader]\r\nbUseBlurShader=0\r\n")!=std::string::npos&&fo3_prefs.find("b30GrassVS=0\r\n")!=std::string::npos);
+    assert(prefs.find("bUseBlurShader=0\r\n")!=std::string::npos&&prefs.find("b30GrassVS")==std::string::npos);
     fs::current_path(cwd);
     pass("Fallout settings: default, preset and the launcher's lines, Steam and GOG");
   }

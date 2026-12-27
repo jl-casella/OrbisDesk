@@ -57,12 +57,16 @@ struct KnownSettings {
   const char* target;  // below Documents, '/' separators
   const char* lines;   // INI text on top of both: "[Section]\nkey=value\n"
 };
-// What Fallout 3's and New Vegas's launchers add on the console: full screen at the title's 1280x720, the device they
-// detected and their own section. Without sD3DDevice the game takes the hardware as new and starts its launcher
-// ("Detecting hardware", 07.86 run-1026).
-inline constexpr const char* kFalloutLines =
-    "[Display]\nbFull Screen=1\niSize W=1280\niSize H=720\nsD3DDevice=\"AMD Liverpool (PS4) (RADV BONAIRE)\"\n"
-    "[Launcher]\nbShowAllResolutions=1\nuLastAspectRatio=3\n";
+// What Fallout 3's and New Vegas's launchers add on the console: full screen at the title's 1280x720, what their
+// hardware detection turned off, the device they detected and their own section. With the preset's values alone the
+// game starts its launcher to detect the hardware again ("Detecting hardware", 07.86 run-1026, 07.87 run-1031); every
+// file a launcher wrote on the console has bUseBlurShader=0, Fallout 3's also b30GrassVS=0.
+#define ORBISDESK_FALLOUT_LINES                                                                                       \
+  "[Display]\nbFull Screen=1\niSize W=1280\niSize H=720\nsD3DDevice=\"AMD Liverpool (PS4) (RADV BONAIRE)\"\n"  \
+  "[BlurShader]\nbUseBlurShader=0\n[Launcher]\nbShowAllResolutions=1\nuLastAspectRatio=3\n"
+inline constexpr const char* kFalloutNVLines = ORBISDESK_FALLOUT_LINES;
+inline constexpr const char* kFallout3Lines = ORBISDESK_FALLOUT_LINES "[Grass]\nb30GrassVS=0\n";
+#undef ORBISDESK_FALLOUT_LINES
 inline constexpr KnownSettings kKnownSettings[] = {
     // Skyrim SE: its launcher's Low preset at 1280x720, borderless full screen, as its launcher wrote it on the console
     // (run-0237); the game ran with it, with sound, in run-0248. Started without the launcher, the game writes its own
@@ -71,7 +75,7 @@ inline constexpr KnownSettings kKnownSettings[] = {
      "[Display]\nbFull Screen=1\nbBorderless=1\niSize W=1280\niSize H=720\n"},
     // Fallout: New Vegas: its launcher writes Fallout_default.ini with a preset over it; on the console it chose Low,
     // full screen at 1280x720 (Documents/My Games/FalloutNV/FalloutPrefs.ini, 07.77, run-1002).
-    {22380, "Fallout_default.ini", "Low.ini", "My Games/FalloutNV/FalloutPrefs.ini", kFalloutLines},
+    {22380, "Fallout_default.ini", "Low.ini", "My Games/FalloutNV/FalloutPrefs.ini", kFalloutNVLines},
 };
 
 // The same for a GOG game, by GOG product id (native/gog/gog_ui.inc.cpp GogPlay, before each Play).
@@ -83,7 +87,7 @@ inline constexpr KnownGogSettings kKnownGogSettings[] = {
     // Fallout 3 GOTY: Fallout3.exe starts FalloutLauncher.exe while FalloutPrefs.ini is missing, and the launcher
     // can't run beside it in the 32-bit world (#397). The launcher chose High on the console, full screen at
     // 1280x720 (Documents/My Games/Fallout3/FalloutPrefs.ini, 07.85, run-1024): Fallout_default.ini with High over it.
-    {1454315831, {0, "Fallout_default.ini", "High.ini", "My Games/Fallout3/FalloutPrefs.ini", kFalloutLines}},
+    {1454315831, {0, "Fallout_default.ini", "High.ini", "My Games/Fallout3/FalloutPrefs.ini", kFallout3Lines}},
 };
 
 // Arguments added to Steam's launch entry when nobody chose an executable with EXECUTABLE (whose own arguments
