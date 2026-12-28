@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: LGPL-2.1-or-later
-"""vk_batch_stage (off by default): 32-bit Vulkan calls are written once, straight into the batch that is replayed.
+"""vk_batch_stage (on by default): 32-bit Vulkan calls are written once, straight into the batch that is replayed.
 
 With vk_batch_run a call is still encoded into a per-thread buffer, copied into that thread's ring with a global
 ticket, and copied again into the drain's scratch. With PW_VK_BATCH_STAGE=1 every thread encodes in place into one

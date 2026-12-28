@@ -49,7 +49,8 @@ int main(void) {
  /* not a graphics backend flag: apart from the mask, on unless turned off */
  assert(c.vk_batch_run);f=fmemopen("vk_batch_run=0\n",15,"r");assert(hw_perf_experiments_parse(f,&c));fclose(f);assert(!c.vk_batch_run&&c.flags==31);
  f=fmemopen("vk_batch_run=1\n",15,"r");assert(hw_perf_experiments_parse(f,&c));fclose(f);assert(c.vk_batch_run&&c.flags==31);
- assert(!c.vk_batch_stage);f=fmemopen("vk_batch_stage=2\n",17,"r");assert(!hw_perf_experiments_parse(f,&c));fclose(f);
+ assert(c.vk_batch_stage);f=fmemopen("vk_batch_stage=0\n",17,"r");assert(hw_perf_experiments_parse(f,&c));fclose(f);assert(!c.vk_batch_stage&&c.vk_batch_run&&c.flags==31);
+ f=fmemopen("vk_batch_stage=2\n",17,"r");assert(!hw_perf_experiments_parse(f,&c));fclose(f);
  f=fmemopen("vk_batch_stage=1\n",17,"r");assert(hw_perf_experiments_parse(f,&c));fclose(f);assert(c.vk_batch_stage&&c.vk_batch_run&&c.flags==31);
  f=fmemopen("vk_batch_run=2\n",15,"r");assert(!hw_perf_experiments_parse(f,&c));fclose(f);
  hw_perf_experiments_export(&c);assert(!strcmp(getenv("PW_VK_BATCH_RUN"),"1")&&!strcmp(getenv("PW_VK_BATCH_STAGE"),"1"));c.active=0;hw_perf_experiments_export(&c);assert(!strcmp(getenv("PW_VK_BATCH_RUN"),"0")&&!strcmp(getenv("PW_VK_BATCH_STAGE"),"0"));
