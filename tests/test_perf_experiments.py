@@ -42,8 +42,9 @@ CONFIG=r'''
 int main(void) {
  const char *valid="run=all\nsubmit_batch=1\ncopy_coalesce=1\nstream_updates=1\nupload_onion=1\nwait_spin=1\nlimit=off\nfg=0\ntrace=1\n";
  struct hw_perf_experiments c={0};FILE *f=fmemopen((void*)valid,strlen(valid),"r");
- assert(hw_perf_experiments_parse(f,&c));fclose(f);assert(c.flags==31&&c.limit==0&&c.fg==0&&c.trace&&c.active);
- const char *bad[]={"submit_batch=2\n","run=../bad\n","trace=1\ntrace=0\n","limit=31\n","unknown=1\n","fg=display\n"};
+ assert(hw_perf_experiments_parse(f,&c));fclose(f);assert(c.flags==31&&c.limit==0&&c.fg==0&&c.trace&&c.active&&!c.thread_prio);
+ const char *prio="run=p\nthread_prio=1\n";f=fmemopen((void*)prio,strlen(prio),"r");assert(hw_perf_experiments_parse(f,&c));fclose(f);assert(c.thread_prio==1&&c.flags==31&&!strcmp(c.run,"p"));
+ const char *bad[]={"submit_batch=2\n","run=../bad\n","trace=1\ntrace=0\n","limit=31\n","unknown=1\n","thread_prio=2\n","thread_prio=1\nthread_prio=1\n","fg=display\n"};
  for(unsigned i=0;i<sizeof(bad)/sizeof(*bad);i++) {c.flags=123;f=fmemopen((void*)bad[i],strlen(bad[i]),"r");assert(!hw_perf_experiments_parse(f,&c));fclose(f);assert(c.flags==123);}
  for(unsigned mask=0;mask<256;mask++) {char text[256];snprintf(text,sizeof(text),"submit_batch=%u\ncopy_coalesce=%u\nstream_updates=%u\nupload_onion=%u\nwait_spin=%u\npipe_switch=%u\nraster_8rb=%u\nfast_qpc=%u\n",!!(mask&1),!!(mask&2),!!(mask&4),!!(mask&8),!!(mask&16),!!(mask&32),!!(mask&64),!!(mask&128));f=fmemopen(text,strlen(text),"r");assert(hw_perf_experiments_parse(f,&c));fclose(f);assert(c.flags==mask&&c.limit==-1&&c.fg==-1);}
  /* not a graphics backend flag: apart from the mask, on unless turned off */

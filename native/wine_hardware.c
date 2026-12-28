@@ -1705,6 +1705,7 @@ int main(void)
     /* A frozen experiment manifest precedes the first RADV device and every guest. */
     struct hw_perf_experiments experiments=hw_perf_experiments_load();
     hw_perf_experiments_export(&experiments);
+    {extern int pw_wine_thread_priority_configure(int);pw_wine_thread_priority_configure(experiments.thread_prio);}
     struct hw_cs_config cs_experiments=hw_cs_load();
     pw_sync_perf_configure();
     pw_parallel_configure();

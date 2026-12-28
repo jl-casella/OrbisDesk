@@ -27,6 +27,8 @@ int pw_wine_pthread_sigmask(int how,const sigset_t *set,sigset_t *old){return pt
 int __real_pthread_create(pthread_t *t,const pthread_attr_t *a,void *(*r)(void *),void *p){return pthread_create(t,a,r,p);}
 int scePthreadSetaffinity(pthread_t t,uint64_t m){(void)t;(void)m;return 0;}
 void scePthreadGetaffinity(pthread_t t,uint64_t *m){(void)t;*m=63;}
+int scePthreadSetprio(pthread_t t,int p){(void)t;(void)p;abort();}  /* thread_prio is off: never called */
+int scePthreadGetprio(pthread_t t,int *p){(void)t;(void)p;abort();}
 uint64_t sceKernelGetProcessTime(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return t.tv_sec*1000000ull+t.tv_nsec/1000;}
 int pw_wine_native_signals_active(void){return 1;}
 uintptr_t pw_native_raw_syscall=1;

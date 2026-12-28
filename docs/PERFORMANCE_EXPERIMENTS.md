@@ -44,6 +44,29 @@ Each optimization accepts `0` or `1`. Omitted GPU controls inherit the defaults 
 
 The asynchronous submit worker, shader-cache identity/window protection, descriptor policy, Neo controls and existing in-process synchronization remain. No draw, instruction, wait or fence is omitted. Runtime flags do not weaken graphics source/cache identity.
 
+## Windows thread priorities (`thread_prio`, off by default)
+
+Without this control every program thread runs at the console's normal priority, whatever `SetThreadPriority` asked for. With `thread_prio=1` in the same file, some of those requests reach the console. The aim is fewer hitches and audio dropouts, not a higher average FPS. Not run on the console yet. `thread_prio=0`, or no line, leaves every priority as before.
+
+The console always runs the ready thread with the smallest number and gives the others nothing until it waits. The desktop, the Wine server and every game share one process, so the range is narrow:
+
+| Priority | Threads |
+| --- | --- |
+| 650 | RADV's submission thread, as before |
+| 670 | Wine server, pad/mouse/keyboard, audio mixer, presenter |
+| 690 | `TIME_CRITICAL` program threads |
+| 695 | `ABOVE_NORMAL` and `HIGHEST` program threads |
+| 700 | Everything else, including `BELOW_NORMAL`, `LOWEST` and `IDLE` |
+
+- **Two raised threads at most**, counting every program together: time-critical ones first, then the oldest. The title has six cores, so normal threads keep the rest.
+- **Nothing below normal.** A lowered thread could hold a lock of the shared process while normal threads that need it keep every core. Windows gets out of that by boosting the thread; the console does not.
+- **The server goes first.** A raised thread waits for a server that no program thread can hold back. No thread is raised until the server is at 670, and all go back to normal if a service thread cannot be set.
+- **No one is raised while a thread is kept on fewer than four cores**, because it could be stuck behind a raised one. Need for Speed Underground 2, kept on one core, is such a case.
+- **The process priority class is ignored**: one server process holds every program, so it would move them all.
+- **Programs in a separate process** keep their priorities; only the shared services change for them.
+
+`PWPRIO configured` says whether it is on, `PWPRIO service` names the service threads, and up to 64 `PWPRIO` lines record changes. The rules are in `platform/ps4/pw_thread_priority.h`.
+
 ## Diagnostics and benchmarks
 
 Tracing, profiling and research counters default off. `trace=1` explicitly enables bounded performance/backend summaries. Existing explicit verbose trace controls remain separate. `trace=0` preserves errors and minimal startup/configuration markers. Quiet mode avoids diagnostic clock reads and shared research counter increments.
@@ -57,6 +80,7 @@ The [Vulkan benchmark](PERFORMANCE_BENCHMARK.md) and [automatic parallel campaig
 ```sh
 python3 tests/test_perf_product_defaults.py
 python3 tests/test_perf_experiments.py --archive /path/to/mesa-26.0.8.tar.xz --crema /path/to/Crema/port/mesa/ac_ps4_drm.c
+python3 tests/test_thread_priority_host.py
 python3 tests/test_cpu_profile.py
 python3 tests/test_cpu_detail_host.py
 python3 tools/perf-experiments.py --help

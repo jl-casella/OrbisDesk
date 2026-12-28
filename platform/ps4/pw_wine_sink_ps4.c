@@ -377,6 +377,7 @@ static int sink_exp_limit(int value) {return value;}
 static int sink_exp_fg(int value) {return value;}
 #endif
 #include "pw_present_trace.h"
+#include "pw_thread_priority.h"
 extern int pw_hw_overlay_fps_limit(void);
 enum {FL_CHAINS=4,FL_REPORT_US=5000000,FL_POLL_US=250,FL_EARLY_US=1500,FL_SLACK_US=4000,FL_TRUST_US=1000000};
 static pthread_mutex_t fl_lock=PTHREAD_MUTEX_INITIALIZER;
@@ -1180,6 +1181,7 @@ static int pending,presenter_started;
 static void *presenter(void *unused)
 {
     (void)unused;
+    {extern void pw_wine_thread_service(int kind) __attribute__((weak)); if(pw_wine_thread_service)pw_wine_thread_service(PW_PRIO_PRESENT);}  /* thread_prio */
     for(;;) {
         pthread_mutex_lock(&lock);
         while(!pending) pthread_cond_wait(&wake,&lock);

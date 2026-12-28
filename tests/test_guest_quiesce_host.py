@@ -30,6 +30,8 @@ int pw_wine_pthread_sigmask(int how,const sigset_t *set,sigset_t *old){return pt
 int __real_pthread_create(pthread_t *t,const pthread_attr_t *a,void *(*r)(void *),void *p){return pthread_create(t,a,r,p);}
 int scePthreadSetaffinity(pthread_t t,uint64_t m){(void)t;(void)m;return 0;}
 void scePthreadGetaffinity(pthread_t t,uint64_t *m){(void)t;*m=63;}
+int scePthreadSetprio(pthread_t t,int p){(void)t;(void)p;abort();}  /* thread_prio is off: never called */
+int scePthreadGetprio(pthread_t t,int *p){(void)t;(void)p;abort();}
 typedef struct {int64_t words[4];} KERNEL_USER_TIMES;
 #define STATUS_SUCCESS 0
 #define min(a,b) ((a)<(b)?(a):(b))

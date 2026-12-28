@@ -293,7 +293,9 @@ static int get_next_timeout( struct timespec *ts )
 #ifdef __ORBIS__
     pthread_t watch;
     int watch_rc = pthread_create( &watch, NULL, pw_server_watch, NULL );
+    extern void pw_wine_thread_service( int kind );
 
+    pw_wine_thread_service( 1 /* PW_PRIO_SERVER, platform/ps4/pw_thread_priority.h */ );
     fprintf( stderr, "PWSERVER watch rc=%d\\n", watch_rc );
     if (!watch_rc) pthread_detach( watch );
 #endif
@@ -474,6 +476,8 @@ DECL_HANDLER(new_thread)
 # clients in this process (tools/wine_inproc_sync.py)
 import wine_inproc_sync
 thread_text=wine_inproc_sync.server_thread(thread_text)
+import wine_thread_priority
+thread_text=wine_thread_priority.server_thread(thread_text)
 thread_selected=work/'thread.c';thread_selected.write_text(thread_text);thread_obj=work/'thread.o'
 thread_command=[str(thread_selected) if arg==str(thread_source) else str(thread_obj) if arg==str(ROOT/'build/wine-server/thread.o') else arg
                 for arg in thread_entry['command']]

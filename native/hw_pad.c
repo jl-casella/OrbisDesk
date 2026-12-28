@@ -32,6 +32,7 @@
 #include <orbis/libkernel.h>
 #include <orbis/Pad.h>
 #include "hw_pad_remap.h"
+#include "../platform/ps4/pw_thread_priority.h"
 #include "hw_winpath.h"
 #include "hw_install_key.h"  /* issue 386: one map per install for DOSBox and the like */
 #include <sys/stat.h>
@@ -1238,6 +1239,7 @@ void pw_hw_pad_input_steps(char *text,size_t size)
 static void *poll_input(void *unused)
 {
     (void)unused;
+    {extern void pw_wine_thread_service(int kind) __attribute__((weak)); if(pw_wine_thread_service)pw_wine_thread_service(PW_PRIO_INPUT);}  /* thread_prio */
     uint32_t pad_buttons=0,mouse_buttons=0,mods=0,forwarded_mods=0;uint16_t held[32];uint8_t held_steam[32]={0};unsigned held_count=0,reads=0;
     for(;;) {
         int moved=0,changed=0;

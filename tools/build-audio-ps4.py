@@ -103,6 +103,17 @@ text=substitute(text,'''    PwAudioMixStream mix;
     UINT64 owner;   /* OrbisDesk W285: the guest that created it, 0 for none */
     BOOL owner_wow; /* the owner is a 32-bit guest */
 };''','driver')
+# thread_prio (platform/ps4/pw_thread_priority.h): the mixer runs above every program's threads
+text=substitute(text,'''    static int16_t grain[2 * PW_WINE_AUDIO_GRAIN];
+    struct ps5_stream *stream;
+    BOOL playing;
+''','''    static int16_t grain[2 * PW_WINE_AUDIO_GRAIN];
+    struct ps5_stream *stream;
+    BOOL playing;
+    extern void pw_wine_thread_service(int kind) __attribute__((weak));
+
+    if (pw_wine_thread_service) pw_wine_thread_service(3 /* PW_PRIO_AUDIO */);
+''','driver')
 text=substitute(text,'static struct ps5_stream *streams;\n','''static struct ps5_stream *streams;
 static struct ps5_stream *orphans; /* OrbisDesk W285: streams of guests that ended, out of the mixer */
 ''','driver')

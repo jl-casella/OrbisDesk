@@ -44,6 +44,29 @@ Cada optimización acepta `0` o `1`. Los controles GPU omitidos heredan los valo
 
 Se conservan el worker de envío asíncrono, la identidad/protección de ventana de caché de shaders, la política de descriptores, los controles Neo y la sincronización interna existente. No se omite ningún dibujo, instrucción, espera ni fence. Los flags no debilitan la identidad de fuentes/caché gráfica.
 
+## Prioridades de hilos de Windows (`thread_prio`, apagado por defecto)
+
+Sin este control, todos los hilos de los programas corren con la prioridad normal de la consola, pida lo que pida `SetThreadPriority`. Con `thread_prio=1` en el mismo archivo, algunos de esos pedidos llegan a la consola. El objetivo es tener menos tirones y cortes de audio, no subir el promedio de FPS. Todavía no se probó en consola. Con `thread_prio=0`, o sin la línea, todas las prioridades quedan como antes.
+
+La consola siempre ejecuta el hilo listo con el número más chico y no les da nada a los demás hasta que ese espera. El escritorio, el servidor de Wine y todos los juegos comparten un proceso, por eso el rango es angosto:
+
+| Prioridad | Hilos |
+| --- | --- |
+| 650 | Hilo de envío de RADV, como antes |
+| 670 | Servidor de Wine, mando/mouse/teclado, mezclador de audio, presentador |
+| 690 | Hilos `TIME_CRITICAL` de los programas |
+| 695 | Hilos `ABOVE_NORMAL` y `HIGHEST` de los programas |
+| 700 | Todo lo demás, incluidos `BELOW_NORMAL`, `LOWEST` e `IDLE` |
+
+- **Dos hilos elevados como máximo**, contando todos los programas juntos: primero los de tiempo crítico y después los más antiguos. El título tiene seis núcleos, así que los hilos normales conservan el resto.
+- **Nada por debajo de lo normal.** Un hilo rebajado podría tener un lock del proceso compartido mientras los hilos normales que lo necesitan ocupan todos los núcleos. Windows sale de eso subiendo el hilo; la consola no.
+- **El servidor va primero.** Un hilo elevado espera a un servidor que ningún hilo de un programa puede frenar. No se eleva ninguno hasta que el servidor está en 670, y todos vuelven a lo normal si no se puede ajustar un hilo de servicio.
+- **No se eleva ninguno mientras haya un hilo fijado a menos de cuatro núcleos**, porque podría quedar trabado detrás de uno elevado. Es el caso de Need for Speed Underground 2, fijado a un núcleo.
+- **Se ignora la clase de prioridad del proceso**: un solo proceso del servidor contiene todos los programas, así que los movería a todos.
+- **Los programas en un proceso separado** conservan sus prioridades; para ellos sólo cambian los servicios compartidos.
+
+`PWPRIO configured` indica si está prendido, `PWPRIO service` nombra los hilos de servicio y hasta 64 líneas `PWPRIO` registran los cambios. Las reglas están en `platform/ps4/pw_thread_priority.h`.
+
 ## Diagnóstico y benchmarks
 
 Trazas, perfiles y contadores de investigación quedan apagados por defecto. `trace=1` activa explícitamente resúmenes acotados de rendimiento/backend. Los controles explícitos de trazas verbosas siguen separados. `trace=0` conserva errores y marcadores mínimos de arranque/configuración. El modo silencioso evita relojes de diagnóstico e incrementos de contadores compartidos de investigación.
@@ -57,6 +80,7 @@ El [benchmark Vulkan](PERFORMANCE_BENCHMARK-es.md) y la [campaña paralela autom
 ```sh
 python3 tests/test_perf_product_defaults.py
 python3 tests/test_perf_experiments.py --archive /path/to/mesa-26.0.8.tar.xz --crema /path/to/Crema/port/mesa/ac_ps4_drm.c
+python3 tests/test_thread_priority_host.py
 python3 tests/test_cpu_profile.py
 python3 tests/test_cpu_detail_host.py
 python3 tools/perf-experiments.py --help
