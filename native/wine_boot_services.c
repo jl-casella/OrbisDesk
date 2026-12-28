@@ -16,6 +16,9 @@ static void result(const char *name,int ok,long observed)
     printf("PWSERVICE {\"case\":\"%s\",\"status\":\"%s\",\"observed\":%ld}\n",name,ok?"passed":"blocked",observed);
     fflush(stdout);
 }
+/* thread_prio: this executable has no platform/ps4/pw_wine_threads.c, whose definition wins where it is linked.
+ * create-fself refuses the undefined weak reference the audio mixer would leave (tools/build-audio-ps4.py). */
+__attribute__((weak)) void pw_wine_thread_service(int kind) {(void)kind;}
 int pw_wine_boot_services(void)
 {
     int fd=open("/data/boot-services.tmp",O_CREAT|O_TRUNC|O_RDWR,0600);

@@ -152,6 +152,7 @@ def main():
     # the literals the server and the driver pass are the header's
     kinds=dict(re.findall(r'(PW_PRIO_(?:SERVER|AUDIO))=(\d)',(ROOT/'platform/ps4/pw_thread_priority.h').read_text()))
     assert 'pw_wine_thread_service( %s /* PW_PRIO_SERVER'%kinds['PW_PRIO_SERVER'] in (ROOT/'tools/build-wine-delete-server.py').read_text()
+    assert '__attribute__((weak)) void pw_wine_thread_service(int kind) {' in (ROOT/'native/wine_boot_services.c').read_text()
     assert 'pw_wine_thread_service(%s /* PW_PRIO_AUDIO'%kinds['PW_PRIO_AUDIO'] in (ROOT/'tools/build-audio-ps4.py').read_text()
     with tempfile.TemporaryDirectory() as tmp:
         src=pathlib.Path(tmp)/'t.c';src.write_text(N)
