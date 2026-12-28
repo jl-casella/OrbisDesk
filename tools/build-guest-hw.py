@@ -1310,6 +1310,28 @@ static BOOL ps4_guest_launch( const WCHAR *app_name, const WCHAR *cmd_line, DWOR
                  guest_actctx != INVALID_HANDLE_VALUE, guest_actctx != INVALID_HANDLE_VALUE ? 0 : GetLastError() );
     }
 #endif
+#ifdef _WIN64
+    /* 07.95 (DELTARUNE, 04.79 run-1075: its chapter select starts DELTARUNE.exe again, in chapterN_windows):
+     * an EXE that is already loaded is not loaded twice; LoadLibrary hands back the running copy (same base, same
+     * globals), and the new instance ran on the old one's state ("unexpected size" reading data.win). Windows
+     * gives it a new process. An EXE without relocations cannot have a second copy here either: it is refused as
+     * base taken (error 487), so CreateProcess relaunches OrbisDesk with it alone, with its command line and
+     * folder, as for any program whose fixed base is in use (base_taken64). */
+    {
+        HMODULE running = GetModuleHandleW( app_name );
+        IMAGE_NT_HEADERS *running_nt = running ? RtlImageNtHeader( running ) : NULL;
+
+        if (running_nt && !(running_nt->FileHeader.Characteristics & IMAGE_FILE_DLL) &&
+            ((running_nt->FileHeader.Characteristics & IMAGE_FILE_RELOCS_STRIPPED) ||
+             !running_nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_BASERELOC].Size))
+        {
+            ERR( "PWGUEST self_relaunch app=%s running=%p: already loaded, no relocations\\n", debugstr_w(app_name), running );
+            if (allocated) FreeConsole();
+            SetLastError( ERROR_INVALID_ADDRESS );
+            return FALSE;
+        }
+    }
+#endif
     ps4_guest_loading = guest;  /* W274 */
     NtCurrentTeb()->UserReserved[2] = PS4_GUEST_LOADING;
     /* W214 (W212: the relaunch from W210's helper thread found no mozglue.dll): its imports are
