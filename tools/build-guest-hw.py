@@ -370,8 +370,16 @@ for _kind in ('wargv', 'argv'):
     *%s = MSVCRT___%s;
     {
         int slot = guest_slot();  /* PoP D.4: a guest's own arguments */
-        if (slot >= 0) { *argc = guest_args[slot].argc; *%s = guest_args[slot].%s; }
-    }''' % (_kind, _kind, _kind, _kind),"__%sgetmainargs answers with a guest's arguments (PoP D.4)." % ('w' if _kind == 'wargv' else ''))
+        if (slot >= 0)
+        {
+            *argc = guest_args[slot].argc; *%s = guest_args[slot].%s;
+            /* run-1048 (Beneath a Steel Sky, GOG: ScummVM 2.0, mingw): the program reads the exported variables
+             * __argc and __argv, not the __p_ functions, after its startup code called __getmainargs; they held
+             * the process's arguments, so ScummVM never saw -c "..\\beneath.ini" beneath and opened its empty
+             * launcher. They take the arguments of the guest whose startup asked last */
+            MSVCRT___argc = guest_args[slot].argc; MSVCRT___%s = guest_args[slot].%s;
+        }
+    }''' % (_kind, _kind, _kind, _kind, _kind, _kind),"__%sgetmainargs answers with a guest's arguments (PoP D.4), also in __argc and __%s." % ('w' if _kind == 'wargv' else '', _kind))
 
 # kernelbase: the guest's own answers.
 revise('kernelbase','loader','#include "kernelbase.h"','#include "kernelbase.h"\n#include "ps4_guest.h"','Guest state.')
