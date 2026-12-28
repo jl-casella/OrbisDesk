@@ -557,6 +557,7 @@ vk_batch=json.loads((ROOT/'out/winevulkan-batch/manifest.json').read_text())
 if vk_batch['builder_sha256']!=sha(ROOT/'tools/build-winevulkan-batch.py'):raise SystemExit('winevulkan batch differs from its builder')
 if vk_batch.get('cs_patch_sha256')!=sha(ROOT/'tools/wine_vk_cs_experiments.py'):raise SystemExit('winevulkan CS experiments differ from their build')
 if vk_batch.get('run_patch_sha256')!=sha(ROOT/'tools/wine_vk_batch_run.py'):raise SystemExit('winevulkan batch run patch differs from its build')
+if vk_batch.get('stage_patch_sha256')!=[sha(ROOT/'tools/wine_vk_batch_stage.py'),sha(ROOT/'platform/ps4/pw_vk_stage.h')]:raise SystemExit('winevulkan batch stage patch differs from its build')
 if vk_batch.get('hotpath_patch_sha256')!=sha(ROOT/'tools/wine_vk_batch_hotpath.py'):raise SystemExit('winevulkan hotpath patch differs from its build')
 for name in ('tools/wine_vk_descriptor_cache.py','platform/ps4/pw_vk_descriptor_cache.h','platform/ps4/pw_vk_descriptor_cache_pe.inc.c'):
     if vk_batch.get('descriptor_sources',{}).get(name)!=sha(ROOT/name):raise SystemExit('winevulkan descriptor cache differs from its build: '+name)
@@ -2000,7 +2001,7 @@ for source in ('platform/ps4/pw_present_trace.h','platform/ps4/pw_present_trace.
 manifest['performance_diagnostics']['presentation_stages']='per-thread outside callback, frame metadata lock/work, preparation (including FG), limiter and tail; wall time includes waits; blit is non-additive'
 manifest['source_hashes']['platform/ps4/pw_trace.h']=sha(ROOT/'platform/ps4/pw_trace.h')
 manifest['source_hashes']['tools/wine_vk_batch_hotpath.py']=sha(ROOT/'tools/wine_vk_batch_hotpath.py')
-manifest['source_hashes']['tools/wine_vk_batch_run.py']=sha(ROOT/'tools/wine_vk_batch_run.py')
+for source in ('tools/wine_vk_batch_run.py','tools/wine_vk_batch_stage.py','platform/ps4/pw_vk_stage.h'):manifest['source_hashes'][source]=sha(ROOT/source)
 manifest['source_hashes']['tools/build-winevulkan-batch.py']=sha(ROOT/'tools/build-winevulkan-batch.py')
 for source,digest in vk_batch['descriptor_sources'].items():manifest['source_hashes'][source]=digest
 manifest['descriptor_cache']={'mode':'synchronous per-producer cache, masked writes and resource epoch invalidation',

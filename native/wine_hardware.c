@@ -1774,7 +1774,7 @@ int main(void)
      * with controller input (native/hw_pad.c); explorer runs until the app closes. */
     enum {MAX_LAUNCH_ARGS=16};  /* W265 (W263: PoP, Worms 3D): was 6, as the switch's */
     static char exe_arg[300],wine_args[MAX_LAUNCH_ARGS][300];
-    char *args[38+MAX_LAUNCH_ARGS+MAX_SWITCH_ENV+HW_GPU_ENV_MAX]={"wine-" HW_BUILD,"--prepared-prefix",exe_arg,"--env=WINE_PS5_DESKTOP=1280x720"};
+    char *args[39+MAX_LAUNCH_ARGS+MAX_SWITCH_ENV+HW_GPU_ENV_MAX]={"wine-" HW_BUILD,"--prepared-prefix",exe_arg,"--env=WINE_PS5_DESKTOP=1280x720"};
     int argc=4;
     snprintf(exe_arg,sizeof(exe_arg),"--wine-exe=" HW_EXE);
     /* W043: a program started from the desktop (HW_NEXT) comes first, once */
@@ -2112,6 +2112,7 @@ int main(void)
         args[argc++]=cs_args[i];
     }
     static char batch_run_arg[32];snprintf(batch_run_arg,sizeof(batch_run_arg),"--env=PW_VK_BATCH_RUN=%d",experiments.active&&experiments.vk_batch_run);args[argc++]=batch_run_arg;
+    static char batch_stage_arg[32];snprintf(batch_stage_arg,sizeof(batch_stage_arg),"--env=PW_VK_BATCH_STAGE=%d",experiments.active&&experiments.vk_batch_stage);args[argc++]=batch_stage_arg;
     static char parallel_arg[48];snprintf(parallel_arg,sizeof(parallel_arg),"--env=PW_PARALLEL_FLAGS=%u",pw_parallel_flags());args[argc++]=parallel_arg;
     /* W256: C:\orbis\winedebug.txt adds Wine debug channels to this run (W254: Vice City's second filter
      * graph, "trace+quartz,trace+devenum"); its first line, letters, digits and "+-,_" only */

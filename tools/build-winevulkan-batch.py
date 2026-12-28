@@ -20,6 +20,7 @@ import hashlib,json,pathlib,shlex,shutil,subprocess,sys
 from wine_vk_batch_hotpath import patch_batch_hotpath, patch_present_logging
 from wine_vk_cs_experiments import patch_codec,patch_batch
 from wine_vk_batch_run import patch_tree
+from wine_vk_batch_stage import patch_tree as patch_stage_tree
 from wine_vk_descriptor_cache import patch_pe, patch_unix, patch_vulkan
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 SOURCE=ROOT/'.deps/wine/source';BUILD=ROOT/'.deps/wine/runtime/build';UP=ROOT/'upstream/prospero-win'
@@ -178,6 +179,7 @@ for name in ('pw_vk_descriptor_cache.h','pw_vk_descriptor_cache_pe.inc.c'):
 for name,transform in (('pw_vk_batch_unix.c',patch_unix),('vulkan.c',patch_vulkan)):
     target=src/name;target.write_text(transform(target.read_text()))
 patch_tree(src)  # vk_batch_run, after every other patch of these files
+patch_stage_tree(src)  # vk_batch_stage, on top of it
 present_pe=src/'pw_vk_present_pe.c'
 present_pe.write_text(patch_present_logging(present_pe.read_text()))
 PE_UNITS=('loader','loader_thunks','pw_vk_batch_pe','pw_vk_present_pe','pw_vk_retire','pw_vk_wire',
@@ -210,6 +212,7 @@ manifest={'schema_version':1,'wine_commit':commit,'arch':'i386',
           'hotpath_patch_sha256':sha(ROOT/'tools/wine_vk_batch_hotpath.py'),
           'cs_patch_sha256':sha(ROOT/'tools/wine_vk_cs_experiments.py'),
           'run_patch_sha256':sha(ROOT/'tools/wine_vk_batch_run.py'),
+          'stage_patch_sha256':[sha(ROOT/'tools/wine_vk_batch_stage.py'),sha(ROOT/'platform/ps4/pw_vk_stage.h')],
           'winevulkan':{'path':'winevulkan.dll','sha256':sha(out/'winevulkan.dll')},
           'registry':{k:{'path':str(v),'sha256':sha(v)} for k,v in xmls.items()},
           'stage_output':staged.stdout.strip().splitlines(),

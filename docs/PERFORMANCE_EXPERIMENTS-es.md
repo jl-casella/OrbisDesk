@@ -22,6 +22,7 @@ pipe_switch=0
 raster_8rb=0
 fast_qpc=0
 vk_batch_run=1
+vk_batch_stage=0
 ```
 
 Cada optimización acepta `0` o `1`. Los controles GPU omitidos heredan los valores anteriores. Un cero explícito desactiva un control. Claves desconocidas o duplicadas, valores inválidos, líneas largas y errores de lectura rechazan toda la configuración y apagan todos ellos. Se permiten líneas vacías y comentarios con `#`. `run` admite hasta 48 letras ASCII, dígitos, guiones o guiones bajos.
@@ -39,6 +40,7 @@ Cada optimización acepta `0` o `1`. Los controles GPU omitidos heredan los valo
 | `raster_8rb` (apagado por defecto) | Usa los 8 render backends en vez de 4 cuando RADV maneja 2 motores gráficos: una PS4 base, o una Pro con PS4 PRO MODE apagado. | No cambia nada con PS4 PRO MODE prendido, que ya usa 8. Sólo ayuda a programas limitados por la salida de píxeles. No se probó en una PS4 base ni se midió la velocidad. |
 | `fast_qpc` (apagado por defecto) | `QueryPerformanceCounter` de los programas de 64 bits lee el contador de la CPU, sin llamada al sistema. | Se compara con el reloj de Wine unas cuatro veces por segundo; si no coincide, no se usa. Nunca devuelve un valor menor que el anterior. Los programas de 32 bits no cambian. Todavía no se midió en consola. |
 | `vk_batch_run` | Las llamadas Vulkan de programas de 32 bits que un hilo hizo seguidas pasan juntas por el [lote de llamadas](../tools/wine_vk_batch_run.py): una sola búsqueda en los anillos de los hilos, una copia y una comprobación de formato para todas, en vez de una de cada por llamada. | No cambian el orden global de las llamadas, el formato ni los controles de cada llamada antes de ejecutar cualquiera. Los programas de 64 bits no cambian. [Comparado en la PC con el código original](../tests/test_vk_batch_run_host.py), también con varios hilos. En una PS4 Pro (12.50), una vuelta de GTA IV apagado y otra prendido, con la misma build y recorrido: de 27,7 a 31,1 fps en la ciudad y de 30,5 a 25,4 ms por cuadro en el hilo que lo limita. |
+| `vk_batch_stage` (apagado por defecto) | Las llamadas Vulkan de programas de 32 bits se escriben una sola vez, [directo en el lote que se ejecuta](../tools/wine_vk_batch_stage.py), en vez de pasar por el buffer del hilo, su anillo y el lote. Mientras está prendido reemplaza el camino de `vk_batch_run`. | Todos los hilos comparten ese buffer con un candado corto, así que el orden de las llamadas sigue siendo exacto entre hilos; si muchos graban a la vez, se esperan entre sí. No cambian el formato ni el control de cada llamada antes de ejecutar cualquiera. Los programas de 64 bits no cambian. [Comparado en la PC con el formato original](../tests/test_vk_batch_stage_host.py), también con varios hilos. No se ejecutó en la consola. |
 
 Se conservan el worker de envío asíncrono, la identidad/protección de ventana de caché de shaders, la política de descriptores, los controles Neo y la sincronización interna existente. No se omite ningún dibujo, instrucción, espera ni fence. Los flags no debilitan la identidad de fuentes/caché gráfica.
 
