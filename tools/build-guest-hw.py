@@ -1238,20 +1238,32 @@ static BOOL ps4_guest_launch( const WCHAR *app_name, const WCHAR *cmd_line, DWOR
      * builtins and the program's folder do not count */
     {
         static WCHAR dir[MAX_PATH], system[MAX_PATH], candidate[MAX_PATH], clash[64], loaded[MAX_PATH], windows[MAX_PATH];
-        UINT windows_len = GetWindowsDirectoryW( windows, MAX_PATH );
-        const WCHAR *slash = wcsrchr( app_name, 0x5c );
-        UINT dir_len = slash ? slash - app_name + 1 : 0, system_len = GetSystemDirectoryW( system, MAX_PATH );
+        static WCHAR image[MAX_PATH];
+        UINT windows_len = GetWindowsDirectoryW( windows, MAX_PATH ), image_len = 0;
+        const WCHAR *slash, *from;
+        UINT dir_len, system_len = GetSystemDirectoryW( system, MAX_PATH );
         LIST_ENTRY *list = &NtCurrentTeb()->Peb->LdrData->InLoadOrderModuleList, *entry;
         ULONG_PTR magic;
+
+        /* run-1041 (Assassin's Creed, Steam 15100: AssassinsCreed_Game.exe starts
+         * "...\\15100\\\\AssassinsCreed_Dx10.exe"): a doubled backslash made the program's folder differ from the
+         * one its launcher loaded Steam.dll from, so the launcher's own Steam.dll counted as another copy and the
+         * game was refused. The folder is compared with repeated backslashes collapsed (not the first two, which a
+         * UNC or \\??\\ path keeps) */
+        for (from = app_name; *from && image_len < MAX_PATH - 1; from++)
+            if (!(*from == 0x5c && from - app_name >= 2 && from[-1] == 0x5c)) image[image_len++] = *from;
+        image[image_len] = 0;
+        slash = wcsrchr( image, 0x5c );
+        dir_len = slash ? slash - image + 1 : 0;
 
         clash[0] = 0;
         /* W217 (W216 refused wfm and conhost: system32 has an explorer.exe, and explorer is loaded from
          * C:\\windows): a program under the Windows directory is not checked, and only DLLs count */
-        if (windows_len && windows_len < MAX_PATH && !wcsnicmp( app_name, windows, windows_len ) &&
-            app_name[windows_len] == 0x5c) dir_len = 0;
+        if (windows_len && windows_len < MAX_PATH && !wcsnicmp( image, windows, windows_len ) &&
+            image[windows_len] == 0x5c) dir_len = 0;
         if (dir_len && dir_len < MAX_PATH - 64 && system_len && system_len < MAX_PATH && !LdrLockLoaderLock( 0, NULL, &magic ))
         {
-            memcpy( dir, app_name, dir_len * sizeof(WCHAR) );
+            memcpy( dir, image, dir_len * sizeof(WCHAR) );
             dir[dir_len] = 0;
             for (entry = list->Flink; entry != list && !clash[0]; entry = entry->Flink)
             {
