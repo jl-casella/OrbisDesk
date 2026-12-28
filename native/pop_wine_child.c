@@ -469,12 +469,27 @@ static int split_cmdline(char *s, char **argv, int max){
     return n;
 }
 
+/* The job's image as a console path. A program may start another by a path relative to its folder: Mafia's
+ * Game.exe (Steam 40990) runs CreateProcessA(".\\setup.exe") when its settings are missing, and the request
+ * arrives as ".\\setup.exe" with the caller's folder as cwd. Without this the image was not read, the machine
+ * stayed 0, WINE_PS4_WOW64_CPU was not set, and wow64 fell back to wow64cpu.dll, which the prefix does not
+ * ship: the child aborted with c0000135 before setup.exe showed a window (run-1039, wine-child-18641461). */
+static int job_image_to_unix(const char *image, char *out, size_t cap){
+    if(dos_to_unix(image, out, cap)) return 1;
+    if(!job_cwd[0] || !image[0] || image[0] == '\\' || image[0] == '/' || image[1] == ':') return 0;
+    while(image[0] == '.' && (image[1] == '\\' || image[1] == '/')) image += 2;
+    int n = snprintf(out, cap, "%s/%s", job_cwd, image);
+    if(n < 0 || (size_t)n >= cap) return 0;
+    for(char *p = out; *p; p++) if(*p == '\\') *p = '/';
+    return 1;
+}
+
 /* called before __wine_main with the job's image: current directory and WoW64 CPU */
 static void job_read_desktop(const char *token);   /* 06.29, below */
 static void job_prepare(const char *image){
     job_read_desktop(job_token);   /* 06.29: the caller's desktop, before ntdll fills the process parameters */
     char unix_image[1024];
-    unsigned machine = dos_to_unix(image, unix_image, sizeof(unix_image)) ? pe_machine(unix_image) : 0;
+    unsigned machine = job_image_to_unix(image, unix_image, sizeof(unix_image)) ? pe_machine(unix_image) : 0;
     if(machine == 0x14c){
         extern void pw_cpu_profile_set_backend(int native_wow64);
         setenv("WINE_PS4_WOW64_CPU", "wow64native.dll", 1); setenv("PW_NATIVE_SIGNALS", "1", 1);
