@@ -11,7 +11,8 @@ db81d192153e757b9e816572f559561dc851dcc7), rewritten for this tree with these di
 - Runtime switch PW_EXP_PIPE_SWITCH; off, the original path runs.
 - The shaders before the fragment shader are kept all together or not at all, and never with tessellation, task or
   mesh shaders: some of their state depends on their neighbours.
-- A fragment shader with a PS_STATE argument is bound again when the stages before it change.
+- A fragment shader with a PS_STATE argument is bound again when the stages before it change. When it stays, its
+  PS_STATE is sent again anyway: it also holds state of the pipeline, such as the sample shading rate.
 - Push constants and descriptor sets are kept only when both pipelines lay them out alike.
 - The first switch after secondary command buffers binds everything: they leave other values in the registers.
 
@@ -23,7 +24,7 @@ Run by build-mesa.sh (VARIANT=wine) after patch-mesa-perf-experiments.py. Usage:
 from pathlib import Path
 import sys
 
-MARK = 'OrbisDesk pipeline switch v1'
+MARK = 'OrbisDesk pipeline switch v2'
 
 HELPER = '''/* ''' + MARK + ''' (patch-mesa-pipeline-switch.py; derived from ps4-kit, Copyright (c) 2026 ShiroKlein, MIT) */
 #define PW_PIPE_PRE_RAST (VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_GEOMETRY_BIT)
@@ -165,6 +166,12 @@ def patch_commands(text):
    if ((kept & VK_SHADER_STAGE_VERTEX_BIT) &&
        (cmd_buffer->state.dirty_dynamic & (RADV_DYNAMIC_VERTEX_INPUT_BINDING_STRIDE | RADV_DYNAMIC_VERTEX_INPUT)))
       cmd_buffer->state.dirty |= RADV_CMD_DIRTY_VERTEX_BUFFER;
+
+   /* PS_STATE holds the sample shading rate, which the same fragment shader can have different in another pipeline;
+    * nothing but binding that shader marked it dirty. */
+   if ((kept & VK_SHADER_STAGE_FRAGMENT_BIT) &&
+       radv_get_user_sgpr_info(graphics_pipeline->base.shaders[MESA_SHADER_FRAGMENT], AC_UD_PS_STATE)->sgpr_idx != -1)
+      cmd_buffer->state.dirty |= RADV_CMD_DIRTY_PS_STATE;
 
    radv_foreach_stage (
       stage, (cmd_buffer->state.active_stages | graphics_pipeline->active_stages) & RADV_GRAPHICS_STAGE_BITS) {

@@ -44,7 +44,8 @@ enum {VK_SHADER_STAGE_VERTEX_BIT = 1, VK_SHADER_STAGE_GEOMETRY_BIT = 8, VK_SHADE
       TESS_BITS = 6, RADV_GRAPHICS_STAGE_BITS = 0xdf};
 enum {GFX7, GFX10_3, GFX11, GFX12};
 enum {RADV_CMD_DIRTY_PIPELINE = 1, RADV_CMD_DIRTY_VERTEX_BUFFER = 2, RADV_CMD_DIRTY_FRAMEBUFFER = 4,
-      RADV_CMD_DIRTY_RAST_SAMPLES_STATE = 8, RADV_CMD_DIRTY_FSR_SURFACE_STATE = 16};
+      RADV_CMD_DIRTY_RAST_SAMPLES_STATE = 8, RADV_CMD_DIRTY_FSR_SURFACE_STATE = 16,
+      RADV_CMD_DIRTY_PS_STATE = 32};
 enum {RADV_DYNAMIC_VERTEX_INPUT_BINDING_STRIDE = 1, RADV_DYNAMIC_VERTEX_INPUT = 2, RADV_PREFETCH_GFX_SHADERS = 7};
 enum {AC_UD_PS_STATE};
 typedef enum {VK_PIPELINE_BIND_POINT_GRAPHICS, VK_PIPELINE_BIND_POINT_COMPUTE, VK_PIPELINE_BIND_POINT_RAY_TRACING_KHR} VkPipelineBindPoint;
@@ -113,6 +114,7 @@ static void radv_bind_gs_copy_shader(struct radv_cmd_buffer *c, struct radv_shad
 static void radv_bind_shader(struct radv_cmd_buffer *c, struct radv_shader *s, unsigned stage)
 {
    bound |= 1u << stage; c->state.shaders[stage] = s;
+   if (stage == MESA_SHADER_FRAGMENT && s && s->ps_state.sgpr_idx != -1) c->state.dirty |= RADV_CMD_DIRTY_PS_STATE; /* as RADV's */
    if (s) c->state.active_stages |= 1u << stage; else c->state.active_stages &= ~(1u << stage);
 }
 '''
@@ -169,7 +171,13 @@ int main(void)
    start(&geo); go(&geo_ps); assert(bound == 16 && emitted == 16);
    start(&geo); go(&geo2); assert(bound == 9 && emitted == 9 && inputs == 1);
    start(&geo); struct radv_graphics_pipeline other_copy = geo; other_copy.base.gs_copy_shader = &copy2; go(&other_copy); assert(bound == 9 && emitted == 9);
-   fs.ps_state.sgpr_idx = 3; start(&a); go(&pre); full(&a, &pre); start(&a); go(&same); assert(!bound); fs.ps_state.sgpr_idx = -1;
+   fs.ps_state.sgpr_idx = 3; start(&a); go(&pre); full(&a, &pre); start(&a); go(&same); assert(!bound);
+   /* PS_STATE also holds pipeline state (sample shading): sent on every switch, whatever stays bound */
+   for (unsigned on = 0; on < 2; on++) for (unsigned i = 0; i < 8; i++) for (unsigned j = 0; j < 8; j++) if (i != j) {
+      flags = on ? 63 : 31; start(all[i]); go(all[j]);
+      assert(!!(c.state.dirty & RADV_CMD_DIRTY_PS_STATE) == (all[j]->base.shaders[MESA_SHADER_FRAGMENT] == &fs));
+   }
+   fs.ps_state.sgpr_idx = -1; start(&a); go(&same); assert(!(c.state.dirty & RADV_CMD_DIRTY_PS_STATE));
    /* emit alone after the pipelines moved on without a draw */
    start(&a); radv_CmdBindPipeline(&c, VK_PIPELINE_BIND_POINT_GRAPHICS, &pre.base); go(&same); assert(!emitted && !vgt && bound == 1);
    /* static strides */
