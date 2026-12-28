@@ -2,19 +2,22 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
 """The guest DLL clash check compares the program's folder with repeated backslashes collapsed: the real
 loop of tools/build-guest-hw.py. Assassin's Creed's launcher (Steam 15100) starts
-"...\\15100\\\\AssassinsCreed_Dx10.exe"; the doubled backslash made the folder differ from the one the
+"...\\15100\\\\AssassinsCreed_Dx10.exe" (run-1041) or ".\\AssassinsCreed_Dx10.exe" (run-1044, resolved by
+GetFullPathNameW against the game folder); the doubled backslash made the folder differ from the one the
 launcher loaded Steam.dll from, and the game was refused as if another Steam.dll were loaded (run-1041)."""
 import os, pathlib, subprocess, tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 source = (ROOT / 'tools/build-guest-hw.py').read_text()
-start = '        for (from = app_name; *from && image_len < MAX_PATH - 1; from++)'
+start = '        for (from = start; *from && image_len < MAX_PATH - 1; from++)'
 end = '        dir_len = slash ? slash - image + 1 : 0;\n'
 assert source.count(start) == 1 and source.count(end) == 1
 loop = source[source.index(start):source.index(end) + len(end)]
 assert '\\' not in loop, 'the loop is copied as C text; it must not depend on Python escapes'
 block = source[source.index(start) - 2000:source.index('if (box) box( NULL, text, slash ? slash + 1 : app_name')]
-for use in ('memcpy( dir, image, dir_len', '!wcsnicmp( image, windows, windows_len', 'image[windows_len] == 0x5c'):
+for use in ('memcpy( dir, image, dir_len', '!wcsnicmp( image, windows, windows_len', 'image[windows_len] == 0x5c',
+            'DWORD full_len = GetFullPathNameW( app_name, MAX_PATH, full, NULL );',
+            '*start = full_len && full_len < MAX_PATH ? full : app_name;'):
     assert use in block, use
 
 code = r'''
@@ -24,7 +27,9 @@ code = r'''
 #include <wchar.h>
 #define MAX_PATH 260
 typedef wchar_t WCHAR; typedef unsigned UINT;
-static UINT dir_of(const WCHAR *app_name, WCHAR *out){
+/* full: what GetFullPathNameW gave (the console resolves a relative path against the current folder, the
+ * game's); the host test passes it in */
+static UINT dir_of(const WCHAR *start, WCHAR *out){
     static WCHAR image[MAX_PATH];
     UINT image_len = 0, dir_len;
     const WCHAR *slash, *from;

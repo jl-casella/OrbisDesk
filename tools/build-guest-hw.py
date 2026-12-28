@@ -1238,20 +1238,22 @@ static BOOL ps4_guest_launch( const WCHAR *app_name, const WCHAR *cmd_line, DWOR
      * builtins and the program's folder do not count */
     {
         static WCHAR dir[MAX_PATH], system[MAX_PATH], candidate[MAX_PATH], clash[64], loaded[MAX_PATH], windows[MAX_PATH];
-        static WCHAR image[MAX_PATH];
+        static WCHAR image[MAX_PATH], full[MAX_PATH];
         UINT windows_len = GetWindowsDirectoryW( windows, MAX_PATH ), image_len = 0;
-        const WCHAR *slash, *from;
+        DWORD full_len = GetFullPathNameW( app_name, MAX_PATH, full, NULL );
+        const WCHAR *slash, *from, *start = full_len && full_len < MAX_PATH ? full : app_name;
         UINT dir_len, system_len = GetSystemDirectoryW( system, MAX_PATH );
         LIST_ENTRY *list = &NtCurrentTeb()->Peb->LdrData->InLoadOrderModuleList, *entry;
         ULONG_PTR magic;
 
-        /* run-1041 (Assassin's Creed, Steam 15100: AssassinsCreed_Game.exe starts
-         * "...\\15100\\\\AssassinsCreed_Dx10.exe"): a doubled backslash made the program's folder differ from the
-         * one its launcher loaded Steam.dll from, so the launcher's own Steam.dll counted as another copy and the
-         * game was refused. The folder is compared with repeated backslashes collapsed (not the first two, which a
+        /* run-1041 and run-1044 (Assassin's Creed, Steam 15100): AssassinsCreed_Game.exe starts
+         * "...\\15100\\\\AssassinsCreed_Dx10.exe" or ".\\AssassinsCreed_Dx10.exe". Either made the program's folder
+         * differ from the one the launcher loaded Steam.dll from, so the launcher's own Steam.dll counted as another
+         * copy and the game was refused. The folder is taken from the full path (a relative one is resolved against
+         * the current folder, as CreateProcess does), with repeated backslashes collapsed (not the first two, which a
          * UNC or \\??\\ path keeps) */
-        for (from = app_name; *from && image_len < MAX_PATH - 1; from++)
-            if (!(*from == 0x5c && from - app_name >= 2 && from[-1] == 0x5c)) image[image_len++] = *from;
+        for (from = start; *from && image_len < MAX_PATH - 1; from++)
+            if (!(*from == 0x5c && from - start >= 2 && from[-1] == 0x5c)) image[image_len++] = *from;
         image[image_len] = 0;
         slash = wcsrchr( image, 0x5c );
         dir_len = slash ? slash - image + 1 : 0;
