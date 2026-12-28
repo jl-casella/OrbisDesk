@@ -107,6 +107,33 @@ It passes under ThreadSanitizer. On WSL2, `SetEvent` costs 0.02 µs and an alrea
 2. GTA IV and the other games with the most waits (Alice, GTA VC, Portal 2, THAW). Compare against `/data/orbisdesk/inproc-sync.txt` containing `0` on the same build.
 3. A program that runs through a separate process, for example a launcher in a separate process. Also the desktop, Explorer, WFM, Steam, and 32-bit and 64-bit programs.
 
+## Optional CPU synchronization experiments
+
+Wine reads `/data/orbisdesk/cpu-sync-experiments.txt` before startup. A missing file enables atomic locking, signal deferral and PE acceleration (mask 7). These controls are independent of GPU flags and diagnostics:
+
+```ini
+version=1
+atomic_lock=1
+defer_signals=1
+pe_fast_sync=1
+```
+
+Close the complete title before changes. Invalid/unknown/duplicate rows or incompatible dependencies reject the entire request and use all-off. `PWCPUSYNC` records requested/effective flags. Valid masks are **0** (legacy), **1** (atomic lock), **3** (plus signal deferral) and **7** (plus PE). Deferral requires the atomic owner word; PE requires both. Explicit zeros provide rollback to mask 0. PE mask 7 can now coexist with `object_lanes` through the shared lifetime gate; see [CS experiments](CS_EXPERIMENTS.md). See [parallel experiments](PARALLEL_EXPERIMENTS.md). Compare 0/1/0, 1/3/1 and 3/7/3.
+
+The recursive atomic lock uses bounded PAUSE/yield before sleeping. Signal deferral applies only to its owner and redelivers after unlock, composing with the allocator hook. Waiters remain interruptible.
+
+PE acceleration is restricted to **direct native PE32 launches**, excluding mixed desktop guests, the translator and separate-process clients. It handles immediately satisfiable non-alertable infinite waits and null-previous-output updates of unqueued events/mutexes/semaphores. Finite/zero-timeout waits, alertable calls, cache misses, insufficient access, duplicate-object wait-all, abandonment, overflow and queued/server-side waiters retain the normal Wine route.
+
+The PE path borrows the existing refcounted cache. Last-reference cleanup and signal redelivery use the normal host-FS boundary. The native leaf must not use TLS, libc, pthread, allocation, output or kernel calls. Shared ABI sizes are checked; reserved WoW64 TLS slot 17 holds the per-thread context rather than application TLS. `PWCPUSYNC pe_gate` records eligibility; `PWPEFAST` counts calls, hits, fallbacks and cleanup. Zero hits cannot validate a route.
+
+Host checks cover configuration, recursion, signals, permissions, lifetime, wait-any/all, fallback, abandonment, overflow, handle/ID reuse and mixed native/PE contention under ASan/UBSan and TSAN. These are not physical acceptance or FPS results. The separate [CPU benchmark suite](PERFORMANCE_BENCHMARK.md#cpu-synchronization-suite-for-candidate-0704) now prepares all four valid masks, with physical acceptance pending. Vulkan results do not validate these controls.
+
+```sh
+python3 tests/test_sync_perf_host.py
+python3 tests/test_sync_perf_host.py --tsan
+python3 tests/test_inproc_sync_host.py --perf-mask 3
+```
+
 ## Not covered
 
 - Keyed events, files, sockets and other objects without an inproc sync still use the server (as upstream).

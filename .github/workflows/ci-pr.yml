@@ -75,6 +75,10 @@ jobs:
           python3 tests/test_steam_valve_host_host.py
           python3 tests/test_orbis_stat_fix_host.py
           python3 tests/test_steamstub_launch_mode_host.py
+          python3 tests/test_steam_keyboard_host.py
+          python3 tests/test_rockstar_review_fixes_host.py
+          python3 tools/restore-dependencies.py --fetch --only playden-ps5
+          python3 tests/test_steam_release_update_host.py
   host:
     runs-on: ubuntu-22.04
     timeout-minutes: 10
@@ -96,6 +100,8 @@ jobs:
           bash tools/test-vm.sh
           bash tools/test-pe32.sh
           python3 tests/test_file_dates_host.py
+          python3 tests/test_separate_open_host.py
+          python3 tests/test_getprop_cache_host.py
       - name: Host failure evidence
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

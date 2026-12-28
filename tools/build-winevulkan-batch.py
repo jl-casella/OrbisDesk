@@ -18,6 +18,7 @@ then builds:
 64-bit programs keep Wine's plain thunks (the batching is #ifndef _WIN64 in the PE loader)."""
 import hashlib,json,pathlib,shlex,shutil,subprocess,sys
 from wine_vk_batch_hotpath import patch_batch_hotpath, patch_present_logging
+from wine_vk_cs_experiments import patch_codec,patch_batch
 from wine_vk_descriptor_cache import patch_pe, patch_unix, patch_vulkan
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 SOURCE=ROOT/'.deps/wine/source';BUILD=ROOT/'.deps/wine/runtime/build';UP=ROOT/'upstream/prospero-win'
@@ -166,7 +167,8 @@ for old,new in (
      'NTSTATUS pw_vk_batch_call(unsigned int code,void *args)\n{')):
     if batch_text.count(old)!=1:raise SystemExit('Unexpected context in pw_vk_batch_pe.c: '+old[:60])
     batch_text=batch_text.replace(old,new)
-batch_pe.write_text(patch_pe(patch_batch_hotpath(batch_text)))
+batch_pe.write_text(patch_batch(patch_pe(patch_batch_hotpath(batch_text))))
+codec=src/"pw_vk_codec.c";codec.write_text(patch_codec(codec.read_text()))
 # 04.86: kernelbase finds pw_vk_batch_guest_end by name (tools/build-guest-hw.py, ps4_guest_exit_process)
 spec=src/'winevulkan.spec';spec_text=spec.read_text()
 if 'pw_vk_batch_guest_end' not in spec_text:spec.write_text(spec_text+'@ cdecl -private pw_vk_batch_guest_end()\n')
@@ -204,6 +206,7 @@ shutil.copyfile(dll,out/'winevulkan.dll')
 manifest={'schema_version':1,'wine_commit':commit,'arch':'i386',
           'descriptor_sources':{name:sha(ROOT/name) for name in ('tools/wine_vk_descriptor_cache.py','platform/ps4/pw_vk_descriptor_cache.h','platform/ps4/pw_vk_descriptor_cache_pe.inc.c')},
           'hotpath_patch_sha256':sha(ROOT/'tools/wine_vk_batch_hotpath.py'),
+          'cs_patch_sha256':sha(ROOT/'tools/wine_vk_cs_experiments.py'),
           'winevulkan':{'path':'winevulkan.dll','sha256':sha(out/'winevulkan.dll')},
           'registry':{k:{'path':str(v),'sha256':sha(v)} for k,v in xmls.items()},
           'stage_output':staged.stdout.strip().splitlines(),

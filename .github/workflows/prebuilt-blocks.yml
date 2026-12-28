@@ -3,6 +3,7 @@ run-name: Prebuilt blocks ${{ github.event_name }} · ${{ github.ref_name }} · 
 # Builds the graphics and host Wine blocks in parallel when their input key differs from
 # prebuilt-blocks.lock.json, publishes each as prerelease assets and proposes the new lock in a PR.
 # Product builds then restore them instead of rebuilding (tools/ci/prebuilt.py, docs/RELEASES.md).
+# Last, it deletes the older published blocks that no lock in use names.
 on:
   workflow_dispatch:
     inputs:
@@ -162,3 +163,29 @@ jobs:
             --title "Prebuilt blocks lock (run ${GITHUB_RUN_ID})" \
             --body "Pins the dependency blocks published by run ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID} (key, tag, SHA-256 of every asset). Product builds use an asset only when its key equals the key they compute." \
             || echo "::warning::Pushed ${branch}; open its PR to ${BASE} manually (Actions may not be allowed to create PRs)."
+  cleanup:
+    name: Delete unused prebuilt releases
+    # After the lock job, so this run's lock branch is seen; skipped when a block or the lock failed.
+    needs: [block, lock]
+    if: success() && (github.event_name != 'workflow_dispatch' || github.actor == github.repository_owner)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    # Runs of main and dev may overlap; two cleanups must not delete the same release.
+    concurrency:
+      group: orbisdesk-prebuilt-cleanup
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - name: Delete the old blocks that no lock in use names
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/ci/prebuilt.py cleanup --delete

@@ -19,6 +19,9 @@ Wine's own commits after its device memory had been freed.
 
 The device structure, its fence page and its address windows stay: W103's GPU time records keep the pointer.
 
+Later, patch-crema-shared-device.py gives every winsys the same Crema device, and patch-crema-shared-programs.py makes
+the rule above one per winsys: "has no queues" is then about the program, not the device.
+
 Run by tools/vk-h0/build-mesa.sh (VARIANT=wine) after patch-crema-traces.py, on a fresh copy of ac_ps4_drm.c.
 """
 import argparse, pathlib

@@ -116,6 +116,8 @@ On 04.31, opening GTA San Andreas (32-bit, DXVK) restarted the whole console twi
 
 A later improvement would be one 32-bit window per process, shared by every device. That would make hits independent of the order devices are opened. It is a change to Crema's address windows and is not part of this fix.
 
+**Later change.** Crema now has [one shared device per process](../tools/vk-h0/patch-crema-shared-device.py), so every device has the same window and the same `address32_hi`. The value can still differ between runs of the console process, so it stays in the UUID.
+
 ## 04.33: the 32-bit Vulkan call batching never ran in explorer's world
 
 The 04.30 profile, recomputed with the console's TSC rate (1.594 GHz), puts numbers on the three stages of Alan Wake's frame in gameplay:

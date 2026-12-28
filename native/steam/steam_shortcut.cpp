@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // S5's game shortcuts (steam_shortcut.h).
 #include "steam_shortcut.h"
+#include "steam_known_games.h"
 #include "steam_storage.h"
 
 #include <errno.h>
@@ -168,6 +169,20 @@ std::string ShortcutBytes(const std::string& target, const std::string& descript
   PutString(out, icon.empty() ? target : icon);  // icon 0 of the program, or of the one given
   Put32(out, 0);           // terminal extra-data block
   return out;
+}
+
+// The app of a game's folder (.../steam-games/<app>, or its storage's <app> folder); 0 when the name isn't a number
+static std::uint32_t RootApp(const std::string& root) {
+  std::string name = root;
+  while (!name.empty() && name.back() == '/') name.pop_back();
+  name = name.substr(name.rfind('/') == std::string::npos ? 0 : name.rfind('/') + 1);
+  if (name.empty() || name.size() > 10) return 0;
+  std::uint64_t app = 0;
+  for (char c : name) {
+    if (c < '0' || c > '9') return 0;
+    app = app * 10 + static_cast<std::uint64_t>(c - '0');
+  }
+  return app > 0xffffffffu ? 0 : static_cast<std::uint32_t>(app);
 }
 
 std::string SourceLanguageArguments(const std::string& root, const Launch& launch, const std::string& language) {
@@ -369,6 +384,10 @@ LaunchEntry ChooseLaunchEntry(const std::vector<Launch>& launches, const std::ve
     entry.image = target;
     entry.directory = folder;
     entry.arguments = launch.arguments;
+    // a game listed in steam_known_games.h: its arguments, when Steam's entry doesn't have them
+    if (const char* known = KnownArgumentsFor(RootApp(root)))
+      if ((" " + entry.arguments + " ").find(std::string(" ") + known + " ") == std::string::npos)
+        entry.arguments += (entry.arguments.empty() ? "" : " ") + std::string(known);
     entry.language_arguments = SourceLanguageArguments(root, launch, language);
     if (!entry.language_arguments.empty())
       entry.arguments += (entry.arguments.empty() ? "" : " ") + entry.language_arguments;
@@ -377,6 +396,78 @@ LaunchEntry ChooseLaunchEntry(const std::vector<Launch>& launches, const std::ve
   }
   if (entry.skipped.empty()) entry.skipped = steamstub ? "steamstub" : "no usable launch entry";
   return entry;
+}
+
+std::string StoreArguments(std::uint32_t app) { return "--store " + std::to_string(app); }
+
+namespace {
+constexpr char kStartPrograms[] = "/drive_c/ProgramData/Microsoft/Windows/Start Menu/Programs";
+// a Start menu folder name: no path separator or reserved character
+std::string StoreFolder(const std::string& folder) {
+  std::string out;
+  for (const unsigned char c : folder)
+    out += (c < 0x20 || c == 0x7f || std::string("\\/:*?\"<>|.").find(static_cast<char>(c)) != std::string::npos)
+               ? ' '
+               : static_cast<char>(c);
+  return out.empty() ? "Games" : out;
+}
+}  // namespace
+
+ShortcutResult WriteStoreShortcuts(std::uint32_t app, const std::string& name, const std::string& folder,
+                                   const std::string& icon) {
+  ShortcutResult shortcut;
+  const std::string prefix = kPrefix;
+  shortcut.prefix = PathExists(prefix + "/drive_c");
+  if (!shortcut.prefix) {
+    shortcut.skipped = "no OrbisDesk prefix";
+    return shortcut;
+  }
+  shortcut.launcher = true;
+  const std::string file = FileName(name, app) + ".lnk";
+  const std::string bytes = ShortcutBytes(kLauncherImage, name, StoreArguments(app), kLauncherFolder, icon);
+  if (Write(prefix + kDesktop + "/" + file, bytes)) shortcut.desktop = file;
+  else shortcut.failed = true;
+  if (Write(prefix + kStartPrograms + "/" + StoreFolder(folder) + "/" + file, bytes)) shortcut.start = file;
+  else shortcut.failed = true;
+  if (shortcut.desktop.empty() && shortcut.start.empty()) shortcut.skipped = "write failed errno=" + std::to_string(errno);
+  return shortcut;
+}
+
+ShortcutRemoval RemoveStoreShortcuts(std::uint32_t app, const std::string& name, const std::string& folder) {
+  ShortcutRemoval removal;
+  const std::string prefix = kPrefix;
+  removal.prefix = PathExists(prefix + "/drive_c");
+  const std::string file = FileName(name, app) + ".lnk";
+  std::string store;
+  PutString(store, StoreArguments(app));
+  store.erase(0, 2);  // without the count: the units alone
+  const auto remove = [&](const std::string& path) -> std::string {
+    const int fd = open(path.c_str(), O_RDONLY);
+    if (fd < 0) {
+      if (errno == ENOENT) return "absent";
+      if (!removal.error) removal.error = errno;
+      return "unreadable";
+    }
+    std::string bytes;
+    char buffer[4096];
+    ssize_t got;
+    while (bytes.size() < (1u << 20) && (got = read(fd, buffer, sizeof(buffer))) > 0) bytes.append(buffer, static_cast<std::size_t>(got));
+    close(fd);
+    // steam-open with this game's --store and nothing after it (--store 12 is not --store 123)
+    const std::size_t at = bytes.find(store);
+    const bool longer = at != std::string::npos && at + store.size() + 1 < bytes.size() &&
+                        bytes[at + store.size()] >= '0' && bytes[at + store.size()] <= '9' && bytes[at + store.size() + 1] == 0;
+    if (bytes.find(std::string(kLauncherImage) + '\0') == std::string::npos || at == std::string::npos || longer)
+      return "not_ours";
+    if (unlink(path.c_str())) {
+      if (!removal.error) removal.error = errno;
+      return "failed";
+    }
+    return "removed";
+  };
+  removal.desktop = remove(prefix + kDesktop + "/" + file);
+  removal.start = remove(prefix + kStartPrograms + "/" + StoreFolder(folder) + "/" + file);
+  return removal;
 }
 
 ShortcutRemoval RemoveGameShortcuts(std::uint32_t app, const std::string& name) {

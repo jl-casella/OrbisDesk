@@ -9,13 +9,22 @@
 // details come from the Web API's public ISteamRemoteStorage/GetPublishedFileDetails (no key). Each file_url is the layout itself, a text KeyValues file. The first of the top
 // kLayoutCandidates that gives keyboard keys (steam_input_padmap.h, the overlay's converter) is saved as
 // C:\orbis\steam-layouts\<exe name, lower case>.vdf; a layout made of gamepad bindings only gives none. A game with
-// no such layout gets <exe>.none and is asked again after kLayoutRetryDays.
+// no such layout gets <exe>.none and is asked again after kLayoutRetryDays. Issue 386: a shared launcher's (DOSBox.exe)
+// files are its install's, <exe>@<install> (native/hw_install_key.h); an install without its own app or layout reads
+// the launcher's, and KEY MAPPING's STEAM APP can clear the one it shows.
+// A game that reads the pad as XInput itself (native/hw_pad.c marks its EXE <exe>.xinput there after half a
+// minute of game mode) is never asked for one: a layout's keys and mouse would only take its own controller
+// support away (Titan Quest, 06.57).
 #include "steam_input_padmap.h"
 // steam/backend/json.h: included by steam_client.cpp at its top (this file is inside its namespace)
 
 namespace {
 
-constexpr char kLayoutDir[] = "/data/wine-prefix/drive_c/orbis/steam-layouts";
+#ifndef STEAM_LAYOUT_DIR  // a host test points it elsewhere
+#define STEAM_LAYOUT_DIR "/data/wine-prefix/drive_c/orbis/steam-layouts"
+#endif
+constexpr char kLayoutDir[] = STEAM_LAYOUT_DIR;
+constexpr std::uint32_t kLayoutAppClear = 0xffffffffu;  // OverlayLayoutApp's `set`: clear it
 constexpr std::uint32_t kControllerConfigsApp = 241100;
 constexpr std::uint32_t kMatchingControllerBindings = 15;  // k_PFI_MatchingFileType_ControllerBindings
 constexpr int kLayoutCandidates = 5;
@@ -32,9 +41,16 @@ struct LayoutFile {
 };
 
 std::string LayoutName(const std::string& exe_windows) {
-  std::string base = orbisdesk::WindowsBasename(exe_windows);
+  char key[HW_INSTALL_KEY_MAX];
+  hw_install_key(exe_windows.c_str(), key, sizeof(key));
+  std::string base = key;
   for (auto& c : base) c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
   return base;
+}
+// Issue 386: the launcher's own name for an install's ("dosbox.exe@gog-1207658730" -> "dosbox.exe"); "" for others
+std::string LayoutShared(const std::string& name) {
+  char shared[HW_INSTALL_KEY_MAX];
+  return hw_install_shared_of(name.c_str(), shared, sizeof(shared)) ? std::string(shared) : std::string();
 }
 
 // Printable ASCII only, for a log line (titles are written by Steam users)
@@ -128,10 +144,29 @@ std::string LayoutPath(const std::string& name, const char* suffix) { return std
 
 }  // namespace
 
-// Whether Play should look for the program's layout: none saved, none beside the EXE, none missed lately.
+// Whether the program reads the pad as XInput itself (native/hw_pad.c xinput_game_mark)
+// The program's XInput mark: its EXE's, also for an install of a shared launcher (reading XInput is the program's,
+// whichever game it runs). "odxinput 1": hw_pad.c found it reading XInput. "odxinput 0 user": KEY MAPPING's STEAM APP
+// was set for it, so its layouts are wanted after all; hw_pad.c never writes over an existing mark.
+std::string LayoutXinputPath(const std::string& name) {
+  const std::string shared = LayoutShared(name);
+  return LayoutPath(shared.empty() ? name : shared, ".xinput");
+}
+bool LayoutXinputGame(const std::string& name) {
+  std::string text;
+  int error = 0;
+  return ReadAll(LayoutXinputPath(name), &text, &error) && text.rfind("odxinput 1", 0) == 0;
+}
+
+// Whether Play should look for the program's layout: not an XInput game, none saved, none beside the EXE, none missed
+// lately.
 bool SteamLayoutWanted(const std::string& exe_windows) {
   const std::string name = LayoutName(exe_windows);
   if (name.empty()) return false;
+  if (LayoutXinputGame(name)) {
+    note("PWSTEAM layout skip exe=%s reason=xinput-game", name.c_str());
+    return false;
+  }
   const std::string folder = orbisdesk::WindowsToUnix(orbisdesk::WindowsFolder(exe_windows));
   return !orbisdesk::PathExists(LayoutPath(name, ".vdf")) &&
          (folder.empty() || !orbisdesk::PathExists(folder + "/steam_input.vdf")) &&
@@ -144,11 +179,15 @@ std::uint32_t StoreAppByName(const std::string& ca, const std::string& name, con
 bool GuardedNetworkStart(int* signal_caught);
 
 // <exe>.app beside the layout: "<app id> <play|search|user>", the app its layout was asked for. "user": KEY MAPPING's
-// STEAM APP (L1), which Play then asks for instead of the game's own or the one its name found.
+// STEAM APP (L1), which Play then asks for instead of the game's own or the one its name found. Issue 386: an install
+// without one reads its launcher's.
 std::uint32_t LayoutApp(const std::string& name, std::string* source) {
   std::string text;
   int error = 0;
-  if (!ReadAll(LayoutPath(name, ".app"), &text, &error)) return 0;
+  if (!ReadAll(LayoutPath(name, ".app"), &text, &error)) {
+    const std::string shared = LayoutShared(name);
+    return shared.empty() ? 0 : LayoutApp(shared, source);
+  }
   char kind[16] = "";
   unsigned long app = 0;
   if (sscanf(text.c_str(), "%lu %15s", &app, kind) < 1 || app == 0 || app > 0x7fffffffUL) return 0;
@@ -291,6 +330,10 @@ int OverlayLayoutFetch(const std::string& exe_windows, char* message, std::size_
   if (!one.owns_lock()) return say(-1, "busy");
   const std::string name = LayoutName(exe_windows);
   if (name.empty()) return say(-1, "no-program");
+  if (LayoutXinputGame(name)) {
+    note("PWSTEAM layout overlay exe=%s saved=0 reason=xinput-game", name.c_str());
+    return say(0, "xinput");
+  }
   if (orbisdesk::PathExists(LayoutPath(name, ".vdf"))) return say(1, "saved");
   const auto started = std::chrono::steady_clock::now();
   std::string ca;
@@ -346,10 +389,22 @@ int OverlayLayoutFetch(const std::string& exe_windows, char* message, std::size_
 }
 
 // KEY MAPPING's STEAM APP: the program's app (0: none known); with `set` nonzero, that app as the user's, its saved
-// layout and missing mark dropped so the next fetch asks for it.
+// layout and missing mark dropped so the next fetch asks for it. Issue 386: `set` kLayoutAppClear removes the app
+// shown, with its layout and mark: the install's own, else its launcher's. The Steam client wrote these files (0644,
+// which the console's FTP server cannot remove); Play then asks for the game's own app, or the one its name finds.
 std::uint32_t OverlayLayoutApp(const std::string& exe_windows, std::uint32_t set) {
   const std::string name = LayoutName(exe_windows);
   if (name.empty()) return 0;
+  if (set == kLayoutAppClear) {
+    const std::lock_guard<std::mutex> one(layout_fetch_lock);
+    const std::string shared = LayoutShared(name);
+    const std::string owner = orbisdesk::PathExists(LayoutPath(name, ".app")) || shared.empty() ? name : shared;
+    const std::uint32_t before = LayoutApp(owner, nullptr);
+    int removed = 0;
+    for (const char* suffix : {".app", ".vdf", ".none"}) removed += unlink(LayoutPath(owner, suffix).c_str()) == 0;
+    note("PWSTEAM layout app cleared exe=%s file=%s before=%u removed=%d", name.c_str(), owner.c_str(), before, removed);
+    return LayoutApp(name, nullptr);
+  }
   if (set) {
     const std::lock_guard<std::mutex> one(layout_fetch_lock);
     std::string source;
@@ -357,7 +412,11 @@ std::uint32_t OverlayLayoutApp(const std::string& exe_windows, std::uint32_t set
     if (!SaveLayoutApp(name, set, "user")) return before;
     if (before != set) unlink(LayoutPath(name, ".vdf").c_str());
     unlink(LayoutPath(name, ".none").c_str());
-    note("PWSTEAM layout app exe=%s app=%u before=%u", name.c_str(), set, before);
+    // An app chosen for a game marked as reading XInput: the user wants its layouts (Prince of Persia polls XInput but
+    // plays better with keys). The mark stays, turned off, so the pad doesn't write it again; the console's FTP server
+    // can't remove it.
+    const bool unmarked = LayoutXinputGame(name) && WriteText(LayoutXinputPath(name), "odxinput 0 user\n", 0644);
+    note("PWSTEAM layout app exe=%s app=%u before=%u xinput_unmarked=%d", name.c_str(), set, before, unmarked);
   }
   return LayoutApp(name, nullptr);
 }

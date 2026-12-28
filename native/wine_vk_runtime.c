@@ -37,6 +37,8 @@ pw_vk_function pw_vk_get_instance_proc_addr( void *instance, const char *name )
 /* the kernel clock in microseconds: clock_gettime here is the kernel's, with FreeBSD clock
  * ids that the SDK headers do not use */
 extern uint64_t sceKernelGetProcessTime( void );
+int pw_vk_pthread_once(pthread_once_t *,void (*)(void));
+#include "pw_perf_experiments.inc.c"
 
 int pw_perf_level;
 int pw_vk_perf_enabled(void) {return pw_perf_on();}
@@ -127,6 +129,8 @@ void pw_perf_thread_report(unsigned wine_tid)
 #define RUSAGE_THREAD 1
 #endif
     if (!pw_perf_on()) return;
+    extern void pw_sync_pe_report(unsigned);
+    pw_sync_pe_report(wine_tid);
     pw_wine_thread_alert_report(wine_tid);
     if(pw_optrace_report)pw_optrace_report(wine_tid);
     if (getrusage(RUSAGE_THREAD,&usage)) {
@@ -212,6 +216,7 @@ static void presented( const void *swapchain, const void *pixels, uint32_t pitch
     pthread_mutex_unlock( &frames_lock );
     if (fps_tenths) pw_wine_vk_fps( fps_tenths );
     pw_present_trace_mark(PW_PRESENT_PREPARE);
+    pw_exp_frame();
     if (pw_vk_present_hook) pw_vk_present_hook( swapchain, pixels, pitch, width, height, format, now );
     pw_present_trace_end(blit_wait_ns);
 }

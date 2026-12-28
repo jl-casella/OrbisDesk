@@ -55,6 +55,7 @@
 #include <mbedtls/x509_crt.h>
 #include <mbedtls/sha256.h>
 
+#include "../hw_install_key.h"  // issue 386: steam_layouts.inc.cpp names an install of a shared launcher
 #include "steam/backend/app_info.h"
 #include "steam/backend/auth_client.h"
 #include "steam/backend/cloud_sync.h"
@@ -80,6 +81,9 @@
 #include "steam_ui.h"
 #include "steam_valve_client.h"
 #include "steam_valve_host.h"
+#include "rockstar_support.h"
+#include "runtime/phone_relay.h"
+#include "runtime/publisher_stage.h"
 
 #if defined(STEAM_UI_HOSTED)
 // Inside OrbisDesk's title: the same data as the standalone title (session, library, games), the CA
@@ -91,6 +95,12 @@
 #define DATA_DIR "/data/orbisdesk/steam"
 #define LIBRARY_FILE "/data/orbisdesk/steam-library.txt"
 #define GAMES_DIR "/data/orbisdesk/steam-games"
+// The Epic Games Store (native/epic): only inside OrbisDesk, where its games can be added to the library
+#define EPIC_STORE 1
+#define EPIC_DIR "/data/orbisdesk/epic"
+// GOG (native/gog): the same, beside Epic
+#define GOG_STORE 1
+#define GOG_DIR "/data/orbisdesk/gog"
 #elif !defined(STEAM_HOST)
 #include <orbis/Sysmodule.h>
 #include <orbis/libkernel.h>
@@ -102,6 +112,14 @@
 #define LIBRARY_FILE "/data/orbisdesk/steam-library.txt"
 #define GAMES_DIR "/data/orbisdesk/steam-games"
 #else
+#ifdef ORBISDESK_EPIC  // host checks of the Epic glue
+#define EPIC_STORE 1
+#define EPIC_DIR "epic-data"
+#endif
+#ifdef ORBISDESK_GOG  // host checks of the GOG glue
+#define GOG_STORE 1
+#define GOG_DIR "gog-data"
+#endif
 #define STEAM_LOG "steam-client.txt"
 #define STEAM_LOG_PREVIOUS "steam-client.prev.txt"
 #define CA_BUNDLE "cacert.pem"
@@ -113,6 +131,21 @@
 #define CLIENT_VERSION "hosted"
 #else
 #define CLIENT_VERSION "S4"
+#endif
+#ifdef EPIC_STORE
+#include "epic_account.h"
+#include "epic_install.h"
+#include "epic_launch.h"
+#include "epic_details.h"
+#include "platform/secret.h"
+#endif
+#ifdef GOG_STORE
+#include "gog_account.h"
+#include "gog_details.h"
+#include "gog_install.h"
+#include "gog_redist.h"
+#include "gog_signin.h"
+#include "platform/secret.h"
 #endif
 
 namespace steam = playden::steam;
@@ -364,7 +397,8 @@ std::optional<playden::StoredSession> Restore(Context& context, const orbisdesk:
   Secret(saved.refresh_token);
   Secret(saved.access_token);
   for (;;) {
-    steam_ui_show("STEAM\nRESTORING THE SAVED SESSION...", nullptr);
+    // ORBISDESK above: the client also opens for Epic and GOG games (2026-12-17)
+    steam_ui_show("ORBISDESK\nRESTORING THE SAVED LAUNCHERS SESSIONS...", nullptr);
     const std::atomic<bool> cancel{false};
     auto restored = context.auth->Restore(saved, cancel);
     note("PWSTEAM session restore error=%s", AuthErrorName(restored.error));
@@ -581,6 +615,15 @@ struct Game {
   bool family_shared = false;
   bool non_steam = false;            // added from the console (steam_nonsteam.h): `ns` holds it
   orbisdesk::NonSteamGame ns;
+  // An Epic Games Store game (native/epic, epic_ui.inc.cpp): listed under Epic Games, not installable yet. `app` is
+  // EpicAppId(epic_id), outside Steam's IDs and the non-Steam ones.
+  bool epic = false;
+  std::string epic_id;     // the catalog item ID
+  std::string epic_cover;  // its portrait art on an Epic image host, or empty
+  // A GOG game (native/gog, gog_ui.inc.cpp): listed under GOG. `app` is GogAppId(gog_id), beside Epic's range.
+  bool gog = false;
+  std::uint64_t gog_id = 0;  // the product ID
+  std::string gog_cover;     // its portrait art on GOG's image host, or empty
 };
 
 struct Library {
@@ -1575,7 +1618,7 @@ bool GuardedNetworkStart(int* signal_caught) {
 int Run() {
   // the screen first, so every later step can say what it is doing
   if (steam_ui_open(note)) return kFail;
-  steam_ui_show("STEAM\nSTARTING...", nullptr);
+  steam_ui_show("ORBISDESK\nSTARTING...", nullptr);  // it also opens for Epic and GOG games and shortcuts
   if (!ClockCheck()) return StartFailed("THE CONSOLE CLOCK DOES NOT RUN AS EXPECTED.");
   Context context;
   context.data = DATA_DIR;
@@ -1849,8 +1892,9 @@ extern "C" int pw_steam_layout_fetch(const char* exe_windows, char* message, siz
   if (!exe_windows || !message || !size) return -1;
   return OverlayLayoutFetch(exe_windows, message, size);
 }
+// `set` 0xffffffff (issue 386): clear it
 extern "C" unsigned pw_steam_layout_app(const char* exe_windows, unsigned set) {
-  return exe_windows ? OverlayLayoutApp(exe_windows, set & 0x7fffffffu) : 0;
+  return exe_windows ? OverlayLayoutApp(exe_windows, set == kLayoutAppClear ? set : set & 0x7fffffffu) : 0;
 }
 
 // 05.84: a launch mode the overlay's STEAM tab kept for a Steam game started from its tile or shortcut
@@ -1879,7 +1923,7 @@ extern "C" int pw_hw_steam_apply_pending(unsigned long app) {
 // whatever it was behind. "accepted", then the answer in kOnlineReply; "busy" while another request waits.
 extern "C" const char* pw_hw_steam_online(const char* request) {
   unsigned long app = 0, token = 0;
-  if (!request || sscanf(request, "%lu %lu", &app, &token) != 2 || !app || app >= 0x80000000ul || !token ||
+  if (!request || sscanf(request, "%lu %lu", &app, &token) != 2 || !app || app > 0xfffffffful || !token ||
       token > 0xfffffffful)
     return "error request";
   std::lock_guard<std::mutex> hold(online_lock);

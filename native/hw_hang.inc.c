@@ -95,6 +95,12 @@ static void hang_report(const char *reason,uint64_t stalled_us,unsigned char *be
              (unsigned long long)hang_flips,hang_flip_tid,(unsigned long long)hang_loops,hang_input_tid,
              hang_input_us?(now_us-hang_input_us)/1e6:-1.0);
     if(fd>=0) hang_write(fd,line);
+    /* issue 416: where the input threads are (native/hw_pad.c) */
+    extern void pw_hw_pad_input_steps(char *text,size_t size);
+    char steps[160];pw_hw_pad_input_steps(steps,sizeof(steps));
+    snprintf(line,sizeof(line),"%s\n",steps);
+    if(fd>=0) hang_write(fd,line);
+    note(HW_BUILD " PWHANG %s\n",steps);
     int threads=0;
     if(!now_ok || !layout->size) {
         snprintf(text,HANG_TEXT,"kernel records: read=%d size=%d (no thread list)\n",now_rc,

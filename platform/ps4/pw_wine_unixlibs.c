@@ -25,6 +25,9 @@ extern const void *pw_nsi_unix_call_funcs[],*pw_nsi_unix_call_wow64_funcs[];
 /* W180 (phase 9): crypt32's Unix side, without GnuTLS or a CA bundle (platform/ps4/pw_crypt32_unix.c,
  * tools/build-unixlibs-ps4.py); without it crypt32.dll, and every xul.dll through wintrust, failed */
 extern const void *pw_crypt32_unix_call_funcs[],*pw_crypt32_unix_call_wow64_funcs[];
+/* 07.21: Schannel's Unix side on Mbed TLS (platform/ps4/pw_schannel_mbedtls.c, tools/build-unixlibs-ps4.py); without it
+ * secur32 had "no schannel support" and HTTPS through WinHTTP, WinINet and Schannel failed in every program */
+extern const void *pw_secur32_unix_call_funcs[],*pw_secur32_unix_call_wow64_funcs[];
 /* MangoJuice: dwrite's Unix side on the boot ELF's FreeType (platform/ps4/pw_dwrite_unix.c,
  * tools/build-unixlibs-ps4.py); MSYS2's harfbuzz, and through it GTK, imports DWrite.dll */
 extern const void *pw_dwrite_unix_call_funcs[],*pw_dwrite_unix_call_wow64_funcs[];
@@ -118,6 +121,7 @@ int pw_wine_static_unixlib(const char *path,int wow,const void **funcs,PwUnixLib
         {"nsi.so",pw_nsi_unix_call_funcs,pw_nsi_unix_call_wow64_funcs,NULL},
         {"xinput1_3.so",pw_xinput_unix_call_funcs,pw_xinput_unix_call_wow64_funcs,NULL},
         {"crypt32.so",pw_crypt32_unix_call_funcs,pw_crypt32_unix_call_wow64_funcs,NULL},
+        {"secur32.so",pw_secur32_unix_call_funcs,pw_secur32_unix_call_wow64_funcs,NULL},
         {"dwrite.so",pw_dwrite_unix_call_funcs,pw_dwrite_unix_call_wow64_funcs,NULL},
         {"winspool.so",pw_winspool_unix_call_funcs,pw_winspool_unix_call_wow64_funcs,NULL},
         {"winedmo.so",pw_winedmo_unix_call_funcs,pw_winedmo_unix_call_wow64_funcs,NULL},

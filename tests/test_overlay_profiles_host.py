@@ -18,7 +18,7 @@ assert 'int rs_mouse=rstick_mouse || (input&PW_PAD_RSTICK_MOUSE);' in poll and '
 assert poll.index('pw_pad_game_view(&game,')<poll.index('pw_pad_hide_buttons(&game,profile_buttons);')<poll.index('pad_last=game;')
 assert 'for(unsigned i=0;profile_active && i<profile_count;i++) {' in poll and 'profile_active && !game_mode && i<profile_count' not in poll
 assert 'if(!rs_mouse) stick|=' in poll and '!mouse_off && !rs_mouse && abs(ry)>DEADZONE' in poll and 'rstick_mouse &&' not in poll
-assert pad.count('pw_pad_remap(')==1
+assert poll.count('pw_pad_remap(')==1  # Big Picture also remaps its own pad read in current dev.
 code=r'''
 #include <assert.h>
 #define CONFIG_FILE "overlay.ini"
@@ -31,6 +31,7 @@ static int fail_rename;
 static int test_rename(const char *a,const char *b){if(fail_rename){errno=EACCES;return -1;}return rename(a,b);}
 #define rename test_rename
 #include "OVERLAY_SOURCE"
+void pw_cpu_profile_set_active(const struct pw_cpu_profile *p){(void)p;}
 static int key_events,reloads;
 int pw_trace_level=0;
 uint64_t sceKernelGetProcessTime(void){return 1000000;}
