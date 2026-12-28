@@ -1,5 +1,5 @@
 From: plastikman <1246023+plastikman@users.noreply.github.com>
-Subject: [PATCH] mfreadwrite: synthesize missing decoded sample timestamps
+Subject: [PATCH] mfreadwrite, mf: synthesize missing decoded sample timestamps; 2D buffers for video
 
 Some transforms return decoded samples without carrying the input timestamp
 forward. The source reader queues those samples without a sample-time attribute,
@@ -9,6 +9,12 @@ negotiated frame rate, and missing audio timestamps from the sample duration or
 the negotiated PCM sample rate and block alignment. A stream without timestamp
 history (after a seek) resumes at the seek position. A sample's own zero or
 negative duration is replaced by the computed one.
+
+Video frames also get a 2D buffer (MFCreateMediaBufferFromMediaType), as Windows' transforms give them,
+in the source reader and in the media session: Unity's WindowsVideoMedia and Unreal's WmfMedia ask each
+decoded frame for IMF2DBuffer2, and a flat aligned memory buffer answered E_NOINTERFACE (Hollow Knight's
+stag ride and Deep Rock Galactic's intro played black). Audio, and a video type without a known stride,
+keep the flat buffer; so does a 2D buffer smaller than the transform's cbSize.
 
 --- a/dlls/mfreadwrite/reader.c
 +++ b/dlls/mfreadwrite/reader.c
@@ -131,7 +137,63 @@ negative duration is replaced by the computed one.
  
      return source_reader_queue_response(reader, stream, S_OK, flags, timestamp, sample);
  }
-@@ -1811,6 +1904,8 @@
+@@ -680,7 +773,36 @@
+     return source_reader_release(reader);
+ }
+ 
+-static HRESULT source_reader_allocate_stream_sample(MFT_OUTPUT_STREAM_INFO *info, IMFSample **out)
++/* OrbisDesk: a video frame gets a 2D buffer (IMF2DBuffer/IMF2DBuffer2), as Windows' decoders and video
++ * processor give it. Unity's WindowsVideoMedia and Unreal's WmfMedia ask every decoded frame for
++ * IMF2DBuffer2; a flat memory buffer answered E_NOINTERFACE and the clip played black (Hollow Knight's stag
++ * ride, Deep Rock Galactic's intro). Audio, and a video type without a known stride, keep the flat buffer. */
++static HRESULT source_reader_create_output_buffer(IMFTransform *transform, MFT_OUTPUT_STREAM_INFO *info,
++        IMFMediaBuffer **buffer)
++{
++    IMFMediaType *media_type;
++    GUID major;
++    HRESULT hr = E_FAIL;
++
++    if (transform && SUCCEEDED(IMFTransform_GetOutputCurrentType(transform, 0, &media_type)))
++    {
++        if (SUCCEEDED(IMFMediaType_GetMajorType(media_type, &major)) && IsEqualGUID(&major, &MFMediaType_Video))
++            hr = MFCreateMediaBufferFromMediaType(media_type, 0, info->cbSize, info->cbAlignment, buffer);
++        IMFMediaType_Release(media_type);
++        if (SUCCEEDED(hr))
++        {
++            DWORD length = 0;
++            if (SUCCEEDED(IMFMediaBuffer_GetMaxLength(*buffer, &length)) && length >= info->cbSize)
++                return hr;
++            IMFMediaBuffer_Release(*buffer);
++            *buffer = NULL;
++        }
++    }
++    return MFCreateAlignedMemoryBuffer(info->cbSize, info->cbAlignment, buffer);
++}
++
++static HRESULT source_reader_allocate_stream_sample(IMFTransform *transform, MFT_OUTPUT_STREAM_INFO *info,
++        IMFSample **out)
+ {
+     IMFMediaBuffer *buffer;
+     IMFSample *sample;
+@@ -689,7 +811,7 @@
+     *out = NULL;
+     if (FAILED(hr = MFCreateSample(&sample)))
+         return hr;
+-    if (SUCCEEDED(hr = MFCreateAlignedMemoryBuffer(info->cbSize, info->cbAlignment, &buffer)))
++    if (SUCCEEDED(hr = source_reader_create_output_buffer(transform, info, &buffer)))
+     {
+         if (SUCCEEDED(hr = IMFSample_AddBuffer(sample, buffer)))
+         {
+@@ -901,7 +1023,7 @@
+         IMFMediaType *media_type;
+ 
+         if (!(stream_info.dwFlags & (MFT_OUTPUT_STREAM_PROVIDES_SAMPLES | MFT_OUTPUT_STREAM_CAN_PROVIDE_SAMPLES))
+-                && FAILED(hr = source_reader_allocate_stream_sample(&stream_info, &out_buffer.pSample)))
++                && FAILED(hr = source_reader_allocate_stream_sample(entry->transform, &stream_info, &out_buffer.pSample)))
+             break;
+ 
+         if (SUCCEEDED(hr = IMFTransform_ProcessOutput(entry->transform, 0, 1, &out_buffer, &status)))
+@@ -1811,6 +1933,8 @@
          for (i = 0; i < reader->stream_count; ++i)
          {
              reader->streams[i].last_sample_ts = 0;
@@ -140,7 +202,7 @@ negative duration is replaced by the computed one.
          }
      }
  
-@@ -2417,9 +2512,16 @@
+@@ -2417,9 +2541,16 @@
  
      if (SUCCEEDED(hr))
      {
@@ -157,3 +219,38 @@ negative duration is replaced by the computed one.
          }
  
          if (reader->async_callback)
+--- a/dlls/mf/session.c
++++ b/dlls/mf/session.c
+@@ -3507,7 +3507,31 @@
+     {
+         buffer_size = max(stream_info->cbSize, transform->u.transform.outputs[output].min_buffer_size);
+ 
+-        hr = MFCreateAlignedMemoryBuffer(buffer_size, stream_info->cbAlignment, &buffer);
++        IMFMediaType *media_type;
++        GUID major;
++
++        /* OrbisDesk: a video frame gets a 2D buffer, as on Windows (mfreadwrite's
++         * source_reader_create_output_buffer); a flat buffer has no IMF2DBuffer2 for the sink to ask. */
++        hr = E_FAIL;
++        if (SUCCEEDED(IMFTransform_GetOutputCurrentType(transform->object.transform,
++                transform_node_get_stream_id(transform, TRUE, output), &media_type)))
++        {
++            if (SUCCEEDED(IMFMediaType_GetMajorType(media_type, &major)) && IsEqualGUID(&major, &MFMediaType_Video))
++                hr = MFCreateMediaBufferFromMediaType(media_type, 0, buffer_size, stream_info->cbAlignment, &buffer);
++            IMFMediaType_Release(media_type);
++            if (SUCCEEDED(hr))
++            {
++                DWORD length = 0;
++                if (FAILED(IMFMediaBuffer_GetMaxLength(buffer, &length)) || length < buffer_size)
++                {
++                    IMFMediaBuffer_Release(buffer);
++                    buffer = NULL;
++                    hr = E_FAIL;
++                }
++            }
++        }
++        if (FAILED(hr))
++            hr = MFCreateAlignedMemoryBuffer(buffer_size, stream_info->cbAlignment, &buffer);
+         if (SUCCEEDED(hr))
+             hr = MFCreateSample(sample);
+ 
