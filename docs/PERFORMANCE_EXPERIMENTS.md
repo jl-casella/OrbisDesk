@@ -21,7 +21,7 @@ wait_spin=1
 pipe_switch=0
 raster_8rb=0
 fast_qpc=0
-vk_batch_run=0
+vk_batch_run=1
 ```
 
 Each optimization accepts `0` or `1`. Omitted GPU controls inherit the defaults above. Explicit zero disables a control. Unknown or duplicate keys, invalid values, overlong lines and read errors reject the whole configuration and disable all of them. Empty lines and `#` comments are allowed. `run` accepts up to 48 ASCII letters, digits, underscores or hyphens.
@@ -35,10 +35,10 @@ Each optimization accepts `0` or `1`. Omitted GPU controls inherit the defaults 
 | `stream_updates` | Uses RADV upload allocation and GPU copies for small buffer updates. | Original allocation lifetime and synchronization remain; extra copying can cost performance. |
 | `upload_onion` | Uses coherent CPU-cached Onion for explicitly USWC GTT allocations up to 256 KiB. | VRAM, larger allocations and existing cached allocations retain their path. Benefit depends on workload. |
 | `wait_spin` | Spins with PAUSE for up to 20 microseconds before parking. | Preserves readiness and deadline checks; busy spinning can compete with other threads. |
-| `pipe_switch` (off by default) | A graphics pipeline switch binds and emits only the shaders that change, instead of all of them. | Never with tessellation, mesh, prologs or epilogs; descriptor sets and push constants stay only when both pipelines lay them out alike; the switch after secondary command buffers binds everything. Not measured on the console yet. |
+| `pipe_switch` (off by default) | A graphics pipeline switch binds and emits only the shaders that change, instead of all of them. | Never with tessellation, mesh, prologs or epilogs; descriptor sets and push constants stay only when both pipelines lay them out alike; the switch after secondary command buffers binds everything. GTA IV on a PS4 Pro showed no measurable gain. |
 | `raster_8rb` (off by default) | Uses all 8 render backends instead of 4 when RADV drives 2 shader engines: a base PS4, or a Pro with PS4 PRO MODE off. | No effect with PS4 PRO MODE on, which already uses 8. Only helps programs held back by pixel output. Not run on a base PS4; speed not measured. |
 | `fast_qpc` (off by default) | `QueryPerformanceCounter` of 64-bit programs reads the CPU's time stamp counter, without a system call. | Checked against Wine's clock about four times a second; a counter that disagrees is not used. Never returns a smaller value than before. 32-bit programs are unchanged. Not measured on the console yet. |
-| `vk_batch_run` (off by default) | The Vulkan calls of 32-bit programs that one thread made in a row move through the [call batch](../tools/wine_vk_batch_run.py) together: one search of the threads' rings, one copy and one framing check for all of them, instead of one of each per call. | The global order of calls, the wire format and the checks of every call before any of them runs do not change. 64-bit programs are unchanged. [Compared with the original code on the PC](../tests/test_vk_batch_run_host.py), several threads included. Not measured on the console yet. |
+| `vk_batch_run` | The Vulkan calls of 32-bit programs that one thread made in a row move through the [call batch](../tools/wine_vk_batch_run.py) together: one search of the threads' rings, one copy and one framing check for all of them, instead of one of each per call. | The global order of calls, the wire format and the checks of every call before any of them runs do not change. 64-bit programs are unchanged. [Compared with the original code on the PC](../tests/test_vk_batch_run_host.py), several threads included. On a PS4 Pro (12.50), one run of GTA IV with it off and one with it on, same build and route: 27.7 to 31.1 fps in the city, 30.5 to 25.4 ms per frame on the thread that limits it. |
 
 The asynchronous submit worker, shader-cache identity/window protection, descriptor policy, Neo controls and existing in-process synchronization remain. No draw, instruction, wait or fence is omitted. Runtime flags do not weaken graphics source/cache identity.
 

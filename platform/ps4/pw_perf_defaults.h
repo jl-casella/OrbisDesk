@@ -8,4 +8,5 @@
 #define PW_DEFAULT_PARALLEL_FLAGS 3u
 #define PW_DEFAULT_CS_FLAGS 7u
 #define PW_DEFAULT_PERF_TRACE 0
+#define PW_DEFAULT_VK_BATCH_RUN 1 /* 32-bit winevulkan, tools/wine_vk_batch_run.py */
 #endif

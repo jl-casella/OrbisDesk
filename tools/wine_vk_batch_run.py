@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: LGPL-2.1-or-later
-"""vk_batch_run=1: a thread's consecutive 32-bit Vulkan records move through the batch together.
+"""vk_batch_run (on by default): a thread's consecutive 32-bit Vulkan records move through the batch together.
 
 GTA IV on 07.90 (run-0016, 3,300 samples of the thread that limits its frame rate): 41% in the 32-bit winevulkan.dll,
 ~20,000 records a frame. For every record, collect() looked through every producer's ring from the first one again,
@@ -11,7 +11,7 @@ passes. With PW_VK_BATCH_RUN=1:
 - append writes a record that does not wrap straight into the ring instead of through three memcpy calls;
 - the Unix side's second pass does not repeat the framing validation the first pass just did (each record is still
   decoded with its bounds, and the semantic preflight still covers the whole batch before anything runs).
-Ticket order, the wire format, FULL/PENDING, the publishing/quiesce handshake and the original paths (0, the default)
+Ticket order, the wire format, FULL/PENDING, the publishing/quiesce handshake and the original paths (0)
 do not change. Applied after every other patch of these files (tools/build-winevulkan-batch.py)."""
 
 

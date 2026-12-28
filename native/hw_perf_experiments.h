@@ -47,7 +47,7 @@ static int hw_perf_line(struct hw_perf_reader *r,char *line,size_t capacity)
 static int hw_perf_experiments_parse_reader(struct hw_perf_reader *reader, struct hw_perf_experiments *out)
 {
     static const char *const names[]={"submit_batch","copy_coalesce","stream_updates","upload_onion","wait_spin","pipe_switch","raster_8rb","fast_qpc","trace","limit","fg","run","vk_batch_run"};
-    struct hw_perf_experiments c={PW_DEFAULT_GPU_FLAGS,1,PW_DEFAULT_PERF_TRACE,-1,-1,"product",0};
+    struct hw_perf_experiments c={PW_DEFAULT_GPU_FLAGS,1,PW_DEFAULT_PERF_TRACE,-1,-1,"product",PW_DEFAULT_VK_BATCH_RUN};
     unsigned seen=0;
     char line[256];
     int status;
@@ -94,7 +94,7 @@ static int hw_perf_experiments_parse(FILE *file,struct hw_perf_experiments *out)
 }
 static struct hw_perf_experiments hw_perf_experiments_load(void)
 {
-    struct hw_perf_experiments c={PW_DEFAULT_GPU_FLAGS,1,PW_DEFAULT_PERF_TRACE,-1,-1,"product",0};
+    struct hw_perf_experiments c={PW_DEFAULT_GPU_FLAGS,1,PW_DEFAULT_PERF_TRACE,-1,-1,"product",PW_DEFAULT_VK_BATCH_RUN};
 #ifdef __ORBIS__
     /* Root-title libc opens can fail for a file the kernel can read (same policy as trace.txt). */
     int fd=sceKernelOpen(HW_PERF_EXPERIMENTS_FILE,0,0);
