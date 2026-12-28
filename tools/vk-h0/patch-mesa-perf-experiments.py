@@ -208,7 +208,7 @@ def main():
     args = parser.parse_args()
     if args.proof:
         sha=lambda p:hashlib.sha256(p.read_bytes()).hexdigest()
-        inputs=('tools/vk-h0/patch-mesa-perf-experiments.py','platform/ps4/pw_perf_experiments.h')
+        inputs=('tools/vk-h0/patch-mesa-perf-experiments.py','tools/vk-h0/patch-mesa-pipeline-switch.py','tools/vk-h0/patch-mesa-raster-8rb.py','platform/ps4/pw_perf_experiments.h')
         libraries=('src/amd/common/libamd_common.a','src/amd/vulkan/libvulkan_radeon.a')
         for name in ('src/amd/common/ac_ps4_drm.c','src/amd/vulkan/meta/radv_meta_buffer.c','src/amd/vulkan/radv_cmd_buffer.c'):
             if MARK not in (args.source/name).read_text():raise SystemExit('Missing experiment patch in '+name)

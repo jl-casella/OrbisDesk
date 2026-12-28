@@ -252,6 +252,7 @@ Regenerar ambos idiomas: `python3 tools/build-doc-index.py`.
 - [RELEASE_LICENSES-es.md](RELEASE_LICENSES-es.md) — Licencias del release (alpha-1)
 - [RELEASE_TRACES-es.md](RELEASE_TRACES-es.md) — Trazas en release: un solo interruptor para el alpha-1
 - [RELEASE_UPDATES-es.md](RELEASE_UPDATES-es.md) — Actualizaciones de OrbisDesk
+- [ROCKSTAR_GAMES-es.md](ROCKSTAR_GAMES-es.md) — Configuración de Rockstar Games
 - [RUNTIME_SIZE-es.md](RUNTIME_SIZE-es.md) — Tamaño del runtime
 - [SCALING-es.md](SCALING-es.md) — Escalado (experimental)
 - [SEAMONKEY_DESCRIPTORS-es.md](SEAMONKEY_DESCRIPTORS-es.md) — SeaMonkey y los descriptores de archivo del título

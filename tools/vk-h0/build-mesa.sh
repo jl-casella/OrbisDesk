@@ -97,6 +97,10 @@ if [ "${VARIANT:-}" = wine ]; then
   # #354: in Neo mode on a PS4 Pro, 4 shader engines and the 4-SE draw fixes (docs/PS4_PRO_NEO.md)
   python3 ${ORBISDESK_ROOT}/tools/vk-h0/patch-crema-neo.py "$MESA"
   python3 ${ORBISDESK_ROOT}/tools/vk-h0/patch-mesa-perf-experiments.py "$MESA"
+  # a pipeline switch rebinds and emits only the shaders that change (perf-experiments.txt pipe_switch, off by default)
+  python3 ${ORBISDESK_ROOT}/tools/vk-h0/patch-mesa-pipeline-switch.py "$MESA"
+  # All 8 render backends with 2 shader engines, off by default (docs/PERFORMANCE_EXPERIMENTS.md)
+  python3 ${ORBISDESK_ROOT}/tools/vk-h0/patch-mesa-raster-8rb.py "$MESA"
   shader_cache="-Dshader-cache=enabled -Dshader-cache-max-size=256M"
 fi
 # alpha-4 (VF3 GFX7 textures): libc++ must not reach the SDK libc's 16-bit wmemchr/wmemcmp/wcslen behind std::find,

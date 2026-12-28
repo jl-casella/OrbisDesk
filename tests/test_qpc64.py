@@ -1,0 +1,114 @@
+#!/usr/bin/env python3
+"""platform/ps4/pw_qpc64.inc.c, the code the 64-bit ntdll.dll gets, with a simulated clock and with the host's TSC.
+
+Simulated: the setting, how often Wine's clock is asked, its value against Wine's, a TSC of another rate, one that jumps
+back, a thread that ended inside the calibration. Real: eight threads, no value smaller than one another thread had.
+"""
+import pathlib, subprocess, tempfile
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+CODE = r'''
+#define _GNU_SOURCE
+#include <assert.h>
+#include <pthread.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <wchar.h>
+typedef int BOOL, NTSTATUS, LONG; typedef long long LONGLONG; typedef unsigned long long ULONGLONG;
+typedef wchar_t WCHAR; typedef union { LONGLONG QuadPart; } LARGE_INTEGER;
+typedef struct { unsigned short Length, MaximumLength; WCHAR *Buffer; } UNICODE_STRING;
+#define TRUE 1
+#define FALSE 0
+struct peb { void *ProcessParameters; }; struct teb { struct peb *Peb; };
+static struct peb peb; static struct teb teb = { &peb };
+static struct teb *NtCurrentTeb(void) { return &teb; }
+static const WCHAR *setting;
+static void RtlInitUnicodeString( UNICODE_STRING *s, const WCHAR *w ) { s->Buffer = (WCHAR *)w; }
+static NTSTATUS RtlQueryEnvironmentVariable_U( void *env, UNICODE_STRING *name, UNICODE_STRING *value )
+{
+    (void)env; assert( !wcscmp( name->Buffer, L"PW_FAST_QPC_HZ" ) );
+    if (!setting) return -1;
+    if (wcslen( setting ) * sizeof(WCHAR) > value->MaximumLength) return -2;
+    value->Length = wcslen( setting ) * sizeof(WCHAR); memcpy( value->Buffer, setting, value->Length );
+    return 0;
+}
+static int simulated = 1; static ULONGLONG sim_tsc, sim_clock; static int asked;
+static ULONGLONG real_tsc(void) { unsigned lo, hi; __asm__ volatile( "lfence; rdtsc; lfence" : "=a"(lo), "=d"(hi) :: "memory" ); return (ULONGLONG)hi << 32 | lo; }
+static ULONGLONG real_clock(void) { struct timespec t; clock_gettime( CLOCK_MONOTONIC, &t ); return t.tv_sec * 10000000ull + t.tv_nsec / 100; }
+#define PW_QPC64_TSC() (simulated ? sim_tsc : real_tsc())
+static NTSTATUS NtQueryPerformanceCounter( LARGE_INTEGER *c, void *f )
+{ (void)f; __atomic_add_fetch( &asked, 1, __ATOMIC_RELAXED ); c->QuadPart = simulated ? sim_clock : real_clock(); return 0; }
+#include "pw_qpc64.inc.c"
+
+static void reset( const WCHAR *value )
+{
+    setting = value; pw_qpc64_state = pw_qpc64_seq = pw_qpc64_good = 0; pw_qpc64_hz = pw_qpc64_tsc = pw_qpc64_clock = 0;
+    pw_qpc64_last = 0; asked = 0; sim_tsc = 5000000000ull; sim_clock = 70000000;
+}
+static LONGLONG ask(void) { LARGE_INTEGER c; assert( pw_qpc64( &c ) ); return c.QuadPart; }
+static void run( unsigned ms, unsigned tsc_per_ms )  /* a call each ms, never back, near Wine's clock */
+{
+    LONGLONG last = pw_qpc64_last;
+    while (ms--)
+    {
+        LONGLONG now;
+        sim_tsc += tsc_per_ms; sim_clock += 10000; now = ask();
+        assert( now >= last ); assert( llabs( now - (LONGLONG)sim_clock ) <= 1000 ); last = now;
+    }
+}
+static LONGLONG shared; static int bad;
+static void *reader( void *arg )
+{
+    int i; (void)arg;
+    for (i = 0; i < 1500000; i++)
+    {
+        LONGLONG before = __atomic_load_n( &shared, __ATOMIC_ACQUIRE ), now = ask();
+        if (now < before) __atomic_add_fetch( &bad, 1, __ATOMIC_RELAXED );
+        while (now > before && !__atomic_compare_exchange_n( &shared, &before, now, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE )) {}
+    }
+    return NULL;
+}
+int main(void)
+{
+    static const WCHAR *const off[] = { NULL, L"", L"0", L"1", L"16000000x0", L"99999999999" };
+    LARGE_INTEGER c; pthread_t t[8]; WCHAR hz[24]; ULONGLONG t0, c0, rate; LONGLONG value; int i, n;
+
+    reset( L"1600000000" ); assert( !pw_qpc64( &c ) && !pw_qpc64_state );  /* no process parameters yet */
+    peb.ProcessParameters = &peb;
+    for (i = 0; i < 6; i++) { reset( off[i] ); assert( !pw_qpc64( &c ) && pw_qpc64_state == 1 && !asked ); }
+
+    reset( L"1600000000" ); run( 1000, 1600000 ); n = asked; run( 10000, 1600000 );
+    assert( asked - n >= 35 && asked - n <= 45 );            /* 10,000 calls in 10 s: about 4 a second */
+    n = asked; run( 20, 1600000 ); assert( asked - n <= 1 );
+    sim_clock += 300000000; sim_tsc += 48000000000ull; run( 1000, 1600000 );           /* 30 s without a call */
+    sim_tsc = 1000; run( 1000, 1600000 ); assert( pw_qpc64_good );                    /* the TSC starts again */
+
+    reset( L"1600000000" ); run( 5000, 1700000 ); assert( asked == 5000 && !pw_qpc64_good );  /* another rate */
+
+    reset( L"1600000000" ); run( 1000, 1600000 ); pw_qpc64_seq++; n = asked;          /* ended while calibrating */
+    run( 1000, 1600000 ); assert( asked - n == 1000 );
+
+    simulated = 0; t0 = real_tsc(); c0 = real_clock();
+    nanosleep( &(struct timespec){ 1, 0 }, NULL );
+    rate = (real_tsc() - t0) * 10000000ull / (real_clock() - c0);
+    swprintf( hz, 24, L"%llu", rate ); reset( hz );
+    ask(); nanosleep( &(struct timespec){ 0, 150000000 }, NULL ); ask();
+    for (i = 0; i < 8; i++) pthread_create( &t[i], NULL, reader, NULL );
+    for (i = 0; i < 8; i++) pthread_join( t[i], NULL );
+    value = ask();
+    printf( "tsc=%llu Hz, 12000000 calls in 8 threads, Wine's clock asked %d times, %d smaller, off by %lld (100 ns)\n",
+            rate, asked, bad, value - (LONGLONG)real_clock() );
+    assert( !bad && pw_qpc64_good && asked < 200000 );
+    puts( "PASS: off unless configured, close to Wine's clock, never back, falls back to it" );
+    return 0;
+}
+'''
+with tempfile.TemporaryDirectory() as folder:
+    source = pathlib.Path(folder, 'check.c'); program = source.with_suffix('')
+    source.write_text(CODE, encoding='utf-8')
+    subprocess.run(['cc', '-O2', '-Wall', '-Wextra', '-Werror', '-I' + str(ROOT / 'platform/ps4'), str(source), '-pthread',
+                    '-o', str(program)], check=True)
+    subprocess.run([str(program)], check=True, timeout=55)
