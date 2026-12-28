@@ -4,7 +4,7 @@
 #include <stdint.h>
 enum {PW_OP_READ,PW_OP_WAIT_ONE,PW_OP_WAIT_MANY,PW_OP_DELAY,PW_OP_YIELD,PW_OP_QPC,
       PW_OP_WAIT_ALERT,PW_OP_ALERT,PW_OP_SET_EVENT,PW_OP_RESET_EVENT,PW_OP_PEEK,PW_OP_MSG_WAIT,PW_OP_COUNT};
-struct pw_opstamp {uint64_t tsc;unsigned active,detail,count,timeout_kind;uint64_t handle,caller;int64_t timeout;};
+struct pw_opstamp {uint64_t tsc;unsigned active;};
 void pw_optrace_configure(uint64_t hz,int enabled);
 struct pw_opstamp pw_optrace_begin(void);
 void pw_optrace_end(struct pw_opstamp stamp,unsigned op,int32_t status,uint64_t requested);

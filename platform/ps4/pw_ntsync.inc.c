@@ -31,9 +31,10 @@
 #ifdef __ORBIS__
 #include "pw_cpu_diag.h"
 #define PW_CPU_DIAG(call) do {if(diag) call;} while(0)
-/* The CPU detail recorder lives in the operation trace object (pw_cpu_diag.inc.c, built by
- * tools/build-wine-optrace.py), which only the hardware link has. Links without it (link-wine-boot.py)
- * get these weak stand-ins: detail off, nothing recorded. The hardware link's strong definitions win. */
+/* The CPU detail recorder (pw_cpu_diag.inc.c) and the native PE fast sync (pw_pe_sync_native.inc.c) are
+ * not linked: #426's additions to the operation trace object (tools/build-wine-optrace.py) stop the
+ * Rockstar Social Club sign-in in GTA IV (error 17), so that object is built as before #426. These weak
+ * stand-ins keep the callers linking: detail off, nothing recorded, no PE fast-sync report. */
 __attribute__((weak)) int pw_cpu_diag_enabled(void) {return 0;}
 __attribute__((weak)) void pw_cpu_diag_lock_begin(void) {}
 __attribute__((weak)) void pw_cpu_diag_lock_masked(void) {}
@@ -41,6 +42,7 @@ __attribute__((weak)) void pw_cpu_diag_lock_waiting(void) {}
 __attribute__((weak)) void pw_cpu_diag_lock_acquired(void) {}
 __attribute__((weak)) void pw_cpu_diag_lock_releasing(void) {}
 __attribute__((weak)) void pw_cpu_diag_lock_done(void) {}
+__attribute__((weak)) void pw_sync_pe_report(unsigned tid) {(void)tid;}
 #else
 #define PW_CPU_DIAG(call) ((void)0)
 #endif
