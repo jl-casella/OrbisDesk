@@ -46,6 +46,10 @@ int main(void) {
  const char *bad[]={"submit_batch=2\n","run=../bad\n","trace=1\ntrace=0\n","limit=31\n","unknown=1\n","fg=display\n"};
  for(unsigned i=0;i<sizeof(bad)/sizeof(*bad);i++) {c.flags=123;f=fmemopen((void*)bad[i],strlen(bad[i]),"r");assert(!hw_perf_experiments_parse(f,&c));fclose(f);assert(c.flags==123);}
  for(unsigned mask=0;mask<256;mask++) {char text[256];snprintf(text,sizeof(text),"submit_batch=%u\ncopy_coalesce=%u\nstream_updates=%u\nupload_onion=%u\nwait_spin=%u\npipe_switch=%u\nraster_8rb=%u\nfast_qpc=%u\n",!!(mask&1),!!(mask&2),!!(mask&4),!!(mask&8),!!(mask&16),!!(mask&32),!!(mask&64),!!(mask&128));f=fmemopen(text,strlen(text),"r");assert(hw_perf_experiments_parse(f,&c));fclose(f);assert(c.flags==mask&&c.limit==-1&&c.fg==-1);}
+ /* not a graphics backend flag: apart from the mask, off unless asked for */
+ assert(!c.vk_batch_run);f=fmemopen("vk_batch_run=1\n",15,"r");assert(hw_perf_experiments_parse(f,&c));fclose(f);assert(c.vk_batch_run&&c.flags==31);
+ f=fmemopen("vk_batch_run=2\n",15,"r");assert(!hw_perf_experiments_parse(f,&c));fclose(f);
+ hw_perf_experiments_export(&c);assert(!strcmp(getenv("PW_VK_BATCH_RUN"),"1"));c.active=0;hw_perf_experiments_export(&c);assert(!strcmp(getenv("PW_VK_BATCH_RUN"),"0"));
  puts("PASS: all 256 configurations, defaults and transactional rejection");
 }
 '''
