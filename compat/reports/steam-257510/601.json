@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "game": "The Talos Principle",
+  "exe": "talos.exe",
+  "steam_app_id": 257510,
+  "source": "steam",
+  "bits": "64",
+  "status": "menus-only",
+  "orbisdesk": {
+    "version": "04.79",
+    "release": "BETA-3"
+  },
+  "console": {
+    "model": "ps4-pro",
+    "firmware": "9.00"
+  },
+  "execution_mode": "auto",
+  "steam": {
+    "launch_mode": "online"
+  },
+  "overlay": {
+    "fps_limit": "30",
+    "renderer": "default",
+    "controller": "generic",
+    "cursor": "game",
+    "key_mapping": "default",
+    "frame_gen": false,
+    "stretch": false,
+    "swap_sticks": false,
+    "swap_buttons": false,
+    "right_stick_mouse": false
+  },
+  "comment": "Steam version (app 257510, Bin\\x64\\Talos.exe, 64-bit only), online mode. Workarounds needed to reach the menu: (1) the default Vulkan renderer crashes in RADV (vkCreateGraphicsPipelines exception 0xc0000005), so add the argument +gfx_strAPI \"Direct3D11\", which runs it through DXVK; (2) skip the \"minimum system requirements\" warning. With both it reaches the menus, but then stops at a username and password prompt and can go no further. Tested on the console by the user.",
+  "date": "2026-12-29",
+  "source_issue": 601,
+  "exported": false
+}
