@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "game": "Lethal Company",
+  "exe": "lethal company.exe",
+  "steam_app_id": 1966720,
+  "source": "steam",
+  "bits": "64",
+  "status": "works",
+  "orbisdesk": {
+    "version": "04.79",
+    "release": "BETA-3"
+  },
+  "console": {
+    "model": "ps4-pro",
+    "firmware": "9.00"
+  },
+  "execution_mode": "auto",
+  "steam": {
+    "launch_mode": "online"
+  },
+  "overlay": {
+    "fps_limit": "30",
+    "renderer": "default",
+    "controller": "generic",
+    "cursor": "game",
+    "key_mapping": "custom",
+    "frame_gen": false,
+    "stretch": false,
+    "swap_sticks": false,
+    "swap_buttons": false,
+    "right_stick_mouse": false
+  },
+  "comment": "Steam version (app 1966720, x64 Unity, DXVK). Works in online mode (Valve Steam client) (tested on the console by the user). Memory is tight: the log shows the flexible-memory floor reached and direct memory used instead while it runs.",
+  "date": "2026-12-29",
+  "source_issue": 594,
+  "exported": false
+}
