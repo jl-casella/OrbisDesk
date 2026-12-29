@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "game": "Dreamfall: The Longest Journey",
+  "exe": "dreamfall.exe",
+  "steam_app_id": 6300,
+  "source": "steam",
+  "bits": "32",
+  "status": "works",
+  "orbisdesk": {
+    "version": "04.79",
+    "release": "BETA-3"
+  },
+  "console": {
+    "model": "ps4-pro",
+    "firmware": "9.00"
+  },
+  "execution_mode": "auto",
+  "steam": {
+    "launch_mode": "online"
+  },
+  "overlay": {
+    "fps_limit": "30",
+    "renderer": "default",
+    "controller": "generic",
+    "cursor": "game",
+    "key_mapping": "default",
+    "frame_gen": false,
+    "stretch": false,
+    "swap_sticks": false,
+    "swap_buttons": false,
+    "right_stick_mouse": false
+  },
+  "comment": "Starts from Steam Big Picture with the Valve Steam Online launch mode and plays. Needs the Steam controller layout (Steam Input in online mode) for the pad to work (retested on the console by the user, 2026-12-29).",
+  "date": "2026-12-28",
+  "source_issue": 477,
+  "exported": false
+}
