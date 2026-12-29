@@ -19,7 +19,7 @@ constexpr std::uint32_t kTop = 0xff141a21, kBottom = 0xff0b0e12, kBg = 0xff0c101
                         kHi = 0xff8fe0ff, kWarn = 0xffffc477, kErr = 0xffff9c84, kOk = 0xff7fd8a6, kDark = 0xff05070a,
                         kMuted = 0xff5d6b7a;
 
-enum Tab { kHome, kLibrary, kDownloads, kStorage, kSettings, kTabs };
+enum Tab { kHome, kLibrary, kDownloads, kStorage, kAccounts, kSettings, kTabs };
 enum Button { kNoButton, kCross, kCircle, kTriangle, kSquare };
 
 // Hint keys drawn as arrows (Tahoma has no arrow characters)
@@ -67,8 +67,10 @@ class Painter {
   float ChipWidth(const std::string& text) const;
   void Glyph(float x, float y, int button, float size = 30);
   float HintBar(const std::vector<Hint>& hints, float x = 96, float y = 950);
-  void TopBar(int tab, bool power_focus, const std::string& download_name, int download_permille,
-              const std::string& clock, const std::string& brand);
+  // The tabs, each as wide as its name. DOWNLOADS also carries the running download (download_permille >= 0: its
+  // percentage, a bar and how many wait behind it) or, with none, a pause mark (downloads_waiting).
+  void TopBar(int tab, bool power_focus, int download_permille, int queued, bool downloads_waiting,
+              const std::string& clock, const std::string& brand, const std::string& update_banner);
   void Check(float x, float y, float size);
 
  private:
@@ -95,11 +97,12 @@ void DrawCover(Painter& p, const Cover& cover, float x, float y, float w, float 
 struct Frame {  // what every tab shows above and below its own content
   int tab = kHome;
   bool power_focus = false;
-  std::string download_name;
-  int download_permille = -1;
+  int download_permille = -1;      // the running download, on the DOWNLOADS tab; -1 none
+  int queued = 0;                  // downloads waiting for their turn
+  bool downloads_waiting = false;  // none runs, but one is paused or queued
   std::string clock;
   std::string brand = "ORBISDESK \xc2\xb7 STEAM";
-  std::string update_banner;  // stable OrbisDesk release available; points to Settings
+  std::string update_banner;  // an OrbisDesk update is available (Settings): shown in the brand's place
 };
 
 struct HomeView {
@@ -232,6 +235,23 @@ struct SettingsView {
   std::string lead, detail, saved;
 };
 void DrawSettings(Painter& p, const SettingsView& view);
+
+// The accounts OrbisDesk signs in to, one row each
+struct AccountRow {
+  enum State { kSignedOut, kSignedIn, kExpired, kBusy };
+  std::string mark, store;  // "E", "Epic Games"
+  std::string who;          // the account and its games, or why there is none
+  std::string status;
+  int state = kSignedOut;
+};
+struct AccountsView {
+  Frame frame;
+  std::string subtitle;
+  std::vector<AccountRow> rows;
+  int selected = 0;
+  std::string lead, detail, saved;  // about the selected account
+};
+void DrawAccounts(Painter& p, const AccountsView& view);
 
 struct MenuView {  // the power menu, and a choice in a modal (a game still running)
   HomeView home;  // behind the scrim

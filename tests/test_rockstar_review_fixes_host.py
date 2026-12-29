@@ -74,37 +74,33 @@ int main() {
 }
 ''')
 
-    # Use the account branch as it is dispatched, including any earlier empty
-    # branch that would swallow GOG, and the actual Rockstar row's identifier.
-    row = section(ui, 'view.rows.push_back({"Rockstar Games account"', '\n      }')
-    rockstar_id = int(row.split('kinds.push_back(')[1].split(')')[0])
-    assert rockstar_id != 14  # dev's update-channel setting
-    accounts = section(ui, '      } else if (kind == 12 && button == STEAM_UI_CROSS)',
-                       '      } else if (kind == 4 && button == STEAM_UI_CROSS)')
+    # The Accounts tab's actual dispatch: each store opens its own screen, and only Steam's sign-out ends the client.
+    accounts = section(ui, 'enum StoreAccount {', '};') + '};\n' + section(ui, '// Cross on an account.', '// ---- the tabs ----')
     run(work, 'account_routes', r'''
 #include <cassert>
-#define STEAM_UI_CROSS 1
+#include <initializer_list>
 struct Shell {};
 int called;
+bool sign_out;
+bool SteamAccountScreen(Shell&) { called = 4; return sign_out; }
 void EpicAccountScreen(Shell&) { called = 12; }
 void GogAccountScreen(Shell&) { called = 13; }
 void RockstarAccountScreen(Shell&) { called = 15; }
-int route(int kind, unsigned button) {
-    Shell shell;
-    called = 0;
-    if (false) {
 ''' + accounts + r'''
-    }
-    return called;
-}
 int main() {
-    assert(route(12, 1) == 12);
-    assert(route(13, 1) == 13);
-    assert(route(''' + str(rockstar_id) + r''', 1) == 15);
-    assert(route(14, 1) == 0);
-    assert(route(13, 2) == 0);
+    Shell shell;
+    for (bool out : {false, true}) {
+        sign_out = out;
+        assert(OpenAccount(shell, kAccountSteam) == out && called == 4);
+        assert(!OpenAccount(shell, kAccountEpic) && called == 12);
+        assert(!OpenAccount(shell, kAccountGog) && called == 13);
+        assert(!OpenAccount(shell, kAccountRockstar) && called == 15);
+    }
 }
 ''')
+    # Settings keeps no account row, and its update channel still has its own action.
+    settings = section(ui, '    case bp::kSettings: {\n      std::vector<int> kinds;', '      (void)directions;')
+    assert 'kind == 14' in settings and 'AccountScreen' not in settings and 'ConfirmSignOut' not in settings
 
     # The outer starter owns cleanup irrespective of the inner plan's return
     # (registry failure, invalid plan, loader failure or completed session).

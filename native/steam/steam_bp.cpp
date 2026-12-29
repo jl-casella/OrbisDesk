@@ -28,7 +28,7 @@ std::uint32_t Hsl(float h, float s, float l) {
   return 0xff000000u | r << 16 | g << 8 | b;
 }
 
-const char* const kTabNames[kTabs] = {"HOME", "LIBRARY", "DOWNLOADS", "STORAGE", "SETTINGS"};
+const char* const kTabNames[kTabs] = {"HOME", "LIBRARY", "DOWNLOADS", "STORAGE", "ACCOUNTS", "SETTINGS"};
 
 }  // namespace
 
@@ -179,38 +179,52 @@ float Painter::HintBar(const std::vector<Hint>& hints, float x, float y) {
   return x;
 }
 
-void Painter::TopBar(int tab, bool power_focus, const std::string& download_name, int download_permille,
-                     const std::string& clock, const std::string& brand) {
+void Painter::TopBar(int tab, bool power_focus, int download_permille, int queued, bool downloads_waiting,
+                     const std::string& clock, const std::string& brand, const std::string& update_banner) {
   sd_round(c_, 80, 52, 1760, 84, 14, kPanel);
+  const float y = 67, pad = 22;
+  float x = 98;
   for (int t = 0; t < kTabs; ++t) {
-    const float x = 98 + t * 204.0f, y = 67;
     const bool on = t == tab && !power_focus;
+    const bool active = t == kDownloads && download_permille >= 0, waiting = t == kDownloads && !active && downloads_waiting;
+    const float name_w = Width(20, kTabNames[t]), percent_w = active ? Width(20, "100%", true) : 0;  // no shift from 9% to 10%
+    const std::string more = active && queued > 0 ? "+" + std::to_string(queued) : "";
+    const float more_w = more.empty() ? 0 : Width(17, more, true) + 18;
+    const float w = 2 * pad + name_w + (active ? 12 + percent_w : 0) + (more.empty() ? 0 : 10 + more_w) + (waiting ? 34 : 0);
     if (on) {
-      sd_round(c_, x, y, 184, 54, 9, Alpha(kAccent, 31));
-      sd_round_outline(c_, x, y, 184, 54, 9, 1.5f, Alpha(kAccent, 204));
+      sd_round(c_, x, y, w, 54, 9, Alpha(kAccent, 31));
+      sd_round_outline(c_, x, y, w, 54, 9, 1.5f, Alpha(kAccent, 204));
     }
-    Text(x + 18, y + 14, 20, on ? kInk : kDim, kTabNames[t]);
+    Text(x + pad, y + 14, 20, on ? kInk : kDim, kTabNames[t]);
+    float at = x + pad + name_w;
+    if (active) {
+      char percent[16];
+      snprintf(percent, sizeof(percent), "%d%%", std::min(download_permille, 1000) / 10);
+      at += 12 + percent_w;
+      TextRight(at, y + 14, 20, kHi, percent, true);
+      if (!more.empty()) {
+        sd_round(c_, at + 10, y + 13, more_w, 28, 14, Alpha(kAccent, 64));
+        Text(at + 19, y + 16, 17, kInk, more, true);
+      }
+      Bar(x + pad, y + 42, w - 2 * pad, 5, download_permille, kAccent, kRaise);
+    } else if (waiting) {
+      sd_rect(c_, at + 14, y + 18, 5, 18, kWarn);
+      sd_rect(c_, at + 24, y + 18, 5, 18, kWarn);
+      Note("DOWNLOADS WAITING");
+    }
+    x += w + 8;
   }
-  // right side, from the power button leftwards
-  const float power_x = 1768;
+  // right side, from the power button leftwards; the brand, or an update in its place, only where the tabs leave room
+  const float tabs_end = x - 8 + 24, power_x = 1768;
   sd_circle(c_, power_x + 27, 94, 27, power_focus ? Alpha(kAccent, 41) : kRaise);
   if (power_focus) sd_ring(c_, power_x + 27, 94, 26.25f, 1.5f, kAccent);
   sd_icon(c_, SD_ICON_POWER, power_x + 14, 81, 26, power_focus ? kInk : kDim);
   float right = power_x - 22;
   if (!clock.empty()) right -= TextRight(right, 81, 20, kInk, clock) + 22;
-  if (!brand.empty()) right -= TextRight(right, 83, 17, kDim, brand) + 22;
-  if (download_permille >= 0) {
-    char percent[16];
-    snprintf(percent, sizeof(percent), "%d%%", download_permille / 10);
-    right -= TextRight(right, 82, 17, kInk, percent) + 10;
-    right -= 120;
-    Bar(right, 91, 120, 6, download_permille, kAccent, kRaise);
-    right -= 10;
-    const float name_w = std::min(Width(17, download_name), 220.0f);
-    right -= name_w;
-    TextFit(right, 82, 17, kInk, download_name, name_w);
-    right -= 34;
-    sd_icon(c_, SD_ICON_DOWNLOAD, right, 82, 24, kAccent);
+  if (!update_banner.empty()) {
+    if (right - ChipWidth(update_banner) >= tabs_end) Chip(right - ChipWidth(update_banner), 82, update_banner, true);
+  } else if (!brand.empty() && right - Width(17, brand) >= tabs_end) {
+    TextRight(right, 83, 17, kDim, brand);
   }
 }
 
@@ -282,10 +296,8 @@ namespace {
 
 void DrawFrame(Painter& p, const Frame& frame) {
   p.Background();
-  p.TopBar(frame.tab, frame.power_focus, frame.download_name, frame.download_permille, frame.clock, frame.brand);
-  // The center-right slot stays clear of the five tabs and the account/clock area. During a game
-  // download its progress owns this space; the update remains available in Settings.
-  if (!frame.update_banner.empty() && frame.download_permille < 0) p.Chip(1130, 82, frame.update_banner, true);
+  p.TopBar(frame.tab, frame.power_focus, frame.download_permille, frame.queued, frame.downloads_waiting, frame.clock,
+           frame.brand, frame.update_banner);
 }
 
 void More(Painter& p, float x, float y) {
@@ -766,6 +778,45 @@ void DrawSettings(Painter& p, const SettingsView& view) {
              {kCross, "", "OPEN"}, {kNoButton, "L1 / R1", "SECTIONS"}, {kNoButton, "OPTIONS", "POWER"}});
 }
 
+void DrawAccounts(Painter& p, const AccountsView& view) {
+  DrawFrame(p, view.frame);
+  p.Text(96, 166, 38, kInk, "ACCOUNTS");
+  p.TextFit(98, 216, 16, kDim, view.subtitle, 400);
+  p.Wrap(98, 282, 370, 19, 28, kDim,
+         "Each store signs in on its own. OrbisDesk never asks for your Epic, GOG or Rockstar password.", 6);
+  p.Panel(510, 180, 1304, 740);
+  p.Text(590, 222, 24, kAccent, "YOUR STORES");
+  sd_canvas* c = p.canvas();
+  float y = 268;
+  for (std::size_t i = 0; i < view.rows.size(); ++i, y += 104) {
+    const auto& row = view.rows[i];
+    const bool sel = static_cast<int>(i) == view.selected, in = row.state == AccountRow::kSignedIn;
+    sd_round(c, 590, y, 1144, 92, 8, sel ? Alpha(kAccent, 36) : kBg);
+    if (sel) sd_round_outline(c, 590, y, 1144, 92, 8, 1.5f, kAccent);
+    sd_round(c, 610, y + 16, 60, 60, 10, sel ? Alpha(kAccent, 64) : kRaise);
+    p.Text(640 - p.Width(24, row.mark, true) / 2, y + 31, 24, in ? kHi : kDim, row.mark, true);
+    const std::uint32_t color = in                                   ? kOk
+                                : row.state == AccountRow::kExpired ? kWarn
+                                : row.state == AccountRow::kBusy    ? kDim
+                                                                    : kAccent;
+    const float status_w = p.Width(20, row.status) + (in ? 36 : 0);
+    p.TextFit(694, y + 16, 24, in || sel ? kInk : kDim, row.store, 992 - status_w);
+    p.TextFit(694, y + 51, 19, kDim, row.who, 992 - status_w);
+    p.TextRight(1710, y + 34, 20, color, row.status);
+    if (in) sd_icon(c, SD_ICON_CHECK, 1710 - status_w, y + 34, 24, kOk);
+  }
+  y += 12;
+  float used = static_cast<float>(p.Wrap(590, y, 1144, 19, 28, kInk, view.lead, 2)) * 28;
+  used += static_cast<float>(p.Wrap(590, y + used, 1144, 19, 28, kDim, view.detail, 3)) * 28;
+  if (!view.saved.empty()) p.Wrap(590, y + used + 8, 1144, 18, 27, kAccent, view.saved, 1);
+  const bool some = view.selected >= 0 && static_cast<std::size_t>(view.selected) < view.rows.size();
+  const int state = some ? view.rows[static_cast<std::size_t>(view.selected)].state : AccountRow::kSignedIn;
+  p.HintBar({{kNoButton, kUpDown, "CHOOSE"},
+             {kCross, "", state == AccountRow::kSignedOut ? "SIGN IN" : state == AccountRow::kExpired ? "SIGN IN AGAIN"
+                          : state == AccountRow::kBusy ? "OPEN" : "MANAGE"},
+             {kNoButton, "L1 / R1", "SECTIONS"}, {kNoButton, "OPTIONS", "POWER"}});
+}
+
 void DrawMenu(Painter& p, const MenuView& view) {
   HomeView home = view.home;
   home.hints = false;
@@ -883,7 +934,7 @@ namespace {
 
 void WideModal(Painter& p, const std::string& label, const std::string& title) {
   p.Background();
-  p.TopBar(kLibrary, false, "", -1, "", "ORBISDESK \xc2\xb7 STEAM");
+  p.TopBar(kLibrary, false, -1, 0, false, "", "ORBISDESK \xc2\xb7 STEAM", "");
   p.Scrim();
   p.Modal(240, 150, 1440, 770);
   p.Text(310, 196, 24, kAccent, label);

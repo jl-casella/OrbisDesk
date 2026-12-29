@@ -197,6 +197,7 @@ struct Shell {
   int dl_selected = 0;
   int st_drive = 0, st_game = 0;
   bool st_games_focus = false;
+  int acc_row = 0;
   int set_row = 0;
   std::set<std::uint32_t> favorites;
   std::map<std::uint32_t, std::uint64_t> played;
@@ -225,8 +226,8 @@ bool EpicAvailable();
 bool EpicListShown();
 void EpicRefresh();
 std::string EpicSubtitle();
-std::string EpicSettingValue();
-void EpicSettingText(bp::SettingsView* view);
+bp::AccountRow EpicAccountRow();
+void EpicAccountText(bp::AccountsView* view);
 void EpicGameInfo(Shell& shell, const Game& game, GameInfo* info);
 void EpicResume(Shell& shell, const Game& game);
 // GOG (native/gog/gog_ui.inc.cpp, included beside Epic's)
@@ -234,8 +235,8 @@ bool GogAvailable();
 bool GogListShown();
 void GogRefresh();
 std::string GogSubtitle();
-std::string GogSettingValue();
-void GogSettingText(bp::SettingsView* view);
+bp::AccountRow GogAccountRow();
+void GogAccountText(bp::AccountsView* view);
 void GogGameInfo(Shell& shell, const Game& game, GameInfo* info);
 void GogResume(Shell& shell, const Game& game);
 // PLAY on an Epic or GOG game's page, also for its shortcut or tile (ServeOnlineRequest); true when the game ended
@@ -248,17 +249,6 @@ orbisdesk::ShortcutResult GogShortcutsFor(Shell& shell, const Game& game);
 bool Confirm(const std::string& label, const std::string& title, const std::string& text, const std::string& yes,
              const std::string& no, bool warn, int focus = 0);
 void Splash(const std::string& what, int percent = -1);
-
-std::string RockstarSettingValue() {
-  const auto account = orbisdesk::rockstar::Account();
-  switch (account.state) {
-    case playden::runtime::PublisherAccountState::kSignedIn:
-      return account.display.empty() ? "SIGNED IN" : account.display;
-    case playden::runtime::PublisherAccountState::kExpired: return "SIGN IN AGAIN";
-    case playden::runtime::PublisherAccountState::kSignedOut: return "SIGN IN";
-  }
-  return "SIGN IN";
-}
 
 std::optional<std::string> RockstarSignInPage(const std::string& path) {
   const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
@@ -503,14 +493,17 @@ bp::Cover CoverFor(Shell& shell, const Game& game) {
 }
 
 bp::Frame FrameFor(Shell& shell, int tab) {
-  (void)shell;
   bp::Frame frame;
   frame.tab = tab;
   frame.clock = Clock();
   if (download) {
-    frame.download_name = download->name;
     frame.download_permille = download->Permille();
   }
+  frame.queued = static_cast<int>(queued_installs.size()) + (steam_client_queued ? 1 : 0);
+  // what the last refresh found, without asking the drives for a frame
+  frame.downloads_waiting = !download && (frame.queued > 0 || std::any_of(shell.info.begin(), shell.info.end(), [](const auto& entry) {
+                              return entry.second.paused;
+                            }));
   if (InOrbisDesk()) {
     const auto update = ReleaseUpdateStatus();
     if (update.phase == ReleaseUpdatePhase::kAvailable) frame.update_banner = (update.dev ? "DEV UPDATE " : "UPDATE ") + update.version;
@@ -3519,6 +3512,123 @@ ShellExit Back(Shell& shell) {
   return LeaveWithDownload(shell) ? kLeave : kStay;
 }
 
+// ---- the accounts ----
+enum StoreAccount { kAccountSteam, kAccountEpic, kAccountGog, kAccountRockstar };
+
+// The Accounts tab's rows, in order
+std::vector<StoreAccount> StoreAccounts() {
+  std::vector<StoreAccount> accounts = {kAccountSteam};
+  if (EpicAvailable()) accounts.push_back(kAccountEpic);
+  if (GogAvailable()) accounts.push_back(kAccountGog);
+  if (InOrbisDesk()) accounts.push_back(kAccountRockstar);
+  return accounts;
+}
+
+std::size_t SteamGames(const Shell& shell) {
+  return static_cast<std::size_t>(std::count_if(shell.library.games.begin(), shell.library.games.end(),
+                                                [](const Game& game) { return !game.non_steam && !game.epic && !game.gog; }));
+}
+
+bp::AccountRow AccountRowFor(Shell& shell, StoreAccount account) {
+  if (account == kAccountEpic) return EpicAccountRow();
+  if (account == kAccountGog) return GogAccountRow();
+  bp::AccountRow row;
+  if (account == kAccountRockstar) {
+    row.mark = "R", row.store = "Rockstar Games";
+    const auto rockstar = orbisdesk::rockstar::Account();
+    switch (rockstar.state) {
+      case playden::runtime::PublisherAccountState::kSignedIn:
+        row.state = bp::AccountRow::kSignedIn, row.status = "SIGNED IN";
+        row.who = rockstar.display.empty() ? "For games that use Social Club" : rockstar.display;
+        return row;
+      case playden::runtime::PublisherAccountState::kExpired:
+        row.state = bp::AccountRow::kExpired, row.status = "SIGN IN AGAIN", row.who = "The saved sign-in has expired";
+        return row;
+      case playden::runtime::PublisherAccountState::kSignedOut: break;
+    }
+    row.status = "SIGN IN", row.who = "Not signed in";
+    return row;
+  }
+  // Big Picture only opens with a Steam session
+  row.mark = "S", row.store = "Steam", row.state = bp::AccountRow::kSignedIn, row.status = "SIGNED IN";
+  const auto games = SteamGames(shell);
+  row.who = (shell.session.account_name.empty() ? "" : shell.session.account_name + " \xc2\xb7 ") +
+            (shell.library_refresh_asked            ? "Asking Steam for your games..."
+             : !shell.library_refresh_note.empty() ? shell.library_refresh_note
+                                                   : std::to_string(games) + (games == 1 ? " game" : " games"));
+  return row;
+}
+
+void AccountText(Shell& shell, StoreAccount account, bp::AccountsView* view) {
+  switch (account) {
+    case kAccountEpic: EpicAccountText(view); break;
+    case kAccountGog: GogAccountText(view); break;
+    case kAccountRockstar:
+      view->lead = "Sign in to Rockstar Games on your phone for games that use Social Club.";
+      view->detail = "Steam ownership checks remain enabled. OrbisDesk uses the Playden helper instead of running "
+                     "Rockstar's launcher.";
+      view->saved = "Your sign-in is stored privately on this console.";
+      break;
+    case kAccountSteam:
+      view->lead = "The account OrbisDesk's Steam client uses.";
+      view->detail = std::string("Signing out deletes the saved Steam session from this console") +
+                     (shell.big_picture ? " and restarts OrbisDesk into the desktop." : " and closes the client.") +
+                     " Installed games and their shortcuts stay.";
+      break;
+  }
+}
+
+// Accounts > Steam: ask for the games again, or sign out. True when the user signed out, which ends the client.
+bool SteamAccountScreen(Shell& shell) {
+  int focus = 0;
+  for (;;) {
+    const auto games = SteamGames(shell);
+    bp::MessageView page;
+    page.label = "STEAM";
+    page.title = shell.session.account_name.empty() ? "Signed in" : "Signed in as " + shell.session.account_name;
+    page.text = std::to_string(games) + (games == 1 ? " game" : " games") +
+                " with Windows content under Library. Refresh asks Steam for your games again.";
+    page.buttons = {"REFRESH", "SIGN OUT", "BACK"};
+    page.focus = focus;
+    page.hints = {{bp::kCross, "", page.buttons[static_cast<std::size_t>(focus)]},
+                  {bp::kNoButton, bp::kLeftRight, "CHOOSE"}, {bp::kCircle, "", "BACK"}};
+    Present([&](bp::Painter& p) { bp::DrawMessage(p, page); });
+    const auto button = steam_ui_wait_for(STEAM_UI_CROSS | STEAM_UI_CIRCLE | STEAM_UI_LEFT | STEAM_UI_RIGHT, 1000);
+    if (button == STEAM_UI_LEFT) focus = (focus + 2) % 3;
+    else if (button == STEAM_UI_RIGHT) focus = (focus + 1) % 3;
+    else if (button == STEAM_UI_CIRCLE || (button == STEAM_UI_CROSS && focus == 2)) return false;
+    else if (button == STEAM_UI_CROSS && focus == 0) {
+      AskLibraryRefresh(shell);  // the answer is taken between screens and shown on the account's row
+      return false;
+    } else if (button == STEAM_UI_CROSS) {
+      if (DownloadRunning()) {
+        StorageMessage("SIGN OUT\nPAUSE THE DOWNLOAD FIRST.");
+        continue;
+      }
+      const bool confirmed = Confirm(
+          "STEAM", "Sign out of Steam?",
+          std::string("The saved Steam session is deleted from this console") +
+              (shell.big_picture ? " and OrbisDesk restarts into the desktop. Open programs close without saving."
+                                 : " and the client closes.") +
+              " To use the client again you have to sign in again. Installed games and their shortcuts stay.",
+          "SIGN OUT", "CANCEL", true, 1);
+      note("PWSTEAM sign_out %s", confirmed ? "confirmed" : "canceled");
+      if (confirmed) return true;
+    }
+  }
+}
+
+// Cross on an account. True when the user signed out of Steam.
+bool OpenAccount(Shell& shell, StoreAccount account) {
+  switch (account) {
+    case kAccountSteam: return SteamAccountScreen(shell);
+    case kAccountEpic: EpicAccountScreen(shell); break;
+    case kAccountGog: GogAccountScreen(shell); break;
+    case kAccountRockstar: RockstarAccountScreen(shell); break;
+  }
+  return false;
+}
+
 // ---- the tabs ----
 void DrawTab(Shell& shell) {
   switch (shell.tab) {
@@ -3570,8 +3680,8 @@ void DrawTab(Shell& shell) {
       const std::string narrowed = shell.store_filter < 0 ? "" : std::string(" FROM ") + FilterName(shell.store_filter);
       view.empty = shell.lib_view == kViewInstalled ? "NO GAME" + narrowed + " IS INSTALLED YET."
                    : shown == "Favorites"           ? "NO FAVORITES" + narrowed + " YET. SQUARE ON A GAME MAKES IT ONE."
-                   : shown == kEpicView             ? "NO EPIC GAMES YET. SIGN IN UNDER SETTINGS \xe2\x80\xba EPIC GAMES ACCOUNT."
-                   : shown == kGogView              ? "NO GOG GAMES YET. SIGN IN UNDER SETTINGS \xe2\x80\xba GOG ACCOUNT."
+                   : shown == kEpicView             ? "NO EPIC GAMES YET. SIGN IN UNDER ACCOUNTS \xe2\x80\xba EPIC GAMES."
+                   : shown == kGogView              ? "NO GOG GAMES YET. SIGN IN UNDER ACCOUNTS \xe2\x80\xba GOG."
                    : shown == kLocalView            ? "NO LOCAL GAMES YET."
                                                     : "NO GAMES" + narrowed + " WITH WINDOWS CONTENT.";
       Present([&](bp::Painter& p) { bp::DrawLibrary(p, view); });
@@ -3693,11 +3803,26 @@ void DrawTab(Shell& shell) {
       Present([&](bp::Painter& p) { bp::DrawStorage(p, view); });
       break;
     }
+    case bp::kAccounts: {
+      bp::AccountsView view;
+      view.frame = FrameFor(shell, bp::kAccounts);
+      const auto accounts = StoreAccounts();
+      if (shell.acc_row >= static_cast<int>(accounts.size())) shell.acc_row = 0;
+      view.selected = shell.acc_row;
+      int signed_in = 0;
+      for (const auto account : accounts) {
+        view.rows.push_back(AccountRowFor(shell, account));
+        signed_in += view.rows.back().state == bp::AccountRow::kSignedIn;
+      }
+      view.subtitle = std::to_string(signed_in) + " OF " + std::to_string(accounts.size()) + " SIGNED IN";
+      AccountText(shell, accounts[static_cast<std::size_t>(shell.acc_row)], &view);
+      Present([&](bp::Painter& p) { bp::DrawAccounts(p, view); });
+      break;
+    }
     case bp::kSettings: {
       if (!shell.drives_loaded) LoadDrives(shell);
       bp::SettingsView view;
       view.frame = FrameFor(shell, bp::kSettings);
-      view.subtitle = shell.session.account_name.empty() ? "SIGNED IN" : "SIGNED IN AS " + shell.session.account_name;
       const std::string id = DefaultStorageId();
       std::string location = "ASK EVERY TIME";
       if (!id.empty()) {
@@ -3705,7 +3830,7 @@ void DrawTab(Shell& shell) {
         for (const auto& drive : shell.drives)
           if (drive.id == id) location = Upper(DriveShort(drive));
       }
-      std::vector<int> kinds;  // 0 startup, 1 location, 2 language, 3 switch, 4 account, 5 non-Steam, 6 shortcuts, 7 Steam Online, 10 release updates, 14 update channel, 11 download connections, 12 Epic account, 13 GOG account, 15 Rockstar account, 16 mini-app pool (8 and 9: #171)
+      std::vector<int> kinds;  // 0 startup, 1 location, 2 language, 3 switch, 5 non-Steam, 6 shortcuts, 7 Steam Online, 10 release updates, 14 update channel, 11 download connections, 16 mini-app pool (8 and 9: #171; 4, 12, 13 and 15 were the accounts, now a tab)
       if (InOrbisDesk()) {
         view.rows.push_back({"Start OrbisDesk in", StartupBigPicture() ? "STEAM BIG PICTURE" : "DESKTOP", true, false});
         kinds.push_back(0);
@@ -3740,20 +3865,6 @@ void DrawTab(Shell& shell) {
                              update.phase == ReleaseUpdatePhase::kChecking || update.phase == ReleaseUpdatePhase::kDownloading});
         kinds.push_back(10);
       }
-      if (EpicAvailable()) {
-        view.rows.push_back({"Epic Games account", EpicSettingValue(), false, true});
-        kinds.push_back(12);
-      }
-      if (GogAvailable()) {
-        view.rows.push_back({"GOG account", GogSettingValue(), false, true});
-        kinds.push_back(13);
-      }
-      if (InOrbisDesk()) {
-        view.rows.push_back({"Rockstar Games account", RockstarSettingValue(), false, true});
-        kinds.push_back(15);
-      }
-      view.rows.push_back({"Steam account", shell.session.account_name.empty() ? "SIGN OUT" : shell.session.account_name, false, false});
-      kinds.push_back(4);
       if (shell.set_row >= static_cast<int>(view.rows.size())) shell.set_row = 0;
       view.selected = shell.set_row;
       switch (kinds[static_cast<std::size_t>(shell.set_row)]) {
@@ -3826,20 +3937,6 @@ void DrawTab(Shell& shell) {
           }
           view.saved = "Your choice is saved on this console. The next check uses it.";
           break;
-        case 12:
-          EpicSettingText(&view);
-          break;
-        case 13:
-          GogSettingText(&view);
-          break;
-        case 15:
-          view.lead = "Sign in to Rockstar Games on your phone for games that use Social Club.";
-          view.detail = "Steam ownership checks remain enabled. OrbisDesk uses the Playden helper instead of running "
-                        "Rockstar's launcher. Your sign-in is stored privately on this console.";
-          break;
-        default:
-          view.lead = "Signing out deletes the saved Steam session from this console.";
-          view.detail = "Installed games and their shortcuts stay. Signing in again uses the Steam app on your phone.";
       }
       Present([&](bp::Painter& p) { bp::DrawSettings(p, view); });
       break;
@@ -4006,6 +4103,16 @@ ShellExit TabButton(Shell& shell, unsigned button) {
       }
       return kStay;
     }
+    case bp::kAccounts: {
+      const auto accounts = StoreAccounts();
+      int& row = shell.acc_row;
+      if (button == STEAM_UI_UP && row > 0) --row;
+      else if (button == STEAM_UI_DOWN && row + 1 < static_cast<int>(accounts.size())) ++row;
+      else if (button == STEAM_UI_CIRCLE) return Back(shell);
+      else if (button == STEAM_UI_CROSS && row < static_cast<int>(accounts.size()))
+        return OpenAccount(shell, accounts[static_cast<std::size_t>(row)]) ? kSignOut : kStay;
+      return kStay;
+    }
     case bp::kSettings: {
       std::vector<int> kinds;
       if (InOrbisDesk()) kinds.push_back(0);
@@ -4014,10 +4121,6 @@ ShellExit TabButton(Shell& shell, unsigned button) {
       kinds.push_back(11);
       kinds.push_back(16);
       if (InOrbisDesk()) kinds.push_back(3), kinds.push_back(5), kinds.push_back(6), kinds.push_back(7), kinds.push_back(14), kinds.push_back(10);
-      if (EpicAvailable()) kinds.push_back(12);
-      if (GogAvailable()) kinds.push_back(13);
-      if (InOrbisDesk()) kinds.push_back(15);
-      kinds.push_back(4);
       const int n = static_cast<int>(kinds.size());
       int& row = shell.set_row;
       const int kind = kinds[static_cast<std::size_t>(std::min(row, n - 1))];
@@ -4127,14 +4230,6 @@ ShellExit TabButton(Shell& shell, unsigned button) {
         } else if (update.phase != ReleaseUpdatePhase::kChecking && update.phase != ReleaseUpdatePhase::kDownloading) {
           StartReleaseUpdateJob(shell.context.ca, false);
         }
-      } else if (kind == 12 && button == STEAM_UI_CROSS) {
-        EpicAccountScreen(shell);
-      } else if ((kind == 13 || kind == 15) && button == STEAM_UI_CROSS) {
-        if (kind == 13) GogAccountScreen(shell);
-        else RockstarAccountScreen(shell);
-      } else if (kind == 4 && button == STEAM_UI_CROSS) {
-        if (DownloadRunning()) StorageMessage("SIGN OUT\nPAUSE THE DOWNLOAD FIRST.");
-        else if (ConfirmSignOut()) return kSignOut;
       }
       (void)directions;
       return kStay;

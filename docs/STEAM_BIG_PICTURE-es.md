@@ -15,7 +15,7 @@ Settings → **Start OrbisDesk in** elige cuál usa un arranque normal. Las inst
 
 ## Pantallas
 
-La barra de pestañas tiene Home, Library, Downloads, Storage y Settings, la descarga en curso con su porcentaje, el reloj y un botón de apagado. L1/R1 cambian de pestaña; OPTIONS abre el menú de apagado.
+La barra de pestañas tiene Home, Library, Downloads, Storage, Accounts y Settings, el reloj y un botón de apagado. La pestaña Downloads lleva la descarga en curso: su porcentaje, una barra y cuántas esperan detrás (`+2`), o una marca de pausa cuando no corre ninguna y hay una en pausa o en cola. Una actualización disponible de OrbisDesk se muestra junto al reloj. L1/R1 cambian de pestaña; OPTIONS abre el menú de apagado.
 
 | Pantalla | Qué muestra | Botones |
 | --- | --- | --- |
@@ -26,7 +26,8 @@ La barra de pestañas tiene Home, Library, Downloads, Storage y Settings, la des
 | Mover | Destino, confirmación, las cinco etapas con su progreso, el resultado | Círculo detiene el traslado; el original se queda |
 | Downloads | La descarga en curso, juegos en cola, instalaciones en pausa y lo que terminó en esta sesión | Cuadrado pausa o elimina, cruz arranca un juego en cola si no hay nada descargando |
 | Storage | El uso de cada unidad (juegos de Steam, juegos de Epic, juegos de GOG, otros archivos, libre) y sus juegos | Cuadrado hace predeterminada la unidad, triángulo vuelve a medir |
-| Settings | Modo de arranque, lugar de instalación, idioma de Steam, salir o reiniciar, cuenta | Izquierda/derecha cambian un valor |
+| Accounts | Steam, Epic Games, GOG y Rockstar Games: la cuenta, sus juegos y si tiene la sesión iniciada, hay que volver a iniciarla o no la tiene | Cruz abre la cuenta: iniciar sesión, o actualizar y cerrar sesión. Cerrar la sesión de Steam termina el cliente (en Big Picture, OrbisDesk se reinicia en el escritorio) y exige que no haya una descarga en curso |
+| Settings | Modo de arranque, lugar de instalación, idioma de Steam, salir o reiniciar | Izquierda/derecha cambian un valor |
 | Apagado | Exit to desktop (o Back to the desktop), Close OrbisDesk, Cancel | Un juego todavía abierto pregunta antes de cerrarse, con Return to the game preseleccionado |
 
 Las páginas que el cliente ya tenía (inicio de sesión con su código QR, el plan de instalación, avisos de SteamStub, listas de idiomas, desinstalar, errores) conservan su texto y se dibujan como diálogos con el mismo estilo; su pie pasa a ser la barra de botones.
@@ -196,7 +197,7 @@ El registro solo tiene cuentas y resultados: `PWSTEAM nonsteam found shortcuts=�
 
 ## Elecciones guardadas
 
-En `/data/orbisdesk/steam/`: `favorites.txt` (app ids), `played.txt` (app id y hora del último Jugar), `install-location.txt` (el id de la unidad predeterminada; vacío significa preguntar siempre), `queued-installs.txt` (cola de instalaciones de Big Picture, en orden), `queued-install-options.txt` (unidad, idioma y elecciones de cada juego en cola) y `art/`. El idioma de Steam sigue en `steam-language.txt`. Los registros nunca tienen nombres de juegos ni el nombre de la cuenta; el nombre de la cuenta solo se dibuja en la pestaña Settings.
+En `/data/orbisdesk/steam/`: `favorites.txt` (app ids), `played.txt` (app id y hora del último Jugar), `install-location.txt` (el id de la unidad predeterminada; vacío significa preguntar siempre), `queued-installs.txt` (cola de instalaciones de Big Picture, en orden), `queued-install-options.txt` (unidad, idioma y elecciones de cada juego en cola) y `art/`. El idioma de Steam sigue en `steam-language.txt`. Los registros nunca tienen nombres de juegos ni el nombre de la cuenta; el nombre de la cuenta solo se dibuja en la pestaña Accounts y en su página de Steam.
 
 ## Dibujo
 

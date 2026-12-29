@@ -15,7 +15,7 @@ Settings → **Start OrbisDesk in** chooses which one a normal start uses. Exist
 
 ## Screens
 
-The tab bar holds Home, Library, Downloads, Storage and Settings, the download in progress with its percentage, the clock and a power button. L1/R1 switch tabs; OPTIONS opens the power menu.
+The tab bar holds Home, Library, Downloads, Storage, Accounts and Settings, the clock and a power button. The Downloads tab carries the download in progress: its percentage, a bar and how many wait behind it (`+2`), or a pause mark when none runs and one is paused or queued. An available OrbisDesk update shows beside the clock. L1/R1 switch tabs; OPTIONS opens the power menu.
 
 | Screen | What it shows | Buttons |
 | --- | --- | --- |
@@ -26,7 +26,8 @@ The tab bar holds Home, Library, Downloads, Storage and Settings, the download i
 | Move | Destination, confirmation, the five stages with progress, the result | Circle stops a move; the original stays |
 | Downloads | The download in progress, queued games, paused installs, what ended this session | Square pauses or removes, Cross starts a queued game when nothing downloads |
 | Storage | Each drive's use (Steam games, Epic games, GOG games, other files, free) and its games | Square makes the drive the default, triangle measures again |
-| Settings | Startup mode, install location, Steam language, exit or restart, account | Left/right change a value |
+| Accounts | Steam, Epic Games, GOG and Rockstar Games: the account, its games and whether it is signed in, has to sign in again or is not signed in | Cross opens the account: sign in, or refresh and sign out. Signing out of Steam ends the client (in Big Picture, OrbisDesk restarts into the desktop) and waits until no download runs |
+| Settings | Startup mode, install location, Steam language, exit or restart | Left/right change a value |
 | Power | Exit to desktop (or Back to the desktop), Close OrbisDesk, Cancel | A game still running asks before it is closed, with Return to the game preselected |
 
 The pages the client already had (sign-in with its QR code, the install plan, SteamStub warnings, language lists, uninstall, errors) keep their text and are drawn as dialogs in the same style; their footer becomes the hint bar.
@@ -193,7 +194,7 @@ The log has counts and outcomes only: `PWSTEAM nonsteam found shortcuts=… fold
 
 ## Saved choices
 
-In `/data/orbisdesk/steam/`: `favorites.txt` (app ids), `played.txt` (app id and last Play time), `install-location.txt` (the default drive's id; empty means ask every time), `queued-installs.txt` (Big Picture install queue, in order), `queued-install-options.txt` (each queued game's drive, language and choices) and `art/`. The Steam language stays in `steam-language.txt`. Logs never hold game names or the account name; the account name is only drawn on the Settings tab.
+In `/data/orbisdesk/steam/`: `favorites.txt` (app ids), `played.txt` (app id and last Play time), `install-location.txt` (the default drive's id; empty means ask every time), `queued-installs.txt` (Big Picture install queue, in order), `queued-install-options.txt` (each queued game's drive, language and choices) and `art/`. The Steam language stays in `steam-language.txt`. Logs never hold game names or the account name; the account name is only drawn on the Accounts tab and its Steam page.
 
 ## Rendering
 
