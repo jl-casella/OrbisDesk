@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "game": "Roboquest",
+  "exe": "roboquest.exe",
+  "steam_app_id": 692890,
+  "source": "steam",
+  "bits": "64",
+  "status": "menus-only",
+  "orbisdesk": {
+    "version": "04.79",
+    "release": "BETA-3"
+  },
+  "console": {
+    "model": "ps4-pro",
+    "firmware": "9.00"
+  },
+  "execution_mode": "auto",
+  "steam": {
+    "launch_mode": "api"
+  },
+  "overlay": {
+    "fps_limit": "30",
+    "renderer": "default",
+    "controller": "generic",
+    "cursor": "game",
+    "key_mapping": "default",
+    "frame_gen": false,
+    "stretch": false,
+    "swap_sticks": false,
+    "swap_buttons": false,
+    "right_stick_mouse": false
+  },
+  "comment": "Steam version (app 692890, x64 Unreal Engine 4, DXVK, 30 FPS). Menu works with the pad. After Start Adventure the game opens a Media Foundation video; the picture freezes while audio keeps playing (all threads waiting), and later the game faults on a null object. Tested on the console by the user.",
+  "date": "2026-12-29",
+  "source_issue": 567,
+  "exported": false
+}
