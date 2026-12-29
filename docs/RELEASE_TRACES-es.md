@@ -94,7 +94,7 @@ Tres cosas no cambian: `PW_NATIVE_PROFILE` sigue siendo opcional mediante `nativ
 
 ## Líneas del alpha 3
 
-El alpha 3 (04.37–04.95) agregó líneas para Steam Big Picture, los juegos no-Steam, los modos de arranque, la compatibilidad de invitados (Burn, el respaldo del runtime de VC++, los servicios, el puente de código de salida 32/64 bits), los perfiles del overlay por EXE y el trabajo de rendimiento. Antes del release se ordenaron con la misma regla que el alpha 2. Los diagnósticos escritos solo para investigar un crash se sacaron: los volcados de excepciones no manejadas de 04.93–04.95 (`PWSEH`), el id de hilo de `PWBOOT static_unixlib_by_name`, `PWBURN startup` y `PWBURN inherited`, `PWHEAP region` y la línea constante `PWCOMPILER policy`.
+El alpha 3 (04.37–04.95) agregó líneas para Big Picture, los juegos no-Steam, los modos de arranque, la compatibilidad de invitados (Burn, el respaldo del runtime de VC++, los servicios, el puente de código de salida 32/64 bits), los perfiles del overlay por EXE y el trabajo de rendimiento. Antes del release se ordenaron con la misma regla que el alpha 2. Los diagnósticos escritos solo para investigar un crash se sacaron: los volcados de excepciones no manejadas de 04.93–04.95 (`PWSEH`), el id de hilo de `PWBOOT static_unixlib_by_name`, `PWBURN startup` y `PWBURN inherited`, `PWHEAP region` y la línea constante `PWCOMPILER policy`.
 
 **Solo con trazas (`trace.txt`):**
 

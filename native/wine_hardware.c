@@ -447,9 +447,9 @@ const char *pw_hw_reset_mode(int root)
              root?"ROOT":"NORMAL");
     return reply;
 }
-/* Steam Big Picture (docs/STEAM_BIG_PICTURE.md): which Explorer a start runs. HW_STARTUP's mode= (the Steam
- * client's Settings; desktop when missing), or once HW_NEXT_MODE (the client's Exit to desktop, Start's "Steam
- * Big Picture"). Big Picture is Explorer with a desktop not named "shell" (no taskbar, Start or icons) and the
+/* Big Picture (docs/STEAM_BIG_PICTURE.md): which Explorer a start runs. HW_STARTUP's mode= (the Steam
+ * client's Settings; desktop when missing), or once HW_NEXT_MODE (the client's Exit to desktop, Start's "Switch
+ * to Big Picture"). Big Picture is Explorer with a desktop not named "shell" (no taskbar, Start or icons) and the
  * Steam client opened on the first frame (native/steam/steam_ui.c). Such a start leaves HW_BIGPICTURE_FAILED
  * until the client's first frame is drawn (pw_hw_bigpicture_ready): still there at the next start, that start
  * is the desktop's. A relaunch keeps the mode chosen at start (ROOT/NORMAL) as for every relaunch. */
@@ -458,7 +458,7 @@ const char *pw_hw_reset_mode(int root)
 #define HW_BIGPICTURE_FAILED "/data/orbisdesk/bigpicture-failed"
 static int bigpicture_boot;
 /* A Big Picture start chosen by startup.ini (OrbisDesk opened from the PS4), not by HW_NEXT_MODE (Start's
- * "Steam Big Picture"): with no saved session the client does not ask for a sign-in, the desktop comes back.
+ * "Switch to Big Picture"); it opens the same with or without accounts.
  * pw_hw_bigpicture_boot says so with 2 (1: any other Big Picture start), so the client's ELF needs no new
  * symbol from the title. */
 static int bigpicture_startup;
@@ -497,7 +497,7 @@ static int startup_bigpicture(void)
     note(HW_BUILD " PWBIGPICTURE mode=%s source=%s\n",want?"bigpicture":"desktop",source);
     return want;
 }
-/* The Steam client's Exit to desktop and Start's "Steam Big Picture" (native/hw_pad.c "<bigpicture>"): the
+/* The Steam client's Exit to desktop and Start's "Switch to Big Picture" (native/hw_pad.c "<bigpicture>"): the
  * title relaunches into `mode` ("desktop" or "bigpicture") once. Returns only when that failed. */
 const char *pw_hw_restart_mode(const char *mode);
 const char *pw_hw_restart_mode(const char *mode)

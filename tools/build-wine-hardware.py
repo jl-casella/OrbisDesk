@@ -1746,6 +1746,8 @@ print(json.dumps({'library_copies_removed':len(library_copies_removed),
 # file a build stops shipping stays. W168's shortcut in the common Desktop showed File Manager
 # twice next to W169's one in the user's Desktop. upload-hardware.py deletes these paths.
 obsolete_files=['wine-prefix/drive_c/users/Public/Desktop/File Manager.lnk',
+    # its Desktop link is "Big Picture app" now (tools/build-steam-hosted.py)
+    'wine-prefix/drive_c/users/orbis/Desktop/Open Steam Client.lnk',
     # Keep the developer benchmark available by path, without a product Start-menu entry.
     'wine-prefix/drive_c/ProgramData/Microsoft/Windows/Start Menu/Graphics Tools/Performance benchmark.lnk',
     # MangoJuice replaces the "MangoHud Config" shortcut, which opened MangoHud.conf in Notepad (W090-W303)

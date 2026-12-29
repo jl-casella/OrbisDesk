@@ -492,8 +492,6 @@ bool InOrbisDesk() {
 #endif
 }
 bool BigPictureBoot() { return pw_hw_bigpicture_boot && pw_hw_bigpicture_boot(); }
-// Big Picture because startup.ini says so, not because Start's "Steam Big Picture" asked for it
-bool BigPictureStartup() { return pw_hw_bigpicture_boot && pw_hw_bigpicture_boot() == 2; }
 
 std::string FirstLine(const std::string& path) {
   std::string text;
@@ -858,6 +856,12 @@ void OnlineReply(unsigned token, const std::string& what) {
   unsigned expected = token;
   online_inflight.compare_exchange_strong(expected, 0);
   note("PWSTEAM online reply=%s written=%d", what.substr(0, what.find(' ')).c_str(), written);
+}
+
+// The request waiting is for an Epic or GOG game (OrbisDesk's own ids), which starts without a Steam session.
+bool StoreRequestPending() {
+  std::lock_guard<std::mutex> hold(online_lock);
+  return online_pending.token && online_pending.app >= 0x20000000u;
 }
 
 bool TakeOnlineRequest(OnlineRequest* request) {

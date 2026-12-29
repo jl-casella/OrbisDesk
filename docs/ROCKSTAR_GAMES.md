@@ -40,4 +40,4 @@ Steam and Rockstar still check the accounts and game entitlement. OrbisDesk does
 
 ## How this relates to Playden
 
-Playden's [0.12 release notes](https://github.com/leolobato/playden-ps5/releases/tag/v0.12.0) describe Rockstar sign-in from a phone/browser and a helper running beside supported games. Its [helper-program issue #160](https://github.com/leolobato/playden-ps5/issues/160) records the background process work. OrbisDesk adapts that approach for its own Steam Big Picture, account storage and launch flow; its initial implementation is tracked in [OrbisDesk PR #391](https://github.com/jl-casella/OrbisDesk/pull/391).
+Playden's [0.12 release notes](https://github.com/leolobato/playden-ps5/releases/tag/v0.12.0) describe Rockstar sign-in from a phone/browser and a helper running beside supported games. Its [helper-program issue #160](https://github.com/leolobato/playden-ps5/issues/160) records the background process work. OrbisDesk adapts that approach for its own Big Picture, account storage and launch flow; its initial implementation is tracked in [OrbisDesk PR #391](https://github.com/jl-casella/OrbisDesk/pull/391).

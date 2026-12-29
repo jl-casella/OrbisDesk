@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Steam Big Picture's screens from made-up views (no Steam, no console), as PNG snapshots to compare with the
+// Big Picture's screens from made-up views (no Steam, no console), as PNG snapshots to compare with the
 // approved mockups, and checks that each frame says what it must. tests/test_steam_bigpicture_host.py builds it.
 // Usage: steam_bp_gallery <out-dir> <fonts-dir|-> [width height]
 #include <sys/stat.h>
@@ -295,6 +295,26 @@ int main(int argc, char** argv) {
     shot("07-storage", [&](Painter& p) { DrawStorage(p, s); }, {"STORAGE", "DEFAULT INSTALL LOCATION", "GAMES ON THIS DRIVE", "Left 4 Dead 2"});
   }
   {
+    // the first start with no account, then with one signed in and one that couldn't be reached
+    WelcomeView w;
+    w.clock = "21:40";
+    w.rows = {{"S", "Steam", "Not signed in", "SIGN IN", AccountRow::kSignedOut},
+              {"E", "Epic Games", "Not signed in", "SIGN IN", AccountRow::kSignedOut},
+              {"G", "GOG", "Not signed in", "SIGN IN", AccountRow::kSignedOut},
+              {"R", "Rockstar Games", "Not signed in", "SIGN IN", AccountRow::kSignedOut}};
+    shot("14-welcome", [&](Painter& p) { DrawWelcome(p, w); },
+         {"Welcome to\nBig Picture", "add your own games", "Steam", "Epic Games", "GOG", "Rockstar Games", "OPEN WITHOUT SIGNING IN"});
+    w.rows[0] = {"S", "Steam", "Steam did not answer. The sign-in is still saved", "TRY AGAIN", AccountRow::kOffline};
+    w.rows[1] = {"E", "Epic Games", "Player One \xc2\xb7 18 games", "SIGNED IN", AccountRow::kSignedIn};
+    w.selected = 4;
+    w.signed_in = true;
+    const auto drawn = shot("14b-welcome-signed-in", [&](Painter& p) { DrawWelcome(p, w); }, {"OPEN BIG PICTURE", "TRY AGAIN"});
+    if (drawn.find("WITHOUT SIGNING IN") != std::string::npos) {
+      std::cerr << "FAIL 14b-welcome-signed-in: offers to open without signing in\n";
+      ++failures;
+    }
+  }
+  {
     // the DOWNLOADS tab carries the downloads: nothing, one, several behind it, one waiting
     AccountsView a;
     a.frame = frame(kAccounts);
@@ -304,9 +324,9 @@ int main(int argc, char** argv) {
               {"E", "Epic Games", "Player One \xc2\xb7 18 games", "SIGNED IN", AccountRow::kSignedIn},
               {"G", "GOG", "Not signed in", "SIGN IN", AccountRow::kSignedOut},
               {"R", "Rockstar Games", "The saved sign-in has expired", "SIGN IN AGAIN", AccountRow::kExpired}};
-    a.lead = "The account OrbisDesk's Steam client uses.";
-    a.detail = "Signing out deletes the saved Steam session from this console and restarts OrbisDesk into the desktop. "
-               "Installed games and their shortcuts stay.";
+    a.lead = "The account your Steam games come from.";
+    a.detail = "Signing out deletes the saved Steam session from this console. Installed games and their shortcuts stay, "
+               "and they are listed again when you sign in.";
     shot("13-accounts", [&](Painter& p) { DrawAccounts(p, a); },
          {"DOWNLOADS\n62%\n+2\nSTORAGE\nACCOUNTS\nSETTINGS", "2 OF 4 SIGNED IN", "orbis_player", "Epic Games", "MANAGE"});
     a.selected = 2;
@@ -341,14 +361,14 @@ int main(int argc, char** argv) {
   {
     SettingsView s;
     s.frame = frame(kSettings);
-    s.rows = {{"Start OrbisDesk in", "STEAM BIG PICTURE", true, false}, {"Install location", "E: USB 1", true, false},
+    s.rows = {{"Start OrbisDesk in", "BIG PICTURE", true, false}, {"Install location", "E: USB 1", true, false},
               {"Steam language", "English", false, false}, {"Exit to desktop", "CROSS", false, true}};
-    s.lead = "OrbisDesk opens Steam Big Picture when it starts.";
+    s.lead = "OrbisDesk opens Big Picture when it starts.";
     s.detail = "The desktop is one step away under Exit to desktop. If Big Picture can't open, OrbisDesk starts the desktop instead.";
     s.saved = "Applies from the next start. Saved on the console in /data/orbisdesk/startup.ini.";
-    shot("08-settings", [&](Painter& p) { DrawSettings(p, s); }, {"Start OrbisDesk in", "STEAM BIG PICTURE", "startup.ini"});
+    shot("08-settings", [&](Painter& p) { DrawSettings(p, s); }, {"Start OrbisDesk in", "BIG PICTURE", "startup.ini"});
     // More rows than the panel holds: the list scrolls with the selection and the description stays inside
-    s.rows = {{"Start OrbisDesk in", "STEAM BIG PICTURE", true, false}, {"Install location", "E: USB 1", true, false},
+    s.rows = {{"Start OrbisDesk in", "BIG PICTURE", true, false}, {"Install location", "E: USB 1", true, false},
               {"Steam language", "English", false, false}, {"Download connections", "8", true, false},
               {"Exit to desktop", "CROSS", false, true}, {"Add a non-Steam game", "CROSS", false, true},
               {"Create shortcuts", "CROSS", false, true}, {"Steam Online", "NOT RUNNING", false, true},
@@ -363,7 +383,7 @@ int main(int argc, char** argv) {
     // a long Settings list scrolls: seven rows around the selected one, a scroll bar, MORE above and below
     SettingsView s;
     s.frame = frame(kSettings);
-    s.rows = {{"Start OrbisDesk in", "STEAM BIG PICTURE", true, false}, {"Install location", "E: USB 1", true, false},
+    s.rows = {{"Start OrbisDesk in", "BIG PICTURE", true, false}, {"Install location", "E: USB 1", true, false},
               {"Steam language", "English", false, false}, {"Exit to desktop", "CROSS", false, true},
               {"Add a non-Steam game", "CROSS", false, true}, {"Install a program", "CROSS", false, true},
               {"Eject the disc image", "CROSS", false, true}, {"Create shortcuts", "CROSS", false, true},
@@ -439,7 +459,7 @@ int main(int argc, char** argv) {
     m.hints = {{kCross, "", "KEEP IT"}, {kNoButton, kLeftRight, "CHOOSE"}, {kCircle, "", "KEEP IT"}};  // as AskYesNo: Cross names the focus
     shot("10-message", [&](Painter& p) { DrawMessage(p, m); }, {"UNINSTALL", "KEEP IT"});
   }
-  shot("11-splash", [&](Painter& p) { DrawSplash(p, "OPENING STEAM BIG PICTURE"); }, {"ORBISDESK", "OPENING STEAM BIG PICTURE"});
+  shot("11-splash", [&](Painter& p) { DrawSplash(p, "OPENING BIG PICTURE"); }, {"ORBISDESK", "OPENING BIG PICTURE"});
   {
     const char* page =
         "INSTALL\nPortal 2\nINSTALLED SIZE: 12.3 GB\nDOWNLOAD: UP TO 11.0 GB\nFREE ON SELECTED STORAGE: 1.2 TB\n"

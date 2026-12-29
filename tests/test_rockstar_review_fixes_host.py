@@ -74,33 +74,28 @@ int main() {
 }
 ''')
 
-    # The Accounts tab's actual dispatch: each store opens its own screen, and only Steam's sign-out ends the client.
+    # The Accounts tab's actual dispatch: each store opens its own screen.
     accounts = section(ui, 'enum StoreAccount {', '};') + '};\n' + section(ui, '// Cross on an account.', '// ---- the tabs ----')
     run(work, 'account_routes', r'''
 #include <cassert>
-#include <initializer_list>
 struct Shell {};
 int called;
-bool sign_out;
-bool SteamAccountScreen(Shell&) { called = 4; return sign_out; }
+void SteamAccountScreen(Shell&) { called = 4; }
 void EpicAccountScreen(Shell&) { called = 12; }
 void GogAccountScreen(Shell&) { called = 13; }
 void RockstarAccountScreen(Shell&) { called = 15; }
 ''' + accounts + r'''
 int main() {
     Shell shell;
-    for (bool out : {false, true}) {
-        sign_out = out;
-        assert(OpenAccount(shell, kAccountSteam) == out && called == 4);
-        assert(!OpenAccount(shell, kAccountEpic) && called == 12);
-        assert(!OpenAccount(shell, kAccountGog) && called == 13);
-        assert(!OpenAccount(shell, kAccountRockstar) && called == 15);
-    }
+    OpenAccount(shell, kAccountSteam), assert(called == 4);
+    OpenAccount(shell, kAccountEpic), assert(called == 12);
+    OpenAccount(shell, kAccountGog), assert(called == 13);
+    OpenAccount(shell, kAccountRockstar), assert(called == 15);
 }
 ''')
     # Settings keeps no account row, and its update channel still has its own action.
     settings = section(ui, '    case bp::kSettings: {\n      std::vector<int> kinds;', '      (void)directions;')
-    assert 'kind == 14' in settings and 'AccountScreen' not in settings and 'ConfirmSignOut' not in settings
+    assert 'kind == 14' in settings and 'AccountScreen' not in settings
 
     # The outer starter owns cleanup irrespective of the inner plan's return
     # (registry failure, invalid plan, loader failure or completed session).

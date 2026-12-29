@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Steam Big Picture's screens (steam_bp.h), drawn as the approved mockups lay them out.
+// Big Picture's screens (steam_bp.h), drawn as the approved mockups lay them out.
 #include "steam_bp.h"
 
 #include <algorithm>
@@ -778,6 +778,34 @@ void DrawSettings(Painter& p, const SettingsView& view) {
              {kCross, "", "OPEN"}, {kNoButton, "L1 / R1", "SECTIONS"}, {kNoButton, "OPTIONS", "POWER"}});
 }
 
+namespace {
+void AccountRowAt(Painter& p, const AccountRow& row, float y, bool sel) {
+  sd_canvas* c = p.canvas();
+  const bool in = row.state == AccountRow::kSignedIn;
+  sd_round(c, 590, y, 1144, 92, 8, sel ? Alpha(kAccent, 36) : kBg);
+  if (sel) sd_round_outline(c, 590, y, 1144, 92, 8, 1.5f, kAccent);
+  sd_round(c, 610, y + 16, 60, 60, 10, sel ? Alpha(kAccent, 64) : kRaise);
+  p.Text(640 - p.Width(24, row.mark, true) / 2, y + 31, 24, in ? kHi : kDim, row.mark, true);
+  const std::uint32_t color = in                                   ? kOk
+                              : row.state == AccountRow::kExpired || row.state == AccountRow::kOffline ? kWarn
+                              : row.state == AccountRow::kBusy    ? kDim
+                                                                  : kAccent;
+  const float status_w = p.Width(20, row.status) + (in ? 36 : 0);
+  p.TextFit(694, y + 16, 24, in || sel ? kInk : kDim, row.store, 992 - status_w);
+  p.TextFit(694, y + 51, 19, kDim, row.who, 992 - status_w);
+  p.TextRight(1710, y + 34, 20, color, row.status);
+  if (in) sd_icon(c, SD_ICON_CHECK, 1710 - status_w, y + 34, 24, kOk);
+}
+
+const char* AccountAction(int state) {
+  return state == AccountRow::kSignedOut   ? "SIGN IN"
+         : state == AccountRow::kExpired ? "SIGN IN AGAIN"
+         : state == AccountRow::kOffline ? "TRY AGAIN"
+         : state == AccountRow::kBusy    ? "OPEN"
+                                         : "MANAGE";
+}
+}  // namespace
+
 void DrawAccounts(Painter& p, const AccountsView& view) {
   DrawFrame(p, view.frame);
   p.Text(96, 166, 38, kInk, "ACCOUNTS");
@@ -786,24 +814,9 @@ void DrawAccounts(Painter& p, const AccountsView& view) {
          "Each store signs in on its own. OrbisDesk never asks for your Epic, GOG or Rockstar password.", 6);
   p.Panel(510, 180, 1304, 740);
   p.Text(590, 222, 24, kAccent, "YOUR STORES");
-  sd_canvas* c = p.canvas();
   float y = 268;
   for (std::size_t i = 0; i < view.rows.size(); ++i, y += 104) {
-    const auto& row = view.rows[i];
-    const bool sel = static_cast<int>(i) == view.selected, in = row.state == AccountRow::kSignedIn;
-    sd_round(c, 590, y, 1144, 92, 8, sel ? Alpha(kAccent, 36) : kBg);
-    if (sel) sd_round_outline(c, 590, y, 1144, 92, 8, 1.5f, kAccent);
-    sd_round(c, 610, y + 16, 60, 60, 10, sel ? Alpha(kAccent, 64) : kRaise);
-    p.Text(640 - p.Width(24, row.mark, true) / 2, y + 31, 24, in ? kHi : kDim, row.mark, true);
-    const std::uint32_t color = in                                   ? kOk
-                                : row.state == AccountRow::kExpired ? kWarn
-                                : row.state == AccountRow::kBusy    ? kDim
-                                                                    : kAccent;
-    const float status_w = p.Width(20, row.status) + (in ? 36 : 0);
-    p.TextFit(694, y + 16, 24, in || sel ? kInk : kDim, row.store, 992 - status_w);
-    p.TextFit(694, y + 51, 19, kDim, row.who, 992 - status_w);
-    p.TextRight(1710, y + 34, 20, color, row.status);
-    if (in) sd_icon(c, SD_ICON_CHECK, 1710 - status_w, y + 34, 24, kOk);
+    AccountRowAt(p, view.rows[i], y, static_cast<int>(i) == view.selected);
   }
   y += 12;
   float used = static_cast<float>(p.Wrap(590, y, 1144, 19, 28, kInk, view.lead, 2)) * 28;
@@ -812,9 +825,32 @@ void DrawAccounts(Painter& p, const AccountsView& view) {
   const bool some = view.selected >= 0 && static_cast<std::size_t>(view.selected) < view.rows.size();
   const int state = some ? view.rows[static_cast<std::size_t>(view.selected)].state : AccountRow::kSignedIn;
   p.HintBar({{kNoButton, kUpDown, "CHOOSE"},
-             {kCross, "", state == AccountRow::kSignedOut ? "SIGN IN" : state == AccountRow::kExpired ? "SIGN IN AGAIN"
-                          : state == AccountRow::kBusy ? "OPEN" : "MANAGE"},
+             {kCross, "", AccountAction(state)},
              {kNoButton, "L1 / R1", "SECTIONS"}, {kNoButton, "OPTIONS", "POWER"}});
+}
+
+void DrawWelcome(Painter& p, const WelcomeView& view) {
+  p.Background();
+  sd_icon(p.canvas(), SD_ICON_LOGO, 98, 180, 120, 0);
+  p.Text(98, 334, 22, kDim, "Welcome to");
+  p.Text(96, 364, 46, kInk, "Big Picture");
+  p.Wrap(98, 446, 370, 19, 28, kDim,
+         "Sign in to the stores you use and their games join your library. You can also open it without an account and add "
+         "your own games.", 8);
+  p.TextRight(1814, 81, 20, kInk, view.clock);
+  p.Panel(510, 180, 1304, 740);
+  p.Text(590, 222, 24, kAccent, "SIGN IN TO A STORE");
+  float y = 268;
+  for (std::size_t i = 0; i < view.rows.size(); ++i, y += 104)
+    AccountRowAt(p, view.rows[i], y, static_cast<int>(i) == view.selected);
+  const bool open = view.selected >= static_cast<int>(view.rows.size());
+  const std::string label = view.signed_in ? "OPEN BIG PICTURE" : "OPEN WITHOUT SIGNING IN";
+  p.ButtonAt(590, y + 20, label, true, open, false);
+  p.Wrap(590, y + 108, 1144, 18, 27, kDim, "You can sign in or out of each store at any time under Accounts.", 2);
+  const int state = open ? 0 : view.rows[static_cast<std::size_t>(view.selected)].state;
+  std::vector<Hint> hints = {{kNoButton, kUpDown, "CHOOSE"}, {kCross, "", open ? label : AccountAction(state)}};
+  if (!open) hints.push_back({kCircle, "", label});
+  p.HintBar(hints);
 }
 
 void DrawMenu(Painter& p, const MenuView& view) {
@@ -934,7 +970,7 @@ namespace {
 
 void WideModal(Painter& p, const std::string& label, const std::string& title) {
   p.Background();
-  p.TopBar(kLibrary, false, -1, 0, false, "", "ORBISDESK \xc2\xb7 STEAM", "");
+  p.TopBar(kLibrary, false, -1, 0, false, "", "ORBISDESK", "");
   p.Scrim();
   p.Modal(240, 150, 1440, 770);
   p.Text(310, 196, 24, kAccent, label);

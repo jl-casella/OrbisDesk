@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Steam Big Picture's screens (docs/STEAM_BIG_PICTURE.md): what each one shows, as plain data, and the code
+// Big Picture's screens (docs/STEAM_BIG_PICTURE.md): what each one shows, as plain data, and the code
 // that draws it on a steam_draw.h canvas. Nothing here talks to Steam or the console: the client
 // (steam_client.cpp) fills the views, and tests/test_steam_bigpicture_host.py draws every screen from
 // made-up views into PNG snapshots. Layout in design units of a 1920x1080 screen (the approved mockups).
@@ -101,7 +101,7 @@ struct Frame {  // what every tab shows above and below its own content
   int queued = 0;                  // downloads waiting for their turn
   bool downloads_waiting = false;  // none runs, but one is paused or queued
   std::string clock;
-  std::string brand = "ORBISDESK \xc2\xb7 STEAM";
+  std::string brand = "ORBISDESK";
   std::string update_banner;  // an OrbisDesk update is available (Settings): shown in the brand's place
 };
 
@@ -238,7 +238,7 @@ void DrawSettings(Painter& p, const SettingsView& view);
 
 // The accounts OrbisDesk signs in to, one row each
 struct AccountRow {
-  enum State { kSignedOut, kSignedIn, kExpired, kBusy };
+  enum State { kSignedOut, kSignedIn, kExpired, kBusy, kOffline };  // kOffline: saved, the store not reached
   std::string mark, store;  // "E", "Epic Games"
   std::string who;          // the account and its games, or why there is none
   std::string status;
@@ -252,6 +252,14 @@ struct AccountsView {
   std::string lead, detail, saved;  // about the selected account
 };
 void DrawAccounts(Painter& p, const AccountsView& view);
+
+struct WelcomeView {  // the first start with no account
+  std::string clock;
+  std::vector<AccountRow> rows;
+  int selected = 0;  // rows.size(): the button under them
+  bool signed_in = false;
+};
+void DrawWelcome(Painter& p, const WelcomeView& view);
 
 struct MenuView {  // the power menu, and a choice in a modal (a game still running)
   HomeView home;  // behind the scrim

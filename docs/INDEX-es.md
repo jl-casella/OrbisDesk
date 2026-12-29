@@ -30,7 +30,7 @@ Regenerar ambos idiomas: `python3 tools/build-doc-index.py`.
 ## Cliente Steam nativo, juegos y atribuciones
 
 - [GAMES-es.md](GAMES-es.md) — W114: juegos en Start → Programs → Games
-- [STEAM_BIG_PICTURE-es.md](STEAM_BIG_PICTURE-es.md) — Steam Big Picture
+- [STEAM_BIG_PICTURE-es.md](STEAM_BIG_PICTURE-es.md) — Big Picture
 - [STEAM_EPIC_GAMES-es.md](STEAM_EPIC_GAMES-es.md) — La Epic Games Store en Big Picture
 - [STEAM_GOG-es.md](STEAM_GOG-es.md) — GOG en Big Picture
 - [STEAM_HOSTED-es.md](STEAM_HOSTED-es.md) — El cliente de Steam dentro de OrbisDesk
