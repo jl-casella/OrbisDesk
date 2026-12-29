@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "game": "Dark Sector",
+  "exe": "ds.exe",
+  "steam_app_id": 29900,
+  "source": "steam",
+  "bits": "32",
+  "status": "does-not-start",
+  "orbisdesk": {
+    "version": "04.79",
+    "release": "BETA-3"
+  },
+  "console": {
+    "model": "ps4-pro",
+    "firmware": "9.00"
+  },
+  "execution_mode": "auto",
+  "steam": {
+    "launch_mode": "api"
+  },
+  "overlay": {
+    "fps_limit": "30",
+    "renderer": "default",
+    "controller": "generic",
+    "cursor": "game",
+    "key_mapping": "default",
+    "frame_gen": false,
+    "stretch": false,
+    "swap_sticks": false,
+    "swap_buttons": false,
+    "right_stick_mouse": false
+  },
+  "comment": "Stops at \"Unable to find the PhysX libraries\" (legacy AGEIA PhysX 2.7). OrbisDesk does not run the PhysX installer from the Steam install script (29900_install.vdf, Run Process), and running PhysX_8.04.25_SystemSoftware.exe by hand hangs in msiexec. Tried: registry PhysXCore Path plus PhysXCore 2.7.3 in Tools\\v2.7.3.",
+  "date": "2026-12-28",
+  "source_issue": 510,
+  "exported": false
+}
