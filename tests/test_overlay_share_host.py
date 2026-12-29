@@ -569,6 +569,36 @@ int main(int argc,char **argv){
   pw_hw_overlay_program_identity(b,0,ended,sizeof(ended));assert(!program_count);
   assert(pw_profile_allowed("a@b.exe") && pw_profile_allowed("a@b.exe@gog-1") && !pw_profile_allowed("explorer.exe@gog-1"));
  }
+ /* A launcher's Steam app and layout for the game it starts (native/hw_layout_link.h): the same from Big Picture, a
+  * tile or the desktop, which all report a start here. READ FROM STEAM gives the launcher's layout to a game without
+  * its own, never to one marked as reading XInput; the game's own layout wins. */
+ {
+  const char *launcher="E:\\PC\\Sands\\PrinceOfPersia.EXE",*game="E:\\PC\\Sands\\POP.exe",*open="C:\\orbis\\steam-open.exe";
+  const char *crash="E:\\PC\\Sands\\UnityCrashHandler64.exe",*other="D:\\Games\\Other\\Other.exe";
+  const char *layout="\"controller_mappings\"{\"title\"\"T\"\"group\"{\"id\"\"0\"\"mode\"\"four_buttons\"\"inputs\"{\"button_a\"{\"activators\"{\"Full_Press\"{\"bindings\"{\"binding\"\"key_press %s, , \"}}}}}}\"preset\"{\"id\"\"0\"\"name\"\"Default\"\"group_source_bindings\"{\"0\"\"button_diamond active\"}}}";
+  char id[HW_INSTALL_KEY_MAX];struct stat st;FILE *f;
+  started(game,id);assert(stat("steam-layouts/pop.exe.from",&st));  /* started directly, no launcher seen yet */
+  pw_hw_overlay_program(game,0);assert(!program_count);
+  f=fopen("steam-layouts/princeofpersia.exe.app","w");assert(f);fputs("13600 play\n",f);fclose(f);
+  f=fopen("steam-layouts/princeofpersia.exe.vdf","w");assert(f);fprintf(f,layout,"SPACE");fclose(f);
+  started(open,id);started(launcher,id);started(game,id);started(crash,id);started(other,id);
+  char *text=slurp("steam-layouts/pop.exe.from");assert(text && !strcmp(text,"princeofpersia.exe\n"));
+  assert(stat("steam-layouts/steam-open.exe.from",&st) && stat("steam-layouts/unitycrashhandler64.exe.from",&st) &&
+         stat("steam-layouts/other.exe.from",&st) && stat("steam-layouts/princeofpersia.exe.from",&st));
+  pw_hw_overlay_program(other,0);pw_hw_overlay_program(crash,0);pw_hw_overlay_program(launcher,0);
+  render_request=wine_request=0;assert(profile_select("POP.exe"));reply_get();
+  map_open();toast[0]=0;map_steam(0);assert(!strcmp(toast,str(S_T_KM_STEAM)) && !strcmp(map_key[0],"space"));
+  f=fopen("steam-layouts/pop.exe.xinput","w");assert(f);fputs("odxinput 1\n",f);fclose(f);
+  map_open();toast[0]=0;map_steam(0);assert(!strcmp(toast,str(S_T_KM_XINPUT)) && !map_key[0][0]);
+  assert(!unlink("steam-layouts/pop.exe.xinput"));
+  f=fopen("steam-layouts/pop.exe.vdf","w");assert(f);fprintf(f,layout,"E");fclose(f);
+  map_open();map_steam(0);assert(!strcmp(map_key[0],"e"));
+  assert(!unlink("steam-layouts/pop.exe.vdf"));
+  /* an app of its own without a layout: the launcher's layout is no longer read */
+  f=fopen("steam-layouts/pop.exe.app","w");assert(f);fputs("22330 user\n",f);fclose(f);
+  map_open();toast[0]=0;map_steam(0);assert(!strcmp(toast,str(S_T_KM_NO_STEAM)) && !map_key[0][0]);
+  pw_hw_overlay_program(game,0);pw_hw_overlay_program(open,0);assert(!program_count);
+ }
  /* Long install keys remain independent in live state, paths, editor, maps and persisted history. */
  {
   const char *a="D:\\Epic Games\\1234567890123456789012345678901234567890\\LongSharedLauncher-Win64-Shipping.exe";

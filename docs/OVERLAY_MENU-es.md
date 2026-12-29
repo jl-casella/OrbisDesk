@@ -317,6 +317,22 @@ de 63 bytes. Los ajustes anteriores guardados solo por EXE siguen siendo la alte
 
 **APP DE STEAM.** L1 edita el id de la app de Steam con el que R1 y Jugar piden diseños. Mientras se edita, CUADRADO quita el id mostrado, con el diseño que Steam dio para él: el de la instalación o, si no, el del lanzador. Esos archivos los escribió el cliente de Steam, así que él los borra (el servidor FTP de la consola no puede). Jugar usa entonces el id de la app del juego, o el que encuentra su nombre.
 
+**Un juego que inicia su lanzador.** Jugar guarda la app y el diseño de Steam con el nombre del EXE que inicia. Cuando ese EXE es un lanzador (`PrinceOfPersia.EXE`, que inicia `POP.exe`), el juego usa los del lanzador: APP DE STEAM muestra ese id y R1 carga ese diseño. Se anota al arrancar el juego, en `C:\orbis\steam-layouts\<exe>.from` (`native/hw_layout_link.h`), cuando se cumple todo esto:
+
+- el lanzador sigue abierto, se haya iniciado como se haya iniciado (escritorio, Big Picture o ícono del inicio);
+- el EXE del juego está en la carpeta del lanzador o más adentro (un lanzador en la raíz de una unidad no cuenta);
+- el lanzador tiene una app o un diseño de Steam propios;
+- el programa no es un informe de fallos, instalador, redistribuible u otro auxiliar, por su nombre o su subcarpeta.
+
+Hacen falta las dos cosas, el lanzador abierto y la carpeta: la carpeta sola incluiría cualquier herramienta que esté junto a un juego, y el lanzador abierto solo, cualquier cosa que se abra después. El archivo queda, así que MAPEO DE TECLAS conoce la app con el juego cerrado, y también el juego iniciado sin su lanzador.
+
+- Sólo llena un hueco. Primero van la app o el diseño propios del programa, después los de un lanzador compartido (`DOSBox.exe`, arriba) y por último estos. Nada se carga solo en el mando: un mapa guardado se conserva, y R1 sigue necesitando OPTIONS para guardar.
+- La marca de XInput (abajo) es de cada programa. Un juego marcado muestra la app del lanzador, pero no recibe un diseño hasta que la confirmes: L1 y después X. Si el id es el del lanzador, su diseño se copia sin volver a preguntarle a Steam.
+- CUADRADO sobre una app que viene del lanzador deja de usarla para ese juego, de forma permanente; el lanzador conserva la suya. Poner un id a mano sigue funcionando.
+- Límites: no se reconoce un juego en una carpeta al lado de la subcarpeta propia del lanzador (`Launcher\` y `bin\`), ni uno que OrbisDesk vuelve a iniciar solo o como proceso separado antes de haberlo reconocido una vez.
+
+Pruebas de host: `tests/test_layout_link_host.py`, `tests/test_steam_layouts_host.py` y `tests/test_overlay_share_host.py`. Todavía no se probó en una consola.
+
 **Juegos que leen el mando por su cuenta.** Un programa que lee XInput durante 30 segundos seguidos (modo juego) maneja el mando él mismo, y un diseño de la comunidad de Steam, hecho de teclas y mouse, solo se lo quitaría (Titan Quest). Recibe `<exe>.xinput` en `C:\orbis\steam-layouts\`: Jugar no le pide un diseño a Steam, y R1 dice EL JUEGO USA EL MANDO: SIN PERFIL DE STEAM. Un `steam_input.vdf` junto al EXE y los mapas ya guardados siguen funcionando. Una instalación de un lanzador compartido usa la marca de su EXE. Para usar diseños igual en un juego marcado (Prince of Persia lee XInput pero se juega mejor con teclas), poné su APP DE STEAM: la marca se apaga y queda apagada.
 
 **La pantalla.**

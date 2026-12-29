@@ -63,6 +63,7 @@
 #include "pw_trace.h"  /* alpha 2: navigation and timing lines, traces only */
 #include "hw_winpath.h"
 #include "hw_install_key.h"  /* issue 386: one key map and Steam app per install for shared launchers */
+#include "hw_layout_link.h"  /* a launcher's Steam app and layout for the game it starts */
 #include "steam/steam_input_padmap.h"  /* issue 278 */
 #include <time.h>
 #include <unistd.h>
@@ -2448,6 +2449,21 @@ static int program_background(const char *base)
     return 0;
 }
 static void steam_program(const char *base,int load);
+#ifndef STEAM_LAYOUT_DIR  /* a host test points it elsewhere */
+#define STEAM_LAYOUT_DIR "/data/wine-prefix/drive_c/orbis/steam-layouts"
+#endif
+/* lock held, before a starting program joins the running ones: the newest of them that is its launcher, with a Steam
+ * app or layout, is noted (native/hw_layout_link.h), for KEY MAPPING and the Steam client's layout code */
+static void layout_link(const char *exe)
+{
+    char from[HW_INSTALL_KEY_MAX];
+    int written=0;
+    for(int i=program_count-1;i>=0;i--)
+        if(hw_layout_link_note(STEAM_LAYOUT_DIR,exe,program_launch_paths[i],from,sizeof(from),&written)) {
+            if(written) fprintf(stderr,"PWOVERLAY steam layout program=%s uses its launcher's: %s\n",hw_install_base(exe),from);
+            return;
+        }
+}
 void pw_hw_overlay_program(const char *exe,int load);
 void pw_hw_overlay_program_identity(const char *exe,int load,char *identity,size_t size);
 void pw_hw_overlay_program(const char *exe,int load)
@@ -2493,6 +2509,7 @@ void pw_hw_overlay_program_identity(const char *exe,int load,char *identity,size
     if(!load && !program_count) clear_cpu_profile=1;
     if(load) {
         int bits=0;
+        layout_link(exe);
         for(int i=0;i<PROGRAM_BITS;i++) if(!strcasecmp(program_bits[i].name,base)) bits=program_bits[i].bits;
         if(pw_profiles_note(&profile_history,name,bits,0) && !write_config(lang))
             fprintf(stderr,"PWOVERLAY profile history save failed errno=%d\n",errno);
@@ -3800,9 +3817,6 @@ static void map_default(void)
  * nothing a pad map can hold changes nothing. A game that reads the pad as XInput itself (native/hw_pad.c marks it
  * <exe>.xinput there) gets no community layout and Steam isn't asked: steam_input.vdf beside its EXE, which someone
  * put there, is still read. */
-#ifndef STEAM_LAYOUT_DIR  /* a host test points it elsewhere */
-#define STEAM_LAYOUT_DIR "/data/wine-prefix/drive_c/orbis/steam-layouts"
-#endif
 static void steam_fetch_start(void);
 /* lock held: R1. `ask`: with no layout file, ask Steam for one (steam_fetch_start), which loads it here when it comes */
 static void map_steam(int ask)
@@ -3825,26 +3839,28 @@ static void map_steam(int ask)
     }
     /* steam_input.vdf beside the EXE first; else the community layout the Steam client saved at Play
      * (steam_layouts.inc.cpp): STEAM_LAYOUT_DIR/<exe name, lower case>.vdf */
-    /* issue 386: an install's layout (<exe>@<install>.vdf) before the EXE's */
-    for(int pass=0;pass<3 && !found;pass++) {
+    /* issue 386: an install's layout (<exe>@<install>.vdf) before the EXE's; last, for a program with no app or layout
+     * of its own, its launcher's (native/hw_layout_link.h) */
+    for(int pass=0;pass<4 && !found;pass++) {
         if(!pass) {
             if(!hw_windows_program_folder(program_path(map_program),folder,sizeof(folder),stem,sizeof(stem)) ||
                snprintf(path,sizeof(path),"%s/steam_input.vdf",folder)>=(int)sizeof(path)) continue;
         } else {
             char lower[HW_INSTALL_KEY_MAX];
-            char exe[64],key[HW_INSTALL_KEY_MAX];
+            char exe[64],key[HW_INSTALL_KEY_MAX],from[HW_INSTALL_KEY_MAX];
             hw_install_exe(map_program,exe,sizeof(exe));
             program_layout_key(map_program,key,sizeof(key));
-            const char *name=pass==1?key:exe;
+            const char *name=pass==1?key:pass==2?exe:from;
             size_t i=0;
             if(pass==2 && !strcasecmp(key,exe)) continue;
+            if(pass==3 && !hw_layout_from(STEAM_LAYOUT_DIR,key,from,sizeof(from))) continue;
             for(;name[i] && i<sizeof(lower)-1;i++) lower[i]=(char)tolower((unsigned char)name[i]);
             lower[i]=0;
             if(xinput || !lower[0] || snprintf(path,sizeof(path),"%s/%s.vdf",STEAM_LAYOUT_DIR,lower)>=(int)sizeof(path)) continue;
         }
         FILE *file=fopen(path,"rb");
         if(file) {
-            source=pass?"steam-layouts":"steam_input.vdf";
+            source=pass==3?"launcher":pass?"steam-layouts":"steam_input.vdf";
             char *data=malloc(SIP_MAX_BYTES+1);
             size_t got=data?fread(data,1,SIP_MAX_BYTES+1,file):0;
             fclose(file);

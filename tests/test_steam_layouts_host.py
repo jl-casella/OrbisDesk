@@ -32,7 +32,7 @@ code = r'''#include <sys/stat.h>
 #include <mutex>
 #include <fstream>
 #include <sstream>
-#include "hw_install_key.h"
+#include "hw_layout_link.h"
 #define STEAM_LAYOUT_DIR "@LAYOUTS@"
 #define CA_BUNDLE "cacert.pem"
 #define DATA_DIR "steam-data"
@@ -117,6 +117,38 @@ int main(){
     if(!SteamLayoutWanted("Z:\\Games\\TQ.exe"))return 19;
     unlink(LayoutPath("tq.exe",".app").c_str());
     unlink(mark.c_str());
+  }
+  { /* a launcher's app and layout for the game it starts (native/hw_layout_link.h) */
+    const std::string launcher="E:\\PC\\Sands\\PrinceOfPersia.EXE",game="E:\\PC\\Sands\\POP.exe";
+    const auto put=[](const char* name,const char* suffix,const char* text){WriteText(LayoutPath(name,suffix),text,0644);};
+    const auto has=[](const char* name,const char* suffix){return orbisdesk::PathExists(LayoutPath(name,suffix));};
+    char from[HW_INSTALL_KEY_MAX];int written=0;
+    put("princeofpersia.exe",".app","13600 play\n");put("princeofpersia.exe",".vdf","layout\n");
+    if(OverlayLayoutApp(game,0)!=0)return 40;  /* nothing says it is the launcher's yet */
+    if(!hw_layout_link_note(kLayoutDir,game.c_str(),launcher.c_str(),from,sizeof(from),&written)||!written)return 41;
+    std::string source;
+    if(OverlayLayoutApp(game,0)!=13600||LayoutApp("pop.exe",&source)!=13600||source!="play"||UserLayoutApp(game))return 42;
+    if(OverlayLayoutApp("POP.exe",0)!=13600)return 43;  /* KEY MAPPING with the game closed: the name only */
+    /* marked as reading XInput: the app is shown, no layout is given, and the mark stays until the user confirms */
+    put("pop.exe",".xinput","odxinput 1\n");
+    if(OverlayLayoutApp(game,0)!=13600||!LayoutXinputGame("pop.exe")||SteamLayoutWanted(game)||LayoutFromLauncher("pop.exe")||
+       has("pop.exe",".vdf")||has("pop.exe",".app"))return 44;
+    if(OverlayLayoutApp(game,13600)!=13600||LayoutXinputGame("pop.exe")||!has("pop.exe",".app"))return 45;
+    if(!LayoutFromLauncher("pop.exe")||!has("pop.exe",".vdf"))return 46;  /* the launcher's, copied */
+    /* another app chosen for the game: the launcher's layout isn't its */
+    if(OverlayLayoutApp(game,22330)!=22330||has("pop.exe",".vdf")||LayoutFromLauncher("pop.exe")||has("pop.exe",".vdf"))return 47;
+    /* SQUARE: the game's own, then the launcher's, which keeps its files; it stays cleared */
+    if(OverlayLayoutApp(game,kLayoutAppClear)!=13600||OverlayLayoutApp(game,kLayoutAppClear)!=0)return 48;
+    if(OverlayLayoutApp(launcher,0)!=13600||!has("princeofpersia.exe",".vdf"))return 49;
+    if(hw_layout_link_note(kLayoutDir,game.c_str(),launcher.c_str(),from,sizeof(from),&written)||OverlayLayoutApp(game,0)!=0)return 50;
+    /* a DOSBox install: its own, then DOSBox.exe's, and only with neither the game's launcher's */
+    const std::string dos="Z:\\orbisdesk\\gog-games\\77\\DOSBOX\\DOSBox.exe",dos2="Z:\\orbisdesk\\gog-games\\78\\DOSBOX\\DOSBox.exe";
+    put("duke.exe",".app","434050 play\n");
+    if(!hw_layout_link_note(kLayoutDir,dos.c_str(),"Z:\\orbisdesk\\gog-games\\77\\Duke.exe",from,sizeof(from),&written))return 51;
+    if(OverlayLayoutApp(dos,0)!=434050||OverlayLayoutApp(dos2,0)!=0)return 52;
+    put("dosbox.exe",".app","5 user\n");
+    if(OverlayLayoutApp(dos,0)!=5||OverlayLayoutApp(dos2,0)!=5)return 53;
+    if(OverlayLayoutApp(dos,6)!=6||OverlayLayoutApp(dos2,0)!=5)return 54;
   }
   puts("ok");return 0;}
 namespace playden::steam {
