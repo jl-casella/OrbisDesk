@@ -1,0 +1,38 @@
+{
+  "schema": 1,
+  "game": "Garry's Mod",
+  "exe": "gmod_win64.exe",
+  "steam_app_id": 4000,
+  "source": "steam",
+  "bits": "64",
+  "status": "does-not-start",
+  "orbisdesk": {
+    "version": "04.79",
+    "release": "BETA-3"
+  },
+  "console": {
+    "model": "ps4-pro",
+    "firmware": "9.00"
+  },
+  "execution_mode": "auto",
+  "steam": {
+    "launch_mode": "online",
+    "launch_exe": "gmod_win64.exe"
+  },
+  "overlay": {
+    "fps_limit": "30",
+    "renderer": "default",
+    "controller": "generic",
+    "cursor": "game",
+    "key_mapping": "default",
+    "frame_gen": false,
+    "stretch": false,
+    "swap_sticks": false,
+    "swap_buttons": false,
+    "right_stick_mouse": false
+  },
+  "comment": "Steam version (app 4000). The default gmod.exe is a 32-bit starter that launches gmod_win64.exe, which OrbisDesk refuses (exit 1, all launch modes). With EXECUTABLE gmod_win64.exe it starts but hangs on loading: in api mode after a few frames, in online mode after its Steam restart, right after DXVK starts. Tested on the console by the user.",
+  "date": "2026-12-29",
+  "source_issue": 597,
+  "exported": false
+}
