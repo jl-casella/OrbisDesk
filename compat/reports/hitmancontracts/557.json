@@ -1,0 +1,33 @@
+{
+  "schema": 1,
+  "game": "Hitman: Contracts",
+  "exe": "hitmancontracts.exe",
+  "source": "gog",
+  "bits": "32",
+  "status": "menus-only",
+  "orbisdesk": {
+    "version": "04.79",
+    "release": "BETA-3"
+  },
+  "console": {
+    "model": "ps4-pro",
+    "firmware": "9.00"
+  },
+  "execution_mode": "auto",
+  "overlay": {
+    "fps_limit": "30",
+    "renderer": "default",
+    "controller": "generic",
+    "cursor": "game",
+    "key_mapping": "custom",
+    "frame_gen": false,
+    "stretch": false,
+    "swap_sticks": false,
+    "swap_buttons": false,
+    "right_stick_mouse": false
+  },
+  "comment": "GOG version (1207660853, 32-bit, DXVK, 30 FPS). Intro and cutscene play and the main menu shows, but Start, Load and the other menu items cannot be clicked. The game polls XInput, so pad game mode turns the stick pointer off. Custom key mappings set in the L3+R3 overlay (up to 18 keys) did not help (tested on the console by the user). Hitman: Blood Money, which behaves the same at first, plays with a key mapping (#556).",
+  "date": "2026-12-29",
+  "source_issue": 557,
+  "exported": false
+}
