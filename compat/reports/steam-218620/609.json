@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "game": "PAYDAY 2",
+  "exe": "payday2.exe",
+  "steam_app_id": 218620,
+  "source": "steam",
+  "bits": "64",
+  "status": "does-not-start",
+  "orbisdesk": {
+    "version": "04.79",
+    "release": "BETA-3"
+  },
+  "console": {
+    "model": "ps4-pro",
+    "firmware": "9.00"
+  },
+  "execution_mode": "auto",
+  "steam": {
+    "launch_mode": "api"
+  },
+  "overlay": {
+    "fps_limit": "30",
+    "renderer": "default",
+    "controller": "generic",
+    "cursor": "game",
+    "key_mapping": "default",
+    "frame_gen": false,
+    "stretch": false,
+    "swap_sticks": false,
+    "swap_buttons": false,
+    "right_stick_mouse": false
+  },
+  "comment": "Steam version (app 218620, 64-bit PAYDAY2.exe, about 37 GB). At start the game shows \"Diesel Engine Error: Installation corrupted, Please verify your game files or reinstall\". OrbisDesk's Verify ran and the same error came back, so the install looks complete and the engine probably reads one of its data files wrongly under OrbisDesk. Tested on the console by the user.",
+  "date": "2026-12-29",
+  "source_issue": 609,
+  "exported": false
+}
