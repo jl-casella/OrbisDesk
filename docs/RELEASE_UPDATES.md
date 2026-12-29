@@ -4,7 +4,7 @@
 
 ## Design
 
-The hosted Steam Big Picture client starts checking for a newer OrbisDesk version in the background during startup,
+The hosted Big Picture client starts checking for a newer OrbisDesk version in the background during startup,
 after networking and the CA bundle are ready. This does not block startup or library loading. When a newer release is
 found, a small banner appears in the top bar and points the user to Settings. Settings also has an **OrbisDesk updates**
 row for a manual check and the download action.
@@ -70,7 +70,7 @@ is published.
 
 ## When it checks
 
-This first implementation checks when the hosted Steam Big Picture client starts. It does not check during a Windows
+This first implementation checks when the hosted Big Picture client starts. It does not check during a Windows
 desktop-only start, run on a schedule, or install updates automatically.
 
 ## Validation and console checks

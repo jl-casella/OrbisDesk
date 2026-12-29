@@ -255,7 +255,7 @@ It asks Explorer's registry worker for the execution mode and DLL overrides, wai
   stretch, controller, cursor, the swaps, right stick mouse, key mapping and the DLL overrides, then where the text
   file was saved, `C:\orbis\compat\<exe>.txt`.
 
-While a Steam game that Steam Big Picture started is running, the snippet also carries its app id and launch mode
+While a Steam game that Big Picture started is running, the snippet also carries its app id and launch mode
 (`app=…;steam=…`), which fill the form's Steam app id and Steam launch mode. Big Picture hands them to the overlay
 when the game starts and clears them when it ends (`pw_hw_share_steam`); a non-Steam game carries neither.
 

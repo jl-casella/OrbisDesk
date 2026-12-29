@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // GOG's sign-in from a phone. GOG signs in only in a web browser, and its login ends at an embed.gog.com address that
-// carries a one-time code. While Settings > GOG account's sign-in is open, the console serves one page on the local
+// carries a one-time code. While Accounts > GOG's sign-in is open, the console serves one page on the local
 // network (Playden's web server and GOG relay, native/gog/playden/web): the TV shows its address as a QR code, with a
 // one-time token in the address's fragment. The page links to GOG's login; the player signs in there, copies the
 // address GOG ends at, pastes it into the page and sends it. The console takes the code from it and the account trades

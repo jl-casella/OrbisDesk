@@ -342,6 +342,7 @@ static void load_fonts(void)
 static unsigned held_bits;
 static uint64_t repeat_at;
 static int fresh = 1;
+static uint64_t quiet_until;  /* 07.96: a press before this, just after a game, counts as held */
 static unsigned bits_of(const OrbisPadData *data)
 {
   const uint32_t down = data->buttons;
@@ -363,7 +364,7 @@ static void pad_input(const OrbisPadData *data)
 {
   const unsigned bits = bits_of(data), directions = STEAM_UI_UP | STEAM_UI_DOWN | STEAM_UI_LEFT | STEAM_UI_RIGHT;
   const uint64_t now = sceKernelGetProcessTime();
-  if (fresh) {
+  if (fresh || now < quiet_until) {
     fresh = 0;
     held_bits = bits;
     return;
@@ -489,6 +490,8 @@ void steam_ui_unhide(void)
 {
   if (!hidden) return;
   fresh = 1;
+  /* 07.95 run-0032: a game takes about 3 s to close, and an X pressed meanwhile reached PLAY as the page came back */
+  quiet_until = sceKernelGetProcessTime() + 1000000;
   hidden = 0;
   pw_hw_cursor_moved();
   if (pw_trace_on()) note("PWSTEAM ui shown");

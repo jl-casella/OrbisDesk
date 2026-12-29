@@ -40,13 +40,20 @@ Wine 11 ya trae sincronización del lado del cliente: los inproc syncs. Cuando e
   - el dispositivo existe salvo que `/data/orbisdesk/inproc-sync.txt` contenga `0`;
   - solo se les da a los clientes del mismo proceso que el server, reconocidos por el pid de Unix en `init_first_thread`.
 
-## Rutas experimentales de reloj y yield en WoW64
+## Reloj y cesión de turno de los programas de 32 bits
 
-Un experimento independiente en WoW64 usa el reloj de la CPU para leer el contador de rendimiento después de
-calibrarlo. Llama al planificador de PS4 directamente para ceder la CPU o dormir cero segundos en modo no alertable.
-Para una prueba controlada, `/data/orbisdesk/wow64-fast-crossings.txt` con `1` y un salto de línea lo activa al
-próximo inicio. Usá el launcher y la DLL de WoW64 del mismo build. Las esperas y liberaciones de objetos siguen por
-las rutas de sincronización de este documento. Falta validar el experimento en PS4 y medir su impacto en FPS.
+Los programas de 32 bits leen el contador de rendimiento del contador de la CPU, sin llamada al sistema, y llaman
+directamente al planificador de PS4 para ceder la CPU o dormir cero segundos en modo no alertable. Está activo por defecto.
+El reloj es [el mismo que usan los programas de 64 bits](../platform/ps4/pw_qpc64.inc.c): se compara con el de Wine unas
+cuatro veces por segundo, nunca retrocede y no toma ningún candado, así que un hilo que termina mientras lo lee no bloquea
+a otros programas.
+
+`/data/orbisdesk/wow64-fast-crossings.txt` con `0` apaga todo esto en el próximo inicio del título. En el log, `PWWOW
+PW_WOW64_FAST_QPC_HZ=` vale 0 cuando está apagado. Usá el launcher y la DLL de WoW64 del mismo build. Las esperas y
+liberaciones de objetos siguen por las rutas de sincronización de este documento.
+
+En una PS4 Pro, una versión anterior con candado bajó las llamadas al sistema de GTA IV para leer el reloj de unas 4.400 a
+unas 240 por segundo, cerca del 0,3 % de un núcleo, sin un cambio medible de FPS.
 
 ## Procesos separados y esperas mixtas
 

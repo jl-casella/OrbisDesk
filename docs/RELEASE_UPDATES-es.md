@@ -4,7 +4,7 @@
 
 ## Diseño
 
-El cliente de Steam Big Picture integrado empieza a comprobar si hay una versión nueva de OrbisDesk en segundo plano
+El cliente de Big Picture integrado empieza a comprobar si hay una versión nueva de OrbisDesk en segundo plano
 durante el inicio, cuando la red y el paquete de certificados ya están listos. La comprobación no bloquea el inicio ni
 la carga de la biblioteca. Si encuentra una versión nueva, aparece un pequeño aviso en la barra superior que
 indica dónde encontrarla en Settings. Settings también incluye una fila **OrbisDesk updates** para comprobar
@@ -74,7 +74,7 @@ no encuentra una versión más nueva hasta que se publique.
 
 ## Cuándo comprueba
 
-Esta primera implementación comprueba al iniciar el cliente Steam Big Picture integrado. No comprueba al iniciar solo
+Esta primera implementación comprueba al iniciar el cliente Big Picture integrado. No comprueba al iniciar solo
 el escritorio de Windows, no se ejecuta de forma programada ni instala actualizaciones automáticamente.
 
 ## Validación y comprobación en consola

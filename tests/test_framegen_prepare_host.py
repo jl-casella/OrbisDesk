@@ -46,10 +46,11 @@ wrapper=r'''
 #include <stdint.h>
 #include <stdio.h>
 #include <pthread.h>
+#include "pw_quiet_mutex.h"
 enum {FG_OFF,FG_TIMING,FG_SHADOW,FG_DISPLAY};
 static int fg_file_mode=-1,gpu=1,saved,prepared,perf,started,reports,result=1;
 static uint64_t pf_window_us,pf_last_us,pf_since_ns;
-static pthread_mutex_t lock=PTHREAD_MUTEX_INITIALIZER,pf_lock=PTHREAD_MUTEX_INITIALIZER;
+static struct pw_quiet_mutex lock=PW_QUIET_MUTEX_INIT,pf_lock=PW_QUIET_MUTEX_INIT;
 int pw_hw_overlay_framegen_saved(void){return saved;}
 int pw_sink_gpu_fg_prepare(void){prepared++;return result;}
 static void ft_start(void){started++;}
@@ -77,5 +78,5 @@ int main(void){
 with tempfile.TemporaryDirectory() as tmp:
     base=Path(tmp);(base/'wrapper.c').write_text(wrapper)
     subprocess.run(['cc','-DPW_SINK_GPU','-std=gnu11','-O1','-g','-Wall','-Wextra','-Werror',
-                    '-fsanitize=undefined','-pthread',str(base/'wrapper.c'),'-o',str(base/'check')],check=True)
+                    '-fsanitize=undefined','-pthread','-I'+str(root/'platform/ps4'),str(base/'wrapper.c'),'-o',str(base/'check')],check=True)
     subprocess.run([str(base/'check')],check=True,timeout=10)

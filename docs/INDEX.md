@@ -30,7 +30,7 @@ Regenerate both languages: `python3 tools/build-doc-index.py`.
 ## Native Steam client, games and attribution
 
 - [GAMES.md](GAMES.md) — W114: games in Start → Programs → Games
-- [STEAM_BIG_PICTURE.md](STEAM_BIG_PICTURE.md) — Steam Big Picture
+- [STEAM_BIG_PICTURE.md](STEAM_BIG_PICTURE.md) — Big Picture
 - [STEAM_EPIC_GAMES.md](STEAM_EPIC_GAMES.md) — The Epic Games Store in Big Picture
 - [STEAM_GOG.md](STEAM_GOG.md) — GOG in Big Picture
 - [STEAM_HOSTED.md](STEAM_HOSTED.md) — The Steam client inside OrbisDesk
@@ -240,6 +240,7 @@ Regenerate both languages: `python3 tools/build-doc-index.py`.
 - [INPROC_SYNC.md](INPROC_SYNC.md) — In-process synchronization (events, semaphores, mutexes without the wineserver)
 - [MANAGE_INSTALLATION.md](MANAGE_INSTALLATION.md) — Manage installation
 - [MANGOJUICE.md](MANGOJUICE.md) — MangoJuice: the MangoHud settings program
+- [MINIPOOL_MEMORY.md](MINIPOOL_MEMORY.md) — Extra 700 MB of RAM patch (experimental)
 - [OBLIVION_MP3.md](OBLIVION_MP3.md) — Oblivion MP3 music without GStreamer
 - [OVERLAY_MENU.md](OVERLAY_MENU.md) — The L3+R3 overlay menu (04.31)
 - [PARALLEL_EXPERIMENTS.md](PARALLEL_EXPERIMENTS.md) — Opt-in Wine and D3D9 parallel experiments

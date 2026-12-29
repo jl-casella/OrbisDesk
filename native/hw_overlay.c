@@ -76,6 +76,7 @@
 #include "hw_share.h"  /* SHARE SETTINGS: the snippet, the form URL and the text file */
 #include "pw_dll_preset_table.h"  /* DLL OVERRIDES: the presets winecfg offers */
 #include "../platform/ps4/pw_cpu_profiles.h"  /* per-game CPUID identity profiles */
+#include "../platform/ps4/pw_quiet_mutex.h"
 
 extern void pw_hw_pad_key(uint32_t vk,int down);     /* native/hw_pad.c */
 extern void pw_hw_cursor_moved(void);                /* the sink shows the last frame again */
@@ -261,7 +262,7 @@ static const char *const strings[LANGS][STRINGS]={
         [S_SHARE_VERSION]="VERSIÓN",[S_SHARE_NA]="NO APLICA (64 BITS)",
         [S_RENDER_RETRY]="SIN RESPUESTA; X: REINTENTAR",
         [S_RENDER_RETRY_FOOT]="X: REINTENTAR     O: VOLVER",
-        [S_ITEM_STEAM]="STEAM BIG PICTURE",
+        [S_ITEM_STEAM]="BIG PICTURE",
         [S_HELP_STEAM]="ABRE EL CLIENTE DE STEAM SOBRE LO QUE ESTÁ EN PANTALLA. EL JUEGO SIGUE ABIERTO DEBAJO.",
         [S_SWAPSTICKS]="INTERCAMBIAR STICKS",[S_SWAPBUTTONS]="INVERTIR A/B Y X/Y",
         [S_HELP_SWAPSTICKS]="INTERCAMBIA LOS STICKS IZQUIERDO Y DERECHO, INCLUIDOS L3/R3, PARA ESTE EXE. EL MOUSE Y LAS "
@@ -476,7 +477,7 @@ static const char *const strings[LANGS][STRINGS]={
         [S_SHARE_VERSION]="VERSION",[S_SHARE_NA]="N/A (64-BIT)",
         [S_RENDER_RETRY]="NO RESPONSE; X: RETRY",
         [S_RENDER_RETRY_FOOT]="X: RETRY     O: BACK",
-        [S_ITEM_STEAM]="STEAM BIG PICTURE",
+        [S_ITEM_STEAM]="BIG PICTURE",
         [S_HELP_STEAM]="OPENS THE STEAM CLIENT OVER WHAT IS ON SCREEN. THE GAME STAYS OPEN UNDERNEATH.",
         [S_SWAPSTICKS]="SWAP STICKS",[S_SWAPBUTTONS]="SWAP A/B AND X/Y",
         [S_HELP_SWAPSTICKS]="SWAPS THE LEFT AND RIGHT STICKS, INCLUDING L3/R3, FOR THIS EXE. PROFILE MOUSE AND KEY "
@@ -745,7 +746,7 @@ static const char *const strings[LANGS][STRINGS]={
         [S_HELP_SWAPBUTTONS]="TROCA A COM B E X COM Y: XIS/BOLINHA E QUADRADO/TRIÂNGULO. VALE PARA O JOGO E SEU "
                              "MAPA DE TECLAS; OS BOTÕES DO MENU NÃO MUDAM.",
         [S_RENDER_RETRY]="SEM RESPOSTA; X: REPETIR",[S_RENDER_RETRY_FOOT]="X: REPETIR     O: VOLTAR",
-        [S_ITEM_STEAM]="STEAM BIG PICTURE",
+        [S_ITEM_STEAM]="BIG PICTURE",
         [S_HELP_STEAM]="ABRE O CLIENTE STEAM SOBRE O QUE ESTÁ NA TELA. O JOGO CONTINUA ABERTO POR BAIXO.",
         [S_ITEM_SHARE]="ENVIAR AJUSTES",
         [S_HELP_SHARE]="UM QR COM OS AJUSTES DO EXE ESCOLHIDO PARA RELATAR A COMPATIBILIDADE. SALVO EM "
@@ -960,7 +961,7 @@ static const char *const strings[LANGS][STRINGS]={
         [S_HELP_SWAPBUTTONS]="INVERSE A ET B, X ET Y: CROIX/ROND ET CARRÉ/TRIANGLE. S'APPLIQUE AU JEU ET À SON "
                              "MAPPAGE; LES BOUTONS DU MENU NE CHANGENT PAS.",
         [S_RENDER_RETRY]="PAS DE RÉPONSE; X: RÉESSAYER",[S_RENDER_RETRY_FOOT]="X: RÉESSAYER     O: RETOUR",
-        [S_ITEM_STEAM]="STEAM BIG PICTURE",
+        [S_ITEM_STEAM]="BIG PICTURE",
         [S_HELP_STEAM]="OUVRE LE CLIENT STEAM PAR-DESSUS L'ÉCRAN ACTUEL. LE JEU RESTE OUVERT EN DESSOUS.",
         [S_ITEM_SHARE]="PARTAGER RÉGLAGES",
         [S_HELP_SHARE]="UN QR DES RÉGLAGES DE L'EXE CHOISI POUR SIGNALER SA COMPATIBILITÉ. ENREGISTRÉ DANS "
@@ -1174,7 +1175,7 @@ static const char *const strings[LANGS][STRINGS]={
         [S_HELP_SWAPBUTTONS]="TAUSCHT A MIT B UND X MIT Y: KREUZ/KREIS UND QUADRAT/DREIECK. GILT FÜR DAS SPIEL UND "
                              "SEINE TASTENBELEGUNG; DIE MENÜTASTEN BLEIBEN GLEICH.",
         [S_RENDER_RETRY]="KEINE ANTWORT; X: NOCHMAL",[S_RENDER_RETRY_FOOT]="X: NOCHMAL     O: ZURÜCK",
-        [S_ITEM_STEAM]="STEAM BIG PICTURE",
+        [S_ITEM_STEAM]="BIG PICTURE",
         [S_HELP_STEAM]="ÖFFNET DEN STEAM-CLIENT ÜBER DEM BILDSCHIRMINHALT. DAS SPIEL BLEIBT DARUNTER OFFEN.",
         [S_ITEM_SHARE]="KONFIG. TEILEN",
         [S_HELP_SHARE]="QR-CODE DER EINSTELLUNGEN DER GEWÄHLTEN EXE ZUM MELDEN IHRER KOMPATIBILITÄT. DATEI: "
@@ -1390,7 +1391,7 @@ static const char *const strings[LANGS][STRINGS]={
         [S_HELP_SWAPBUTTONS]="SCAMBIA A CON B E X CON Y: CROCE/CERCHIO E QUADRATO/TRIANGOLO. VALE PER IL GIOCO E "
                              "LA SUA MAPPATURA; I PULSANTI DEL MENU NON CAMBIANO.",
         [S_RENDER_RETRY]="NESSUNA RISPOSTA; X: RIPROVA",[S_RENDER_RETRY_FOOT]="X: RIPROVA     O: TORNA",
-        [S_ITEM_STEAM]="STEAM BIG PICTURE",
+        [S_ITEM_STEAM]="BIG PICTURE",
         [S_HELP_STEAM]="APRE IL CLIENT DI STEAM SOPRA CIÒ CHE È SULLO SCHERMO. IL GIOCO RESTA APERTO SOTTO.",
         [S_ITEM_SHARE]="CONDIVIDI CONFIG.",
         [S_HELP_SHARE]="QR CON LE IMPOSTAZIONI DELL'EXE SCELTO PER SEGNALARE LA COMPATIBILITÀ. SALVATO IN "
@@ -1548,7 +1549,7 @@ static const char *const strings[LANGS][STRINGS]={
         [S_SHARE_VERSION]="SÜRÜM",[S_SHARE_NA]="YOK (64-BİT)",
         [S_RENDER_RETRY]="YANIT YOK; X: TEKRAR DENE",
         [S_RENDER_RETRY_FOOT]="X: TEKRAR DENE     O: GERİ",
-        [S_ITEM_STEAM]="STEAM BIG PICTURE",
+        [S_ITEM_STEAM]="BIG PICTURE",
         [S_HELP_STEAM]="EKRANDAKİNİN ÜZERİNDE STEAM İSTEMCİSİNİ AÇAR. OYUN ALTTA AÇIK KALIR.",
         [S_SWAPSTICKS]="STICKLERİ DEĞİŞTİR",[S_SWAPBUTTONS]="A/B VE X/Y DEĞİŞTİR",
         [S_HELP_SWAPSTICKS]="BU EXE İÇİN SOL VE SAĞ STICKLERİ (L3/R3 DAHİL) DEĞİŞTİRİR. PROFİL FARE VE TUŞ ATAMALARI "
@@ -1722,7 +1723,7 @@ static int section_count(int sec)
     return n;
 }
 
-static pthread_mutex_t lock=PTHREAD_MUTEX_INITIALIZER;
+static struct pw_quiet_mutex lock=PW_QUIET_MUTEX_INIT;
 static pthread_once_t once=PTHREAD_ONCE_INIT;
 /* 04.31: section and item are the rail's and the section's selection; focus says which of the two the pad moves */
 static int view,section,item,focus,stats_on,pad_type,type_choice,title_alone;
@@ -1734,6 +1735,8 @@ static uint64_t nav_next_us;
 static char toast[48];
 static uint64_t toast_until_us,stats_next_us;
 /* the readout's measures, sampled once a second: -1 (or 0 for FPS) where the source has none */
+/* the graphics driver's count of memory borrowed from /dev/dmem0 (tools/vk-h0/patch-crema-minipool.py) */
+extern uint64_t pw_minipool_borrowed_bytes(void) __attribute__((weak));
 struct hud_values {int sampled,gpu_m,cpu_m,vk;long long ram_mib;unsigned fps_tenths,frame_us;};
 static struct hud_values hud_now;
 /* the intervals between output frames, measured in pw_hw_overlay_draw while the readout shows */
@@ -1796,12 +1799,12 @@ int pw_hw_steam_exe_running(const char *name);
 int pw_hw_steam_exe_running(const char *name)
 {
     int running=0;
-    pthread_mutex_lock(&lock);
+    pw_quiet_lock(&lock);
     for(int i=0;i<program_count;i++) {
         char exe[64];hw_install_exe(programs[i],exe,sizeof(exe));
         if(name && (!strcasecmp(name,programs[i]) || !strcasecmp(name,exe))) {running=1;break;}
     }
-    pthread_mutex_unlock(&lock);
+    pw_quiet_unlock(&lock);
     return running;
 }
 /* Steam Big Picture returns over the desktop once no program it started is still open (a launcher may end
@@ -1810,9 +1813,9 @@ int pw_hw_open_programs(void);
 extern int pw_hw_separate_open(void) __attribute__((weak));  /* native/pop_loader_spawn.h (06.71) */
 int pw_hw_open_programs(void)
 {
-    pthread_mutex_lock(&lock);
+    pw_quiet_lock(&lock);
     int count=program_count;
-    pthread_mutex_unlock(&lock);
+    pw_quiet_unlock(&lock);
     /* a program in a separate process (GOG Diablo's launcher): starting, or with a window */
     if(pw_hw_separate_open && pw_hw_separate_open()) count++;
     return count;
@@ -1887,14 +1890,14 @@ void pw_wine_pad_program_bits(const char *exe,int bits)
     int i;
     for(const char *at=exe;at && *at;at++) if(*at=='\\' || *at=='/') base=at+1;
     if(!base || !base[0]) return;
-    pthread_mutex_lock(&lock);
+    pw_quiet_lock(&lock);
     for(i=0;i<PROGRAM_BITS && strcasecmp(program_bits[i].name,base);i++) ;
     if(i==PROGRAM_BITS) {
         i=program_bits_next;program_bits_next=(program_bits_next+1)%PROGRAM_BITS;
         snprintf(program_bits[i].name,sizeof(program_bits[i].name),"%s",base);
     }
     program_bits[i].bits=bits;
-    pthread_mutex_unlock(&lock);
+    pw_quiet_unlock(&lock);
     if(pw_trace_on()) fprintf(stderr,"PWOVERLAY program %s bits=%d\n",base,bits);
 }
 /* lock held: 1 when RENDERER's program is a 64-bit one */
@@ -2188,18 +2191,18 @@ static void set_toast(const char *text)
 void pw_hw_overlay_mangohud(int loaded);
 void pw_hw_overlay_mangohud(int loaded)
 {
-    pthread_mutex_lock(&lock);
+    pw_quiet_lock(&lock);
     mangohud_loaded=loaded!=0;
-    pthread_mutex_unlock(&lock);
+    pw_quiet_unlock(&lock);
     if(pw_trace_on()) fprintf(stderr,"PWOVERLAY mangohud in_front=%d\n",loaded!=0);
 }
 /* W261: kernelbase's closer, when it changes (through native/hw_pad.c) */
 void pw_hw_overlay_desktop(int in_front);
 void pw_hw_overlay_desktop(int in_front)
 {
-    pthread_mutex_lock(&lock);
+    pw_quiet_lock(&lock);
     desktop_front=in_front!=0;
-    pthread_mutex_unlock(&lock);
+    pw_quiet_unlock(&lock);
     if(pw_trace_on()) fprintf(stderr,"PWOVERLAY desktop in_front=%d\n",in_front!=0);
 }
 /* W239: kernelbase's closer, every 150 ms (through native/hw_pad.c): 1 when Salir was chosen */
@@ -2207,10 +2210,10 @@ int pw_hw_overlay_exit_poll(void);
 int pw_hw_overlay_exit_poll(void)
 {
     int take;
-    pthread_mutex_lock(&lock);
+    pw_quiet_lock(&lock);
     take=exit_pending==1;
     if(take) {exit_pending=2;exit_deadline_us=sceKernelGetProcessTime()+EXIT_RESULT_US;}
-    pthread_mutex_unlock(&lock);
+    pw_quiet_unlock(&lock);
     if(take && pw_trace_on()) fprintf(stderr,"PWOVERLAY exit taken by the closer\n");
     return take;
 }
@@ -2224,9 +2227,9 @@ void pw_hw_overlay_exit_result(const char *result)
     int toast_text=S_T_UNKNOWN;
     for(unsigned i=0;i<sizeof(toasts)/sizeof(toasts[0]);i++) if(!strcmp(result,toasts[i].result)) toast_text=toasts[i].toast;
     fprintf(stderr,"PWOVERLAY exit result %s\n",result);
-    pthread_mutex_lock(&lock);
+    pw_quiet_lock(&lock);
     exit_pending=0;set_toast(str(toast_text));
-    pthread_mutex_unlock(&lock);
+    pw_quiet_unlock(&lock);
     pw_hw_cursor_moved();
 }
 /* W261: the program the cursor mode is for: kernelbase's guest launch (load 1) and exit (load 0) through
@@ -2379,9 +2382,9 @@ void pw_hw_overlay_window_shown(void *hwnd,const char *class_name);
 void pw_hw_overlay_window_shown(void *hwnd,const char *class_name)
 {
     int ended;
-    pthread_mutex_lock(&lock);
+    pw_quiet_lock(&lock);
     ended=busy_end("window",hwnd,class_name);
-    pthread_mutex_unlock(&lock);
+    pw_quiet_unlock(&lock);
     if(ended) pw_hw_cursor_moved();
 }
 /* the sink, on each frame: the ring's frame (0 to BUSY_FRAMES-1) while a program starts, -1 otherwise */
@@ -2467,7 +2470,7 @@ void pw_hw_overlay_program_identity(const char *exe,int load,char *identity,size
     /* issue 386: an install of a shared launcher (named by its path) is its own program: <exe>@<install> */
     char name[HW_INSTALL_KEY_MAX];
     hw_install_key(exe,name,sizeof(name));
-    pthread_mutex_lock(&lock);
+    pw_quiet_lock(&lock);
     /* Discovery can change hw_install_key while an earlier instance is still live.
      * Match its path first; never recompute its identity on exit. */
     int live=-1;
@@ -2506,7 +2509,7 @@ void pw_hw_overlay_program_identity(const char *exe,int load,char *identity,size
     changed=cursor_apply(load?"start":"exit");
     changed|=busy_program_event(base,load);  /* W293 */
     want=pad_type;  /* 04.32: the type pad_apply just wrote (or kept) for this program */
-    pthread_mutex_unlock(&lock);
+    pw_quiet_unlock(&lock);
     /* A profile belongs to the live title session. Keep it across that title's child EXEs, then clear it when the
      * last foreground guest exits so a later game with Auto cannot inherit the prior game's identity. */
     if(clear_cpu_profile) {extern void pw_cpu_profile_set_active(const struct pw_cpu_profile *);
@@ -2552,9 +2555,9 @@ int pw_hw_overlay_framegen_saved(void)
 {
     int wanted=0;
     pthread_once(&once,init);
-    pthread_mutex_lock(&lock);
+    pw_quiet_lock(&lock);
     for(int i=0;i<cursor_saved_count;i++) if(cursor_saved[i].fg) {wanted=1;break;}
-    pthread_mutex_unlock(&lock);
+    pw_quiet_unlock(&lock);
     return wanted;
 }
 unsigned pw_hw_overlay_program_serial(void);
@@ -2576,14 +2579,14 @@ void pw_hw_overlay_render_poll(char *reply,size_t size);
 void pw_hw_overlay_render_poll(char *reply,size_t size)
 {
     pthread_once(&once,init);
-    pthread_mutex_lock(&lock);
+    pw_quiet_lock(&lock);
     if(render_request==RENDER_NONE || render_taken) snprintf(reply,size,"-");
     else {
         if(render_request==RENDER_GET) snprintf(reply,size,"get %s",render_program);
         else snprintf(reply,size,"set %d %s",render_request_choice,render_program);
         render_taken=1;render_deadline_us=sceKernelGetProcessTime()+RENDER_ANSWER_US;
     }
-    pthread_mutex_unlock(&lock);
+    pw_quiet_unlock(&lock);
 }
 /* W287: what the closer read, or wrote and read back: "get|set <choice, - for another value> <status> <exe>" */
 void pw_hw_overlay_render_result(const char *result);
@@ -2596,11 +2599,11 @@ void pw_hw_overlay_render_result(const char *result)
         fprintf(stderr,"PWOVERLAY render result unreadable: %s\n",result);return;
     }
     if(choice_text[0]>='0' && choice_text[0]<'0'+RENDERS && !choice_text[1]) choice=choice_text[0]-'0';
-    pthread_mutex_lock(&lock);
+    pw_quiet_lock(&lock);
     if(!render_taken || strcasecmp(exe,render_program) || strcmp(what,render_request==RENDER_SET?"set":"get")) {
         fprintf(stderr,"PWOVERLAY render %s for %s ignored: not the request waiting (%s)\n",what,exe,
                 render_program[0]?render_program:"-");
-        pthread_mutex_unlock(&lock);return;
+        pw_quiet_unlock(&lock);return;
     }
     if(!strcmp(what,"set")) toast_text=!status && choice==render_request_choice?S_T_RENDER_SAVED:S_T_RENDER_FAILED;
     if(!status) render_saved=choice;
@@ -2609,7 +2612,7 @@ void pw_hw_overlay_render_result(const char *result)
     render_request=RENDER_NONE;render_taken=0;
     if(toast_text>=0) set_toast(str(toast_text));
     fprintf(stderr,"PWOVERLAY render %s program=%s choice=%s status=%ld\n",what,exe,choice>=0?render_words[choice]:"other",status);
-    pthread_mutex_unlock(&lock);
+    pw_quiet_unlock(&lock);
     pw_hw_cursor_moved();
 }
 /* lock held: X on GRAFICOS asks the closer to write the chosen value for the last program opened */
@@ -2679,14 +2682,14 @@ void pw_hw_overlay_program_path(const char *path)
     char key[HW_INSTALL_KEY_MAX];
     hw_install_key(path,key,sizeof(key));  /* issue 386: an install of a shared launcher by its key */
     if(strlen(key)>=sizeof(program_paths[0].name)) return;
-    pthread_mutex_lock(&lock);
+    pw_quiet_lock(&lock);
     for(i=0;i<PROGRAM_PATHS && strcasecmp(program_paths[i].name,key);i++) ;
     if(i==PROGRAM_PATHS) {
         i=program_paths_next;program_paths_next=(program_paths_next+1)%PROGRAM_PATHS;
         snprintf(program_paths[i].name,sizeof(program_paths[i].name),"%s",key);
     }
     snprintf(program_paths[i].path,sizeof(program_paths[i].path),"%s",path);
-    pthread_mutex_unlock(&lock);
+    pw_quiet_unlock(&lock);
 }
 /* lock held: the full path this session saw the program start from, "-" for none */
 static const char *program_path(const char *name)
@@ -2766,7 +2769,7 @@ void pw_hw_overlay_wine_poll(char *reply,size_t size);
 void pw_hw_overlay_wine_poll(char *reply,size_t size)
 {
     pthread_once(&once,init);
-    pthread_mutex_lock(&lock);
+    pw_quiet_lock(&lock);
     if(wine_request==WINE_NONE || wine_taken) snprintf(reply,size,"-");
     else {
         /* issue 386: the path of the install being edited, when it is one of render_program's */
@@ -2779,7 +2782,7 @@ void pw_hw_overlay_wine_poll(char *reply,size_t size)
         else snprintf(reply,size,"save %s\t%s\t%s",render_program,path,dll_save_list);
         wine_taken=1;wine_deadline_us=sceKernelGetProcessTime()+RENDER_ANSWER_US;
     }
-    pthread_mutex_unlock(&lock);
+    pw_quiet_unlock(&lock);
 }
 /* lock held: the rows of an answer, "name=order;..." with an empty order for none */
 static void dll_rows_read(const char *rows)
@@ -2818,12 +2821,12 @@ void pw_hw_overlay_wine_result(const char *result)
             if(third) snprintf(suggest,sizeof(suggest),"%s",third+1);
         }
     }
-    pthread_mutex_lock(&lock);
+    pw_quiet_lock(&lock);
     static const char *const kinds[]={"-","get","mode","save"};
     if(!wine_taken || strcasecmp(exe,render_program) || strcmp(what,kinds[wine_request])) {
         fprintf(stderr,"PWOVERLAY wine %s for %s ignored: not the request waiting (%s)\n",what,exe,
                 render_program[0]?render_program:"-");
-        pthread_mutex_unlock(&lock);return;
+        pw_quiet_unlock(&lock);return;
     }
     before=wine_mode;
     if(strcmp(preset,"-")) {  /* the worker read the program back, whether or not the write went */
@@ -2856,7 +2859,7 @@ void pw_hw_overlay_wine_result(const char *result)
     if(toast_text>=0) set_toast(str(toast_text));
     fprintf(stderr,"PWOVERLAY wine %s program=%s status=%ld mode=%s preset=%s offered=%d rows=%d kept=%d\n",what,exe,status,
             wine_mode>=0?exec_words[wine_mode]:"-",preset,wine_preset_count,dll_count,dll_kept);
-    pthread_mutex_unlock(&lock);
+    pw_quiet_unlock(&lock);
     pw_hw_cursor_moved();
 }
 /* lock held: X on DXVK VERSION. 3.1.1 only applies when the game is its own process, so choosing it also asks the
@@ -3375,7 +3378,7 @@ static void sample_stats(void)
     size_t direct_free=0;off_t found=0,total;
     struct hud_values v={.sampled=1,.gpu_m=-1,.cpu_m=-1,.ram_mib=-1};
     struct hud_conf conf;
-    pthread_mutex_lock(&lock);load_conf=!hud_conf.loaded;pthread_mutex_unlock(&lock);
+    pw_quiet_lock(&lock);load_conf=!hud_conf.loaded;pw_quiet_unlock(&lock);
     if(!load_conf) {
         /* a save in MangoJuice shows without turning Estadisticas off and on (MangoHud's own watcher needs folder
          * notifications, which this wineserver lacks) */
@@ -3391,18 +3394,20 @@ static void sample_stats(void)
     }
     /* RAM: the title's direct memory less its largest free range (the SDK declares the call with its
      * outputs as plain values, platform/ps4/pw_wine_memory.c); with free memory in pieces that is an
-     * upper bound of what is in use. VRAM has no measure of its own: the PS4's memory is one. */
+     * upper bound of what is in use. VRAM has no measure of its own: the PS4's memory is one.
+     * Plus what the Extra 700 MB patch has borrowed from the other pool, so the figure can pass 4.5 GB. */
     total=(off_t)sceKernelGetDirectMemorySize();
     if(total>0 && !((int32_t (*)(off_t,off_t,size_t,off_t *,size_t *))(uintptr_t)&sceKernelAvailableDirectMemorySize)(
            0,total,0,&found,&direct_free) && (off_t)direct_free<=total)
         v.ram_mib=(long long)((total-(off_t)direct_free)>>20);
+    if(v.ram_mib>=0 && pw_minipool_borrowed_bytes) v.ram_mib+=(long long)(pw_minipool_borrowed_bytes()>>20);
     /* FPS: the Vulkan program's presents when it presents, otherwise the output's frames */
     if(vk_fresh && vk_tenths) {v.vk=1;v.fps_tenths=vk_tenths;v.frame_us=(unsigned)(10000000ull/vk_tenths);}
     else if(frames_fresh && frames_tenths) {v.fps_tenths=frames_tenths;v.frame_us=avg_us;}
-    pthread_mutex_lock(&lock);
+    pw_quiet_lock(&lock);
     hud_now=v;
     if(load_conf) hud_conf=conf;
-    pthread_mutex_unlock(&lock);
+    pw_quiet_unlock(&lock);
 }
 
 /* ---- on-screen keyboard: a US layout, as the USB keyboard's (hw_pad.c hid_to_vk) ---- */
@@ -3891,11 +3896,11 @@ static void *steam_fetch_thread(void *argument)
     char message[32];
     (void)argument;
     const int result=pw_steam_layout_fetch(steam_fetch_exe,message,sizeof(message));
-    pthread_mutex_lock(&lock);
+    pw_quiet_lock(&lock);
     steam_fetch_result=result;
     snprintf(steam_fetch_message,sizeof(steam_fetch_message),"%s",message);
     steam_fetch_state=2;
-    pthread_mutex_unlock(&lock);
+    pw_quiet_unlock(&lock);
     return NULL;
 }
 /* lock held */
@@ -4017,10 +4022,10 @@ static char share_steam_mode[16];
 void pw_hw_share_steam(unsigned long app,const char *mode);
 void pw_hw_share_steam(unsigned long app,const char *mode)
 {
-    pthread_mutex_lock(&lock);
+    pw_quiet_lock(&lock);
     share_steam_app=app;
     snprintf(share_steam_mode,sizeof(share_steam_mode),"%s",app && mode?mode:"");
-    pthread_mutex_unlock(&lock);
+    pw_quiet_unlock(&lock);
 }
 /* 05.84: STEAM's LAUNCH MODE. Big Picture (LaunchAndWait) gives the game's modes when it starts it: the one in
  * effect, the recommended one and those it cannot use (bit per mode, steam_bigpicture.inc.cpp kModeNames' order).
@@ -4062,7 +4067,7 @@ static struct {unsigned long app;int live,now,rec,next;unsigned off;} steam_tab;
 void pw_hw_steam_modes(unsigned long app,int current,int recommended,unsigned unavailable);
 void pw_hw_steam_modes(unsigned long app,int current,int recommended,unsigned unavailable)
 {
-    pthread_mutex_lock(&lock);
+    pw_quiet_lock(&lock);
     int known=app && current>=0 && current<STEAM_MODES;
     if(!known || app!=steam_app) steam_found_exe[0]=0;  /* 05.86: kept as the running game's program */
     steam_app=known?app:0;
@@ -4072,7 +4077,7 @@ void pw_hw_steam_modes(unsigned long app,int current,int recommended,unsigned un
     steam_mode_off=known?unavailable:0;
     steam_mode_next=-1;
     steam_mode_choice=known?current:0;
-    pthread_mutex_unlock(&lock);
+    pw_quiet_unlock(&lock);
     if(pw_trace_on()) fprintf(stderr,"PWOVERLAY steam modes app=%lu now=%d recommended=%d unavailable=%#x\n",app,current,
                               recommended,unavailable);
 }
@@ -4080,10 +4085,10 @@ void pw_hw_steam_modes(unsigned long app,int current,int recommended,unsigned un
 int pw_hw_steam_mode_take(unsigned long app);
 int pw_hw_steam_mode_take(unsigned long app)
 {
-    pthread_mutex_lock(&lock);
+    pw_quiet_lock(&lock);
     int next=app && app==steam_app?steam_mode_next:-1;
     if(next>=0) steam_mode_next=-1;
-    pthread_mutex_unlock(&lock);
+    pw_quiet_unlock(&lock);
     if(next>=0) fprintf(stderr,"PWOVERLAY steam mode taken app=%lu mode=%d\n",app,next);
     return next;
 }
@@ -4189,9 +4194,9 @@ static void *steam_apply_later(void *arg)
     unsigned long app=(unsigned long)(uintptr_t)arg;
     /* a launcher may close before its game opens: the game found again in the meantime keeps its files busy */
     sleep(3);
-    pthread_mutex_lock(&lock);
+    pw_quiet_lock(&lock);
     int again=steam_app==app;
-    pthread_mutex_unlock(&lock);
+    pw_quiet_unlock(&lock);
     int rc=again || !pw_hw_steam_apply_pending?0:pw_hw_steam_apply_pending(app);
     fprintf(stderr,"PWOVERLAY steam pending app=%lu applied=%d running=%d\n",app,rc,again);
     return NULL;
@@ -4235,13 +4240,13 @@ static void steam_program(const char *base,int load)
 {
     if(!load) {
         unsigned long app=0;
-        pthread_mutex_lock(&lock);
+        pw_quiet_lock(&lock);
         if(steam_found && !strcasecmp(base,steam_found_exe)) {
             if(steam_mode_next>=0) app=steam_app;
             steam_found=0;steam_app=0;steam_mode_now=steam_mode_rec=steam_mode_next=-1;steam_mode_off=0;
             steam_found_exe[0]=0;
         }
-        pthread_mutex_unlock(&lock);
+        pw_quiet_unlock(&lock);
         if(app) steam_apply_spawn(app);
         return;
     }
@@ -4250,11 +4255,11 @@ static void steam_program(const char *base,int load)
     unsigned long app=steam_find(base,&current,&recommended,&unavailable);
     if(!app) return;
     int pending=steam_pending_read(app);
-    pthread_mutex_lock(&lock);
+    pw_quiet_lock(&lock);
     if(steam_app && !steam_found) {
         /* Big Picture's game: 05.86 its program, for the EXE PROFILE that shows it */
         if(app==steam_app) snprintf(steam_found_exe,sizeof(steam_found_exe),"%s",base);
-        pthread_mutex_unlock(&lock);
+        pw_quiet_unlock(&lock);
         return;
     }
     if(!steam_app || steam_found) {
@@ -4266,7 +4271,7 @@ static void steam_program(const char *base,int load)
         steam_mode_next=pending==current?-1:pending;
         steam_mode_choice=steam_mode_shown();
     }
-    pthread_mutex_unlock(&lock);
+    pw_quiet_unlock(&lock);
     fprintf(stderr,"PWOVERLAY steam found app=%lu now=%d recommended=%d unavailable=%#x pending=%d\n",app,current,
             recommended,unavailable,pending);
 }
@@ -4336,13 +4341,13 @@ void pw_hw_overlay_share_poll(char *reply,size_t size);
 void pw_hw_overlay_share_poll(char *reply,size_t size)
 {
     pthread_once(&once,init);
-    pthread_mutex_lock(&lock);
+    pw_quiet_lock(&lock);
     if(share_state!=SHARE_WAITING || share_taken) snprintf(reply,size,"-");
     else {
         snprintf(reply,size,"get %s",share_exe);
         share_taken=1;share_deadline_us=sceKernelGetProcessTime()+RENDER_ANSWER_US;
     }
-    pthread_mutex_unlock(&lock);
+    pw_quiet_unlock(&lock);
 }
 /* its answer: "<status> <mode, - for none> <renderer choice, -> <exe>\t<name:order|...>" */
 void pw_hw_overlay_share_result(const char *result);
@@ -4355,10 +4360,10 @@ void pw_hw_overlay_share_result(const char *result)
     if(sscanf(result,"%ld %15s %3s %63[^\t\n]",&status,mode,render,exe)!=4) {
         fprintf(stderr,"PWOVERLAY share result unreadable\n");return;
     }
-    pthread_mutex_lock(&lock);
+    pw_quiet_lock(&lock);
     if(share_state!=SHARE_WAITING || !share_taken || strcasecmp(exe,share_exe)) {
         fprintf(stderr,"PWOVERLAY share result for %s ignored: not the request waiting\n",exe);
-        pthread_mutex_unlock(&lock);return;
+        pw_quiet_unlock(&lock);return;
     }
     share_answered=!status;
     share_mode[0]=0;
@@ -4367,7 +4372,7 @@ void pw_hw_overlay_share_result(const char *result)
     snprintf(share_dlls_raw,sizeof(share_dlls_raw),"%s",tab?tab+1:"");
     if(status) fprintf(stderr,"PWOVERLAY share registry status=%ld exe=%s\n",status,exe);
     share_finish();
-    pthread_mutex_unlock(&lock);
+    pw_quiet_unlock(&lock);
     pw_hw_cursor_moved();
 }
 static int share_expire(uint64_t now)
@@ -4650,7 +4655,7 @@ int pw_hw_overlay_pad(const OrbisPadData *data)
         unsigned vk_tenths,frames_tenths,avg_us,max_us;int frames_fresh;
         pw_hw_sink_stats(&vk_tenths,&presenting,&frames_tenths,&avg_us,&max_us,&frames_fresh);
     }
-    pthread_mutex_lock(&lock);
+    pw_quiet_lock(&lock);
     steam_fetch_take();  /* issue 278: R1's answer from Steam */
     if(presenting>=0 && presenting!=vk_presenting) {vk_presenting=presenting;changed=1;}
     if(hud_release_us) {  /* 04.26: up at the first present past HUD_HOLD_US, or at HUD_WAIT_US without one */
@@ -4708,28 +4713,28 @@ int pw_hw_overlay_pad(const OrbisPadData *data)
      * when MangoJuice saves it, every few seconds while MangoHud draws on a program that has it on */
     int want_conf=!want_stats && framegen_on && mangohud_loaded && now>=hud_conf_next_us,conf_loaded=hud_conf.loaded;
     if(want_conf) hud_conf_next_us=now+HUD_CONF_US;
-    pthread_mutex_unlock(&lock);
+    pw_quiet_unlock(&lock);
     if(want_stats) {sample_stats();changed=1;}
     if(want_conf) {
         char path[256];
         if(!conf_loaded || hud_newest_conf(path,sizeof(path))!=hud_conf_mtime) {
             struct hud_conf conf;
             hud_read_conf(&conf);
-            pthread_mutex_lock(&lock);hud_conf=conf;pthread_mutex_unlock(&lock);
+            pw_quiet_lock(&lock);hud_conf=conf;pw_quiet_unlock(&lock);
         }
     }
     if(exit_chosen) {
         if(title_alone) {
-            pthread_mutex_lock(&lock);set_toast(str(S_T_BACK_DESKTOP));pthread_mutex_unlock(&lock);
+            pw_quiet_lock(&lock);set_toast(str(S_T_BACK_DESKTOP));pw_quiet_unlock(&lock);
             pw_hw_cursor_moved();
             fprintf(stderr,"PWOVERLAY exit title\n");
             pw_hw_overlay_exit_title(1);  /* returns only if the system did not close the title */
-            pthread_mutex_lock(&lock);set_toast(str(S_T_BACK_FAILED));pthread_mutex_unlock(&lock);
+            pw_quiet_lock(&lock);set_toast(str(S_T_BACK_FAILED));pw_quiet_unlock(&lock);
         } else {
             /* W239: kernelbase's closer takes it (pw_hw_overlay_exit_poll) and answers with the result */
-            pthread_mutex_lock(&lock);
+            pw_quiet_lock(&lock);
             exit_pending=1;exit_deadline_us=now+EXIT_TAKE_US;set_toast(str(S_T_SEARCHING));
-            pthread_mutex_unlock(&lock);
+            pw_quiet_unlock(&lock);
             fprintf(stderr,"PWOVERLAY exit requested\n");
         }
         changed=1;
@@ -5293,9 +5298,9 @@ int pw_hw_overlay_hud_rect(unsigned width,unsigned height,int *rect)
 {
     struct hud_conf c;
     int x0,y0,pw,ph,loaded;
-    pthread_mutex_lock(&lock);
+    pw_quiet_lock(&lock);
     loaded=mangohud_loaded;c=hud_conf;
-    pthread_mutex_unlock(&lock);
+    pw_quiet_unlock(&lock);
     if(!loaded) return 0;
     if(!c.loaded) c=(struct hud_conf){.loaded=1,.gpu=1,.cpu=1,.fps=1,.frametime=1,.frame_timing=1,.font_size=24,.alpha_pct=50};
     if(!hud_box(&c,(int)width,(int)height,&x0,&y0,&pw,&ph)) return 0;
@@ -5789,7 +5794,7 @@ void pw_hw_overlay_draw(uint32_t *pixels,unsigned pitch,unsigned width,unsigned 
 {
     struct surface s={pixels,pitch,(int)width,(int)height};
     char message[48];
-    pthread_mutex_lock(&lock);
+    pw_quiet_lock(&lock);
     desktop_w=width;desktop_h=height;  /* RESOLUCION's CURRENT label */
     int shown_view=view,stats=stats_on,toast_on=toast_until_us!=0;
     if(toast_on) snprintf(message,sizeof(message),"%s",toast);
@@ -5813,7 +5818,7 @@ void pw_hw_overlay_draw(uint32_t *pixels,unsigned pitch,unsigned width,unsigned 
     if(shown_view==VIEW_DLL_PRESET) draw_dll_pick(&s);  /* issue 216 */
     if(shown_view==VIEW_DLL_ADD) draw_dll_add(&s);  /* 05.83 */
     if(shown_view==VIEW_DLL_NAME) draw_keyboard(&s);
-    pthread_mutex_unlock(&lock);
+    pw_quiet_unlock(&lock);
     if(toast_on) {  /* W240: at the bottom, away from the readout's and MangoHud's corner */
         int w=text_width(message,3)+40,x=((int)width-w)/2,y=(int)height-24-46;
         fill(&s,x,y,w,46,C_EDGE);fill(&s,x+2,y+2,w-4,42,C_PANEL);

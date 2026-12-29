@@ -28,6 +28,7 @@
 #include <string.h>
 #include <orbis/VideoOut.h>
 #include <orbis/libkernel.h>
+#include "../../platform/ps4/pw_quiet_mutex.h"
 /* the entry points below are this file's own pointers, loaded from RADV */
 #define VK_NO_PROTOTYPES
 #include <vulkan/vulkan_core.h>
@@ -81,7 +82,7 @@ static VkCommandBuffer cmd;
 static VkFence fence;
 /* frame generation (framegen.inc.c): the queue is also submitted to from a presenting thread, and needs the
  * device's limits and the queue's timestamp bits */
-static pthread_mutex_t queue_lock=PTHREAD_MUTEX_INITIALIZER;
+static struct pw_quiet_mutex queue_lock=PW_QUIET_MUTEX_INIT;
 static VkPhysicalDeviceLimits device_limits;
 static uint32_t timestamp_bits;
 
@@ -645,9 +646,9 @@ static int blit(VkImage src,unsigned sw,unsigned sh,VkImage dst,unsigned dw,unsi
                          0,0,NULL,0,NULL,1,&after);
     TRY(vkEndCommandBuffer(cmd));
     VkSubmitInfo submit={.sType=VK_STRUCTURE_TYPE_SUBMIT_INFO,.commandBufferCount=1,.pCommandBuffers=&cmd};
-    pthread_mutex_lock(&queue_lock);   /* frame generation submits from a presenting thread */
+    pw_quiet_lock(&queue_lock);   /* frame generation submits from a presenting thread */
     VkResult submitted=vkQueueSubmit(queue,1,&submit,fence);
-    pthread_mutex_unlock(&queue_lock);
+    pw_quiet_unlock(&queue_lock);
     TRY(submitted);
     TRY(vkWaitForFences(device,1,&fence,VK_TRUE,1000000000ull));
     TRY(vkResetFences(device,1,&fence));
@@ -718,9 +719,9 @@ int pw_sink_gpu_draw_layers(unsigned buffer,const struct layer *layers,unsigned 
     vkCmdEndRenderPass(cmd);
     TRY(vkEndCommandBuffer(cmd));
     VkSubmitInfo submit={.sType=VK_STRUCTURE_TYPE_SUBMIT_INFO,.commandBufferCount=1,.pCommandBuffers=&cmd};
-    pthread_mutex_lock(&queue_lock);   /* frame generation submits from a presenting thread */
+    pw_quiet_lock(&queue_lock);   /* frame generation submits from a presenting thread */
     VkResult submitted=vkQueueSubmit(queue,1,&submit,fence);
-    pthread_mutex_unlock(&queue_lock);
+    pw_quiet_unlock(&queue_lock);
     TRY(submitted);
     TRY(vkWaitForFences(device,1,&fence,VK_TRUE,1000000000ull));
     TRY(vkResetFences(device,1,&fence));

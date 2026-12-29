@@ -686,7 +686,7 @@ void pw_wine_pad_profile(const char *exe,int load)
         fprintf(stderr,"PWROOT request reply=%s\n",exe);
         return;
     }
-    /* Start's "Steam Big Picture": the title relaunches into Big Picture, answering only when that failed
+    /* Start's "Switch to Big Picture": the title relaunches into Big Picture, answering only when that failed
      * (native/wine_hardware.c pw_hw_restart_mode, docs/STEAM_BIG_PICTURE.md) */
     if(exe && !strcmp(exe,"<bigpicture>")) {
         extern const char *pw_hw_restart_mode(const char *mode) __attribute__((weak));
