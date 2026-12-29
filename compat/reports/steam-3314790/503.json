@@ -1,0 +1,38 @@
+{
+  "schema": 1,
+  "game": "CloverPit",
+  "exe": "cloverpit.exe",
+  "steam_app_id": 3314790,
+  "source": "steam",
+  "bits": "64",
+  "status": "works",
+  "orbisdesk": {
+    "version": "04.79",
+    "release": "BETA-3"
+  },
+  "console": {
+    "model": "ps4-pro",
+    "firmware": "9.00"
+  },
+  "execution_mode": "auto",
+  "steam": {
+    "launch_mode": "api",
+    "launch_exe": "CloverPit.exe"
+  },
+  "overlay": {
+    "fps_limit": "30",
+    "renderer": "dxvk-vulkan",
+    "controller": "generic",
+    "cursor": "game",
+    "key_mapping": "default",
+    "frame_gen": false,
+    "stretch": false,
+    "swap_sticks": false,
+    "swap_buttons": false,
+    "right_stick_mouse": false
+  },
+  "comment": "Unity 6 game. By default it picks Direct3D 12, which crashes at start (vkCreateSemaphore access violation, exit 3). Choose CloverPit.exe under EXECUTABLE: OrbisDesk then fills Launch options with --force-d3d11, and the game runs on Direct3D 11 through DXVK at 1280x720. Default FPS limit. Plays.",
+  "date": "2026-12-28",
+  "source_issue": 503,
+  "exported": false
+}
