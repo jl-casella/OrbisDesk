@@ -30,6 +30,9 @@ inline constexpr KnownLaunchMode kKnownLaunchModes[] = {
     // Half-Life 2: Deathmatch, a multiplayer-only game. Online listed servers and the game played (04.79, run-1164,
     // #595); under the emulator Half-Life Deathmatch: Source, the same engine, listed none (#592).
     {320, "online"},
+    // Warhammer 40,000: Gladius. Gladius.exe exited at once with code 53 under the emulator (04.79, run-1189);
+    // Online reached the menu and a game (#612).
+    {489630, "online"},
 };
 
 // The program Play starts when nobody chose one with EXECUTABLE, in place of Steam's first entry: written as the
@@ -38,6 +41,7 @@ inline constexpr KnownLaunchMode kKnownLaunchModes[] = {
 struct KnownExecutable {
   std::uint32_t app;
   const char* program;
+  const char* folder = nullptr;  // game-relative working folder ("." the game's own); null: the program's folder
 };
 inline constexpr KnownExecutable kKnownExecutables[] = {
     // Skyrim SE: Steam's entry is SkyrimSELauncher.exe, which has no relocations, so it runs alone (base_taken64):
@@ -48,6 +52,10 @@ inline constexpr KnownExecutable kKnownExecutables[] = {
     // hl2mp_win64.exe, which a 32-bit guest can't (not_a_guest, exit 1; 04.79, run-1163); hl2mp_win64.exe ran
     // (run-1164, #595).
     {320, "hl2mp_win64.exe"},
+    // Warhammer 40,000: Gladius - Relics of War. Steam's entry Launcher.exe (32-bit .NET) can't start the 64-bit
+    // game ("Invalid target location", not_a_guest; 04.79, run-1180). Gladius.exe started from the game's own folder,
+    // where the launcher starts it, and played in Online (run-1189 and after, #612).
+    {489630, "Binaries/Windows-x86_64/Gladius.exe", "."},
 };
 
 // A settings file written in the Wine user's Documents when it is not there, at install and before each Play (the
@@ -106,10 +114,15 @@ inline const char* KnownLaunchModeName(std::uint32_t app) {
   return nullptr;
 }
 
-inline const char* KnownExecutableProgram(std::uint32_t app) {
+inline const KnownExecutable* KnownExecutableFor(std::uint32_t app) {
   for (const auto& known : kKnownExecutables)
-    if (known.app == app) return known.program;
+    if (known.app == app) return &known;
   return nullptr;
+}
+
+inline const char* KnownExecutableProgram(std::uint32_t app) {
+  const KnownExecutable* known = KnownExecutableFor(app);
+  return known ? known->program : nullptr;
 }
 
 }  // namespace orbisdesk

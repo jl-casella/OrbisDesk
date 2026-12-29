@@ -139,6 +139,9 @@ The games in the lists today:
 - Black Mesa (362890): `-oldgameui`, Source's own menu (its Qt menu needs a shared texture DXVK can't make here).
 - Half-Life 2: Deathmatch (320): Online (it lists servers) and `hl2mp_win64.exe` (since Source's 2024 update Steam's
   `hl2mp.exe` is a 32-bit stub that starts the 64-bit game, which a 32-bit guest can't).
+- Warhammer 40,000: Gladius - Relics of War (489630): Online (the emulator: exit 53) and
+  `Binaries/Windows-x86_64/Gladius.exe` started in the game's own folder (`folder=.`; Steam's 32-bit .NET `Launcher.exe`
+  can't start the 64-bit game: "Invalid target location"). An executable entry can name a working folder this way.
 - Dreamfall: The Longest Journey (6300): Online (without Valve's client: "Unable to load Steam.dll").
 - The Longest Journey (6310): Online (`game.exe` has Steam's DRM wrapper: "Failed to find Steam" otherwise).
 - The Talos Principle (257510): `+gfx_strAPI Direct3D11` (its default Vulkan renderer crashes in RADV).

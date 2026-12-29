@@ -141,6 +141,10 @@ Los juegos de las listas hoy:
   puede crear acá).
 - Half-Life 2: Deathmatch (320): Online (lista servidores) y `hl2mp_win64.exe` (desde la actualización 2024 de Source,
   el `hl2mp.exe` de Steam es un stub de 32 bits que arranca el juego de 64 bits, y un invitado de 32 bits no puede).
+- Warhammer 40,000: Gladius - Relics of War (489630): Online (con el emulador: salida 53) y
+  `Binaries/Windows-x86_64/Gladius.exe` arrancado en la carpeta propia del juego (`folder=.`; el `Launcher.exe` .NET de
+  32 bits de Steam no puede arrancar el juego de 64 bits: "Invalid target location"). Una entrada de ejecutable puede
+  nombrar así una carpeta de trabajo.
 - Dreamfall: The Longest Journey (6300): Online (sin el cliente de Valve: "Unable to load Steam.dll").
 - The Longest Journey (6310): Online (`game.exe` tiene el DRM de Steam: si no, "Failed to find Steam").
 - The Talos Principle (257510): `+gfx_strAPI Direct3D11` (su renderer Vulkan por defecto se cae en RADV).

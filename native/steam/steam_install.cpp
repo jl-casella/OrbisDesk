@@ -1125,11 +1125,13 @@ void NewInstallDefaults(const std::string& root, std::uint32_t app, const std::m
     if (folders) note("PWSTEAM install installscript copy_folders=%u copied=%u kept=%u failed=%u", folders, copied, kept, failed);
   }
   // the program Play starts, when OrbisDesk knows a better one than Steam's entry
-  if (const char* program = KnownExecutableProgram(app); program && !ReadLaunchOverride(root).set) {
+  if (const KnownExecutable* known = KnownExecutableFor(app); known && !ReadLaunchOverride(root).set) {
+    const char* program = known->program;
     const bool present = files.count(Lower(program)) != 0;
     LaunchOverride chosen;
     chosen.set = true;
     chosen.program = present ? files.at(Lower(program)).file->path : program;
+    if (known->folder) chosen.folder = known->folder;
     const bool written = present && WriteLaunchOverride(root, chosen);
     note("PWSTEAM install known_executable app=%u present=%d written=%d", app, present, written);
   }

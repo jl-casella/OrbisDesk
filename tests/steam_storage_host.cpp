@@ -263,7 +263,15 @@ int main(int argc,char**argv){
     assert(std::string(KnownLaunchModeName(320))=="online"&&std::string(KnownLaunchModeName(6300))=="online"&&
            std::string(KnownLaunchModeName(6310))=="online"&&!KnownLaunchModeName(257510));
     assert(std::string(KnownExecutableProgram(320))=="hl2mp_win64.exe"&&!KnownExecutableProgram(6310));
-    pass("known games: Talos's renderer argument, HL2DM's executable, Online for the Steam2-era and DRM games");
+    assert(!KnownExecutableFor(320)->folder);  // the program's own folder
+    const KnownExecutable* gladius=KnownExecutableFor(489630);  // a program in a subfolder, started in the game's
+    assert(gladius&&std::string(gladius->folder)=="."&&std::string(KnownLaunchModeName(489630))=="online");
+    LaunchOverride known;known.set=true;known.program=gladius->program;known.folder=gladius->folder;
+    assert(WriteLaunchOverride(root,known));
+    const LaunchOverride back=ReadLaunchOverride(root);
+    assert(back.set&&back.program=="Binaries/Windows-x86_64/Gladius.exe"&&back.folder==".");
+    assert(WriteLaunchOverride(root,LaunchOverride{}));
+    pass("known games: Talos's renderer argument, HL2DM's and Gladius's executables, Online for five games");
   }
   {
     // installscript.vdf's Registry as a seed: Skyrim SE's own script (HKLM to the 32-bit view, %INSTALLDIR%)
