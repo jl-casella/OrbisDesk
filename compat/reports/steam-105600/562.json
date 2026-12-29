@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "game": "Terraria",
+  "exe": "terraria.exe",
+  "steam_app_id": 105600,
+  "source": "steam",
+  "bits": "32",
+  "status": "does-not-start",
+  "orbisdesk": {
+    "version": "04.79",
+    "release": "BETA-3"
+  },
+  "console": {
+    "model": "ps4-pro",
+    "firmware": "9.00"
+  },
+  "execution_mode": "auto",
+  "steam": {
+    "launch_mode": "api"
+  },
+  "overlay": {
+    "fps_limit": "30",
+    "renderer": "default",
+    "controller": "generic",
+    "cursor": "game",
+    "key_mapping": "default",
+    "frame_gen": false,
+    "stretch": false,
+    "swap_sticks": false,
+    "swap_buttons": false,
+    "right_stick_mouse": false
+  },
+  "comment": "Steam version (app 105600, 32-bit XNA; Wine Mono runs it on FNA with SDL2 and FNA3D on Vulkan). Only the desktop shows. The log has the \"Terraria\" window and an 800x480 Vulkan swapchain, then \"PWVK forget swapchain ... window=0\" and no frame is ever presented; the L3+R3 close refuses (\"no window in front\"). Tested on the console by the user.",
+  "date": "2026-12-29",
+  "source_issue": 562,
+  "exported": false
+}
