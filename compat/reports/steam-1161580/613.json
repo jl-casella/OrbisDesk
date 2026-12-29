@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "game": "Hardspace: Shipbreaker",
+  "exe": "shipbreaker.exe",
+  "steam_app_id": 1161580,
+  "source": "steam",
+  "bits": "64",
+  "status": "menus-only",
+  "orbisdesk": {
+    "version": "04.79",
+    "release": "BETA-3"
+  },
+  "console": {
+    "model": "ps4-pro",
+    "firmware": "9.00"
+  },
+  "execution_mode": "auto",
+  "steam": {
+    "launch_mode": "api"
+  },
+  "overlay": {
+    "fps_limit": "30",
+    "renderer": "default",
+    "controller": "generic",
+    "cursor": "game",
+    "key_mapping": "custom",
+    "frame_gen": false,
+    "stretch": false,
+    "swap_sticks": false,
+    "swap_buttons": false,
+    "right_stick_mouse": false
+  },
+  "comment": "Steam version (app 1161580, Unity, 64-bit). Loads and reaches the data-collection screen and the opening computer screens (Cross works; the touchpad was mapped to left click for mouse-only buttons). Using about 4.9 GB, it then runs out of memory: RADV fails to allocate 256 MB of direct memory (0x80020023) and heap allocations fail, and the game crashes. Too big for the memory OrbisDesk has. Tested on the console.",
+  "date": "2026-12-29",
+  "source_issue": 613,
+  "exported": false
+}
