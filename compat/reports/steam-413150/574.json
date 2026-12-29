@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "game": "Stardew Valley",
+  "exe": "stardew valley.exe",
+  "steam_app_id": 413150,
+  "source": "steam",
+  "bits": "64",
+  "status": "does-not-start",
+  "orbisdesk": {
+    "version": "04.79",
+    "release": "BETA-3"
+  },
+  "console": {
+    "model": "ps4-pro",
+    "firmware": "9.00"
+  },
+  "execution_mode": "auto",
+  "steam": {
+    "launch_mode": "api"
+  },
+  "overlay": {
+    "fps_limit": "30",
+    "renderer": "default",
+    "controller": "generic",
+    "cursor": "game",
+    "key_mapping": "default",
+    "frame_gen": false,
+    "stretch": false,
+    "swap_sticks": false,
+    "swap_buttons": false,
+    "right_stick_mouse": false
+  },
+  "comment": "Steam version (app 413150, x64 .NET 6, self-contained). Launching crashes OrbisDesk itself, every time. The log ends right after hostfxr, hostpolicy, coreclr and System.Private.CoreLib load (CoreCLR start-up); no fault is logged. Tested on the console by the user.",
+  "date": "2026-12-29",
+  "source_issue": 574,
+  "exported": false
+}
