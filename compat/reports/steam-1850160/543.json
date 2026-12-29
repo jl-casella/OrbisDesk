@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "game": "Poly Bridge 3",
+  "exe": "poly bridge 3.exe",
+  "steam_app_id": 1850160,
+  "source": "steam",
+  "bits": "64",
+  "status": "works",
+  "orbisdesk": {
+    "version": "04.79",
+    "release": "BETA-3"
+  },
+  "console": {
+    "model": "ps4-pro",
+    "firmware": "9.00"
+  },
+  "execution_mode": "auto",
+  "steam": {
+    "launch_mode": "api"
+  },
+  "overlay": {
+    "fps_limit": "30",
+    "renderer": "default",
+    "controller": "generic",
+    "cursor": "game",
+    "key_mapping": "default",
+    "frame_gen": false,
+    "stretch": false,
+    "swap_sticks": false,
+    "swap_buttons": false,
+    "right_stick_mouse": false
+  },
+  "comment": "Steam version (app 1850160, x64 Unity). Steam API emulator mode. Fullscreen, DXVK 30 FPS. The game detects the pad (shows A/Start/X prompts); the left stick moves its own cursor, Cross selects. Title menu, Start and the first level with its tutorial work. No faults.",
+  "date": "2026-12-29",
+  "source_issue": 543,
+  "exported": false
+}
