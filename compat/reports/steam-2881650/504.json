@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "game": "Content Warning",
+  "exe": "content warning.exe",
+  "steam_app_id": 2881650,
+  "source": "steam",
+  "bits": "64",
+  "status": "playable-issues",
+  "orbisdesk": {
+    "version": "04.79",
+    "release": "BETA-3"
+  },
+  "console": {
+    "model": "ps4-pro",
+    "firmware": "9.00"
+  },
+  "execution_mode": "auto",
+  "steam": {
+    "launch_mode": "api"
+  },
+  "overlay": {
+    "fps_limit": "30",
+    "renderer": "dxvk-vulkan",
+    "controller": "generic",
+    "cursor": "game",
+    "key_mapping": "default",
+    "frame_gen": false,
+    "stretch": false,
+    "swap_sticks": false,
+    "swap_buttons": false,
+    "right_stick_mouse": false
+  },
+  "comment": "Unity game; starts and draws at 1280x720 through DXVK (crash reporter UnityCrashHandler64.exe exits at once, as usual). The game needs a microphone, and OrbisDesk has no microphone input, so it can only be played with that missing. Online lobbies with other players not tested (api mode, Steam API emulator).",
+  "date": "2026-12-28",
+  "source_issue": 504,
+  "exported": false
+}
