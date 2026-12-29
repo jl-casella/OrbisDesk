@@ -1,0 +1,33 @@
+{
+  "schema": 1,
+  "game": "Zoeti",
+  "exe": "zoeti.exe",
+  "source": "epic",
+  "bits": "64",
+  "status": "works",
+  "orbisdesk": {
+    "version": "04.79",
+    "release": "BETA-3"
+  },
+  "console": {
+    "model": "ps4-pro",
+    "firmware": "9.00"
+  },
+  "execution_mode": "auto",
+  "overlay": {
+    "fps_limit": "30",
+    "renderer": "default",
+    "controller": "generic",
+    "cursor": "game",
+    "key_mapping": "default",
+    "frame_gen": false,
+    "stretch": false,
+    "swap_sticks": false,
+    "swap_buttons": false,
+    "right_stick_mouse": false
+  },
+  "comment": "Epic Games Store version 1.2.4_PC (Unity). DXVK, steady 30 FPS. Title menu, mode, character and scene select all work with the pad (switches to Xbox prompts; hold Y starts). Story intro plays, hold Y skips, and reward cards can be picked in game. No faults.",
+  "date": "2026-12-29",
+  "source_issue": 529,
+  "exported": false
+}
