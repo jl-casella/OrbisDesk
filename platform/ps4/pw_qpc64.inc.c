@@ -8,6 +8,10 @@
  * by more than 0.1 ms, or runs backwards, is not used until it agrees again. Readers take no lock: a guest thread can
  * be ended anywhere, and one ended while it calibrates only leaves every caller on Wine's clock. No value is ever
  * smaller than one returned before, on any core. */
+#ifndef PW_QPC64_SETTING  /* pw_wow64_qpc.inc.c, the clock of 32-bit programs, has its own */
+#define PW_QPC64_SETTING L"PW_FAST_QPC_HZ"
+#endif
+
 static ULONGLONG pw_qpc64_hz;
 static LONG pw_qpc64_state;                          /* 0: not configured, 1: off, 2: on */
 static LONG pw_qpc64_seq;                            /* odd while a caller writes the calibration below */
@@ -33,7 +37,7 @@ static BOOL pw_qpc64_configure(void)
     unsigned int i;
 
     if (!NtCurrentTeb()->Peb->ProcessParameters) return FALSE;  /* too early, ask again */
-    RtlInitUnicodeString( &name, L"PW_FAST_QPC_HZ" );
+    RtlInitUnicodeString( &name, PW_QPC64_SETTING );
     value.Buffer = buffer;
     value.Length = 0;
     value.MaximumLength = sizeof(buffer);

@@ -808,7 +808,7 @@ adaptations.append(adapt(WINE/'dlls/wow64/system.c',system_c,[
 sync_c=work/'src/wow64-sync.c'
 qpc_source=ROOT/'platform/ps4/pw_wow64_qpc.inc.c'
 sync_c.with_name(qpc_source.name).write_bytes(qpc_source.read_bytes())
-for header in ('pw_sync_perf.h','pw_pe_sync_guest.inc.c'):
+for header in ('pw_sync_perf.h','pw_pe_sync_guest.inc.c','pw_qpc64.inc.c'):
     sync_c.with_name(header).write_bytes((ROOT/'platform/ps4'/header).read_bytes())
 adaptations.append(adapt(WINE/'dlls/wow64/sync.c',sync_c,[
     ('    return NtWaitForSingleObject( handle, alertable, timeout );',
@@ -1041,7 +1041,7 @@ run([str(wow64win) if arg=='dlls/wow64win/x86_64-windows/wow64win.dll' else
 
 manifest={'schema_version':1,'wine_commit':commit,'prospero_win_revision':
           subprocess.check_output(['git','-C',str(UP),'rev-parse','HEAD'],text=True).strip(),
-          'qpc_source_sha256':sha(qpc_source),
+          'qpc_source_sha256':sha(qpc_source),'qpc_clock_sha256':sha(ROOT/'platform/ps4/pw_qpc64.inc.c'),
           'sync_perf_sources':{name:sha(ROOT/name) for name in ('platform/ps4/pw_sync_perf.h','platform/ps4/pw_pe_sync_guest.inc.c')},
           'adaptations':adaptations,'derived_from':['upstream/prospero-win/wine/wow64native (LGPL-2.1-or-later)',
           'upstream/prospero-win/wine/patches/0611-wow64-ps5-take-the-cpu-from-the-environment.patch',

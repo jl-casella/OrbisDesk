@@ -457,7 +457,7 @@ shutil.copyfile(ROOT/'out/wowprospero-ps4/x86_64-windows/wowprospero.dll',prefix
 # wowprospero.dll as fallback (tools/build-wow64native-ps4.py); this wow64.dll replaces the one above.
 native_cpu=json.loads((ROOT/'out/wow64native-ps4/manifest.json').read_text())
 if native_cpu['builder_sha256']!=sha(ROOT/'tools/build-wow64native-ps4.py'):raise SystemExit('wow64native differs from its builder')
-if native_cpu['qpc_source_sha256']!=sha(ROOT/'platform/ps4/pw_wow64_qpc.inc.c'):
+if (native_cpu['qpc_source_sha256'],native_cpu.get('qpc_clock_sha256'))!=(sha(ROOT/'platform/ps4/pw_wow64_qpc.inc.c'),sha(ROOT/'platform/ps4/pw_qpc64.inc.c')):
     raise SystemExit('WoW64 fast crossings source changed after staging the CPU provider')
 for name,digest in native_cpu['sync_perf_sources'].items():
     if sha(ROOT/name)!=digest:raise SystemExit('WoW64 PE sync source changed: '+name)

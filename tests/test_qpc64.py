@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""platform/ps4/pw_qpc64.inc.c, the code the 64-bit ntdll.dll gets, with a simulated clock and with the host's TSC.
+"""platform/ps4/pw_qpc64.inc.c, the code the 64-bit ntdll.dll gets, and pw_wow64_qpc.inc.c, which takes it to the wow64.dll
+of 32-bit programs, with a simulated clock and with the host's TSC.
 
 Simulated: the setting, how often Wine's clock is asked, its value against Wine's, a TSC of another rate, one that jumps
 back, a thread that ended inside the calibration. Real: eight threads, no value smaller than one another thread had.
@@ -17,19 +18,26 @@ CODE = r'''
 #include <string.h>
 #include <time.h>
 #include <wchar.h>
-typedef int BOOL, NTSTATUS, LONG; typedef long long LONGLONG; typedef unsigned long long ULONGLONG;
+typedef int BOOL, NTSTATUS, LONG; typedef unsigned long ULONG_PTR; typedef long long LONGLONG; typedef unsigned long long ULONGLONG;
 typedef wchar_t WCHAR; typedef union { LONGLONG QuadPart; } LARGE_INTEGER;
 typedef struct { unsigned short Length, MaximumLength; WCHAR *Buffer; } UNICODE_STRING;
+#define STATUS_SUCCESS 0
+#define STATUS_NO_YIELD_PERFORMED 0x40000024
 #define TRUE 1
 #define FALSE 0
 struct peb { void *ProcessParameters; }; struct teb { struct peb *Peb; };
+#ifdef WOW
+#define PW_QPC64_SETTING L"PW_WOW64_FAST_QPC_HZ"
+#else
+#define PW_QPC64_SETTING L"PW_FAST_QPC_HZ"
+#endif
 static struct peb peb; static struct teb teb = { &peb };
 static struct teb *NtCurrentTeb(void) { return &teb; }
 static const WCHAR *setting;
 static void RtlInitUnicodeString( UNICODE_STRING *s, const WCHAR *w ) { s->Buffer = (WCHAR *)w; }
 static NTSTATUS RtlQueryEnvironmentVariable_U( void *env, UNICODE_STRING *name, UNICODE_STRING *value )
 {
-    (void)env; assert( !wcscmp( name->Buffer, L"PW_FAST_QPC_HZ" ) );
+    (void)env; assert( !wcscmp( name->Buffer, PW_QPC64_SETTING ) );
     if (!setting) return -1;
     if (wcslen( setting ) * sizeof(WCHAR) > value->MaximumLength) return -2;
     value->Length = wcslen( setting ) * sizeof(WCHAR); memcpy( value->Buffer, setting, value->Length );
@@ -41,14 +49,25 @@ static ULONGLONG real_clock(void) { struct timespec t; clock_gettime( CLOCK_MONO
 #define PW_QPC64_TSC() (simulated ? sim_tsc : real_tsc())
 static NTSTATUS NtQueryPerformanceCounter( LARGE_INTEGER *c, void *f )
 { (void)f; __atomic_add_fetch( &asked, 1, __ATOMIC_RELAXED ); c->QuadPart = simulated ? sim_clock : real_clock(); return 0; }
+#ifdef WOW
+#undef PW_QPC64_SETTING  /* the file gives its own */
+#include "pw_wow64_qpc.inc.c"
+static BOOL counter( LARGE_INTEGER *c )
+{
+    LARGE_INTEGER f = { 0 }; BOOL ret = pw_wow64_qpc( c, &f );
+    assert( f.QuadPart == (ret ? 10000000 : 0) && pw_wow64_fast_crossings() == ret ); return ret;
+}
+#else
 #include "pw_qpc64.inc.c"
+#define counter pw_qpc64
+#endif
 
 static void reset( const WCHAR *value )
 {
     setting = value; pw_qpc64_state = pw_qpc64_seq = pw_qpc64_good = 0; pw_qpc64_hz = pw_qpc64_tsc = pw_qpc64_clock = 0;
     pw_qpc64_last = 0; asked = 0; sim_tsc = 5000000000ull; sim_clock = 70000000;
 }
-static LONGLONG ask(void) { LARGE_INTEGER c; assert( pw_qpc64( &c ) ); return c.QuadPart; }
+static LONGLONG ask(void) { LARGE_INTEGER c; assert( counter( &c ) ); return c.QuadPart; }
 static void run( unsigned ms, unsigned tsc_per_ms )  /* a call each ms, never back, near Wine's clock */
 {
     LONGLONG last = pw_qpc64_last;
@@ -76,9 +95,12 @@ int main(void)
     static const WCHAR *const off[] = { NULL, L"", L"0", L"1", L"16000000x0", L"99999999999" };
     LARGE_INTEGER c; pthread_t t[8]; WCHAR hz[24]; ULONGLONG t0, c0, rate; LONGLONG value; int i, n;
 
-    reset( L"1600000000" ); assert( !pw_qpc64( &c ) && !pw_qpc64_state );  /* no process parameters yet */
+#ifdef WOW
+    assert( !pw_wow64_qpc( NULL, NULL ) ); (void)pw_wow64_yield;  /* its system calls are the PS4's */
+#endif
+    reset( L"1600000000" ); assert( !counter( &c ) && !pw_qpc64_state );  /* no process parameters yet */
     peb.ProcessParameters = &peb;
-    for (i = 0; i < 6; i++) { reset( off[i] ); assert( !pw_qpc64( &c ) && pw_qpc64_state == 1 && !asked ); }
+    for (i = 0; i < 6; i++) { reset( off[i] ); assert( !counter( &c ) && pw_qpc64_state == 1 && !asked ); }
 
     reset( L"1600000000" ); run( 1000, 1600000 ); n = asked; run( 10000, 1600000 );
     assert( asked - n >= 35 && asked - n <= 45 );            /* 10,000 calls in 10 s: about 4 a second */
@@ -109,6 +131,8 @@ int main(void)
 with tempfile.TemporaryDirectory() as folder:
     source = pathlib.Path(folder, 'check.c'); program = source.with_suffix('')
     source.write_text(CODE, encoding='utf-8')
-    subprocess.run(['cc', '-O2', '-Wall', '-Wextra', '-Werror', '-I' + str(ROOT / 'platform/ps4'), str(source), '-pthread',
-                    '-o', str(program)], check=True)
-    subprocess.run([str(program)], check=True, timeout=55)
+    for name, flags in (('64-bit', []), ('32-bit', ['-DWOW'])):
+        subprocess.run(['cc', '-O2', '-Wall', '-Wextra', '-Werror', *flags, '-I' + str(ROOT / 'platform/ps4'), str(source),
+                        '-pthread', '-o', str(program)], check=True)
+        print(name, flush=True)
+        subprocess.run([str(program)], check=True, timeout=55)
