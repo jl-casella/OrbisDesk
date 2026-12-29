@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "game": "BeamNG.drive",
+  "exe": "beamng.drive.exe",
+  "steam_app_id": 284160,
+  "source": "steam",
+  "bits": "32",
+  "status": "does-not-start",
+  "orbisdesk": {
+    "version": "04.79",
+    "release": "BETA-3"
+  },
+  "console": {
+    "model": "ps4-pro",
+    "firmware": "9.00"
+  },
+  "execution_mode": "auto",
+  "steam": {
+    "launch_mode": "api"
+  },
+  "overlay": {
+    "fps_limit": "30",
+    "renderer": "default",
+    "controller": "generic",
+    "cursor": "game",
+    "key_mapping": "default",
+    "frame_gen": false,
+    "stretch": false,
+    "swap_sticks": false,
+    "swap_buttons": false,
+    "right_stick_mouse": false
+  },
+  "comment": "Launcher opens; the 64-bit game (Bin64\\BeamNG.drive.x64.exe) does not start. Mode auto: it goes to the separate process (libcef.dll in its folder), which has no Direct3D (c0000135). Mode desk: launcher error 50, a 32-bit program cannot start a 64-bit one. EXECUTABLE set to the x64 exe: OrbisDesk closes while its DLLs load. Its UI is Chromium (CEF); it does not work on PlayDen (PS5) either.",
+  "date": "2026-12-28",
+  "source_issue": 492,
+  "exported": false
+}
