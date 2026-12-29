@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "game": "Deep Rock Galactic",
+  "exe": "fsd-win64-shipping.exe",
+  "steam_app_id": 548430,
+  "source": "steam",
+  "bits": "64",
+  "status": "playable-issues",
+  "orbisdesk": {
+    "version": "04.79",
+    "release": "BETA-3"
+  },
+  "console": {
+    "model": "ps4-pro",
+    "firmware": "9.00"
+  },
+  "execution_mode": "auto",
+  "steam": {
+    "launch_mode": "api"
+  },
+  "overlay": {
+    "fps_limit": "off",
+    "renderer": "dxvk-vulkan",
+    "controller": "generic",
+    "cursor": "game",
+    "key_mapping": "default",
+    "frame_gen": false,
+    "stretch": false,
+    "swap_sticks": false,
+    "swap_buttons": false,
+    "right_stick_mouse": false
+  },
+  "comment": "Unreal Engine 4. Play starts FSD.exe -nohmd, which starts FSD\\Binaries\\Win64\\FSD-Win64-Shipping.exe (DXVK, 1280x720). The startup movie shows black (Media Foundation video, msvdsp.dll fails), then the menu comes up. Gameplay is too slow to enjoy: CPU-bound on all 6 cores, console runs hot. FPS limit off.",
+  "date": "2026-12-28",
+  "source_issue": 509,
+  "exported": false
+}
