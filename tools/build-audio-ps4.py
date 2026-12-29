@@ -636,11 +636,12 @@ __attribute__((visibility("default"))) unsigned long long pw_vm_direct_bytes( un
 {
     unsigned long long bytes = 0;
     unsigned int i;
+    sigset_t sigset;
 
-    mutex_lock( &virtual_mutex );
+    server_enter_uninterrupted_section( &virtual_mutex, &sigset );  /* 07.97: not ended with the lock held */
     for (i = 0; i < pw_direct_count; i++) bytes += pw_directs[i].size;
     *runs = pw_direct_count;
-    mutex_unlock( &virtual_mutex );
+    server_leave_uninterrupted_section( &virtual_mutex, &sigset );
     return bytes;
 }
 

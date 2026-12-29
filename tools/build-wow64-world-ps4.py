@@ -1424,6 +1424,25 @@ replace('virtual','''            if (map_file_into_view( view, shared_fd, sec[i]
 #endif
 ''')
 
+# 07.97: a thread ended inside a server call gives back virtual_mutex and fd_cache_mutex (pw_dead_thread_locks.h).
+LOCK_HEAD='''static pthread_mutex_t virtual_mutex;
+'''
+replace('virtual',LOCK_HEAD,LOCK_HEAD+(ROOT/'platform/ps4/pw_dead_thread_locks.h').read_text()+'''
+void pw_release_dead_thread_locks(void)
+{
+    static unsigned int logged;
+    unsigned int memory = pw_unlock_own( &virtual_mutex ), files = pw_unlock_own( &fd_cache_mutex );
+
+    if ((memory || files) && InterlockedIncrement( (LONG *)&logged ) <= 32)
+        fprintf( stderr, "PWEXIT thread %04x ended with locks held: memory=%u files=%u, given back\\n",
+                 (unsigned int)HandleToULong( NtCurrentTeb()->ClientId.UniqueThread ), memory, files );
+}
+''')
+replace('thread','''void abort_thread( int status )
+{''','''extern void pw_release_dead_thread_locks(void);
+void abort_thread( int status )
+{''')
+
 # W255 (W253: Vice City ended with no signal and no CE- code): Wine's own exits leave a line.
 replace('thread','''void abort_process( int status )
 {
@@ -1434,6 +1453,7 @@ replace('thread','''void abort_process( int status )
     _exit( get_unix_exit_code( status ));''')
 replace('thread','''    pthread_sigmask( SIG_BLOCK, &server_block_set, NULL );
     if (InterlockedDecrement( &nb_threads ) <= 0) abort_process( status );''','''    pthread_sigmask( SIG_BLOCK, &server_block_set, NULL );
+    pw_release_dead_thread_locks();  /* 07.97: platform/ps4/pw_dead_thread_locks.h */
     if (InterlockedDecrement( &nb_threads ) <= 0)
     {
         fprintf( stderr, "PWEXIT last thread %04x aborted status=%#x nb_threads=%d\\n",  /* OrbisDesk W255 */
@@ -1509,6 +1529,7 @@ report={'wine_commit':base['wine_commit'],'header_sha256':sha(include/'unix_priv
         'fd_pressure_sources':{'tools/wine_fd_pressure.py':sha(ROOT/'tools/wine_fd_pressure.py')},
         'quiescence_sources':{name:sha(ROOT/name) for name in ('tools/wine_guest_quiesce.py','platform/ps4/pw_thread_quiesce.h')},
         'foreign_iosb_sha256':sha(ROOT/'platform/ps4/pw_foreign_iosb.h'),
+        'dead_thread_locks_sha256':sha(ROOT/'platform/ps4/pw_dead_thread_locks.h'),
         'original_header_sha256':sha(HEADER_BASE),'inputs':inputs,'replaces':objects,
         'sources':{unit:sha(work/(unit+'.c')) for unit in units},'builder_sha256':sha(pathlib.Path(__file__))}
 (work/'report.json').write_text(json.dumps(report,indent=2)+'\n');print(json.dumps({'replaces':len(objects)}))
