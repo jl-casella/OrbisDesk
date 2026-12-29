@@ -1,0 +1,33 @@
+{
+  "schema": 1,
+  "game": "Treasure Adventure Game",
+  "exe": "treasure_adventure_game_1.0.exe",
+  "source": "gog",
+  "bits": "32",
+  "status": "menus-only",
+  "orbisdesk": {
+    "version": "04.79",
+    "release": "BETA-3"
+  },
+  "console": {
+    "model": "ps4-pro",
+    "firmware": "9.00"
+  },
+  "execution_mode": "auto",
+  "overlay": {
+    "fps_limit": "30",
+    "renderer": "default",
+    "controller": "generic",
+    "cursor": "game",
+    "key_mapping": "custom",
+    "frame_gen": false,
+    "stretch": false,
+    "swap_sticks": false,
+    "swap_buttons": false,
+    "right_stick_mouse": false
+  },
+  "comment": "GOG version (1207659013, 32-bit). Starts windowed through DXVK at 30 FPS; the logo and the title menu animate, but no input reaches the game. It polls XInput, so pad game mode turns the stick pointer and key emulation off, and the menu ignores the pad. A custom key mapping set in the L3+R3 overlay did not help either (tested on the console by the user). Not playable.",
+  "date": "2026-12-29",
+  "source_issue": 555,
+  "exported": false
+}
