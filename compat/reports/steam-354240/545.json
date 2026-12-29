@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "game": "Please, Don't Touch Anything",
+  "exe": "donttouchanything.exe",
+  "steam_app_id": 354240,
+  "source": "steam",
+  "bits": "64",
+  "status": "works",
+  "orbisdesk": {
+    "version": "04.79",
+    "release": "BETA-3"
+  },
+  "console": {
+    "model": "ps4-pro",
+    "firmware": "9.00"
+  },
+  "execution_mode": "auto",
+  "steam": {
+    "launch_mode": "api"
+  },
+  "overlay": {
+    "fps_limit": "30",
+    "renderer": "default",
+    "controller": "generic",
+    "cursor": "game",
+    "key_mapping": "custom",
+    "frame_gen": false,
+    "stretch": false,
+    "swap_sticks": false,
+    "swap_buttons": false,
+    "right_stick_mouse": false
+  },
+  "comment": "Steam version (app 354240, GameMaker). Runs in a 1024x600 window through DXVK. Played with a pad key mapping set in the L3+R3 overlay (the game is marked as an XInput game). Room, movement and the panel buttons work. No faults.",
+  "date": "2026-12-29",
+  "source_issue": 545,
+  "exported": false
+}
