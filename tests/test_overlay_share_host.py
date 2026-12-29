@@ -608,6 +608,29 @@ int main(int argc,char **argv){
   assert(stat("steam-layouts/other.exe.from",&st) && stat("steam-layouts/steam-open.exe.from",&st));
   separate_launcher=NULL;
   pw_hw_overlay_program(other,0);pw_hw_overlay_program(game,0);pw_hw_overlay_program(open,0);assert(!program_count);
+  /* DOS games share DOSBox.exe (issue 386): a separate launcher reaches its own install only, never the shared name or
+   * another game, and what an install or the shared name already has stays */
+  const char *dos="Z:\\orbisdesk\\gog-games\\77\\DOSBOX\\DOSBox.exe",*dos2="Z:\\orbisdesk\\gog-games\\78\\DOSBOX\\DOSBox.exe";
+  char from[HW_INSTALL_KEY_MAX];
+  f=fopen("steam-layouts/duke.exe.app","w");assert(f);fputs("434050 play\n",f);fclose(f);
+  separate_launcher="Z:\\orbisdesk\\gog-games\\77\\Duke.exe";
+  started(dos2,id);assert(!strcmp(id,"DOSBox.exe@gog-78"));pw_hw_overlay_program(dos2,0);
+  assert(stat("steam-layouts/dosbox.exe@gog-78.from",&st));
+  f=fopen("steam-layouts/dosbox.exe@gog-77.app","w");assert(f);fputs("5 user\n",f);fclose(f);
+  started(dos,id);pw_hw_overlay_program(dos,0);assert(stat("steam-layouts/dosbox.exe@gog-77.from",&st));  /* its own app stays */
+  assert(!unlink("steam-layouts/dosbox.exe@gog-77.app"));
+  started(dos,id);assert(!strcmp(id,"DOSBox.exe@gog-77"));pw_hw_overlay_program(dos,0);
+  assert(hw_layout_from(STEAM_LAYOUT_DIR,"DOSBox.exe@gog-77",from,sizeof(from)) && !strcmp(from,"duke.exe"));
+  assert(!hw_layout_from(STEAM_LAYOUT_DIR,"DOSBox.exe@gog-78",from,sizeof(from)) && stat("steam-layouts/dosbox.exe.from",&st));
+  f=fopen("steam-layouts/dosbox.exe.app","w");assert(f);fputs("6 user\n",f);fclose(f);
+  assert(!hw_layout_from(STEAM_LAYOUT_DIR,"DOSBox.exe@gog-77",from,sizeof(from)));  /* the shared one comes first */
+  assert(!unlink("steam-layouts/dosbox.exe.app") && !unlink("steam-layouts/dosbox.exe@gog-77.from") && !unlink("steam-layouts/duke.exe.app"));
+  /* DOSBox.exe itself in a process of its own passes on nothing of the shared name */
+  f=fopen("steam-layouts/dosbox.exe.app","w");assert(f);fputs("6 user\n",f);fclose(f);
+  separate_launcher=dos2;started("Z:\\orbisdesk\\gog-games\\78\\DOSBOX\\tool.exe",id);
+  pw_hw_overlay_program("Z:\\orbisdesk\\gog-games\\78\\DOSBOX\\tool.exe",0);
+  assert(stat("steam-layouts/tool.exe.from",&st) && !unlink("steam-layouts/dosbox.exe.app"));
+  separate_launcher=NULL;assert(!program_count);
  }
  /* Long install keys remain independent in live state, paths, editor, maps and persisted history. */
  {
