@@ -105,6 +105,7 @@ jobs:
           bash tools/test-pe32.sh
           python3 tests/test_file_dates_host.py
           python3 tests/test_separate_open_host.py
+          python3 tests/test_separate_relative_image_host.py
           python3 tests/test_getprop_cache_host.py
       - name: Host failure evidence
         if: failure()
