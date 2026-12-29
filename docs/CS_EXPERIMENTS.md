@@ -2,7 +2,7 @@
 
 [English](CS_EXPERIMENTS.md) | [Español](CS_EXPERIMENTS-es.md)
 
-These controls extend the [performance controls](PERFORMANCE_EXPERIMENTS.md). Product defaults are GPU 31, CPU 7, parallel 3 and CS 7: PE, codec_fixed, format_cache and weak_flush default on alongside the previous nine optimizations. Individual flags allow rollback without rebuilding. Tracing and profiling remain off by default; saved limiter/FG preferences are preserved. Installation does not arm a campaign.
+These controls extend the [performance controls](PERFORMANCE_EXPERIMENTS.md). Product defaults are GPU 63, CPU 7, parallel 3 and CS 7: PE, codec_fixed, format_cache and weak_flush default on alongside the previous ten optimizations. Individual flags allow rollback without rebuilding. Tracing and profiling remain off by default; saved limiter/FG preferences are preserved. Installation does not arm a campaign.
 
 ## Observed evidence and enablement rationale
 

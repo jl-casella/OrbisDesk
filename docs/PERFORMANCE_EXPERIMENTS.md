@@ -2,7 +2,7 @@
 
 [English](PERFORMANCE_EXPERIMENTS.md) | [Español](PERFORMANCE_EXPERIMENTS-es.md)
 
-Sixteen performance controls default on: the five GPU controls, vk_batch_run, vk_batch_stage and fast_qpc described here, atomic_lock, defer_signals and pe_fast_sync in [in-process synchronization](INPROC_SYNC.md), object_lanes and cs_wake in [parallel experiments](PARALLEL_EXPERIMENTS.md), and codec_fixed, format_cache and weak_flush in [CS controls](CS_EXPERIMENTS.md). All retain rollback flags. See CS controls for measured results and validation limits; enablement does not establish a general FPS gain.
+Seventeen performance controls default on: the six GPU controls, vk_batch_run, vk_batch_stage and fast_qpc described here, atomic_lock, defer_signals and pe_fast_sync in [in-process synchronization](INPROC_SYNC.md), object_lanes and cs_wake in [parallel experiments](PARALLEL_EXPERIMENTS.md), and codec_fixed, format_cache and weak_flush in [CS controls](CS_EXPERIMENTS.md). All retain rollback flags. See CS controls for measured results and validation limits; enablement does not establish a general FPS gain.
 
 ## GPU configuration
 
@@ -18,7 +18,7 @@ copy_coalesce=1
 stream_updates=1
 upload_onion=1
 wait_spin=1
-raster_8rb=0
+raster_8rb=1
 vk_batch_run=1
 vk_batch_stage=1
 fast_qpc=1
@@ -35,7 +35,7 @@ Each optimization accepts `0` or `1`. Omitted GPU controls inherit the defaults 
 | `stream_updates` | Uses RADV upload allocation and GPU copies for small buffer updates. | Original allocation lifetime and synchronization remain; extra copying can cost performance. |
 | `upload_onion` | Uses coherent CPU-cached Onion for explicitly USWC GTT allocations up to 256 KiB. | VRAM, larger allocations and existing cached allocations retain their path. Benefit depends on workload. |
 | `wait_spin` | Spins with PAUSE for up to 20 microseconds before parking. | Preserves readiness and deadline checks; busy spinning can compete with other threads. |
-| `raster_8rb` (off by default) | Uses all 8 render backends instead of 4 when RADV drives 2 shader engines: a base PS4, or a Pro with PS4 PRO MODE off. | No effect with PS4 PRO MODE on, which already uses 8. Only helps programs held back by pixel output. Not run on a base PS4; speed not measured. |
+| `raster_8rb` | Uses all 8 render backends instead of 4 when RADV drives 2 shader engines: a base PS4, or a Pro with PS4 PRO MODE off. | No effect with PS4 PRO MODE on, which already uses 8. Only helps programs held back by pixel output. Not run on a base PS4; speed not measured. |
 | `vk_batch_run` | The Vulkan calls of 32-bit programs that one thread made in a row move through the [call batch](../tools/wine_vk_batch_run.py) together: one search of the threads' rings, one copy and one framing check for all of them, instead of one of each per call. | The global order of calls, the wire format and the checks of every call before any of them runs do not change. 64-bit programs are unchanged. [Compared with the original code on the PC](../tests/test_vk_batch_run_host.py), several threads included. On a PS4 Pro (12.50), one run of GTA IV with it off and one with it on, same build and route: 27.7 to 31.1 fps in the city, 30.5 to 25.4 ms per frame on the thread that limits it. |
 | `vk_batch_stage` | The Vulkan calls of 32-bit programs are written once, [straight into the batch that is replayed](../tools/wine_vk_batch_stage.py), instead of into a thread's buffer, its ring and the batch in turn. Replaces the path of `vk_batch_run` while it is on. | All threads share that buffer under a short lock, so the order of the calls stays exact across threads; many threads recording at once wait for each other. The wire format and the check of every call before any of them runs do not change. 64-bit programs are unchanged. [Compared with the original framing on the PC](../tests/test_vk_batch_stage_host.py), several threads included. On a PS4 Pro (12.50), one run of GTA IV with it off (`vk_batch_run` on) and one with it on, same build and route: 30.4 to 32.3 fps in the city, 25.8 to 22.3 ms per frame on the thread that limits it. |
 | `fast_qpc` | `QueryPerformanceCounter` of 64-bit programs reads the CPU's time stamp counter, without a system call. | Checked against Wine's clock about four times a second; a counter that disagrees is not used. Never returns a smaller value than before. 32-bit programs are unchanged. On a PS4 Pro it took Crysis from about 17,000 system calls a second for the clock to about 500, near 1.3% of one core, with no clear change in frame rate. The gain depends on how often a program reads the clock; not measured in 64-bit Unreal Engine games. |

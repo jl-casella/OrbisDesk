@@ -2,7 +2,7 @@
 
 [English](CS_EXPERIMENTS.md) | [Español](CS_EXPERIMENTS-es.md)
 
-Estos controles amplían los [controles de rendimiento](PERFORMANCE_EXPERIMENTS-es.md). Los valores del producto son GPU 31, CPU 7, paralelismo 3 y CS 7: PE, codec_fixed, format_cache y weak_flush quedan activos por defecto junto con las nueve optimizaciones anteriores. Los flags individuales permiten desactivarlos sin recompilar. Trazas y perfiles siguen apagados por defecto; se conservan límite/FG guardados. La instalación no arma campañas.
+Estos controles amplían los [controles de rendimiento](PERFORMANCE_EXPERIMENTS-es.md). Los valores del producto son GPU 63, CPU 7, paralelismo 3 y CS 7: PE, codec_fixed, format_cache y weak_flush quedan activos por defecto junto con las diez optimizaciones anteriores. Los flags individuales permiten desactivarlos sin recompilar. Trazas y perfiles siguen apagados por defecto; se conservan límite/FG guardados. La instalación no arma campañas.
 
 ## Evidencia observada y motivo de activación
 

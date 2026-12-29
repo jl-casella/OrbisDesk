@@ -42,20 +42,20 @@ CONFIG=r'''
 int main(void) {
  const char *valid="run=all\nsubmit_batch=1\ncopy_coalesce=1\nstream_updates=1\nupload_onion=1\nwait_spin=1\nlimit=off\nfg=0\ntrace=1\n";
  struct hw_perf_experiments c={0};FILE *f=fmemopen((void*)valid,strlen(valid),"r");
- assert(hw_perf_experiments_parse(f,&c));fclose(f);assert(c.flags==31&&c.limit==0&&c.fg==0&&c.trace&&c.active);
+ assert(hw_perf_experiments_parse(f,&c));fclose(f);assert(c.flags==63&&c.limit==0&&c.fg==0&&c.trace&&c.active);
  const char *bad[]={"submit_batch=2\n","run=../bad\n","trace=1\ntrace=0\n","limit=31\n","unknown=1\n","pipe_switch=0\n","fast_qpc=2\n","fg=display\n"};
  for(unsigned i=0;i<sizeof(bad)/sizeof(*bad);i++) {c.flags=123;f=fmemopen((void*)bad[i],strlen(bad[i]),"r");assert(!hw_perf_experiments_parse(f,&c));fclose(f);assert(c.flags==123);}
  for(unsigned mask=0;mask<64;mask++) {char text[256];snprintf(text,sizeof(text),"submit_batch=%u\ncopy_coalesce=%u\nstream_updates=%u\nupload_onion=%u\nwait_spin=%u\nraster_8rb=%u\n",!!(mask&1),!!(mask&2),!!(mask&4),!!(mask&8),!!(mask&16),!!(mask&32));f=fmemopen(text,strlen(text),"r");assert(hw_perf_experiments_parse(f,&c));fclose(f);assert(c.flags==mask&&c.limit==-1&&c.fg==-1);}
  /* not a graphics backend flag: apart from the mask, on unless turned off */
- assert(c.vk_batch_run);f=fmemopen("vk_batch_run=0\n",15,"r");assert(hw_perf_experiments_parse(f,&c));fclose(f);assert(!c.vk_batch_run&&c.flags==31);
- f=fmemopen("vk_batch_run=1\n",15,"r");assert(hw_perf_experiments_parse(f,&c));fclose(f);assert(c.vk_batch_run&&c.flags==31);
- assert(c.vk_batch_stage);f=fmemopen("vk_batch_stage=0\n",17,"r");assert(hw_perf_experiments_parse(f,&c));fclose(f);assert(!c.vk_batch_stage&&c.vk_batch_run&&c.flags==31);
+ assert(c.vk_batch_run);f=fmemopen("vk_batch_run=0\n",15,"r");assert(hw_perf_experiments_parse(f,&c));fclose(f);assert(!c.vk_batch_run&&c.flags==63);
+ f=fmemopen("vk_batch_run=1\n",15,"r");assert(hw_perf_experiments_parse(f,&c));fclose(f);assert(c.vk_batch_run&&c.flags==63);
+ assert(c.vk_batch_stage);f=fmemopen("vk_batch_stage=0\n",17,"r");assert(hw_perf_experiments_parse(f,&c));fclose(f);assert(!c.vk_batch_stage&&c.vk_batch_run&&c.flags==63);
  f=fmemopen("vk_batch_stage=2\n",17,"r");assert(!hw_perf_experiments_parse(f,&c));fclose(f);
- f=fmemopen("vk_batch_stage=1\n",17,"r");assert(hw_perf_experiments_parse(f,&c));fclose(f);assert(c.vk_batch_stage&&c.vk_batch_run&&c.flags==31);
+ f=fmemopen("vk_batch_stage=1\n",17,"r");assert(hw_perf_experiments_parse(f,&c));fclose(f);assert(c.vk_batch_stage&&c.vk_batch_run&&c.flags==63);
  f=fmemopen("vk_batch_run=2\n",15,"r");assert(!hw_perf_experiments_parse(f,&c));fclose(f);
  hw_perf_experiments_export(&c);assert(!strcmp(getenv("PW_VK_BATCH_RUN"),"1")&&!strcmp(getenv("PW_VK_BATCH_STAGE"),"1"));c.active=0;hw_perf_experiments_export(&c);assert(!strcmp(getenv("PW_VK_BATCH_RUN"),"0")&&!strcmp(getenv("PW_VK_BATCH_STAGE"),"0"));
- assert(c.fast_qpc);f=fmemopen("fast_qpc=0\n",11,"r");assert(hw_perf_experiments_parse(f,&c));fclose(f);assert(!c.fast_qpc&&c.vk_batch_stage&&c.flags==31);
- f=fmemopen("fast_qpc=1\n",11,"r");assert(hw_perf_experiments_parse(f,&c));fclose(f);assert(c.fast_qpc&&c.flags==31);
+ assert(c.fast_qpc);f=fmemopen("fast_qpc=0\n",11,"r");assert(hw_perf_experiments_parse(f,&c));fclose(f);assert(!c.fast_qpc&&c.vk_batch_stage&&c.flags==63);
+ f=fmemopen("fast_qpc=1\n",11,"r");assert(hw_perf_experiments_parse(f,&c));fclose(f);assert(c.fast_qpc&&c.flags==63);
  puts("PASS: all 64 configurations, defaults and transactional rejection");
 }
 '''
