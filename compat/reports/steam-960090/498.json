@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "game": "Bloons TD 6",
+  "exe": "bloonstd6.exe",
+  "steam_app_id": 960090,
+  "source": "steam",
+  "bits": "64",
+  "status": "works",
+  "orbisdesk": {
+    "version": "04.79",
+    "release": "BETA-3"
+  },
+  "console": {
+    "model": "ps4-pro",
+    "firmware": "9.00"
+  },
+  "execution_mode": "auto",
+  "steam": {
+    "launch_mode": "api"
+  },
+  "overlay": {
+    "fps_limit": "off",
+    "renderer": "dxvk-vulkan",
+    "controller": "generic",
+    "cursor": "game",
+    "key_mapping": "default",
+    "frame_gen": false,
+    "stretch": false,
+    "swap_sticks": false,
+    "swap_buttons": false,
+    "right_stick_mouse": false
+  },
+  "comment": "Unity game. Play starts BloonsTD6.exe; its crash reporter UnityCrashHandler64.exe starts and exits at once, the game goes on and draws at 1280x720 through DXVK. FPS limit off. Plays.",
+  "date": "2026-12-28",
+  "source_issue": 498,
+  "exported": false
+}
