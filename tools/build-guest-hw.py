@@ -321,37 +321,40 @@ revise('ntdll','loader','''static void free_modref( WINE_MODREF *wm )
 revise('ucrtbase','data','#include "msvcrt.h"\n','#include "msvcrt.h"\n#include <winternl.h>\n','TEB access.','dlls/msvcrt/data.c')
 GUEST_ARGS_C='''/* PS4 hardware build (W057): the arguments of a guest program (kernelbase ps4_guest),
  * whose threads carry it in TEB.UserReserved */
-static struct { void *guest; int argc; wchar_t **wargv; char **argv; } guest_args[32];
+struct guest_args { struct guest_args *next; void *guest; int argc; wchar_t **wargv; char **argv; };
+static struct guest_args *guest_args_list;
 static RTL_SRWLOCK guest_args_lock = RTL_SRWLOCK_INIT;
 
-static int guest_slot(void)
+/* the calling thread's; NULL on a thread of no guest. A program keeps pointers into its entry, so an entry never moves
+ * or goes: a table of 32 gave the 33rd program of a session the process's own arguments, explorer's */
+static struct guest_args *guest_args(void)
 {
     void *guest = *(void **)NtCurrentTeb()->UserReserved;
-    int i, slot = -1, count = sizeof(guest_args) / sizeof(guest_args[0]);
+    struct guest_args *args;
 
-    if (!guest) return -1;
+    if (!guest) return NULL;
     RtlAcquireSRWLockExclusive( &guest_args_lock );
-    for (i = 0; i < count && slot < 0; i++)
-        if (guest_args[i].guest == guest) slot = i;
-    for (i = 0; i < count && slot < 0; i++)
-        if (!guest_args[i].guest)
-        {
-            guest_args[i].wargv = cmdline_to_argv( GetCommandLineW(), &guest_args[i].argc );
-            guest_args[i].argv = build_argv( guest_args[i].wargv );
-            guest_args[i].guest = guest;
-            slot = i;
-        }
+    for (args = guest_args_list; args; args = args->next)
+        if (args->guest == guest) break;
+    if (!args && (args = HeapAlloc( GetProcessHeap(), 0, sizeof(*args) )))
+    {
+        args->wargv = cmdline_to_argv( GetCommandLineW(), &args->argc );
+        args->argv = build_argv( args->wargv );
+        args->guest = guest;
+        args->next = guest_args_list;
+        guest_args_list = args;
+    }
     RtlReleaseSRWLockExclusive( &guest_args_lock );
-    return slot;
+    return args;
 }
 
-int* CDECL __p___argc(void) { int slot = guest_slot(); return slot < 0 ? &MSVCRT___argc : &guest_args[slot].argc; }'''
+int* CDECL __p___argc(void) { struct guest_args *args = guest_args(); return args ? &args->argc : &MSVCRT___argc; }'''
 revise('ucrtbase','data','''int* CDECL __p___argc(void) { return &MSVCRT___argc; }''',GUEST_ARGS_C,"A guest's argc.",'dlls/msvcrt/data.c')
 revise('ucrtbase','data','''char*** CDECL __p___argv(void) { return &MSVCRT___argv; }''',
-       '''char*** CDECL __p___argv(void) { int slot = guest_slot(); return slot < 0 ? &MSVCRT___argv : &guest_args[slot].argv; }''',
+       '''char*** CDECL __p___argv(void) { struct guest_args *args = guest_args(); return args ? &args->argv : &MSVCRT___argv; }''',
        "A guest's argv.",'dlls/msvcrt/data.c')
 revise('ucrtbase','data','''wchar_t*** CDECL __p___wargv(void) { return &MSVCRT___wargv; }''',
-       '''wchar_t*** CDECL __p___wargv(void) { int slot = guest_slot(); return slot < 0 ? &MSVCRT___wargv : &guest_args[slot].wargv; }''',
+       '''wchar_t*** CDECL __p___wargv(void) { struct guest_args *args = guest_args(); return args ? &args->wargv : &MSVCRT___wargv; }''',
        "A guest's wargv.",'dlls/msvcrt/data.c')
 # PoP D.4 (run-0061: separate_game.exe, a mingw program a separate process started in the title, had argc 1 although
 # Explorer passed its argument): msvcrt.dll's __getmainargs and __wgetmainargs answered with the process's own
@@ -360,18 +363,18 @@ revise('ucrtbase','data','''wchar_t*** CDECL __p___wargv(void) { return &MSVCRT_
 revise('msvcrt','data','#include "msvcrt.h"\n','#include "msvcrt.h"\n#include <winternl.h>\n','TEB access.')
 revise('msvcrt','data','''int* CDECL __p___argc(void) { return &MSVCRT___argc; }''',GUEST_ARGS_C,"A guest's argc (msvcrt).")
 revise('msvcrt','data','''char*** CDECL __p___argv(void) { return &MSVCRT___argv; }''',
-       '''char*** CDECL __p___argv(void) { int slot = guest_slot(); return slot < 0 ? &MSVCRT___argv : &guest_args[slot].argv; }''',
+       '''char*** CDECL __p___argv(void) { struct guest_args *args = guest_args(); return args ? &args->argv : &MSVCRT___argv; }''',
        "A guest's argv (msvcrt).")
 revise('msvcrt','data','''wchar_t*** CDECL __p___wargv(void) { return &MSVCRT___wargv; }''',
-       '''wchar_t*** CDECL __p___wargv(void) { int slot = guest_slot(); return slot < 0 ? &MSVCRT___wargv : &guest_args[slot].wargv; }''',
+       '''wchar_t*** CDECL __p___wargv(void) { struct guest_args *args = guest_args(); return args ? &args->wargv : &MSVCRT___wargv; }''',
        "A guest's wargv (msvcrt).")
 for _kind in ('wargv', 'argv'):
     revise('msvcrt','data','''    *argc = MSVCRT___argc;
     *%s = MSVCRT___%s;''' % (_kind, _kind),'''    *argc = MSVCRT___argc;
     *%s = MSVCRT___%s;
     {
-        int slot = guest_slot();  /* PoP D.4: a guest's own arguments */
-        if (slot >= 0) { *argc = guest_args[slot].argc; *%s = guest_args[slot].%s; }
+        struct guest_args *args = guest_args();  /* PoP D.4: a guest's own arguments */
+        if (args) { *argc = args->argc; *%s = args->%s; }
     }''' % (_kind, _kind, _kind, _kind),"__%sgetmainargs answers with a guest's arguments (PoP D.4)." % ('w' if _kind == 'wargv' else ''))
 
 # kernelbase: the guest's own answers.
