@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "game": "LEGO DC Super-Villains",
+  "exe": "lego dc super-villains_dx11.exe",
+  "steam_app_id": 829110,
+  "source": "steam",
+  "bits": "64",
+  "status": "works",
+  "orbisdesk": {
+    "version": "04.79",
+    "release": "BETA-3"
+  },
+  "console": {
+    "model": "ps4-pro",
+    "firmware": "9.00"
+  },
+  "execution_mode": "auto",
+  "steam": {
+    "launch_mode": "api"
+  },
+  "overlay": {
+    "fps_limit": "30",
+    "renderer": "default",
+    "controller": "generic",
+    "cursor": "game",
+    "key_mapping": "default",
+    "frame_gen": false,
+    "stretch": false,
+    "swap_sticks": false,
+    "swap_buttons": false,
+    "right_stick_mouse": false
+  },
+  "comment": "Steam version (app 829110, LEGO DC Super-villains_DX11.exe, 64-bit, DX11 via DXVK). Installs (19.2 GB) and plays with the Steam API emulator (the mode OrbisDesk picks by default) and the controller; got into gameplay and moved around. Memory is tight (OrbisDesk falls back to direct memory) but it ran fine. Tested on the console.",
+  "date": "2026-12-29",
+  "source_issue": 615,
+  "exported": false
+}
