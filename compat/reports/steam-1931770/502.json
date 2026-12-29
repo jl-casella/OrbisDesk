@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "game": "Chants of Sennaar",
+  "exe": "chants of sennaar.exe",
+  "steam_app_id": 1931770,
+  "source": "steam",
+  "bits": "64",
+  "status": "works",
+  "orbisdesk": {
+    "version": "04.79",
+    "release": "BETA-3"
+  },
+  "console": {
+    "model": "ps4-pro",
+    "firmware": "9.00"
+  },
+  "execution_mode": "auto",
+  "steam": {
+    "launch_mode": "online"
+  },
+  "overlay": {
+    "fps_limit": "off",
+    "renderer": "dxvk-vulkan",
+    "controller": "generic",
+    "cursor": "game",
+    "key_mapping": "default",
+    "frame_gen": false,
+    "stretch": false,
+    "swap_sticks": false,
+    "swap_buttons": false,
+    "right_stick_mouse": false
+  },
+  "comment": "Unity game. Runs in online mode through the Steam client. Unity crash reporter UnityCrashHandler64.exe exits at once, as usual; the game draws at 1280x720 through DXVK. FPS limit off. Plays.",
+  "date": "2026-12-28",
+  "source_issue": 502,
+  "exported": false
+}
