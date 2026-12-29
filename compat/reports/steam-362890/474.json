@@ -1,0 +1,38 @@
+{
+  "schema": 1,
+  "game": "Black Mesa",
+  "exe": "bms.exe",
+  "steam_app_id": 362890,
+  "source": "steam",
+  "bits": "32",
+  "status": "works",
+  "orbisdesk": {
+    "version": "04.79",
+    "release": "BETA-3"
+  },
+  "console": {
+    "model": "ps4-pro",
+    "firmware": "9.00"
+  },
+  "execution_mode": "auto",
+  "steam": {
+    "launch_mode": "api",
+    "launch_exe": "bms.exe"
+  },
+  "overlay": {
+    "fps_limit": "off",
+    "renderer": "dxvk-vulkan",
+    "controller": "generic",
+    "cursor": "game",
+    "key_mapping": "default",
+    "frame_gen": false,
+    "stretch": false,
+    "swap_sticks": false,
+    "swap_buttons": false,
+    "right_stick_mouse": true
+  },
+  "comment": "Works and plays. OrbisDesk starts it with -oldgameui (added automatically since 04.79, PR #340); without it the main menu does not show. Steam's -steam -forceuid3d9 -disabledxvk stay as they are. OrbisDesk picks Steam's \"Black Mesa Config\" controller layout with right stick mouse on. FPS limit turned off.",
+  "date": "2026-12-28",
+  "source_issue": 474,
+  "exported": false
+}
