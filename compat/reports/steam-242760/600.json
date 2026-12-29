@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "game": "The Forest",
+  "exe": "theforest.exe",
+  "steam_app_id": 242760,
+  "source": "steam",
+  "bits": "64",
+  "status": "menus-only",
+  "orbisdesk": {
+    "version": "04.79",
+    "release": "BETA-3"
+  },
+  "console": {
+    "model": "ps4-pro",
+    "firmware": "9.00"
+  },
+  "execution_mode": "auto",
+  "steam": {
+    "launch_mode": "api"
+  },
+  "overlay": {
+    "fps_limit": "30",
+    "renderer": "default",
+    "controller": "generic",
+    "cursor": "game",
+    "key_mapping": "custom",
+    "frame_gen": false,
+    "stretch": false,
+    "swap_sticks": false,
+    "swap_buttons": false,
+    "right_stick_mouse": false
+  },
+  "comment": "Steam version (app 242760, x64 Unity). Its Unity launcher dialog ignores the pad; Enter on the on-screen keyboard gets past it. Reaches the menu, then crashes (0xc0000005 after about 100 s); the game is too big for the memory OrbisDesk has. Tested on the console by the user.",
+  "date": "2026-12-29",
+  "source_issue": 600,
+  "exported": false
+}
