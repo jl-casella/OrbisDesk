@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "game": "Your Only Move Is HUSTLE",
+  "exe": "youronlymoveishustle.exe",
+  "steam_app_id": 2212330,
+  "source": "steam",
+  "bits": "64",
+  "status": "works",
+  "orbisdesk": {
+    "version": "04.79",
+    "release": "BETA-3"
+  },
+  "console": {
+    "model": "ps4-pro",
+    "firmware": "9.00"
+  },
+  "execution_mode": "auto",
+  "steam": {
+    "launch_mode": "api"
+  },
+  "overlay": {
+    "fps_limit": "30",
+    "renderer": "default",
+    "controller": "generic",
+    "cursor": "game",
+    "key_mapping": "custom",
+    "frame_gen": false,
+    "stretch": false,
+    "swap_sticks": false,
+    "swap_buttons": false,
+    "right_stick_mouse": false
+  },
+  "comment": "Steam version (app 2212330, x64 Godot, OpenGL via Zink, 30 FPS). Mouse-driven game. Godot polls XInput, so pad game mode turns the stick pointer off and the menu ignores the pad. It plays with a custom key mapping set in the L3+R3 overlay (tested on the console by the user).",
+  "date": "2026-12-29",
+  "source_issue": 553,
+  "exported": false
+}
