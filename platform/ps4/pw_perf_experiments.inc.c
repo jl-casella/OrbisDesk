@@ -10,7 +10,7 @@ static const char *exp_run="none";
 static uint64_t exp_counts[PW_EXP_METRICS],exp_work[PW_EXP_METRICS],exp_ns[PW_EXP_METRICS],exp_max[PW_EXP_METRICS];
 static pthread_mutex_t exp_report_lock=PTHREAD_MUTEX_INITIALIZER;
 static uint64_t exp_start,exp_frames;
-static const char *const exp_names[]={"submit","gnm","queue","wait","copy","regions","update","alloc","onion","barrier","pipe","pipe_part"};
+static const char *const exp_names[]={"submit","gnm","queue","wait","copy","regions","update","alloc","onion","barrier"};
 #ifndef PW_EXP_SOURCE_REV
 #define PW_EXP_SOURCE_REV "unrecorded"
 #define PW_EXP_CODE_HASH "unrecorded"

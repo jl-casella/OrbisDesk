@@ -2,7 +2,7 @@
 
 [English](PERFORMANCE_EXPERIMENTS.md) | [Español](PERFORMANCE_EXPERIMENTS-es.md)
 
-Thirteen performance controls default on: the five GPU controls described here, atomic_lock, defer_signals and pe_fast_sync in [in-process synchronization](INPROC_SYNC.md), object_lanes and cs_wake in [parallel experiments](PARALLEL_EXPERIMENTS.md), and codec_fixed, format_cache and weak_flush in [CS controls](CS_EXPERIMENTS.md). All retain rollback flags. See CS controls for measured results and validation limits; enablement does not establish a general FPS gain.
+Sixteen performance controls default on: the five GPU controls, vk_batch_run, vk_batch_stage and fast_qpc described here, atomic_lock, defer_signals and pe_fast_sync in [in-process synchronization](INPROC_SYNC.md), object_lanes and cs_wake in [parallel experiments](PARALLEL_EXPERIMENTS.md), and codec_fixed, format_cache and weak_flush in [CS controls](CS_EXPERIMENTS.md). All retain rollback flags. See CS controls for measured results and validation limits; enablement does not establish a general FPS gain.
 
 ## GPU configuration
 
@@ -18,14 +18,13 @@ copy_coalesce=1
 stream_updates=1
 upload_onion=1
 wait_spin=1
-pipe_switch=0
 raster_8rb=0
-fast_qpc=0
 vk_batch_run=1
 vk_batch_stage=1
+fast_qpc=1
 ```
 
-Each optimization accepts `0` or `1`. Omitted GPU controls inherit the defaults above. Explicit zero disables a control. Unknown or duplicate keys, invalid values, overlong lines and read errors reject the whole configuration and disable all of them. Empty lines and `#` comments are allowed. `run` accepts up to 48 ASCII letters, digits, underscores or hyphens.
+Each optimization accepts `0` or `1`. Omitted GPU controls inherit the defaults above. Explicit zero disables a control. Unknown or duplicate keys, invalid values, overlong lines and read errors reject the whole configuration and disable all of them. `pipe_switch` was removed: delete that line from an older file. Empty lines and `#` comments are allowed. `run` accepts up to 48 ASCII letters, digits, underscores or hyphens.
 
 `limit` accepts `keep`, `off`, `30` or `60`; `fg` accepts `keep`, `0` or `1`. Defaults preserve saved presentation preferences. For uncapped comparisons explicitly set `limit=off` and `fg=0`; a game may still impose its own cap or vsync. The helper has no limiter or frame-generation implementation. No default changes saved preferences.
 
@@ -36,11 +35,10 @@ Each optimization accepts `0` or `1`. Omitted GPU controls inherit the defaults 
 | `stream_updates` | Uses RADV upload allocation and GPU copies for small buffer updates. | Original allocation lifetime and synchronization remain; extra copying can cost performance. |
 | `upload_onion` | Uses coherent CPU-cached Onion for explicitly USWC GTT allocations up to 256 KiB. | VRAM, larger allocations and existing cached allocations retain their path. Benefit depends on workload. |
 | `wait_spin` | Spins with PAUSE for up to 20 microseconds before parking. | Preserves readiness and deadline checks; busy spinning can compete with other threads. |
-| `pipe_switch` (off by default) | A graphics pipeline switch binds and emits only the shaders that change, instead of all of them. | Never with tessellation, mesh, prologs or epilogs; descriptor sets and push constants stay only when both pipelines lay them out alike; the switch after secondary command buffers binds everything. GTA IV on a PS4 Pro showed no measurable gain. |
 | `raster_8rb` (off by default) | Uses all 8 render backends instead of 4 when RADV drives 2 shader engines: a base PS4, or a Pro with PS4 PRO MODE off. | No effect with PS4 PRO MODE on, which already uses 8. Only helps programs held back by pixel output. Not run on a base PS4; speed not measured. |
-| `fast_qpc` (off by default) | `QueryPerformanceCounter` of 64-bit programs reads the CPU's time stamp counter, without a system call. | Checked against Wine's clock about four times a second; a counter that disagrees is not used. Never returns a smaller value than before. 32-bit programs are unchanged. Not measured on the console yet. |
 | `vk_batch_run` | The Vulkan calls of 32-bit programs that one thread made in a row move through the [call batch](../tools/wine_vk_batch_run.py) together: one search of the threads' rings, one copy and one framing check for all of them, instead of one of each per call. | The global order of calls, the wire format and the checks of every call before any of them runs do not change. 64-bit programs are unchanged. [Compared with the original code on the PC](../tests/test_vk_batch_run_host.py), several threads included. On a PS4 Pro (12.50), one run of GTA IV with it off and one with it on, same build and route: 27.7 to 31.1 fps in the city, 30.5 to 25.4 ms per frame on the thread that limits it. |
 | `vk_batch_stage` | The Vulkan calls of 32-bit programs are written once, [straight into the batch that is replayed](../tools/wine_vk_batch_stage.py), instead of into a thread's buffer, its ring and the batch in turn. Replaces the path of `vk_batch_run` while it is on. | All threads share that buffer under a short lock, so the order of the calls stays exact across threads; many threads recording at once wait for each other. The wire format and the check of every call before any of them runs do not change. 64-bit programs are unchanged. [Compared with the original framing on the PC](../tests/test_vk_batch_stage_host.py), several threads included. On a PS4 Pro (12.50), one run of GTA IV with it off (`vk_batch_run` on) and one with it on, same build and route: 30.4 to 32.3 fps in the city, 25.8 to 22.3 ms per frame on the thread that limits it. |
+| `fast_qpc` | `QueryPerformanceCounter` of 64-bit programs reads the CPU's time stamp counter, without a system call. | Checked against Wine's clock about four times a second; a counter that disagrees is not used. Never returns a smaller value than before. 32-bit programs are unchanged. On a PS4 Pro it took Crysis from about 17,000 system calls a second for the clock to about 500, near 1.3% of one core, with no clear change in frame rate. The gain depends on how often a program reads the clock; not measured in 64-bit Unreal Engine games. |
 
 The asynchronous submit worker, shader-cache identity/window protection, descriptor policy, Neo controls and existing in-process synchronization remain. No draw, instruction, wait or fence is omitted. Runtime flags do not weaken graphics source/cache identity.
 

@@ -2,7 +2,7 @@
 
 /* RtlQueryPerformanceCounter of 64-bit programs from the CPU's time stamp counter, without a system call
  * (tools/build-guest-hw.py puts it in dlls/ntdll/time.c). Off unless the launcher passes PW_FAST_QPC_HZ, the platform's
- * TSC frequency (fast_qpc=1, native/hw_perf_experiments.h).
+ * TSC frequency; it does by default (fast_qpc, native/hw_perf_experiments.h).
  *
  * Wine's clock stays the reference: about four times a second one caller compares both. A TSC that differs from it
  * by more than 0.1 ms, or runs backwards, is not used until it agrees again. Readers take no lock: a guest thread can

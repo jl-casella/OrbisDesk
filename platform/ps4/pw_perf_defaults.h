@@ -9,5 +9,6 @@
 #define PW_DEFAULT_CS_FLAGS 7u
 #define PW_DEFAULT_PERF_TRACE 0
 #define PW_DEFAULT_VK_BATCH_STAGE 1 /* 32-bit winevulkan, tools/wine_vk_batch_stage.py */
+#define PW_DEFAULT_FAST_QPC 1 /* 64-bit ntdll.dll, platform/ps4/pw_qpc64.inc.c */
 #define PW_DEFAULT_VK_BATCH_RUN 1 /* 32-bit winevulkan, tools/wine_vk_batch_run.py */
 #endif

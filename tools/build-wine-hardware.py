@@ -1962,12 +1962,12 @@ manifest['performance_diagnostics']={'enabled':args.performance_diagnostics,
 manifest['source_hashes']['native/wine_vk_runtime.c']=sha(ROOT/'native/wine_vk_runtime.c')
 for source in ('native/hw_perf_experiments.h','native/hw_cs_experiments.h','native/hw_cpu_profile.h','platform/ps4/pw_perf_experiments.h',
                'platform/ps4/pw_perf_experiments.inc.c','tools/vk-h0/patch-mesa-perf-experiments.py',
-               'tools/vk-h0/patch-mesa-pipeline-switch.py','tools/vk-h0/patch-mesa-raster-8rb.py','platform/ps4/pw_qpc64.inc.c'):
+               'tools/vk-h0/patch-mesa-raster-8rb.py','platform/ps4/pw_qpc64.inc.c'):
     manifest['source_hashes'][source]=sha(ROOT/source)
 manifest['performance_experiments']={'schema':1,'default_flags':31,'default_trace':0,
     'compiled_source_rev':experiment_source_rev,'compiled_code_hash':experiment_code_hash,
     'control_file':'/data/orbisdesk/perf-experiments.txt',
-    'flags':['submit_batch','copy_coalesce','stream_updates','upload_onion','wait_spin','pipe_switch','raster_8rb','fast_qpc'],
+    'flags':['submit_batch','copy_coalesce','stream_updates','upload_onion','wait_spin','raster_8rb'],
     'restart_required':True,'hardware_validation':'pending'}
 manifest['performance_experiments']['mesa_proof']=experiment_proof
 manifest['performance_benchmark']={**benchmark_build,'campaign_controller_sha256':sha(ROOT/'native/hw_perf_benchmark.h'),
