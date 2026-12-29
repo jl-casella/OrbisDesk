@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "game": "Masterplan Tycoon",
+  "exe": "masterplan tycoon.exe",
+  "steam_app_id": 1644500,
+  "source": "steam",
+  "bits": "64",
+  "status": "works",
+  "orbisdesk": {
+    "version": "04.79",
+    "release": "BETA-3"
+  },
+  "console": {
+    "model": "ps4-pro",
+    "firmware": "9.00"
+  },
+  "execution_mode": "auto",
+  "steam": {
+    "launch_mode": "api"
+  },
+  "overlay": {
+    "fps_limit": "30",
+    "renderer": "default",
+    "controller": "generic",
+    "cursor": "game",
+    "key_mapping": "custom",
+    "frame_gen": false,
+    "stretch": false,
+    "swap_sticks": false,
+    "swap_buttons": false,
+    "right_stick_mouse": false
+  },
+  "comment": "Steam version (app 1644500, x64 Unity). Steam API emulator mode, DXVK 30 FPS. Menu, EULA and a new game work; played with a pad key mapping set in the L3+R3 overlay. After accepting the EULA the game starts its Backtrace crash reporter (crashpad_handler.dll) and the window stops responding for about 8 s, then recovers. No faults.",
+  "date": "2026-12-29",
+  "source_issue": 544,
+  "exported": false
+}
