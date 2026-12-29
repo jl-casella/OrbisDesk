@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "game": "Blood Rush",
+  "exe": "bloodrush-win64-shipping.exe",
+  "steam_app_id": 2435870,
+  "source": "steam",
+  "bits": "64",
+  "status": "works",
+  "orbisdesk": {
+    "version": "04.79",
+    "release": "BETA-3"
+  },
+  "console": {
+    "model": "ps4-pro",
+    "firmware": "9.00"
+  },
+  "execution_mode": "auto",
+  "steam": {
+    "launch_mode": "api"
+  },
+  "overlay": {
+    "fps_limit": "off",
+    "renderer": "dxvk-vulkan",
+    "controller": "generic",
+    "cursor": "game",
+    "key_mapping": "default",
+    "frame_gen": false,
+    "stretch": false,
+    "swap_sticks": false,
+    "swap_buttons": false,
+    "right_stick_mouse": false
+  },
+  "comment": "Unreal Engine game. Play starts BloodRush.exe, which starts BloodRush\\Binaries\\Win64\\BloodRush-Win64-Shipping.exe; it draws at 1280x720 through DXVK. FPS limit off. Plays.",
+  "date": "2026-12-28",
+  "source_issue": 497,
+  "exported": false
+}
