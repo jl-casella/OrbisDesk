@@ -108,6 +108,11 @@ static long long pw_minipool_walk( void )
     if (fd < 0) fd = pw_mp_sys( 5, (long)"/dev/dmem0", 2 /* O_RDWR */, 0 );
     if (fd < 0) return -1;
     free_bytes = pw_minipool_free_in( fd, 0, PW_MINIPOOL_BYTES, &queries, &none );
+    /* the first count, before a game borrows: under 640 MB free, the extra memory cannot all be reached */
+    if (!logged && free_bytes >= 0 && (unsigned long long)free_bytes < PW_MINIPOOL_USABLE)
+        fprintf( stderr, "PWMEM minipool low: %llu of %llu MB already in use at the first count; close other apps, or"
+                 " restart the console if none is open\n", (PW_MINIPOOL_BYTES - free_bytes) >> 20,
+                 PW_MINIPOOL_BYTES >> 20 );
     if (logged++ < 4)
         fprintf( stderr, "PWMEM minipool counted: pool=%llu free=%lld queries=%u none=%ld\n", PW_MINIPOOL_BYTES,
                  free_bytes, queries, none );

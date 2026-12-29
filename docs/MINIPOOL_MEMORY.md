@@ -32,6 +32,7 @@ In a later game run the budget read 5248 of 5248 MB. These runs wrote the value 
 - Only firmware 9.00 was tested.
 - **Turning the switch off does not lower the limit.** The sysctl cannot be read, and writing 4608 MB back was refused (`EINVAL`). Whether it lasts until the console restarts is not known, so restart the console after turning the switch off.
 - The memory belongs to the system's mini-apps. Close background apps and don't open one during a game.
+- Part of the pool can already be in use when OrbisDesk starts. With less than 640 MB free, the run log has one `PWMEM minipool low` line. On a base PS4 (9.00), two starts in a row had only 576 of 768 MB free. What held the other 192 MB is not known. After a console restart, all 768 MB was free at three starts in a row, the last one after Netflix had been opened and closed. Close other apps, or restart the console if none is open. The `PWMEM minipool low` line itself has not been run on a console yet.
 - Memory readouts show 640 MB more in total, and only when the limit was raised at this start. MangoHud's RAM figure left the pool out whenever part of it was already in use (`PWMEM minipool counted ... free=-1`). That is fixed but not yet run on a console.
 - Borrowed memory is released when a buffer is freed. Nothing is released at exit or after a crash: the kernel takes it back when the process ends. PEAK crashed with 571 MB borrowed, and the next start found the same free ranges as before.
 - A game that fills the new ceiling still runs out of memory.

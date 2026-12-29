@@ -44,8 +44,14 @@ static long pw_mp_sys(long n,long fd,long request,long arg)
 }
 """ + helper + r"""
 static long long sum(void) {unsigned queries=0;long none=0;return pw_minipool_free_in(7,0,POOL,&queries,&none);}
-int main(void)
+int main(int argc,char **argv)
 {
+    if(argc>1) {    /* the first counts with argv[1] MB free: main's caller reads the log */
+        int mb=0;sscanf(argv[1],"%d",&mb);
+        empty=-12;count=mb>0;runs[0].at=POOL-mb*MB;runs[0].size=mb*MB;if(mb<0) empty=-9;
+        pw_minipool_walk();count=1;runs[0].at=0;runs[0].size=MB;pw_minipool_walk();
+        return 0;
+    }
     const int answers[]={0,-12,-35,-22,1};
     for(int i=0;i<5;i++) {
         empty=answers[i];
@@ -79,3 +85,10 @@ with tempfile.TemporaryDirectory() as temporary:
     subprocess.run([shutil.which('clang') or shutil.which('cc'), '-std=gnu11', '-Wall', '-Wextra', '-Werror',
                     str(out / 't.c'), '-o', str(out / 't')], check=True)
     subprocess.run([str(out / 't')], check=True)
+    # only the first count warns, and only under 640 MB free; -1: the query itself fails
+    for free, used in ((768, None), (640, None), (639, 129), (576, 192), (0, 768), (-1, None)):
+        log = subprocess.run([str(out / 't'), str(free)], check=True, stderr=subprocess.PIPE, text=True).stderr
+        low = [line for line in log.splitlines() if 'minipool low' in line]
+        assert len(low) == (used is not None), (free, log)
+        assert used is None or f'low: {used} of 768 MB already in use' in low[0], (free, log)
+    print('PASS: mini-app pool low warning')
