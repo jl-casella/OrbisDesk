@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "game": "Mafia",
+  "exe": "game.exe",
+  "steam_app_id": 40990,
+  "source": "steam",
+  "bits": "32",
+  "status": "works",
+  "orbisdesk": {
+    "version": "04.79",
+    "release": "BETA-3"
+  },
+  "console": {
+    "model": "ps4-pro",
+    "firmware": "9.00"
+  },
+  "execution_mode": "auto",
+  "steam": {
+    "launch_mode": "online"
+  },
+  "overlay": {
+    "fps_limit": "30",
+    "renderer": "default",
+    "controller": "generic",
+    "cursor": "game",
+    "key_mapping": "default",
+    "frame_gen": false,
+    "stretch": false,
+    "swap_sticks": false,
+    "swap_buttons": false,
+    "right_stick_mouse": false
+  },
+  "comment": "Plays once its settings are saved. The first Play runs Mafia's setup.exe (Game.exe starts it when HKCU\\Software\\Illusion Softworks\\Mafia is missing); on 04.79 setup.exe does not open that way, so set the Steam launch executable to Mafia\\setup.exe once, save the settings, then set it back to Mafia\\Game.exe. Fixed by PR #470.",
+  "date": "2026-12-28",
+  "source_issue": 476,
+  "exported": false
+}
