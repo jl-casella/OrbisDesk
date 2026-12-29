@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "game": "Five Nights at Freddy's",
+  "exe": "fivenightsatfreddys.exe",
+  "steam_app_id": 319510,
+  "source": "steam",
+  "bits": "32",
+  "status": "works",
+  "orbisdesk": {
+    "version": "04.79",
+    "release": "BETA-3"
+  },
+  "console": {
+    "model": "ps4-pro",
+    "firmware": "9.00"
+  },
+  "execution_mode": "auto",
+  "steam": {
+    "launch_mode": "direct"
+  },
+  "overlay": {
+    "fps_limit": "30",
+    "renderer": "default",
+    "controller": "generic",
+    "cursor": "game",
+    "key_mapping": "default",
+    "frame_gen": false,
+    "stretch": false,
+    "swap_sticks": false,
+    "swap_buttons": false,
+    "right_stick_mouse": false
+  },
+  "comment": "Steam version (app 319510, 32-bit Clickteam, no Steam API). Fullscreen, DXVK. Menu 30 FPS; Triangle (Enter) starts New Game. Night 1 at about 23 FPS: the office pans with the stick pointer, the camera monitor opens from the bottom bar, power drains normally. No faults.",
+  "date": "2026-12-29",
+  "source_issue": 532,
+  "exported": false
+}
