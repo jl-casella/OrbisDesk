@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "game": "SUPERHOT",
+  "exe": "sh.exe",
+  "steam_app_id": 322500,
+  "source": "steam",
+  "bits": "64",
+  "status": "works",
+  "orbisdesk": {
+    "version": "04.79",
+    "release": "BETA-3"
+  },
+  "console": {
+    "model": "ps4-pro",
+    "firmware": "9.00"
+  },
+  "execution_mode": "auto",
+  "steam": {
+    "launch_mode": "api"
+  },
+  "overlay": {
+    "fps_limit": "30",
+    "renderer": "default",
+    "controller": "generic",
+    "cursor": "game",
+    "key_mapping": "default",
+    "frame_gen": false,
+    "stretch": false,
+    "swap_sticks": false,
+    "swap_buttons": false,
+    "right_stick_mouse": false
+  },
+  "comment": "Steam version (app 322500, x64 Unity). Fullscreen, DXVK, steady 30 FPS. The piOS menu works with the pad (Xbox prompts, B dismisses, A runs superhot.exe); the first level plays: aiming with the right stick, moving with the left, time slows and resumes as expected. 4 GB install. No faults.",
+  "date": "2026-12-29",
+  "source_issue": 535,
+  "exported": false
+}
