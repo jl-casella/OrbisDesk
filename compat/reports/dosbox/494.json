@@ -1,0 +1,33 @@
+{
+  "schema": 1,
+  "game": "Alone in the Dark 2",
+  "exe": "dosbox.exe",
+  "source": "gog",
+  "bits": "32",
+  "status": "playable-issues",
+  "orbisdesk": {
+    "version": "04.79",
+    "release": "BETA-3"
+  },
+  "console": {
+    "model": "ps4-pro",
+    "firmware": "9.00"
+  },
+  "execution_mode": "auto",
+  "overlay": {
+    "fps_limit": "off",
+    "renderer": "default",
+    "controller": "generic",
+    "cursor": "game",
+    "key_mapping": "default",
+    "frame_gen": false,
+    "stretch": false,
+    "swap_sticks": false,
+    "swap_buttons": false,
+    "right_stick_mouse": false
+  },
+  "comment": "GOG version (GOG product 1207660963). The GOG play task starts the bundled DOSBOX\\DOSBox.exe, which runs AITD2; the built-in DOSBox pad profile works with no setup. Plays, but the DOSBox settings GOG ships (cycles=19000, core=simple; AITD1 uses 11000) are too much for the PS4 CPU: poor frame rate. Setting core=dynamic in dosboxAlone2.conf makes it much better, though still a little laggy.",
+  "date": "2026-12-28",
+  "source_issue": 494,
+  "exported": false
+}
