@@ -3,7 +3,7 @@
 of 32-bit programs, with a simulated clock and with the host's TSC.
 
 Simulated: the setting, how often Wine's clock is asked, its value against Wine's, a TSC of another rate, one that jumps
-back, a thread that ended inside the calibration. Real: eight threads, no value smaller than one another thread had.
+back, a thread that ended inside the calibration, a yield whose system calls lose the registers the PS4's do. Real: eight threads, no value smaller than one another thread had.
 """
 import pathlib, subprocess, tempfile
 
@@ -68,6 +68,9 @@ static void reset( const WCHAR *value )
     pw_qpc64_last = 0; asked = 0; sim_tsc = 5000000000ull; sim_clock = 70000000;
 }
 static LONGLONG ask(void) { LARGE_INTEGER c; assert( counter( &c ) ); return c.QuadPart; }
+#ifdef WOW
+static __attribute__((noinline)) BOOL yield( NTSTATUS *status ) { return pw_wow64_yield( status ); }
+#endif
 static void run( unsigned ms, unsigned tsc_per_ms )  /* a call each ms, never back, near Wine's clock */
 {
     LONGLONG last = pw_qpc64_last;
@@ -96,7 +99,10 @@ int main(void)
     LARGE_INTEGER c; pthread_t t[8]; WCHAR hz[24]; ULONGLONG t0, c0, rate; LONGLONG value; int i, n;
 
 #ifdef WOW
-    assert( !pw_wow64_qpc( NULL, NULL ) ); (void)pw_wow64_yield;  /* its system calls are the PS4's */
+    assert( !pw_wow64_qpc( NULL, NULL ) );
+    reset( L"1600000000" ); peb.ProcessParameters = &peb; ask();
+    for (i = 0; i < 3; i++) { NTSTATUS s = -1; assert( yield( &s ) && (!s || s == STATUS_NO_YIELD_PERFORMED) ); }
+    peb.ProcessParameters = NULL;
 #endif
     reset( L"1600000000" ); assert( !counter( &c ) && !pw_qpc64_state );  /* no process parameters yet */
     peb.ProcessParameters = &peb;
@@ -133,10 +139,17 @@ int main(void)
     return 0;
 }
 '''
+# The PS4's kernel does not keep r8, r9 and r10 over a system call; Linux does, so the call is replaced by one that loses them.
+WOW = (ROOT / 'platform/ps4/pw_wow64_qpc.inc.c').read_text(encoding='utf-8')
+assert WOW.count('"syscall; ') == 1
+# without the registers a call keeps, the compiler has only those for a value it needs afterwards
+KEPT = ['-ffixed-' + name for name in ('rbx', 'rbp', 'r12', 'r13', 'r14', 'r15')]
 with tempfile.TemporaryDirectory() as folder:
+    pathlib.Path(folder, 'pw_wow64_qpc.inc.c').write_text(WOW.replace('"syscall; ',
+        '"xorl %%r8d,%%r8d; xorl %%r9d,%%r9d; xorl %%r10d,%%r10d; xorl %%ecx,%%ecx; xorl %%r11d,%%r11d; clc; '), encoding='utf-8')
     source = pathlib.Path(folder, 'check.c'); program = source.with_suffix('')
     source.write_text(CODE, encoding='utf-8')
-    for name, flags in (('64-bit', []), ('32-bit', ['-DWOW'])):
+    for name, flags in (('64-bit', []), ('32-bit', ['-DWOW', *KEPT])):
         subprocess.run(['cc', '-O2', '-Wall', '-Wextra', '-Werror', *flags, '-I' + str(ROOT / 'platform/ps4'), str(source),
                         '-pthread', '-o', str(program)], check=True)
         print(name, flush=True)

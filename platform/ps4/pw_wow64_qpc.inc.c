@@ -27,13 +27,15 @@ static BOOL pw_wow64_qpc( LARGE_INTEGER *counter, LARGE_INTEGER *frequency )
 
 /* The PS4's native syscall ABI returns an error in CF. Reload SS after SYSRET:
  * on Jaguar its hidden attributes may be stale before entering compat mode.
- * This is the same ABI as the native WoW64 provider's FS syscalls. */
+ * This is the same ABI as the native WoW64 provider's FS syscalls.
+ * The kernel does not keep r8, r9 and r10 either. Without them in the list a yield stored its status through a lost
+ * pointer (07.97-07.99, one fault in most GTA IV sessions; 07.99 run-0061: Prince of Persia took the title down). */
 static BOOL pw_wow64_host_call( ULONG_PTR number, ULONG_PTR arg0, void *arg1 )
 {
     unsigned char failed;
     __asm__ volatile("syscall; mov %%ss, %%dx; mov %%dx, %%ss; setc %0"
                      : "=q"(failed), "+a"(number) : "D"(arg0), "S"(arg1)
-                     : "rcx", "rdx", "r11", "memory", "cc");
+                     : "rcx", "rdx", "r8", "r9", "r10", "r11", "memory", "cc");
     return !failed;
 }
 
