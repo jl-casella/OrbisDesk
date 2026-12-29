@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "game": "Dale & Dawson Stationery Supplies",
+  "exe": "ddss.exe",
+  "steam_app_id": 2920570,
+  "source": "steam",
+  "bits": "64",
+  "status": "works",
+  "orbisdesk": {
+    "version": "04.79",
+    "release": "BETA-3"
+  },
+  "console": {
+    "model": "ps4-pro",
+    "firmware": "9.00"
+  },
+  "execution_mode": "auto",
+  "steam": {
+    "launch_mode": "api"
+  },
+  "overlay": {
+    "fps_limit": "30",
+    "renderer": "dxvk-vulkan",
+    "controller": "generic",
+    "cursor": "game",
+    "key_mapping": "default",
+    "frame_gen": false,
+    "stretch": false,
+    "swap_sticks": false,
+    "swap_buttons": false,
+    "right_stick_mouse": false
+  },
+  "comment": "Unity game. Starts with default settings; the crash reporter UnityCrashHandler64.exe exits at once, as usual, and the game draws through DXVK at 1280x720. Gets in and plays.",
+  "date": "2026-12-28",
+  "source_issue": 508,
+  "exported": false
+}
