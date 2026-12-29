@@ -1,0 +1,38 @@
+{
+  "schema": 1,
+  "game": "Warhammer 40,000: Gladius - Relics of War",
+  "exe": "gladius.exe",
+  "steam_app_id": 489630,
+  "source": "steam",
+  "bits": "64",
+  "status": "works",
+  "orbisdesk": {
+    "version": "04.79",
+    "release": "BETA-3"
+  },
+  "console": {
+    "model": "ps4-pro",
+    "firmware": "9.00"
+  },
+  "execution_mode": "auto",
+  "steam": {
+    "launch_mode": "online",
+    "launch_exe": "Binaries\\Windows-x86_64\\Gladius.exe"
+  },
+  "overlay": {
+    "fps_limit": "30",
+    "renderer": "default",
+    "controller": "generic",
+    "cursor": "game",
+    "key_mapping": "default",
+    "frame_gen": false,
+    "stretch": false,
+    "swap_sticks": false,
+    "swap_buttons": false,
+    "right_stick_mouse": false
+  },
+  "comment": "Steam version (app 489630). Two workarounds: (1) Steam's entry Launcher.exe is 32-bit .NET and cannot start the 64-bit game (\"Invalid target location\"; OrbisDesk not_a_guest), so set EXECUTABLE to Binaries/Windows-x86_64/Gladius.exe with the working folder set to the game root (.); (2) online mode: in the Steam API emulator Gladius.exe exits at once with code 53. With both it reaches the menu and a game starts. Tested on the console by the user.",
+  "date": "2026-12-29",
+  "source_issue": 612,
+  "exported": false
+}
