@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "game": "DELTARUNE",
+  "exe": "deltarune.exe",
+  "steam_app_id": 1671210,
+  "source": "steam",
+  "bits": "64",
+  "status": "playable-issues",
+  "orbisdesk": {
+    "version": "04.79",
+    "release": "BETA-3"
+  },
+  "console": {
+    "model": "ps4-pro",
+    "firmware": "9.00"
+  },
+  "execution_mode": "auto",
+  "steam": {
+    "launch_mode": "api"
+  },
+  "overlay": {
+    "fps_limit": "30",
+    "renderer": "default",
+    "controller": "generic",
+    "cursor": "game",
+    "key_mapping": "default",
+    "frame_gen": false,
+    "stretch": false,
+    "swap_sticks": false,
+    "swap_buttons": false,
+    "right_stick_mouse": false
+  },
+  "comment": "Chapter select fails after choosing a chapter: \"Error attempting to load wad file with unexpected size 0\". The launcher restarts DELTARUNE.exe for the chapter and OrbisDesk runs it in the same process, reusing the loaded exe. Workaround: arguments -game chapter1_windows\\data.win (change the number for other chapters); Chapter 1 then runs.",
+  "date": "2026-12-28",
+  "source_issue": 511,
+  "exported": false
+}
