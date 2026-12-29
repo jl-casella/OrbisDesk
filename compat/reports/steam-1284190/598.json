@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "game": "The Planet Crafter",
+  "exe": "planet crafter.exe",
+  "steam_app_id": 1284190,
+  "source": "steam",
+  "bits": "64",
+  "status": "does-not-start",
+  "orbisdesk": {
+    "version": "04.79",
+    "release": "BETA-3"
+  },
+  "console": {
+    "model": "ps4-pro",
+    "firmware": "9.00"
+  },
+  "execution_mode": "auto",
+  "steam": {
+    "launch_mode": "api"
+  },
+  "overlay": {
+    "fps_limit": "30",
+    "renderer": "default",
+    "controller": "generic",
+    "cursor": "game",
+    "key_mapping": "default",
+    "frame_gen": false,
+    "stretch": false,
+    "swap_sticks": false,
+    "swap_buttons": false,
+    "right_stick_mouse": false
+  },
+  "comment": "Steam version (app 1284190, x64 Unity). Runs out of memory: about 5 GB in use, flexible memory falls to 26 MB free, then the game crashes with an access violation (0xc0000005) after about 25 s. Tested on the console by the user.",
+  "date": "2026-12-29",
+  "source_issue": 598,
+  "exported": false
+}
