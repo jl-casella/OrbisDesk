@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "game": "Undertale",
+  "exe": "undertale.exe",
+  "steam_app_id": 391540,
+  "source": "steam",
+  "bits": "32",
+  "status": "works",
+  "orbisdesk": {
+    "version": "04.79",
+    "release": "BETA-3"
+  },
+  "console": {
+    "model": "ps4-pro",
+    "firmware": "9.00"
+  },
+  "execution_mode": "auto",
+  "steam": {
+    "launch_mode": "api"
+  },
+  "overlay": {
+    "fps_limit": "30",
+    "renderer": "default",
+    "controller": "generic",
+    "cursor": "game",
+    "key_mapping": "custom",
+    "frame_gen": false,
+    "stretch": false,
+    "swap_sticks": false,
+    "swap_buttons": false,
+    "right_stick_mouse": false
+  },
+  "comment": "Steam version (app 391540, 32-bit GameMaker). Window, DXVK 30 FPS; intro, title, naming and walking work. It polls XInput, so pad game mode turns key emulation off, but it ignores the XInput buttons: no pad input. Fix: L3+R3 > Controls > Key Mapping (no Steam layout): Cross=Z, Circle=X, Triangle=C, D-pad=arrows. The on-screen keyboard Enter also works.",
+  "date": "2026-12-29",
+  "source_issue": 531,
+  "exported": false
+}
