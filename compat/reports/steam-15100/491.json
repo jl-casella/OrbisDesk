@@ -1,0 +1,38 @@
+{
+  "schema": 1,
+  "game": "Assassin's Creed: Director's Cut Edition",
+  "exe": "assassinscreed_dx10.exe",
+  "steam_app_id": 15100,
+  "source": "steam",
+  "bits": "32",
+  "status": "works",
+  "orbisdesk": {
+    "version": "04.79",
+    "release": "BETA-3"
+  },
+  "console": {
+    "model": "ps4-pro",
+    "firmware": "9.00"
+  },
+  "execution_mode": "auto",
+  "steam": {
+    "launch_mode": "online",
+    "launch_exe": "AssassinsCreed_Dx10.exe"
+  },
+  "overlay": {
+    "fps_limit": "off",
+    "renderer": "dxvk-vulkan",
+    "controller": "x360",
+    "cursor": "game",
+    "key_mapping": "default",
+    "frame_gen": false,
+    "stretch": false,
+    "swap_sticks": false,
+    "swap_buttons": false,
+    "right_stick_mouse": false
+  },
+  "comment": "Plays with the Steam launch executable set to AssassinsCreed_Dx10.exe and the controller set to x360 (Xbox 360) before the game starts: it looks for a controller only at startup and does not see the generic one. With the default AssassinsCreed_Game.exe launcher, 04.79 refuses the DX10 game with \"usa su propia Steam.dll y ya hay otra cargada\" (a doubled backslash in the path; fixed by PR #490).",
+  "date": "2026-12-28",
+  "source_issue": 491,
+  "exported": false
+}
