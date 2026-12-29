@@ -1,0 +1,33 @@
+{
+  "schema": 1,
+  "game": "Worlds of Ultima: The Savage Empire",
+  "exe": "dosbox.exe",
+  "source": "gog",
+  "bits": "32",
+  "status": "menus-only",
+  "orbisdesk": {
+    "version": "04.79",
+    "release": "BETA-3"
+  },
+  "console": {
+    "model": "ps4-pro",
+    "firmware": "9.00"
+  },
+  "execution_mode": "auto",
+  "overlay": {
+    "fps_limit": "30",
+    "renderer": "default",
+    "controller": "generic",
+    "cursor": "game",
+    "key_mapping": "default",
+    "frame_gen": false,
+    "stretch": false,
+    "swap_sticks": false,
+    "swap_buttons": false,
+    "right_stick_mouse": false
+  },
+  "comment": "GOG version (1207659061, DOSBox). Intro and story play, but starting a new game says \"You must first run the INSTALL program\". The install has no SAVAGE\\SAVEGAME folder and cloud_saves is empty; the GOG config mounts cloud_saves as an overlay on C:. Possibly an empty folder from the GOG build that the install did not create. Tested on the console by the user.",
+  "date": "2026-12-29",
+  "source_issue": 570,
+  "exported": false
+}
