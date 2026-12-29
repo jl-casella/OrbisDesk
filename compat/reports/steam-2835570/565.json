@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "game": "Buckshot Roulette",
+  "exe": "buckshot roulette.exe",
+  "steam_app_id": 2835570,
+  "source": "steam",
+  "bits": "64",
+  "status": "works",
+  "orbisdesk": {
+    "version": "04.79",
+    "release": "BETA-3"
+  },
+  "console": {
+    "model": "ps4-pro",
+    "firmware": "9.00"
+  },
+  "execution_mode": "auto",
+  "steam": {
+    "launch_mode": "api"
+  },
+  "overlay": {
+    "fps_limit": "30",
+    "renderer": "default",
+    "controller": "generic",
+    "cursor": "game",
+    "key_mapping": "custom",
+    "frame_gen": false,
+    "stretch": false,
+    "swap_sticks": false,
+    "swap_buttons": false,
+    "right_stick_mouse": false
+  },
+  "comment": "Steam version (app 2835570, x64 Godot, Vulkan, 30 FPS). Played on the console by the user. Godot polls XInput, so pad game mode turns key emulation off: the D-pad moves the menu highlight but the face buttons do not accept. It plays with a custom key mapping set in the L3+R3 overlay.",
+  "date": "2026-12-29",
+  "source_issue": 565,
+  "exported": false
+}
