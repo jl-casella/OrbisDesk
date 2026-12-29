@@ -77,6 +77,7 @@ jobs:
           python3 tests/test_steamstub_launch_mode_host.py
           python3 tests/test_steam_keyboard_host.py
           python3 tests/test_dead_thread_locks_host.py
+          python3 tests/test_quiet_mutex_host.py
           python3 tests/test_foreign_iosb_host.py
           python3 tests/test_rockstar_review_fixes_host.py
           python3 tests/test_steam_accounts_host.py

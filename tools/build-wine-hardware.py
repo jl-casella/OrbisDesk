@@ -1998,7 +1998,7 @@ manifest['overlay_profiles']['renderer_timeout']='all GET/SET requests bounded t
 for source in ('platform/ps4/pw_overlay_registry_guest.inc.c','platform/ps4/pw_dll_presets.h','platform/ps4/pw_dll_preset_table.h',
                'tools/build-explorer-hw.py'):
     manifest['source_hashes'][source]=sha(ROOT/source)
-for source in ('platform/ps4/pw_present_trace.h','platform/ps4/pw_present_trace.inc.c'):
+for source in ('platform/ps4/pw_present_trace.h','platform/ps4/pw_present_trace.inc.c','platform/ps4/pw_quiet_mutex.h'):
     manifest['source_hashes'][source]=sha(ROOT/source)
 manifest['performance_diagnostics']['presentation_stages']='per-thread outside callback, frame metadata lock/work, preparation (including FG), limiter and tail; wall time includes waits; blit is non-additive'
 manifest['source_hashes']['platform/ps4/pw_trace.h']=sha(ROOT/'platform/ps4/pw_trace.h')
