@@ -319,7 +319,7 @@ de 63 bytes. Los ajustes anteriores guardados solo por EXE siguen siendo la alte
 
 **Un juego que inicia su lanzador.** Jugar guarda la app y el diseño de Steam con el nombre del EXE que inicia. Cuando ese EXE es un lanzador (`PrinceOfPersia.EXE`, que inicia `POP.exe`), el juego usa los del lanzador: APP DE STEAM muestra ese id y R1 carga ese diseño. Se anota al arrancar el juego, en `C:\orbis\steam-layouts\<exe>.from` (`native/hw_layout_link.h`), cuando se cumple todo esto:
 
-- el lanzador sigue abierto, se haya iniciado como se haya iniciado (escritorio, Big Picture o ícono del inicio);
+- el lanzador sigue abierto, se haya iniciado como se haya iniciado (escritorio, Big Picture o ícono del inicio), en el escritorio o en un proceso propio;
 - el EXE del juego está en la carpeta del lanzador o más adentro (un lanzador en la raíz de una unidad no cuenta);
 - el lanzador tiene una app o un diseño de Steam propios;
 - el programa no es un informe de fallos, instalador, redistribuible u otro auxiliar, por su nombre o su subcarpeta.
@@ -329,7 +329,7 @@ Hacen falta las dos cosas, el lanzador abierto y la carpeta: la carpeta sola inc
 - Sólo llena un hueco. Primero van la app o el diseño propios del programa, después los de un lanzador compartido (`DOSBox.exe`, arriba) y por último estos. Nada se carga solo en el mando: un mapa guardado se conserva, y R1 sigue necesitando OPTIONS para guardar.
 - La marca de XInput (abajo) es de cada programa. Un juego marcado muestra la app del lanzador, pero no recibe un diseño hasta que la confirmes: L1 y después X. Si el id es el del lanzador, su diseño se copia sin volver a preguntarle a Steam.
 - CUADRADO sobre una app que viene del lanzador deja de usarla para ese juego, de forma permanente; el lanzador conserva la suya. Poner un id a mano sigue funcionando.
-- Límites: no se reconoce un juego en una carpeta al lado de la subcarpeta propia del lanzador (`Launcher\` y `bin\`), ni uno que OrbisDesk vuelve a iniciar solo o como proceso separado antes de haberlo reconocido una vez.
+- Límites: no se reconoce un juego en una carpeta al lado de la subcarpeta propia del lanzador (`Launcher\` y `bin\`), ni uno que OrbisDesk vuelve a iniciar solo o como proceso separado (el juego, no su lanzador) antes de haberlo reconocido una vez.
 
 Pruebas de host: `tests/test_layout_link_host.py`, `tests/test_steam_layouts_host.py` y `tests/test_overlay_share_host.py`. Todavía no se probó en una consola.
 

@@ -309,7 +309,7 @@ terminator); the EXE portion still follows the existing 63-byte limit. Existing 
 
 **A game its launcher starts.** Play keeps the Steam app and layout under the EXE it starts. When that EXE is a launcher (`PrinceOfPersia.EXE`, which starts `POP.exe`), the game uses the launcher's: STEAM APP shows that id and R1 loads that layout. It is noted at the game's start, in `C:\orbis\steam-layouts\<exe>.from` (`native/hw_layout_link.h`), when all of these hold:
 
-- the launcher is still running, however it was started (desktop, Big Picture or home tile);
+- the launcher is still running, however it was started (desktop, Big Picture or home tile), in the desktop or in a process of its own;
 - the game's EXE is in the launcher's folder or below it (a launcher at a drive's root doesn't count);
 - the launcher has a Steam app or layout of its own;
 - the program is no crash reporter, installer, redistributable or other helper by its name or subfolder.
@@ -319,7 +319,7 @@ Both the running launcher and the folder are needed: the folder alone would take
 - It only fills a gap. The program's own app or layout comes first, then a shared launcher's (`DOSBox.exe`, above), then this one. Nothing is loaded into the pad on its own: a saved key map stays, and R1 still needs OPTIONS to save.
 - The XInput mark (below) is each program's. A marked game shows the launcher's app but gets no layout until you confirm it: L1, then X. If the id is the launcher's, its layout is copied without asking Steam again.
 - SQUARE on an app that comes from the launcher stops using it for that game, for good; the launcher keeps its own. Setting an id by hand still works.
-- Limits: a game in a folder beside the launcher's own subfolder (`Launcher\` and `bin\`) isn't matched, nor one that OrbisDesk starts again on its own or as a separate process before it was matched once.
+- Limits: a game in a folder beside the launcher's own subfolder (`Launcher\` and `bin\`) isn't matched, nor one that OrbisDesk starts again on its own or as a separate process (the game, not its launcher) before it was matched once.
 
 Host tests: `tests/test_layout_link_host.py`, `tests/test_steam_layouts_host.py` and `tests/test_overlay_share_host.py`. Not yet tried on a console.
 
