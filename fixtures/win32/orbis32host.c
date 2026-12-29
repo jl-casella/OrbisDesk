@@ -325,6 +325,25 @@ __declspec(dllexport) DWORD WINAPI ps4_guest32_launch( struct guest32_launch *re
         set_console( req->console, req->std_input, req->std_output, req->std_error );
         trace( "PWWOW guest32 launch exe=%s console=%#lx out=%#lx\n", exe, req->console, req->std_output );
     }
+    else
+    {
+        /* run-1056 (Celeste, Steam 504230, on Wine Mono): the 32-bit world's standard output was
+         * INVALID_HANDLE_VALUE, and Mono's System.Console threw ArgumentException("handle") on it, so the
+         * game ended at its first Console write. A GUI program Windows' Explorer starts has no standard
+         * handles (0); the 64-bit side gives its programs the same (prepare-wine-boot.py, 05.20). While no
+         * console program holds the world's console, an invalid standard handle becomes none */
+        char *peb;
+        DWORD *params, i, before[3];
+
+        __asm__ volatile( "movl %%fs:0x30,%0" : "=r" (peb) );
+        params = *(DWORD **)(peb + 0x10);  /* PEB.ProcessParameters */
+        for (i = 0; i < 3; i++) before[i] = params[0x18 / 4 + i];
+        if (!params[0x10 / 4])
+            for (i = 0; i < 3; i++)
+                if (params[0x18 / 4 + i] == (DWORD)INVALID_HANDLE_VALUE) params[0x18 / 4 + i] = 0;
+        trace( "PWWOW guest32 launch exe=%s std in=%#lx out=%#lx err=%#lx -> %#lx %#lx %#lx console=%#lx\n", exe,
+               before[0], before[1], before[2], params[0x18 / 4], params[0x1c / 4], params[0x20 / 4], params[0x10 / 4] );
+    }
     /* W254: DXVK's debug log for the 32-bit world, on demand (C:\orbis\dxvkdebug.txt); never log files in the
      * program's folder (the user's copy) */
     if (GetFileAttributesW( L"C:\\orbis\\dxvkdebug.txt" ) != INVALID_FILE_ATTRIBUTES)
