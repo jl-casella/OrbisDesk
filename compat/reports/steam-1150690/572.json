@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "game": "OMORI",
+  "exe": "omori.exe",
+  "steam_app_id": 1150690,
+  "source": "steam",
+  "bits": "32",
+  "status": "does-not-start",
+  "orbisdesk": {
+    "version": "04.79",
+    "release": "BETA-3"
+  },
+  "console": {
+    "model": "ps4-pro",
+    "firmware": "9.00"
+  },
+  "execution_mode": "auto",
+  "steam": {
+    "launch_mode": "api"
+  },
+  "overlay": {
+    "fps_limit": "30",
+    "renderer": "default",
+    "controller": "generic",
+    "cursor": "game",
+    "key_mapping": "default",
+    "frame_gen": false,
+    "stretch": false,
+    "swap_sticks": false,
+    "swap_buttons": false,
+    "right_stick_mouse": false
+  },
+  "comment": "Steam version (app 1150690, 32-bit NW.js). OMORI.exe starts, then two threads hit an unhandled access violation in nw.dll (+20a33a0, caught by Chromium's crash handler) and the process exits. Only the desktop shows (tested on the console by the user).",
+  "date": "2026-12-29",
+  "source_issue": 572,
+  "exported": false
+}
