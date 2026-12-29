@@ -18,7 +18,7 @@ static const char *const exp_names[]={"submit","gnm","queue","wait","copy","regi
 static void exp_init(void)
 {
     const char *s=getenv("ORBIS_PERF_FLAGS");
-    if(s&&*s) {unsigned n=0;for(const char *p=s;*p;p++) {if(*p<'0'||*p>'9'||n>31) {n=0;break;} n=n*10+*p-'0';} if(n<=31)exp_flags=n;}
+    if(s&&*s) {unsigned n=0;for(const char *p=s;*p;p++) {if(*p<'0'||*p>'9'||n>PW_EXP_ALL) {n=0;break;} n=n*10+*p-'0';} if(n<=PW_EXP_ALL)exp_flags=n;}
     s=getenv("ORBIS_PERF_TRACE");exp_trace=s&&!strcmp(s,"1");
     s=getenv("ORBIS_PERF_LIMIT");if(s) {if(!strcmp(s,"0"))exp_limit_value=0;else if(!strcmp(s,"30"))exp_limit_value=30;else if(!strcmp(s,"60"))exp_limit_value=60;}
     s=getenv("ORBIS_PERF_FG");if(s&&(!strcmp(s,"0")||!strcmp(s,"1")))exp_fg_value=s[0]-'0';

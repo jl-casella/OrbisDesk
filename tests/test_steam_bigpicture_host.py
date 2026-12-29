@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Steam Big Picture's screens on the host (docs/STEAM_BIG_PICTURE.md): tests/steam_bp_gallery.cpp draws every
+"""Big Picture's screens on the host (docs/STEAM_BIG_PICTURE.md): tests/steam_bp_gallery.cpp draws every
 screen from made-up views with the real renderer (native/steam/steam_draw.c, steam_bp.cpp) and checks each
 frame's text; covers are decoded, saved and read back (steam_covers.cpp). Three runs: Tahoma at the title's
 1280x720, Tahoma at the standalone title's 1920x1080, and the 5x7 bitmap fallback without fonts.

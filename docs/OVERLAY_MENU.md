@@ -249,26 +249,32 @@ SYSTEM → SHARE SETTINGS (X) opens a screen over the whole output for the selec
 It asks Explorer's registry worker for the execution mode and DLL overrides, waits up to three seconds
 (`READING THE REGISTRY...`), then shows:
 
-- at the left, a QR code on white of the compatibility report form with this profile's settings filled in
+- at the left, a QR code on white of the console's compatibility report form with every field filled in
   ([compatibility reports](COMPATIBILITY_REPORTS.md#exporting-settings-share-settings));
-- at the right, the values it holds: version, architecture, execution mode, renderer, FPS limit, frame generation,
-  stretch, controller, cursor, the swaps, right stick mouse, key mapping and the DLL overrides, then where the text
-  file was saved, `C:\orbis\compat\<exe>.txt`.
+- at the right, RESULT, the one choice on the screen (`NOT CHOSEN` until left or right picks WORKS, PLAYABLE WITH
+  ISSUES, MENUS ONLY or DOESN'T START; kept for the program until another is shared), then the values it holds: game,
+  source, console (model and firmware), version, architecture, execution mode, renderer, FPS limit, frame generation,
+  stretch, controller, Steam layout app, cursor, the swaps, right stick mouse, key mapping and the DLL overrides, then
+  where the text file was saved, `C:\orbis\compat\<exe>.txt`.
 
-While a Steam game that Steam Big Picture started is running, the snippet also carries its app id and launch mode
-(`app=…;steam=…`), which fill the form's Steam app id and Steam launch mode. Big Picture hands them to the overlay
-when the game starts and clears them when it ends (`pw_hw_share_steam`); a non-Steam game carries neither.
+While a game that Big Picture started is running, Big Picture hands the overlay its program, name and source
+(`pw_hw_share_game`), plus a Steam game's app id and launch mode (`pw_hw_share_steam`); it clears them when the game
+ends. They go only into that program's report. Without them the source comes from the folder the program started
+from. The model comes from the launcher's PS4 Pro check (`pw_neo_pro`) and the firmware from
+`sceKernelGetSystemSwVersion` (`pw_hw_firmware`, native/wine_hardware.c).
 
-X reads everything again and rewrites the file; O goes back to SYSTEM. It only reads settings, so the band says
+Left and right change RESULT and rebuild the code and the file at once; X reads everything again and rewrites the file;
+O goes back to SYSTEM. It only reads settings, so the band says
 `SELECTED PROFILE: READ ONLY`. Without a registry answer the screen says so and leaves the mode and DLL overrides out.
 The registry exchange is `<overlay-share-poll>` / `<overlay-share-result>` (native/hw_pad.c,
 platform/ps4/pw_overlay_registry_guest.inc.c); the snippet, link and file text are built by
-[hw_share.h](../native/hw_share.h). Log: `PWOVERLAY share exe=… registry=0|1 mode=… dlls=… render=… url=… qr=<version>
-saved=0|1`.
+[hw_share.h](../native/hw_share.h). Log: `PWOVERLAY share exe=… registry=0|1 mode=… dlls=… render=… source=…
+status=<-1..3> game=0|1 layout=<app> url=… qr=<version> saved=0|1`.
 
 Validation: `tests/test_overlay_share_host.py` drives the real overlay on the host (the item, one request, its
-answer, a wrong or late answer, the timeout, the file, a 64-bit profile, no profile), decodes the QR code with an
-independent reader and checks the snippet with `tools/compat_report.py`. Not yet built into a package or tried on a
+answer, a wrong or late answer, the timeout, the file, the result picker, a game Big Picture started, a 64-bit
+profile, no profile), decodes the QR code with an independent reader, and submits the link's fields as the console
+form would to `tools/compat_report.py`. Not yet built into a package or tried on a
 console.
 
 ## KEY MAPPING (04.36)
@@ -306,6 +312,22 @@ through live state, saved settings, profile history, key maps and Steam layouts 
 terminator); the EXE portion still follows the existing 63-byte limit. Existing EXE-only settings remain the fallback.
 
 **STEAM APP.** L1 edits the Steam app id whose layouts R1 and Play ask for. While editing, SQUARE clears the id shown, with the layout Steam gave for it: the install's own, else the launcher's. The Steam client wrote those files, so it removes them (the console's FTP server can't). Play then uses the game's own app id, or the one its name finds.
+
+**A game its launcher starts.** Play keeps the Steam app and layout under the EXE it starts. When that EXE is a launcher (`PrinceOfPersia.EXE`, which starts `POP.exe`), the game uses the launcher's: STEAM APP shows that id and R1 loads that layout. It is noted at the game's start, in `C:\orbis\steam-layouts\<exe>.from` (`native/hw_layout_link.h`), when all of these hold:
+
+- the launcher is still running, however it was started (desktop, Big Picture or home tile), in the desktop or in a process of its own;
+- the game's EXE is in the launcher's folder or below it (a launcher at a drive's root doesn't count);
+- the launcher has a Steam app or layout of its own;
+- the program is no crash reporter, installer, redistributable or other helper by its name or subfolder.
+
+Both the running launcher and the folder are needed: the folder alone would take in every tool beside a game, and the running launcher alone whatever is opened next. The file stays, so KEY MAPPING knows the app with the game closed, and so does the game when started without its launcher.
+
+- It only fills a gap. The program's own app or layout comes first, then a shared launcher's (`DOSBox.exe`, above), then this one. Nothing is loaded into the pad on its own: a saved key map stays, and R1 still needs OPTIONS to save.
+- The XInput mark (below) is each program's. A marked game shows the launcher's app but gets no layout until you confirm it: L1, then X. If the id is the launcher's, its layout is copied without asking Steam again.
+- SQUARE on an app that comes from the launcher stops using it for that game, for good; the launcher keeps its own. Setting an id by hand still works.
+- Limits: a game in a folder beside the launcher's own subfolder (`Launcher\` and `bin\`) isn't matched, nor one that OrbisDesk starts again on its own or as a separate process (the game, not its launcher) before it was matched once.
+
+Host tests: `tests/test_layout_link_host.py`, `tests/test_steam_layouts_host.py` and `tests/test_overlay_share_host.py`. Not yet tried on a console.
 
 **Games that read the pad themselves.** A program that keeps reading XInput for 30 seconds (game mode) plays the controller itself, and a Steam community layout, made of keys and a mouse, would only take that away (Titan Quest). It gets `<exe>.xinput` in `C:\orbis\steam-layouts\`: Play doesn't ask Steam for a layout, and R1 says THE GAME READS THE PAD: NO STEAM LAYOUT. A `steam_input.vdf` beside the EXE and pad maps already saved still work. An install of a shared launcher reads its EXE's mark. To use layouts for a marked game anyway (Prince of Persia polls XInput but plays better with keys), set its STEAM APP: the mark is then turned off and stays off.
 

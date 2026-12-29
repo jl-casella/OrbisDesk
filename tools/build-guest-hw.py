@@ -18,6 +18,7 @@ separate output; the other objects of the module are the pinned build's own.
 """
 import argparse,hashlib,json,pathlib,re,shutil,subprocess
 from wine_steamstub_startup import patch_root_loader
+import wine_wait_address
 parser=argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--prepare-only', action='store_true', help='generate private overlays without compiling or linking')
 parser.add_argument('--process32-only', action='store_true', help='build only stock PE32 ntdll with the opt-in process startup helper')
@@ -320,37 +321,40 @@ revise('ntdll','loader','''static void free_modref( WINE_MODREF *wm )
 revise('ucrtbase','data','#include "msvcrt.h"\n','#include "msvcrt.h"\n#include <winternl.h>\n','TEB access.','dlls/msvcrt/data.c')
 GUEST_ARGS_C='''/* PS4 hardware build (W057): the arguments of a guest program (kernelbase ps4_guest),
  * whose threads carry it in TEB.UserReserved */
-static struct { void *guest; int argc; wchar_t **wargv; char **argv; } guest_args[32];
+struct guest_args { struct guest_args *next; void *guest; int argc; wchar_t **wargv; char **argv; };
+static struct guest_args *guest_args_list;
 static RTL_SRWLOCK guest_args_lock = RTL_SRWLOCK_INIT;
 
-static int guest_slot(void)
+/* the calling thread's; NULL on a thread of no guest. A program keeps pointers into its entry, so an entry never moves
+ * or goes: a table of 32 gave the 33rd program of a session the process's own arguments, explorer's */
+static struct guest_args *guest_args(void)
 {
     void *guest = *(void **)NtCurrentTeb()->UserReserved;
-    int i, slot = -1, count = sizeof(guest_args) / sizeof(guest_args[0]);
+    struct guest_args *args;
 
-    if (!guest) return -1;
+    if (!guest) return NULL;
     RtlAcquireSRWLockExclusive( &guest_args_lock );
-    for (i = 0; i < count && slot < 0; i++)
-        if (guest_args[i].guest == guest) slot = i;
-    for (i = 0; i < count && slot < 0; i++)
-        if (!guest_args[i].guest)
-        {
-            guest_args[i].wargv = cmdline_to_argv( GetCommandLineW(), &guest_args[i].argc );
-            guest_args[i].argv = build_argv( guest_args[i].wargv );
-            guest_args[i].guest = guest;
-            slot = i;
-        }
+    for (args = guest_args_list; args; args = args->next)
+        if (args->guest == guest) break;
+    if (!args && (args = HeapAlloc( GetProcessHeap(), 0, sizeof(*args) )))
+    {
+        args->wargv = cmdline_to_argv( GetCommandLineW(), &args->argc );
+        args->argv = build_argv( args->wargv );
+        args->guest = guest;
+        args->next = guest_args_list;
+        guest_args_list = args;
+    }
     RtlReleaseSRWLockExclusive( &guest_args_lock );
-    return slot;
+    return args;
 }
 
-int* CDECL __p___argc(void) { int slot = guest_slot(); return slot < 0 ? &MSVCRT___argc : &guest_args[slot].argc; }'''
+int* CDECL __p___argc(void) { struct guest_args *args = guest_args(); return args ? &args->argc : &MSVCRT___argc; }'''
 revise('ucrtbase','data','''int* CDECL __p___argc(void) { return &MSVCRT___argc; }''',GUEST_ARGS_C,"A guest's argc.",'dlls/msvcrt/data.c')
 revise('ucrtbase','data','''char*** CDECL __p___argv(void) { return &MSVCRT___argv; }''',
-       '''char*** CDECL __p___argv(void) { int slot = guest_slot(); return slot < 0 ? &MSVCRT___argv : &guest_args[slot].argv; }''',
+       '''char*** CDECL __p___argv(void) { struct guest_args *args = guest_args(); return args ? &args->argv : &MSVCRT___argv; }''',
        "A guest's argv.",'dlls/msvcrt/data.c')
 revise('ucrtbase','data','''wchar_t*** CDECL __p___wargv(void) { return &MSVCRT___wargv; }''',
-       '''wchar_t*** CDECL __p___wargv(void) { int slot = guest_slot(); return slot < 0 ? &MSVCRT___wargv : &guest_args[slot].wargv; }''',
+       '''wchar_t*** CDECL __p___wargv(void) { struct guest_args *args = guest_args(); return args ? &args->wargv : &MSVCRT___wargv; }''',
        "A guest's wargv.",'dlls/msvcrt/data.c')
 # PoP D.4 (run-0061: separate_game.exe, a mingw program a separate process started in the title, had argc 1 although
 # Explorer passed its argument): msvcrt.dll's __getmainargs and __wgetmainargs answered with the process's own
@@ -359,19 +363,27 @@ revise('ucrtbase','data','''wchar_t*** CDECL __p___wargv(void) { return &MSVCRT_
 revise('msvcrt','data','#include "msvcrt.h"\n','#include "msvcrt.h"\n#include <winternl.h>\n','TEB access.')
 revise('msvcrt','data','''int* CDECL __p___argc(void) { return &MSVCRT___argc; }''',GUEST_ARGS_C,"A guest's argc (msvcrt).")
 revise('msvcrt','data','''char*** CDECL __p___argv(void) { return &MSVCRT___argv; }''',
-       '''char*** CDECL __p___argv(void) { int slot = guest_slot(); return slot < 0 ? &MSVCRT___argv : &guest_args[slot].argv; }''',
+       '''char*** CDECL __p___argv(void) { struct guest_args *args = guest_args(); return args ? &args->argv : &MSVCRT___argv; }''',
        "A guest's argv (msvcrt).")
 revise('msvcrt','data','''wchar_t*** CDECL __p___wargv(void) { return &MSVCRT___wargv; }''',
-       '''wchar_t*** CDECL __p___wargv(void) { int slot = guest_slot(); return slot < 0 ? &MSVCRT___wargv : &guest_args[slot].wargv; }''',
+       '''wchar_t*** CDECL __p___wargv(void) { struct guest_args *args = guest_args(); return args ? &args->wargv : &MSVCRT___wargv; }''',
        "A guest's wargv (msvcrt).")
 for _kind in ('wargv', 'argv'):
     revise('msvcrt','data','''    *argc = MSVCRT___argc;
     *%s = MSVCRT___%s;''' % (_kind, _kind),'''    *argc = MSVCRT___argc;
     *%s = MSVCRT___%s;
     {
-        int slot = guest_slot();  /* PoP D.4: a guest's own arguments */
-        if (slot >= 0) { *argc = guest_args[slot].argc; *%s = guest_args[slot].%s; }
-    }''' % (_kind, _kind, _kind, _kind),"__%sgetmainargs answers with a guest's arguments (PoP D.4)." % ('w' if _kind == 'wargv' else ''))
+        struct guest_args *args = guest_args();  /* PoP D.4: a guest's own arguments */
+        if (args)
+        {
+            *argc = args->argc; *%s = args->%s;
+            /* run-1048 (Beneath a Steel Sky, GOG: ScummVM 2.0, mingw): the program reads the exported variables
+             * __argc and __argv, not the __p_ functions, after its startup code called __getmainargs; they held
+             * the process's arguments, so ScummVM never saw -c "..\\beneath.ini" beneath and opened its empty
+             * launcher. They take the arguments of the guest whose startup asked last */
+            MSVCRT___argc = args->argc; MSVCRT___%s = args->%s;
+        }
+    }''' % (_kind, _kind, _kind, _kind, _kind, _kind),"__%sgetmainargs answers with a guest's arguments (PoP D.4), also in __argc and __%s." % ('w' if _kind == 'wargv' else '', _kind))
 
 # kernelbase: the guest's own answers.
 revise('kernelbase','loader','#include "kernelbase.h"','#include "kernelbase.h"\n#include "ps4_guest.h"','Guest state.')
@@ -1322,6 +1334,28 @@ static BOOL ps4_guest_launch( const WCHAR *app_name, const WCHAR *cmd_line, DWOR
         if (guest_actctx == INVALID_HANDLE_VALUE || ps4_pw_traced())
             ERR( "PWWOW guest32 manifest app=%s active=%d error=%lu\\n", debugstr_w(app_name),
                  guest_actctx != INVALID_HANDLE_VALUE, guest_actctx != INVALID_HANDLE_VALUE ? 0 : GetLastError() );
+    }
+#endif
+#ifdef _WIN64
+    /* 07.95 (DELTARUNE, 04.79 run-1075: its chapter select starts DELTARUNE.exe again, in chapterN_windows):
+     * an EXE that is already loaded is not loaded twice; LoadLibrary hands back the running copy (same base, same
+     * globals), and the new instance ran on the old one's state ("unexpected size" reading data.win). Windows
+     * gives it a new process. An EXE without relocations cannot have a second copy here either: it is refused as
+     * base taken (error 487), so CreateProcess relaunches OrbisDesk with it alone, with its command line and
+     * folder, as for any program whose fixed base is in use (base_taken64). */
+    {
+        HMODULE running = GetModuleHandleW( app_name );
+        IMAGE_NT_HEADERS *running_nt = running ? RtlImageNtHeader( running ) : NULL;
+
+        if (running_nt && !(running_nt->FileHeader.Characteristics & IMAGE_FILE_DLL) &&
+            ((running_nt->FileHeader.Characteristics & IMAGE_FILE_RELOCS_STRIPPED) ||
+             !running_nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_BASERELOC].Size))
+        {
+            ERR( "PWGUEST self_relaunch app=%s running=%p: already loaded, no relocations\\n", debugstr_w(app_name), running );
+            if (allocated) FreeConsole();
+            SetLastError( ERROR_INVALID_ADDRESS );
+            return FALSE;
+        }
     }
 #endif
     ps4_guest_loading = guest;  /* W274 */
@@ -8937,6 +8971,18 @@ revise('kernelbase','process','''    /* also ends its sites when none is freed *
              info->total, info->blocks, info->bytes );
     /* also ends its sites when none is freed */''',"An ended 32-bit guest's heap blocks are kept (04.83, W303 run-0165, run-0167).")
 
+# 07.67 (W303 run-0970, 2026-12-24, GTA IV twice in one session): each run of GTA IV left 230 MB of large blocks in
+# the process heap ("PWGUEST heap_large ... kept bytes=229965824 blocks=35 from (null) via none"), so the process
+# heap's large blocks went 249 MB -> 480 MB and free memory 5.45 -> 4.95 -> 4.59 GB. They are the blocks whose
+# RtlAllocateHeap caller is in no loaded module: the game's own code allocated them, directly, and that code is gone.
+# 04.83's corruption came from the blocks it chose by guessing through a C runtime's frames and from the small blocks;
+# a large block whose caller is gone has no guess in it. For 32-bit guests those large blocks are freed again; the
+# ones made through a C runtime or an object module, and every small block, stay kept as in 04.83.
+revise('kernelbase','process','''            if (PS4_GUEST_RECLAIM && (ps4_guest_code_gone( caller, block->via, via ) || object))  /* 04.30; 04.83 */''',
+       '''            if (PS4_GUEST_RECLAIM ? (ps4_guest_code_gone( caller, block->via, via ) || object)
+                                  : !caller)  /* 04.30; 04.83; 07.67: a 32-bit guest's own large blocks */''',
+       "An ended 32-bit guest's large blocks from code that is gone are freed (07.67, W303 run-0970).")
+
 # 04.86 (W303 run-0188, 04.84: Half-Life after Counter-Strike, in D3D mode, ended with "PW_VK_BATCH fatal ... line
 # 229, status 0xc0000005"): the 32-bit Vulkan batching (tools/build-winevulkan-batch.py) still held records that the
 # ended guest's killed threads had queued, and replayed them at the next guest's first flush, after this exit had
@@ -10074,6 +10120,30 @@ revise('ntdll','loader','''        if ( free_lib_count <= 1 )
             __ENDTRY
         }''','A fault during an unload still releases the loader lock (W303 06.61, DMC run-0388).')
 
+# RtlWaitOnAddress's waiter could return while its waker still used the entry on its stack (tools/wine_wait_address.py)
+for old,new in wine_wait_address.PAIRS:revise('ntdll','sync',old,new,wine_wait_address.WHY)
+
+# fast_qpc=1: RtlQueryPerformanceCounter from the TSC in 64-bit programs, no system call (platform/ps4/pw_qpc64.inc.c)
+shutil.copyfile(ROOT/'platform/ps4/pw_qpc64.inc.c',overlay/'ntdll/pw_qpc64.inc.c')
+revise('ntdll','time','''/******************************************************************************
+ *  RtlQueryPerformanceCounter   [NTDLL.@]
+ */
+BOOL WINAPI DECLSPEC_HOTPATCH RtlQueryPerformanceCounter( LARGE_INTEGER *counter )
+{
+''','''#ifdef _WIN64
+#include "pw_qpc64.inc.c"
+#endif
+
+/******************************************************************************
+ *  RtlQueryPerformanceCounter   [NTDLL.@]
+ */
+BOOL WINAPI DECLSPEC_HOTPATCH RtlQueryPerformanceCounter( LARGE_INTEGER *counter )
+{
+#ifdef _WIN64
+    if (pw_qpc64( counter )) return TRUE;
+#endif
+''','The performance counter of 64-bit programs can come from the TSC (fast_qpc, off by default).')
+
 def prepare_dxvk_loader():
     helper = 'pw_dxvk_root.inc.c'
     shutil.copyfile(ROOT/'platform/ps4'/helper, overlay/'ntdll'/helper)
@@ -10120,6 +10190,8 @@ def build(arch,work,out):
         modules[name]={'path':name,'sha256':sha(out/name),'units':units,'commands':commands}
     manifest={'schema_version':1,'wine_commit':commit,'modules':modules,'revisions':revisions,
               'startup_sources':{'tools/wine_steamstub_startup.py':sha(ROOT/'tools/wine_steamstub_startup.py'),
+                                 'tools/wine_wait_address.py':sha(ROOT/'tools/wine_wait_address.py'),
+                                 'platform/ps4/pw_qpc64.inc.c':sha(ROOT/'platform/ps4/pw_qpc64.inc.c'),
                                  'platform/ps4/pw_dxvk_root.inc.c':sha(ROOT/'platform/ps4/pw_dxvk_root.inc.c'),
                                  'platform/ps4/pw_regworker_start.inc.c':sha(ROOT/'platform/ps4/pw_regworker_start.inc.c')},
               'quiescence_sources':{name:sha(ROOT/name) for name in ('platform/ps4/pw_thread_quiesce.h','platform/ps4/pw_guest_quiesce.inc.c')},
@@ -10148,7 +10220,8 @@ if guest_cli.process32_only:
     for header in ('pw_guest_steamstub.inc.c','pw_steamstub_profile.h','pw_regworker_start.inc.c'):
         shutil.copyfile(ROOT/'platform/ps4'/header,overlay/'ntdll'/header)
     (overlay/'ntdll/loader.c').write_text(patch_root_loader((SOURCE/'dlls/ntdll/loader.c').read_text()))
-    sources={'ntdll':{'loader':'dlls/ntdll/loader.c'}}
+    (overlay/'ntdll/sync.c').write_text(wine_wait_address.patch_sync((SOURCE/'dlls/ntdll/sync.c').read_text()))
+    sources={'ntdll':{'loader':'dlls/ntdll/loader.c','sync':'dlls/ntdll/sync.c'}}
     prepare_dxvk_loader()
     process_modules=build('i386',ROOT/'build/steamstub-process32',ROOT/'out/steamstub-process32')
     print(json.dumps({'process32':process_modules,'classification':'built, hardware pending'}))

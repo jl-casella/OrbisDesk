@@ -133,7 +133,7 @@ def analyse_folder(folder):
         configs=fields('PWPARALLEL version=1 ');cpuconf=fields('PWCPUSYNC version=1 ');gpuconf=fields('PWEXPERIMENT version=')
         if not configs or any(r.get('accepted')!='1' or r.get('flags')!='3' or r.get('cpu_flags')!=str(stage['cpu_flags']) for r in configs):raise ValueError('Parallel flags not applied')
         if not cpuconf or any(r.get('flags')!=str(stage['cpu_flags']) or r.get('accepted')!='1' for r in cpuconf):raise ValueError('CPU baseline changed')
-        if not gpuconf or any(r.get('run')!=stage['run'] or r.get('limit')!='0' or r.get('fg')!='0' or r.get('flags')!='31' for r in gpuconf):raise ValueError('Pacing/GPU flags changed')
+        if not gpuconf or any(r.get('run')!=stage['run'] or r.get('limit')!='0' or r.get('fg')!='0' or r.get('flags') not in ('31','63') for r in gpuconf):raise ValueError('Pacing/GPU flags changed')
         csconf=fields('PWCSCONFIG version=1 ')
         if not csconf or any(r.get('accepted')!='1' or r.get('flags')!=str(stage['flags']>>1) or r.get('trace')!=str(stage['trace']) for r in csconf):raise ValueError('CS flags not applied')
         gates=fields('PWCPUSYNC pe_gate ')

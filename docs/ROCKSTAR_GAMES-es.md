@@ -15,7 +15,7 @@ La guía de Rockstar describe el proceso de vinculación con Steam: [Vincular un
 
 ## Inicia sesión en OrbisDesk
 
-1. Abre **Settings → Accounts → Rockstar Games**.
+1. Abre **Accounts → Rockstar Games**.
 2. Elige **Sign in**. OrbisDesk muestra un código QR y una dirección de inicio de sesión.
 3. Abre la dirección en un teléfono o navegador, inicia sesión en la cuenta vinculada de Rockstar Games y completa cualquier solicitud de verificación por correo o en dos pasos.
 4. Vuelve a OrbisDesk y espera a que la cuenta aparezca como conectada. Usa **Refresh** si hace falta.
@@ -33,7 +33,7 @@ Steam y Rockstar siguen comprobando las cuentas y la propiedad del juego. OrbisD
 ## Si no inicia
 
 - Si OrbisDesk indica que debes elegir Valve Steam (Online), cambia el modo de inicio de GTA IV y vuelve a intentarlo.
-- Si la cuenta aparece desconectada o vencida, inicia sesión o actualízala en **Settings → Accounts → Rockstar Games**.
+- Si la cuenta aparece desconectada o vencida, inicia sesión o actualízala en **Accounts → Rockstar Games**.
 - Si Rockstar dice que la cuenta de Steam está vinculada a otra cuenta de Rockstar, usa la cuenta de Rockstar vinculada a la cuenta de Steam propietaria de GTA IV. OrbisDesk no puede cambiar esa vinculación.
 - Si Rockstar rechaza el token de acceso al título, verifica la vinculación Steam/Rockstar y completa el primer inicio desde Steam en Windows descrito arriba.
 - Si la preparación o el inicio siguen fallando, conserva el registro de OrbisDesk y reporta la pantalla o el mensaje exactos. Iniciar sesión en Rockstar correctamente no demuestra que el juego haya arrancado ni que Steam haya aceptado la propiedad.

@@ -83,7 +83,7 @@ bool RefreshIfNeeded(const std::string& ca_bundle, const runtime::PublisherStage
                      std::string* reason) {
   const auto account = runtime::LoadPublisherAccount(kAccountRoot, runtime::Publisher::kRockstar);
   if (account.state != runtime::PublisherAccountState::kSignedIn)
-    return Fail(reason, "Sign in to Rockstar Games from Steam Big Picture settings first.");
+    return Fail(reason, "Sign in to Rockstar Games under Accounts in Big Picture first.");
   if (!manifest.refresh) return true;
   const auto now = static_cast<std::uint64_t>(::time(nullptr));
   const auto interval = static_cast<std::uint64_t>(manifest.refresh->every_hours) * 3600;
@@ -93,7 +93,7 @@ bool RefreshIfNeeded(const std::string& ca_bundle, const runtime::PublisherStage
                                                         manifest.account, *manifest.refresh, transport, now);
   if (outcome.result == runtime::PublisherRefreshResult::kRefreshed) return true;
   if (outcome.result == runtime::PublisherRefreshResult::kExpired)
-    return Fail(reason, "The saved Rockstar sign-in expired. Sign in again from Steam Big Picture settings.");
+    return Fail(reason, "The saved Rockstar sign-in expired. Sign in again under Accounts in Big Picture.");
   return Fail(reason, "The Rockstar sign-in could not be refreshed. Check the console's network and try again.");
 }
 

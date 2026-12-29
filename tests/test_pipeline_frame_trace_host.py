@@ -11,6 +11,7 @@ code=r'''
 #include <string.h>
 #include <pthread.h>
 #include <limits.h>
+#include "pw_quiet_mutex.h"
 static uint64_t clock_us=1000;static int enabled=1;
 static int pw_perf_on(void){return enabled;}
 uint64_t sceKernelGetProcessTime(void){return clock_us;}
@@ -31,7 +32,7 @@ int main(void){
 '''
 with tempfile.TemporaryDirectory() as t:
  p=pathlib.Path(t);(p/'check.c').write_text(code)
- subprocess.run(['cc','-D_GNU_SOURCE','-std=gnu11','-O1','-g','-fsanitize=address,undefined','-no-pie',str(p/'check.c'),'-lpthread','-o',str(p/'check')],check=True)
+ subprocess.run(['cc','-D_GNU_SOURCE','-std=gnu11','-O1','-g','-fsanitize=address,undefined','-no-pie','-I'+str(r/'platform/ps4'),str(p/'check.c'),'-lpthread','-o',str(p/'check')],check=True)
  run=subprocess.run([str(p/'check')],capture_output=True,text=True,check=True)
  assert run.stderr.count('PWPERF slow_compile ')==9,run.stderr
  assert run.stderr.count('PWFRAME start_us=')==9,run.stderr

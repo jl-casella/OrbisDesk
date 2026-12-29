@@ -1,4 +1,4 @@
-# Steam Big Picture
+# Big Picture
 
 [English](STEAM_BIG_PICTURE.md) | [Español](STEAM_BIG_PICTURE-es.md)
 
@@ -8,14 +8,25 @@ Big Picture es una interfaz para mando del [cliente de Steam](STEAM_HOSTED-es.md
 
 ## Dos maneras de entrar
 
-- **Open Steam Client** (menú Inicio y acceso del Escritorio) abre el cliente sobre el escritorio en marcha, como antes, ahora con el aspecto nuevo. Círculo en una pestaña, o Back to the desktop en el menú de apagado, vuelve al escritorio.
-- **Steam Big Picture** (nueva entrada del menú Inicio, debajo de Open Steam Client) pide confirmación y reinicia OrbisDesk en Big Picture: Explorer corre con un escritorio llamado `bigpicture` en lugar de `shell`, así que no hay barra de tareas, menú Inicio ni iconos del Escritorio, y el cliente se abre solo con el primer cuadro.
+- **Big Picture app** (menú Inicio y acceso del Escritorio; "Open Steam Client" hasta el 2026-12-29) abre el cliente sobre el escritorio en marcha, como antes, ahora con el aspecto nuevo. Círculo en una pestaña, o Back to the desktop en el menú de apagado, vuelve al escritorio.
+- **Switch to Big Picture** (menú Inicio, debajo de Big Picture app; "Steam Big Picture" hasta el 2026-12-29) pide confirmación y reinicia OrbisDesk en Big Picture: Explorer corre con un escritorio llamado `bigpicture` en lugar de `shell`, así que no hay barra de tareas, menú Inicio ni iconos del Escritorio, y el cliente se abre solo con el primer cuadro.
 
 Settings → **Start OrbisDesk in** elige cuál usa un arranque normal. Las instalaciones existentes siguen arrancando en el escritorio.
 
+## Sin una cuenta
+
+Big Picture abre sin ninguna cuenta iniciada: los juegos propios del usuario ([juegos que no son de Steam](#pantallas), Library › Local) no necesitan ninguna, y Epic Games y GOG funcionan sin Steam. Con la biblioteca vacía, All Games también muestra el recuadro que agrega un juego.
+
+- **Primer arranque:** sin sesión iniciada en ninguna tienda, una bienvenida lista Steam, Epic Games, GOG y Rockstar Games, cada una con su inicio de sesión, y un botón para abrir sin iniciar sesión. Vuelve después de cada inicio de sesión, así se pueden sumar varias tiendas. Aparece una vez: cerrarla, o encontrar una cuenta, escribe `/data/orbisdesk/steam/welcome-done`. Un cliente abierto por el acceso directo o el tile de un juego no la muestra.
+- **Iniciar sesión en Steam** se hace en Accounts (o en la bienvenida): el aviso, una vez por consola, y luego el código QR o la contraseña. Sus juegos se suman a la biblioteca cuando Steam responde.
+- **Cerrar la sesión de Steam** deja Big Picture abierto. Sus juegos salen de la biblioteca hasta el próximo inicio de sesión; los instalados quedan en las unidades con sus accesos directos. Espera a que termine una descarga en curso y a que se cierre un juego que usa Steam Online.
+- **Steam no responde:** la sesión guardada queda, el usuario puede seguir sin Steam y Accounts muestra TRY AGAIN.
+- **Los juegos de Steam en cola** esperan mientras no hay lista de Steam; los de Epic y GOG que están detrás siguen.
+- El acceso directo o tile de un juego de Steam que necesita el cliente (Online, Steam Cloud) sigue pidiendo la sesión de Steam; uno de Epic o GOG no.
+
 ## Pantallas
 
-La barra de pestañas tiene Home, Library, Downloads, Storage y Settings, la descarga en curso con su porcentaje, el reloj y un botón de apagado. L1/R1 cambian de pestaña; OPTIONS abre el menú de apagado.
+La barra de pestañas tiene Home, Library, Downloads, Storage, Accounts y Settings, el reloj y un botón de apagado. La pestaña Downloads lleva la descarga en curso: su porcentaje, una barra y cuántas esperan detrás (`+2`), o una marca de pausa cuando no corre ninguna y hay una en pausa o en cola. Una actualización disponible de OrbisDesk se muestra junto al reloj. L1/R1 cambian de pestaña; OPTIONS abre el menú de apagado.
 
 | Pantalla | Qué muestra | Botones |
 | --- | --- | --- |
@@ -26,7 +37,8 @@ La barra de pestañas tiene Home, Library, Downloads, Storage y Settings, la des
 | Mover | Destino, confirmación, las cinco etapas con su progreso, el resultado | Círculo detiene el traslado; el original se queda |
 | Downloads | La descarga en curso, juegos en cola, instalaciones en pausa y lo que terminó en esta sesión | Cuadrado pausa o elimina, cruz arranca un juego en cola si no hay nada descargando |
 | Storage | El uso de cada unidad (juegos de Steam, juegos de Epic, juegos de GOG, otros archivos, libre) y sus juegos | Cuadrado hace predeterminada la unidad, triángulo vuelve a medir |
-| Settings | Modo de arranque, lugar de instalación, idioma de Steam, salir o reiniciar, cuenta | Izquierda/derecha cambian un valor |
+| Accounts | Steam, Epic Games, GOG y Rockstar Games: la cuenta, sus juegos y si tiene la sesión iniciada, hay que volver a iniciarla o no la tiene | Cruz abre la cuenta: iniciar sesión, o actualizar y cerrar sesión. Cerrar la sesión de Steam deja Big Picture abierto |
+| Settings | Modo de arranque, lugar de instalación, idioma de Steam, salir o reiniciar | Izquierda/derecha cambian un valor |
 | Apagado | Exit to desktop (o Back to the desktop), Close OrbisDesk, Cancel | Un juego todavía abierto pregunta antes de cerrarse, con Return to the game preseleccionado |
 
 Las páginas que el cliente ya tenía (inicio de sesión con su código QR, el plan de instalación, avisos de SteamStub, listas de idiomas, desinstalar, errores) conservan su texto y se dibujan como diálogos con el mismo estilo; su pie pasa a ser la barra de botones.
@@ -153,12 +165,12 @@ actualización o un Verify no lo cambian.
 | Archivo | Lo escribe | Lo lee |
 | --- | --- | --- |
 | `/data/orbisdesk/startup.ini` (`mode=desktop` o `mode=bigpicture`) | Settings | `native/wine_hardware.c` antes de arrancar Wine; si falta, escritorio |
-| `/data/orbisdesk/next-mode` | Exit to desktop, Steam Big Picture del Inicio, la fila de reinicio de Settings | El siguiente arranque, una vez (luego se borra) |
+| `/data/orbisdesk/next-mode` | Exit to desktop, Switch to Big Picture del Inicio, la fila de cambio de Settings | El siguiente arranque, una vez (luego se borra) |
 | `/data/orbisdesk/bigpicture-failed` | Un arranque en Big Picture | Se borra cuando el cliente pasó su arranque (Big Picture abierto, el inicio de sesión o una página de error propia); si sigue en el siguiente arranque, ese arranque vuelve al escritorio. Hasta el 2026-11-25 lo borraba el primer cuadro del cliente, así que un abort en el arranque de red del cliente repetía cada arranque en Big Picture |
 
 Cambiar reinicia el título con `sceSystemServiceLoadExec`, como Reset as Root (`pw_hw_restart_mode`); todo arranque sigue siendo ROOT cuando está GoldHEN. Un relanzamiento fallido muestra su motivo y deja la sesión actual en marcha. Close OrbisDesk termina el título como lo hace la salida de Wine (`pw_hw_close_title`).
 
-El Explorer de un arranque en Big Picture no tiene barra de tareas, Inicio ni íconos. Hasta 06.83, un cliente que terminaba ahí (sesión cerrada, inicio de sesión cancelado, biblioteca sin cargar) dejaba esa pantalla vacía. Desde 06.84 el cliente reinicia el título en el escritorio una vez cuando termina en un arranque en Big Picture (`PWSTEAM bigpicture restart to=desktop after=client_end`); `startup.ini` mantiene Big Picture para el próximo arranque. Un arranque que es Big Picture por `startup.ini` y no encuentra una sesión guardada no muestra el inicio de sesión: va al escritorio (`PWSTEAM signin skipped reason=bigpicture_startup`, `pw_hw_bigpicture_boot` 2). Steam Big Picture desde Inicio (`next-mode`) sigue abriendo el inicio de sesión.
+El Explorer de un arranque en Big Picture no tiene barra de tareas, Inicio ni íconos. Hasta 06.83, un cliente que terminaba ahí (sesión cerrada, inicio de sesión cancelado, biblioteca sin cargar) dejaba esa pantalla vacía. Desde 06.84 el cliente reinicia el título en el escritorio una vez cuando termina en un arranque en Big Picture (`PWSTEAM bigpicture restart to=desktop after=client_end`); `startup.ini` mantiene Big Picture para el próximo arranque. Hasta el 2026-12-29, un arranque que era Big Picture por `startup.ini` y no encontraba una sesión guardada iba al escritorio, y la entrada de Inicio abría el inicio de sesión; ahora los dos abren Big Picture con o sin sesión.
 
 ## Portadas
 
@@ -196,7 +208,7 @@ El registro solo tiene cuentas y resultados: `PWSTEAM nonsteam found shortcuts=�
 
 ## Elecciones guardadas
 
-En `/data/orbisdesk/steam/`: `favorites.txt` (app ids), `played.txt` (app id y hora del último Jugar), `install-location.txt` (el id de la unidad predeterminada; vacío significa preguntar siempre), `queued-installs.txt` (cola de instalaciones de Big Picture, en orden), `queued-install-options.txt` (unidad, idioma y elecciones de cada juego en cola) y `art/`. El idioma de Steam sigue en `steam-language.txt`. Los registros nunca tienen nombres de juegos ni el nombre de la cuenta; el nombre de la cuenta solo se dibuja en la pestaña Settings.
+En `/data/orbisdesk/steam/`: `favorites.txt` (app ids), `played.txt` (app id y hora del último Jugar), `install-location.txt` (el id de la unidad predeterminada; vacío significa preguntar siempre), `queued-installs.txt` (cola de instalaciones de Big Picture, en orden), `queued-install-options.txt` (unidad, idioma y elecciones de cada juego en cola) y `art/`. El idioma de Steam sigue en `steam-language.txt`. Los registros nunca tienen nombres de juegos ni el nombre de la cuenta; el nombre de la cuenta solo se dibuja en la pestaña Accounts y en su página de Steam.
 
 ## Dibujo
 
@@ -206,7 +218,7 @@ En `/data/orbisdesk/steam/`: `favorites.txt` (app ids), `played.txt` (app id y h
 
 - `native/wine_hardware.c`: modo de arranque, `next-mode` y la marca de respaldo; `pw_hw_bigpicture_boot`, `pw_hw_bigpicture_ready`, `pw_hw_restart_mode`, `pw_hw_close_title`.
 - `native/hw_pad.c`: el pedido `<bigpicture>` de Explorer.
-- `native/hw_overlay.c`: `pw_hw_open_programs` y la entrada Steam Big Picture de la sección SISTEMA (español e inglés).
+- `native/hw_overlay.c`: `pw_hw_open_programs` y la entrada Big Picture de la sección STEAM (español e inglés).
 - `tools/build-explorer-hw.py`: la entrada del menú Inicio con su confirmación y glifo, y sin iconos del Escritorio en un escritorio que no sea `shell`.
 - `tools/build-steam-hosted.py` y `tools/build-steam-s4.py`: las fuentes nuevas y la fijación de stb_truetype; las nuevas importaciones débiles del objeto alojado están en `NEW_IMPORTS`. Sus exportaciones no cambian.
 
@@ -214,6 +226,7 @@ En `/data/orbisdesk/steam/`: `favorites.txt` (app ids), `played.txt` (app id y h
 
 ```sh
 python3 tests/test_steam_bigpicture_host.py --out /tmp/bigpicture-shots
+python3 tests/test_steam_accounts_host.py
 python3 tests/test_steam_storage_ui_host.py
 python3 tests/test_steam_storage_host.py
 python3 tests/test_steam_library_cache_host.py
@@ -224,7 +237,7 @@ python3 tests/test_steam_wikipedia_live.py --report /tmp/wiki.json
 
 `test_steam_nonsteam_host.py` además arma un árbol como `E:\PC\00 Demo\VirtuaFighter3\`, el `Binaries\Win64` de un juego de Unreal, carpetas de redistribuibles, un enlace hacia arriba del árbol y un juego ya listado, y revisa las portadas encontradas en la carpeta de un juego. `test_steam_storage_host.py` revisa el ejecutable elegido: la entrada de Jugar, el acceso directo, SteamStub, un exe que desapareció, `..` rechazado y la vuelta a la entrada de Steam. `test_steam_wikipedia_live.py` compila `tests/steam_wikipedia_driver.cpp` con las dos versiones de `steam_nonsteam.cpp`, hace los pedidos que hace Big Picture para unos 45 títulos reales (con ":", números romanos, nombres ambiguos, nombres cortos y nombres de carpeta), baja la primera portada de cada uno y comprueba que sea JPEG o PNG; imprime una tabla antes/después y falla si el código nuevo encuentra menos que todos salvo tres, o pierde uno que el viejo encontraba. Con un worktree creado en Windows, pasá `--before-dir` con los dos archivos viejos (el git de WSL no puede leer el worktree).
 
-La primera dibuja cada pantalla a 1280×720 y 1920×1080 con Tahoma y a 1280×720 con la letra de mapa de bits, revisa el texto de cada cuadro, y decodifica, guarda y vuelve a leer una portada. La segunda maneja el selector de lugar de instalación y el traslado reales con botones simulados y archivos reales.
+La primera dibuja cada pantalla a 1280×720 y 1920×1080 con Tahoma y a 1280×720 con la letra de mapa de bits, revisa el texto de cada cuadro, y decodifica, guarda y vuelve a leer una portada. `test_steam_accounts_host.py` corre el código propio del cliente para la bienvenida, el inicio y el cierre de sesión de Steam y la cola de instalación con sustitutos. `test_steam_storage_ui_host.py` maneja el selector de lugar de instalación y el traslado reales con botones simulados y archivos reales.
 
 ### Limpieza del arranque de GTA IV con el helper del editor
 

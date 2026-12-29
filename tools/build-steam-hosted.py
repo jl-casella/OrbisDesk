@@ -71,7 +71,9 @@ NEW_IMPORTS={'sceNetRecv','sceNetResolverAbort','sceNetGetDnsInfo','__pthread_cl
              '__pthread_cleanup_pop_imp','pthread_equal','pw_hw_root_mode','pw_hw_steam_exe_running',
              # Steam Big Picture and release version accessors (native/wine_hardware.c, native/hw_overlay.c), weak
              'pw_hw_bigpicture_boot','pw_hw_bigpicture_ready','pw_hw_restart_mode','pw_hw_close_title',
-             'pw_hw_open_programs','pw_hw_app_version','pw_hw_dev_build','pw_hw_share_steam','pw_hw_steam_modes','pw_hw_steam_mode_take',
+             'pw_hw_open_programs','pw_hw_app_version','pw_hw_share_steam','pw_hw_share_game','pw_hw_steam_modes',
+             'pw_hw_steam_mode_take',
+             'pw_hw_dev_build',
              # PS4 Home-screen tiles (native/home_link_manager.c in OrbisDesk's ELF, docs/HOME_TILES.md), weak
              'pw_home_link_available','pw_home_link_lookup','pw_home_link_create','pw_home_link_remove','pw_home_link_create_icon'}
 sha=lambda p:hashlib.sha256(p.read_bytes()).hexdigest()
@@ -435,13 +437,13 @@ def shortcut(target,description,directory):
     head=struct.pack('<I16sII',0x4c,LINK_CLSID,flags,0x20)+bytes(24)+struct.pack('<IiIHHII',0,0,1,0,0,0,0)
     return head+info+lnk_string(description)+lnk_string(directory)+lnk_string(target)+b'\0\0\0\0'
 desktop=work/'prefix/users/orbis/Desktop';desktop.mkdir(parents=True)
-(desktop/'Open Steam Client.lnk').write_bytes(shortcut('C:\\orbis\\steam-open.exe','Open Steam Client','C:\\orbis'))
+(desktop/'Big Picture app.lnk').write_bytes(shortcut('C:\\orbis\\steam-open.exe','Big Picture app','C:\\orbis'))
 
 sources=[*sorted(str(p.relative_to(ROOT)) for p in (ROOT/'native/epic').rglob('*') if p.is_file()),
          *sorted(str(p.relative_to(ROOT)) for p in (ROOT/'native/gog').rglob('*') if p.is_file()),
          *sorted(str(p.relative_to(ROOT)) for p in (ROOT/'native/steam/playden-publisher').rglob('*') if p.is_file()),
          'tools/build-steam-hosted.py',
-         'native/steam/steam_client.cpp','native/steam/steam_storage_ui.inc.cpp','native/steam/steam_bigpicture.inc.cpp','native/steam/steam_layouts.inc.cpp','native/steam/steam_input_padmap.h',
+         'native/steam/steam_client.cpp','native/steam/steam_storage_ui.inc.cpp','native/steam/steam_bigpicture.inc.cpp','native/steam/steam_layouts.inc.cpp','native/hw_layout_link.h','native/steam/steam_input_padmap.h',
          'native/steam/rockstar_support.cpp','native/steam/rockstar_support.h',
          'native/steam/steam_bigpicture_state.inc.cpp','native/steam/steam_library_cache.inc.cpp','native/steam/steam_bp.cpp','native/steam/steam_bp.h',
          'native/steam/steam_covers.cpp','native/steam/steam_covers.h','native/steam/steam_nonsteam.cpp',
