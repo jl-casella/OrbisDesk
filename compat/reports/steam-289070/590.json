@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "game": "Sid Meier's Civilization VI",
+  "exe": "civilizationvi_dx12.exe",
+  "steam_app_id": 289070,
+  "source": "steam",
+  "bits": "64",
+  "status": "does-not-start",
+  "orbisdesk": {
+    "version": "04.79",
+    "release": "BETA-3"
+  },
+  "console": {
+    "model": "ps4-pro",
+    "firmware": "9.00"
+  },
+  "execution_mode": "auto",
+  "steam": {
+    "launch_mode": "online"
+  },
+  "overlay": {
+    "fps_limit": "30",
+    "renderer": "default",
+    "controller": "generic",
+    "cursor": "game",
+    "key_mapping": "default",
+    "frame_gen": false,
+    "stretch": false,
+    "swap_sticks": false,
+    "swap_buttons": false,
+    "right_stick_mouse": false
+  },
+  "comment": "Steam version (app 289070, x64 DX12). Needs online mode (the emulator is not enough). The EXE's base is taken, so OrbisDesk restarts with it alone; about 5 s later the game quits itself (status 0x35) and returns to Big Picture. Same on two tries. Tested on the console by the user.",
+  "date": "2026-12-29",
+  "source_issue": 590,
+  "exported": false
+}
