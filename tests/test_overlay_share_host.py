@@ -620,6 +620,19 @@ int main(int argc,char **argv){
   reply_get();
   snprintf(edit_program,sizeof(edit_program),"%s",kept);
  }
+ /* a game Big Picture started through a shared launcher: its install's report has its name, another install's does not */
+ {
+  char kept[HW_INSTALL_KEY_MAX];snprintf(kept,sizeof(kept),"%s",edit_program);
+  pw_hw_share_game("Z:\\orbisdesk\\gog-games\\1207658730\\DOSBOX\\DOSBox.exe","Sky","GOG",0);pw_hw_share_steam(220,"direct");
+  snprintf(edit_program,sizeof(edit_program),"DOSBox.exe@gog-1207658730");
+  share_open();pw_hw_overlay_share_poll(req,sizeof(req));pw_hw_overlay_share_result("0 auto 0 DOSBox.exe\t");
+  assert(!strcmp(share.game,"Sky") && !strcmp(share.source,"GOG") && share.steam_app==220 && strstr(share_url,"&g=Sky&x=DOSBox.exe&"));
+  snprintf(edit_program,sizeof(edit_program),"DOSBox.exe@gog-1207658901");
+  share_open();pw_hw_overlay_share_poll(req,sizeof(req));pw_hw_overlay_share_result("0 auto 0 DOSBox.exe\t");
+  assert(!share.game[0] && !share.steam_app && !strstr(share_url,"&g="));
+  pw_hw_share_game(NULL,NULL,NULL,0);pw_hw_share_steam(0,"");view=VIEW_PANEL;
+  snprintf(edit_program,sizeof(edit_program),"%s",kept);
+ }
  /* Discovery must not change the identity used for an already running program's exit. */
  {
   program_count=0;memset(program_launch_paths,0,sizeof(program_launch_paths));

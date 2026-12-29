@@ -4046,16 +4046,15 @@ static unsigned long share_steam_app;
 static char share_steam_mode[16];
 /* Any game Big Picture started, Steam's or not: its program, name, source ("Steam", "Epic"; NULL: by its folder) and
  * (a Steam game's chosen) executable inside its folder, for SHARE SETTINGS while it runs; image NULL clears them */
-static char share_game_exe[64],share_game_name[81],share_game_launch[121];
+static char share_game_image[400],share_game_name[81],share_game_launch[121];
 static const char *share_game_source;
 void pw_hw_share_game(const char *image,const char *name,const char *source,int chosen);
 void pw_hw_share_game(const char *image,const char *name,const char *source,int chosen)
 {
     pw_quiet_lock(&lock);
-    share_game_exe[0]=share_game_name[0]=share_game_launch[0]=0;share_game_source=NULL;
+    share_game_image[0]=share_game_name[0]=share_game_launch[0]=0;share_game_source=NULL;
     if(image && image[0]) {
-        const char *base=strrchr(image,'\\');
-        snprintf(share_game_exe,sizeof(share_game_exe),"%s",base?base+1:image);
+        snprintf(share_game_image,sizeof(share_game_image),"%s",image);
         pw_share_line(name,share_game_name,sizeof(share_game_name));
         static const char *const known[]={"Steam","GOG","Epic"};
         for(unsigned i=0;source && i<sizeof(known)/sizeof(known[0]);i++) if(!strcmp(source,known[i])) share_game_source=known[i];
@@ -4064,8 +4063,18 @@ void pw_hw_share_game(const char *image,const char *name,const char *source,int 
             pw_share_launch_exe(image,share_game_launch,sizeof(share_game_launch));
     }
     pw_quiet_unlock(&lock);
-    if(pw_trace_on()) fprintf(stderr,"PWOVERLAY share game exe=%s source=%s chosen=%d\n",share_game_exe[0]?share_game_exe:"-",
+    if(pw_trace_on()) fprintf(stderr,"PWOVERLAY share game exe=%s source=%s chosen=%d\n",image && image[0]?hw_install_base(image):"-",
                               share_game_source?share_game_source:"-",chosen);
+}
+/* lock held: whether `program` is the game Big Picture started. A shared launcher's name carries its install
+ * ("DOSBox.exe@gog-1207658730", issue 386), so the install has to be that game's too */
+static int share_game_is(const char *program)
+{
+    char exe[64],key[HW_INSTALL_KEY_MAX];
+    if(!share_game_image[0]) return 0;
+    if(!hw_install_shared_of(program,exe,sizeof(exe))) return !strcasecmp(hw_install_base(share_game_image),program);
+    hw_install_key(share_game_image,key,sizeof(key));
+    return !strcasecmp(key,program);
 }
 void pw_hw_share_steam(unsigned long app,const char *mode);
 void pw_hw_share_steam(unsigned long app,const char *mode)
@@ -4360,8 +4369,8 @@ static void share_finish(void)
     if(pw_hw_app_version) snprintf(share.version,sizeof(share.version),"%s",pw_hw_app_version());
     if(pw_hw_app_release) snprintf(share.release,sizeof(share.release),"%s",pw_hw_app_release());
     /* Big Picture's game when it is this program; another program's report gets no Steam app id of it */
-    const int started=share_game_exe[0] && !strcasecmp(share_game_exe,share_program);
-    if(started || !share_game_exe[0]) {
+    const int started=share_game_is(share_program);
+    if(started || !share_game_image[0]) {
         share.steam_app=share_steam_app;
         snprintf(share.steam_mode,sizeof(share.steam_mode),"%s",share_steam_mode);
     }
