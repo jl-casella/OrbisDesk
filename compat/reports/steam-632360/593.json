@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "game": "Risk of Rain 2",
+  "exe": "risk of rain 2.exe",
+  "steam_app_id": 632360,
+  "source": "steam",
+  "bits": "64",
+  "status": "does-not-start",
+  "orbisdesk": {
+    "version": "04.79",
+    "release": "BETA-3"
+  },
+  "console": {
+    "model": "ps4-pro",
+    "firmware": "9.00"
+  },
+  "execution_mode": "auto",
+  "steam": {
+    "launch_mode": "api"
+  },
+  "overlay": {
+    "fps_limit": "30",
+    "renderer": "default",
+    "controller": "generic",
+    "cursor": "game",
+    "key_mapping": "default",
+    "frame_gen": false,
+    "stretch": false,
+    "swap_sticks": false,
+    "swap_buttons": false,
+    "right_stick_mouse": false
+  },
+  "comment": "Steam version (app 632360, x64 Unity). Crashes back to the desktop during start-up because it needs more memory than OrbisDesk can give it (memory pressure). Tested on the console by the user on an earlier build; no log kept from that run.",
+  "date": "2026-12-29",
+  "source_issue": 593,
+  "exported": false
+}
