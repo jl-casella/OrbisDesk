@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "game": "Hades",
+  "exe": "hades.exe",
+  "steam_app_id": 1145360,
+  "source": "steam",
+  "bits": "32",
+  "status": "works",
+  "orbisdesk": {
+    "version": "04.79",
+    "release": "BETA-3"
+  },
+  "console": {
+    "model": "ps4-pro",
+    "firmware": "9.00"
+  },
+  "execution_mode": "auto",
+  "steam": {
+    "launch_mode": "api"
+  },
+  "overlay": {
+    "fps_limit": "30",
+    "renderer": "default",
+    "controller": "generic",
+    "cursor": "game",
+    "key_mapping": "default",
+    "frame_gen": false,
+    "stretch": false,
+    "swap_sticks": false,
+    "swap_buttons": false,
+    "right_stick_mouse": false
+  },
+  "comment": "Steam version (app 1145360). OrbisDesk starts the 32-bit Hades.exe from the x86 folder. Fullscreen, DXVK, steady 30 FPS. Main menu, save slot and new game work with the pad (XInput); the intro plays and Zagreus moves in the House of Hades with the HUD up. 11.2 GB install. No faults.",
+  "date": "2026-12-29",
+  "source_issue": 534,
+  "exported": false
+}
