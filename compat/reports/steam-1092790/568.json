@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "game": "Inscryption",
+  "exe": "inscryption.exe",
+  "steam_app_id": 1092790,
+  "source": "steam",
+  "bits": "32",
+  "status": "does-not-start",
+  "orbisdesk": {
+    "version": "04.79",
+    "release": "BETA-3"
+  },
+  "console": {
+    "model": "ps4-pro",
+    "firmware": "9.00"
+  },
+  "execution_mode": "auto",
+  "steam": {
+    "launch_mode": "api"
+  },
+  "overlay": {
+    "fps_limit": "30",
+    "renderer": "default",
+    "controller": "generic",
+    "cursor": "game",
+    "key_mapping": "default",
+    "frame_gen": false,
+    "stretch": false,
+    "swap_sticks": false,
+    "swap_buttons": false,
+    "right_stick_mouse": false
+  },
+  "comment": "Steam version (app 1092790, 32-bit Unity). The first process exits to restart itself; the second one hangs: OrbisDesk sends 16 thread-suspend signals to one thread, then nothing more happens and no picture appears. Only the desktop shows (tested on the console by the user). Same pattern in Inscryption and Mini Motorways.",
+  "date": "2026-12-29",
+  "source_issue": 568,
+  "exported": false
+}
