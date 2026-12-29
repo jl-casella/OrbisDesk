@@ -4,10 +4,10 @@
   "exe": "fheroes2.exe",
   "source": "retail-disc",
   "bits": "64",
-  "status": "does-not-start",
+  "status": "works",
   "orbisdesk": {
-    "version": "04.68",
-    "release": "BETA-2"
+    "version": "04.79",
+    "release": "BETA-3"
   },
   "console": {
     "model": "ps4-pro",
@@ -26,7 +26,7 @@
     "swap_buttons": false,
     "right_stick_mouse": false
   },
-  "comment": "fheroes2 1.1.18 (Windows x64, github.com/ihhub/fheroes2) with the data folders from the original HoMM II CD in data/, maps/ and anim/. On 04.56 it crashes at startup in ucrtbase memcmp: MSVC reads thread-local storage from slot 0 and the EXE didn't get it, so a static std::map was never set up. Works with PR #247 (in dev, after 04.56): reaches the menu and plays as a guest, with the CD soundtrack (audio tracks as music/Track02-43.ogg).",
+  "comment": "Works reaches the menu and plays as a guest, with the CD soundtrack (audio tracks as music/Track02-43.ogg).",
   "date": "2026-12-09",
   "source_issue": 258,
   "exported": false
