@@ -1,0 +1,38 @@
+{
+  "schema": 1,
+  "game": "Borderlands 2",
+  "exe": "borderlands2.exe",
+  "steam_app_id": 49520,
+  "source": "steam",
+  "bits": "32",
+  "status": "works",
+  "orbisdesk": {
+    "version": "04.79",
+    "release": "BETA-3"
+  },
+  "console": {
+    "model": "ps4-pro",
+    "firmware": "9.00"
+  },
+  "execution_mode": "auto",
+  "steam": {
+    "launch_mode": "api",
+    "launch_exe": "Binaries\\Win32\\Borderlands2.exe"
+  },
+  "overlay": {
+    "fps_limit": "off",
+    "renderer": "dxvk-vulkan",
+    "controller": "x360",
+    "cursor": "game",
+    "key_mapping": "default",
+    "frame_gen": false,
+    "stretch": false,
+    "swap_sticks": false,
+    "swap_buttons": false,
+    "right_stick_mouse": false
+  },
+  "comment": "The 2K launcher (Binaries\\Win32\\Launcher.exe, .NET on Wine Mono) never shows a window: Mono stalls suspending its threads. Set EXECUTABLE to Binaries\\Win32\\Borderlands2.exe. The game only sees the pad if it is x360 before the game starts (first launch: restart once). \"Searching for downloadable content\" is slow but finishes. Plays.",
+  "date": "2026-12-28",
+  "source_issue": 501,
+  "exported": false
+}
