@@ -1,0 +1,33 @@
+{
+  "schema": 1,
+  "game": "Hitman 2: Silent Assassin",
+  "exe": "hitman2.exe",
+  "source": "gog",
+  "bits": "32",
+  "status": "does-not-start",
+  "orbisdesk": {
+    "version": "04.79",
+    "release": "BETA-3"
+  },
+  "console": {
+    "model": "ps4-pro",
+    "firmware": "9.00"
+  },
+  "execution_mode": "auto",
+  "overlay": {
+    "fps_limit": "30",
+    "renderer": "default",
+    "controller": "generic",
+    "cursor": "game",
+    "key_mapping": "default",
+    "frame_gen": false,
+    "stretch": false,
+    "swap_sticks": false,
+    "swap_buttons": false,
+    "right_stick_mouse": false
+  },
+  "comment": "GOG version (1207659002, 32-bit). OrbisDesk offers to restart with the game alone; after that the window is created, but wined3d setup aborts with \"unimplemented function msvcrt.dll._aligned_malloc\" and the process keeps faulting. Black screen (tested on the console by the user).",
+  "date": "2026-12-29",
+  "source_issue": 566,
+  "exported": false
+}
