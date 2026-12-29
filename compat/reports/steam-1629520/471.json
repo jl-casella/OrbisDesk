@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "game": "A Little to the Left",
+  "exe": "a little to the left.exe",
+  "steam_app_id": 1629520,
+  "source": "steam",
+  "bits": "64",
+  "status": "works",
+  "orbisdesk": {
+    "version": "04.79",
+    "release": "BETA-3"
+  },
+  "console": {
+    "model": "ps4-pro",
+    "firmware": "9.00"
+  },
+  "execution_mode": "auto",
+  "steam": {
+    "launch_mode": "api"
+  },
+  "overlay": {
+    "fps_limit": "off",
+    "renderer": "dxvk-vulkan",
+    "controller": "generic",
+    "cursor": "game",
+    "key_mapping": "default",
+    "frame_gen": false,
+    "stretch": false,
+    "swap_sticks": false,
+    "swap_buttons": false,
+    "right_stick_mouse": false
+  },
+  "comment": "Starts from Steam Big Picture with the default launch mode and plays with the controller. No changes needed besides turning the FPS limit off.",
+  "date": "2026-12-28",
+  "source_issue": 471,
+  "exported": false
+}
