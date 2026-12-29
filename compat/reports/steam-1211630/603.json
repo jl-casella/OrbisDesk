@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "game": "The Jackbox Party Pack 7",
+  "exe": "launch_megapicker.exe",
+  "steam_app_id": 1211630,
+  "source": "steam",
+  "bits": "unknown",
+  "status": "does-not-start",
+  "orbisdesk": {
+    "version": "04.79",
+    "release": "BETA-3"
+  },
+  "console": {
+    "model": "ps4-pro",
+    "firmware": "9.00"
+  },
+  "execution_mode": "auto",
+  "steam": {
+    "launch_mode": "api"
+  },
+  "overlay": {
+    "fps_limit": "30",
+    "renderer": "default",
+    "controller": "generic",
+    "cursor": "game",
+    "key_mapping": "default",
+    "frame_gen": false,
+    "stretch": false,
+    "swap_sticks": false,
+    "swap_buttons": false,
+    "right_stick_mouse": false
+  },
+  "comment": "Steam version (app 1211630). Crashes OrbisDesk itself, three times: in online mode (twice) and in api mode. Each time the game starter launch_megapicker.exe begins loading (bcryptprimitives.dll, NtCreateWaitCompletionPacket not found) and OrbisDesk goes down with no fault line in the log. Tested on the console by the user.",
+  "date": "2026-12-29",
+  "source_issue": 603,
+  "exported": false
+}
