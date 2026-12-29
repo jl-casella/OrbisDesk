@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "game": "Dying Light",
+  "exe": "dyinglightgame.exe",
+  "steam_app_id": 239140,
+  "source": "steam",
+  "bits": "64",
+  "status": "works",
+  "orbisdesk": {
+    "version": "04.79",
+    "release": "BETA-3"
+  },
+  "console": {
+    "model": "ps4-pro",
+    "firmware": "9.00"
+  },
+  "execution_mode": "auto",
+  "steam": {
+    "launch_mode": "online"
+  },
+  "overlay": {
+    "fps_limit": "30",
+    "renderer": "default",
+    "controller": "generic",
+    "cursor": "game",
+    "key_mapping": "default",
+    "frame_gen": false,
+    "stretch": false,
+    "swap_sticks": false,
+    "swap_buttons": false,
+    "right_stick_mouse": false
+  },
+  "comment": "Steam version (app 239140, DyingLightGame.exe, 64-bit, DX11 via DXVK). The install is 28.3 GB (English). Plays with the Online launch mode (the real Steam client), which OrbisDesk picks by default because the exe has Steam DRM. A small window opens first and goes away by itself. Gets to the menu and loads into the game with the controller. Memory is tight. Tested on the console.",
+  "date": "2026-12-29",
+  "source_issue": 617,
+  "exported": false
+}
