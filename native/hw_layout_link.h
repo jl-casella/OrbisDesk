@@ -5,7 +5,8 @@
  *
  * <layouts>/<program's key>.from names the launcher's key. It is written at the program's start (native/hw_overlay.c)
  * when all of these hold:
- *   - the launcher is still running, whichever way it was started (desktop, Big Picture, tile);
+ *   - the launcher is still running, whichever way it was started (desktop, Big Picture, tile), in the title or in a
+ *     process of its own;
  *   - the program is in the launcher's folder or below it (not when the launcher is at a drive's root);
  *   - the launcher has an app or layout of its own, or was itself started by one that has (that one is named);
  *   - the program is no crash reporter, installer or other helper by its name or its folder below the launcher's.

@@ -2453,16 +2453,18 @@ static void steam_program(const char *base,int load);
 #define STEAM_LAYOUT_DIR "/data/wine-prefix/drive_c/orbis/steam-layouts"
 #endif
 /* lock held, before a starting program joins the running ones: the newest of them that is its launcher, with a Steam
- * app or layout, is noted (native/hw_layout_link.h), for KEY MAPPING and the Steam client's layout code */
+ * app or layout, is noted (native/hw_layout_link.h), for KEY MAPPING and the Steam client's layout code. Then the
+ * launchers in a process of their own, which are not in that list (08.01 run-0074: PrinceOfPersia.EXE is one) */
+extern int pw_hw_separate_launcher(int nth,char *path,size_t size) __attribute__((weak));  /* native/pop_loader_spawn.h */
 static void layout_link(const char *exe)
 {
-    char from[HW_INSTALL_KEY_MAX];
-    int written=0;
-    for(int i=program_count-1;i>=0;i--)
-        if(hw_layout_link_note(STEAM_LAYOUT_DIR,exe,program_launch_paths[i],from,sizeof(from),&written)) {
-            if(written) fprintf(stderr,"PWOVERLAY steam layout program=%s uses its launcher's: %s\n",hw_install_base(exe),from);
-            return;
-        }
+    char from[HW_INSTALL_KEY_MAX],separate[512];
+    int written=0,found=0;
+    for(int i=program_count-1;i>=0 && !found;i--)
+        found=hw_layout_link_note(STEAM_LAYOUT_DIR,exe,program_launch_paths[i],from,sizeof(from),&written);
+    for(int n=0;!found && pw_hw_separate_launcher && pw_hw_separate_launcher(n,separate,sizeof(separate));n++)
+        found=hw_layout_link_note(STEAM_LAYOUT_DIR,exe,separate,from,sizeof(from),&written);
+    if(written) fprintf(stderr,"PWOVERLAY steam layout program=%s uses its launcher's: %s\n",hw_install_base(exe),from);
 }
 void pw_hw_overlay_program(const char *exe,int load);
 void pw_hw_overlay_program_identity(const char *exe,int load,char *identity,size_t size);

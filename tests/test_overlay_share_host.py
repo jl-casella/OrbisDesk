@@ -190,6 +190,9 @@ int pw_hw_overlay_exit_title(int ask){return 0;}
 unsigned int pw_wine_vk_presents(void){return 0;}
 static char reloaded[128];
 void pw_hw_pad_profile_reload(const char *exe){snprintf(reloaded,sizeof(reloaded),"%s",exe);}
+/* native/pop_loader_spawn.h's: a launcher running in a process of its own */
+static const char *separate_launcher;
+int pw_hw_separate_launcher(int nth,char *path,size_t size){path[0]=0;if(nth||!separate_launcher)return 0;return snprintf(path,size,"%s",separate_launcher)<(int)size;}
 static void started(const char *path,char *id){hw_install_note(path);pw_hw_overlay_program_path(path);pw_hw_overlay_program_identity(path,1,id,HW_INSTALL_KEY_MAX);}
 const char *pw_hw_app_version(void){return "05.73";}
 const char *pw_hw_app_release(void){return "ALPHA-2";}
@@ -598,6 +601,13 @@ int main(int argc,char **argv){
   f=fopen("steam-layouts/pop.exe.app","w");assert(f);fputs("22330 user\n",f);fclose(f);
   map_open();toast[0]=0;map_steam(0);assert(!strcmp(toast,str(S_T_KM_NO_STEAM)) && !map_key[0][0]);
   pw_hw_overlay_program(game,0);pw_hw_overlay_program(open,0);assert(!program_count);
+  /* the launcher in a process of its own, never in the title's list (08.01 run-0074) */
+  assert(!unlink("steam-layouts/pop.exe.app") && !unlink("steam-layouts/pop.exe.from"));
+  separate_launcher=launcher;started(open,id);started(game,id);started(other,id);
+  text=slurp("steam-layouts/pop.exe.from");assert(text && !strcmp(text,"princeofpersia.exe\n"));
+  assert(stat("steam-layouts/other.exe.from",&st) && stat("steam-layouts/steam-open.exe.from",&st));
+  separate_launcher=NULL;
+  pw_hw_overlay_program(other,0);pw_hw_overlay_program(game,0);pw_hw_overlay_program(open,0);assert(!program_count);
  }
  /* Long install keys remain independent in live state, paths, editor, maps and persisted history. */
  {
