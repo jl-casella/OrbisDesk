@@ -1,0 +1,38 @@
+{
+  "schema": 1,
+  "game": "FTL: Faster Than Light",
+  "exe": "ftlgame.exe",
+  "steam_app_id": 212680,
+  "source": "steam",
+  "bits": "32",
+  "status": "works",
+  "orbisdesk": {
+    "version": "04.79",
+    "release": "BETA-3"
+  },
+  "console": {
+    "model": "ps4-pro",
+    "firmware": "9.00"
+  },
+  "execution_mode": "auto",
+  "steam": {
+    "launch_mode": "api",
+    "launch_exe": "FTLGame.exe"
+  },
+  "overlay": {
+    "fps_limit": "30",
+    "renderer": "default",
+    "controller": "generic",
+    "cursor": "game",
+    "key_mapping": "custom",
+    "frame_gen": false,
+    "stretch": false,
+    "swap_sticks": false,
+    "swap_buttons": false,
+    "right_stick_mouse": false
+  },
+  "comment": "Steam version (app 212680, 32-bit, OpenGL via Zink). The game page says \"no usable launch entry\", so set the EXECUTABLE to FTLGame.exe. FTL polls XInput, which turns pad game mode on and the stick pointer off; FTL ignores the pad itself. It plays with a custom key mapping set in the L3+R3 overlay (tested on the console by the user).",
+  "date": "2026-12-29",
+  "source_issue": 551,
+  "exported": false
+}
