@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "game": "Cookie Clicker",
+  "exe": "cookie clicker.exe",
+  "steam_app_id": 1454400,
+  "source": "steam",
+  "bits": "64",
+  "status": "does-not-start",
+  "orbisdesk": {
+    "version": "04.79",
+    "release": "BETA-3"
+  },
+  "console": {
+    "model": "ps4-pro",
+    "firmware": "9.00"
+  },
+  "execution_mode": "auto",
+  "steam": {
+    "launch_mode": "api"
+  },
+  "overlay": {
+    "fps_limit": "30",
+    "renderer": "default",
+    "controller": "generic",
+    "cursor": "game",
+    "key_mapping": "default",
+    "frame_gen": false,
+    "stretch": false,
+    "swap_sticks": false,
+    "swap_buttons": false,
+    "right_stick_mouse": false
+  },
+  "comment": "Electron (Chromium) app. OrbisDesk starts Cookie Clicker.exe with --in-process-gpu; OrbisDesk itself then closes during startup, before any window, with no error in the run log. The game folder ships its own vulkan-1.dll, vk_swiftshader.dll, libEGL.dll and libGLESv2.dll, which may be the cause (not confirmed).",
+  "date": "2026-12-28",
+  "source_issue": 505,
+  "exported": false
+}
