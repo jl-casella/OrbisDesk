@@ -9,6 +9,7 @@
 #include <sched.h>
 #include <string.h>
 #include "pw_trace.h"
+#include "pw_quiet_mutex.h"
 
 typedef void (*pw_vk_function)(void);
 extern pw_vk_function vk_icdGetInstanceProcAddr( void *instance, const char *name );
@@ -44,7 +45,7 @@ int pw_perf_level;
 int pw_vk_perf_enabled(void) {return pw_perf_on();}
 void pw_perf_thread_report(unsigned wine_tid);
 
-static pthread_mutex_t queue_perf_lock = PTHREAD_MUTEX_INITIALIZER;
+static struct pw_quiet_mutex queue_perf_lock=PW_QUIET_MUTEX_INIT;
 static uint64_t queue_start, queue_sum[2], queue_maximum[2], queue_total[2];
 static unsigned queue_count[2], queue_failed, queue_waits, queue_first;
 
@@ -66,10 +67,10 @@ void pw_vk_perf_flush(const char *reason)
     uint64_t now;
     if (!pw_perf_on()) return;
     now=sceKernelGetProcessTime();
-    pthread_mutex_lock(&queue_perf_lock);
+    pw_quiet_lock(&queue_perf_lock);
     if (!queue_start) queue_start=now;
     queue_perf_report(now,reason);
-    pthread_mutex_unlock(&queue_perf_lock);
+    pw_quiet_unlock(&queue_perf_lock);
 }
 
 static void *perf_monitor(void *unused)
@@ -107,14 +108,14 @@ void pw_vk_empty_submit_event(int cpu, unsigned waits, uint64_t ns, int result)
     if (!pw_perf_on()) return;
     now = sceKernelGetProcessTime();
     cpu = !!cpu;
-    pthread_mutex_lock(&queue_perf_lock);
+    pw_quiet_lock(&queue_perf_lock);
     if (!queue_start) queue_start = now;
     ++queue_count[cpu];++queue_total[cpu];queue_sum[cpu] += ns;
     if (ns > queue_maximum[cpu]) queue_maximum[cpu] = ns;
     queue_waits += waits;queue_failed += result != 0;
     if (!queue_first++) queue_perf_report(now,"first-use");
     else if (now - queue_start >= 5000000) queue_perf_report(now,"submit");
-    pthread_mutex_unlock(&queue_perf_lock);
+    pw_quiet_unlock(&queue_perf_lock);
 }
 
 /* WoW64 calls this on the profiled thread, with host FS active. Cumulative CPU/I/O
@@ -153,7 +154,7 @@ static struct
     int format;
 } frames[PW_VK_SWAPCHAINS];
 static unsigned int next_slot;
-static pthread_mutex_t frames_lock = PTHREAD_MUTEX_INITIALIZER;
+static struct pw_quiet_mutex frames_lock=PW_QUIET_MUTEX_INIT;
 
 /* platform/ps4/pw_wine_sink_ps4.c (W165): the presents per second for its F12 frame counter */
 extern void pw_wine_vk_fps( unsigned int tenths );
@@ -185,7 +186,7 @@ static void presented( const void *swapchain, const void *pixels, uint32_t pitch
     unsigned int i;
 
     pw_present_trace_begin(swapchain,now,pw_perf_on());
-    pthread_mutex_lock( &frames_lock );
+    pw_quiet_lock(&frames_lock);
     pw_present_trace_mark(PW_PRESENT_METADATA);
     present_count++;  /* 04.26 */
     for (i = 0; i < PW_VK_SWAPCHAINS && frames[i].swapchain != swapchain; i++) {}
@@ -213,7 +214,7 @@ static void presented( const void *swapchain, const void *pixels, uint32_t pitch
         second_count = 0;
         second_wait_ns = 0;
     }
-    pthread_mutex_unlock( &frames_lock );
+    pw_quiet_unlock(&frames_lock);
     if (fps_tenths) pw_wine_vk_fps( fps_tenths );
     pw_present_trace_mark(PW_PRESENT_PREPARE);
     pw_exp_frame();
@@ -227,7 +228,7 @@ static int last_frame( const void *swapchain, const void **pixels, unsigned int 
     unsigned int i;
     int found = 0;
 
-    pthread_mutex_lock( &frames_lock );
+    pw_quiet_lock(&frames_lock);
     for (i = 0; i < PW_VK_SWAPCHAINS; i++)
     {
         if (frames[i].swapchain != swapchain) continue;
@@ -239,7 +240,7 @@ static int last_frame( const void *swapchain, const void **pixels, unsigned int 
         found = 1;
         break;
     }
-    pthread_mutex_unlock( &frames_lock );
+    pw_quiet_unlock(&frames_lock);
     return found;
 }
 

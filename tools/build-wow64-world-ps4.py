@@ -48,7 +48,7 @@ def builder_input(report_path,source,object_key=None):
     if sha(ROOT/source)!=report['source_sha256']:raise SystemExit(source+' differs from its builder report')
     return ROOT/source,ROOT/report['object']
 units={}
-for unit in ('process','server','thread','cdrom','socket','loader','registry'):  # W242: registry
+for unit in ('process','server','thread','cdrom','socket','loader','registry','serial'):  # W242: registry; 07.96: serial (async_fileio)
     command=entries[unit]['command'];source=pathlib.Path(command[command.index('-o')+2])
     if sha(source)!=entries[unit]['source_sha256']:raise SystemExit(unit+'.c differs from the proven build input')
     units[unit]=(source,ROOT/'build/wine-boot'/(unit+'.o'))
@@ -60,7 +60,7 @@ units['file']=builder_input('build/directory-ps4/report.json','build/directory-p
 
 # No other unit may read what the header changes (signal_arm, signal_arm64 and signal_i386 are
 # compiled empty for x86_64; the harnesses are not linked).
-uses=re.compile(r'\b(is_wow64|in_wow64_call|is_old_wow64|wow_peb|virtual_alloc_teb)\b')
+uses=re.compile(r'\b(is_wow64|in_wow64_call|is_old_wow64|wow_peb|virtual_alloc_teb|async_fileio|alloc_fileio)\b')
 for unit,entry in entries.items():
     if unit in units or unit in ('harness','loader-harness','signal_arm','signal_arm64','signal_i386'):continue
     command=entry['command'];source=pathlib.Path(command[command.index('-o')+2])
@@ -399,6 +399,14 @@ replace('process','''    case ProcessWineMakeProcessSystem:
         if (size != sizeof(struct pw_wow64_world_request)) return STATUS_INFO_LENGTH_MISMATCH;
         ret = pw_wow64_world_enable( info );
         break;
+    case (PROCESSINFOCLASS)1101:  /* OrbisDesk 06.95: before a launch, the direct memory decommits kept (virtual.c) */
+    {
+        extern void pw_direct_reclaim_all( void );
+        if (handle != NtCurrentProcess()) return STATUS_INVALID_HANDLE;
+        pw_direct_reclaim_all();
+        ret = STATUS_SUCCESS;
+        break;
+    }
 #endif
 
     case ProcessWineMakeProcessSystem:
@@ -1416,6 +1424,25 @@ replace('virtual','''            if (map_file_into_view( view, shared_fd, sec[i]
 #endif
 ''')
 
+# 07.97: a thread ended inside a server call gives back virtual_mutex and fd_cache_mutex (pw_dead_thread_locks.h).
+LOCK_HEAD='''static pthread_mutex_t virtual_mutex;
+'''
+replace('virtual',LOCK_HEAD,LOCK_HEAD+(ROOT/'platform/ps4/pw_dead_thread_locks.h').read_text()+'''
+void pw_release_dead_thread_locks(void)
+{
+    static unsigned int logged;
+    unsigned int memory = pw_unlock_own( &virtual_mutex ), files = pw_unlock_own( &fd_cache_mutex );
+
+    if ((memory || files) && InterlockedIncrement( (LONG *)&logged ) <= 32)
+        fprintf( stderr, "PWEXIT thread %04x ended with locks held: memory=%u files=%u, given back\\n",
+                 (unsigned int)HandleToULong( NtCurrentTeb()->ClientId.UniqueThread ), memory, files );
+}
+''')
+replace('thread','''void abort_thread( int status )
+{''','''extern void pw_release_dead_thread_locks(void);
+void abort_thread( int status )
+{''')
+
 # W255 (W253: Vice City ended with no signal and no CE- code): Wine's own exits leave a line.
 replace('thread','''void abort_process( int status )
 {
@@ -1426,6 +1453,7 @@ replace('thread','''void abort_process( int status )
     _exit( get_unix_exit_code( status ));''')
 replace('thread','''    pthread_sigmask( SIG_BLOCK, &server_block_set, NULL );
     if (InterlockedDecrement( &nb_threads ) <= 0) abort_process( status );''','''    pthread_sigmask( SIG_BLOCK, &server_block_set, NULL );
+    pw_release_dead_thread_locks();  /* 07.97: platform/ps4/pw_dead_thread_locks.h */
     if (InterlockedDecrement( &nb_threads ) <= 0)
     {
         fprintf( stderr, "PWEXIT last thread %04x aborted status=%#x nb_threads=%d\\n",  /* OrbisDesk W255 */
@@ -1445,6 +1473,40 @@ replace('server','''void process_exit_wrapper( int status )
     fprintf( stderr, "PWEXIT process_exit status=%d thread=%04x\\n", status,
              (unsigned int)HandleToULong( NtCurrentTeb()->ClientId.UniqueThread ) );  /* OrbisDesk W255 */
     close( fd_socket );''')
+
+# 07.96 (07.95 run-0032): an overlapped operation outlives its thread when it reports to a completion port, and the
+# server then hands its result to any thread of the process. All guests share one process here, so a closed 32-bit
+# game's pipe result went to explorer's own thread, which wrote it in the 64-bit layout (8 bytes too long) at an address
+# the game no longer had: that thread died and no program opened again (error 87). The operation now remembers its
+# thread and its world; another thread uses the owner's layout, and writes only where the memory is still writable.
+header_replace('''    HANDLE               handle;
+};
+
+struct pe_mapping_info''','''    HANDLE               handle;
+    void                *pw_teb;  /* the thread that started it */
+    BOOL                 pw_wow;  /* its IO_STATUS_BLOCK is the 32-bit one */
+};
+
+struct pe_mapping_info''')
+(include/'unix_private.h').write_text(header)
+replace('file','''        io->callback = callback;
+        io->handle   = handle;
+''','''        io->callback = callback;
+        io->handle   = handle;
+        io->pw_teb   = NtCurrentTeb();
+        io->pw_wow   = in_wow64_call();
+''')
+replace('server','''        struct async_fileio *user = wine_server_get_ptr( call->async_io.user );
+''','''        struct async_fileio *user = wine_server_get_ptr( call->async_io.user );
+        BOOL foreign = user->pw_teb != NtCurrentTeb(), wow = user->pw_wow;  /* the callback may free it */
+''')
+replace('server','''            set_async_iosb( call->async_io.sb, result->async_io.status, info );
+''','''            if (foreign) pw_foreign_iosb( call->async_io.sb, wow, result->async_io.status, info );
+            else set_async_iosb( call->async_io.sb, result->async_io.status, info );
+''')
+APC_HEAD='''static void invoke_system_apc( const union apc_call *call, union apc_result *result, BOOL self )
+{'''
+replace('server',APC_HEAD,(ROOT/'platform/ps4/pw_foreign_iosb.h').read_text()+'\n'+APC_HEAD)
 
 texts['thread']=patch_thread(texts['thread'])
 shutil.copyfile(ROOT/'platform/ps4/pw_thread_quiesce.h',include/'pw_thread_quiesce.h')
@@ -1466,6 +1528,8 @@ for unit,(source,replaced) in sorted(units.items()):
 report={'wine_commit':base['wine_commit'],'header_sha256':sha(include/'unix_private.h'),
         'fd_pressure_sources':{'tools/wine_fd_pressure.py':sha(ROOT/'tools/wine_fd_pressure.py')},
         'quiescence_sources':{name:sha(ROOT/name) for name in ('tools/wine_guest_quiesce.py','platform/ps4/pw_thread_quiesce.h')},
+        'foreign_iosb_sha256':sha(ROOT/'platform/ps4/pw_foreign_iosb.h'),
+        'dead_thread_locks_sha256':sha(ROOT/'platform/ps4/pw_dead_thread_locks.h'),
         'original_header_sha256':sha(HEADER_BASE),'inputs':inputs,'replaces':objects,
         'sources':{unit:sha(work/(unit+'.c')) for unit in units},'builder_sha256':sha(pathlib.Path(__file__))}
 (work/'report.json').write_text(json.dumps(report,indent=2)+'\n');print(json.dumps({'replaces':len(objects)}))

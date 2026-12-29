@@ -437,7 +437,7 @@ def shortcut(target,description,directory):
     head=struct.pack('<I16sII',0x4c,LINK_CLSID,flags,0x20)+bytes(24)+struct.pack('<IiIHHII',0,0,1,0,0,0,0)
     return head+info+lnk_string(description)+lnk_string(directory)+lnk_string(target)+b'\0\0\0\0'
 desktop=work/'prefix/users/orbis/Desktop';desktop.mkdir(parents=True)
-(desktop/'Open Steam Client.lnk').write_bytes(shortcut('C:\\orbis\\steam-open.exe','Open Steam Client','C:\\orbis'))
+(desktop/'Big Picture app.lnk').write_bytes(shortcut('C:\\orbis\\steam-open.exe','Big Picture app','C:\\orbis'))
 
 sources=[*sorted(str(p.relative_to(ROOT)) for p in (ROOT/'native/epic').rglob('*') if p.is_file()),
          *sorted(str(p.relative_to(ROOT)) for p in (ROOT/'native/gog').rglob('*') if p.is_file()),

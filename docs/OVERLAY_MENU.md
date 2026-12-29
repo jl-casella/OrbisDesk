@@ -257,7 +257,7 @@ It asks Explorer's registry worker for the execution mode and DLL overrides, wai
   stretch, controller, Steam layout app, cursor, the swaps, right stick mouse, key mapping and the DLL overrides, then
   where the text file was saved, `C:\orbis\compat\<exe>.txt`.
 
-While a game that Steam Big Picture started is running, Big Picture hands the overlay its program, name and source
+While a game that Big Picture started is running, Big Picture hands the overlay its program, name and source
 (`pw_hw_share_game`), plus a Steam game's app id and launch mode (`pw_hw_share_steam`); it clears them when the game
 ends. They go only into that program's report. Without them the source comes from the folder the program started
 from. The model comes from the launcher's PS4 Pro check (`pw_neo_pro`) and the firmware from

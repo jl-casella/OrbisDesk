@@ -4,11 +4,14 @@
 #include <stdint.h>
 enum pw_exp_flag {
     PW_EXP_SUBMIT_BATCH=1, PW_EXP_COPY_COALESCE=2, PW_EXP_STREAM_UPDATES=4,
-    PW_EXP_UPLOAD_ONION=8, PW_EXP_WAIT_SPIN=16
+    PW_EXP_UPLOAD_ONION=8, PW_EXP_WAIT_SPIN=16,
+    PW_EXP_RASTER_8RB=32,
+    PW_EXP_ALL=63
 };
 enum pw_exp_metric {
     PW_EXP_SUBMIT, PW_EXP_GNM, PW_EXP_QUEUE, PW_EXP_WAIT, PW_EXP_COPY,
-    PW_EXP_REGIONS, PW_EXP_UPDATE, PW_EXP_ALLOC, PW_EXP_ONION, PW_EXP_BARRIER, PW_EXP_METRICS
+    PW_EXP_REGIONS, PW_EXP_UPDATE, PW_EXP_ALLOC, PW_EXP_ONION, PW_EXP_BARRIER,
+    PW_EXP_METRICS
 };
 int pw_exp_enabled(unsigned flag);
 uint64_t pw_exp_clock(void); /* zero, without reading the clock, when diagnostics are off */

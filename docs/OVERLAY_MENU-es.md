@@ -266,7 +266,7 @@ TECLAS. Le pide al worker de registro de Explorer el modo de ejecución y los DL
   intercambios, mouse en el stick derecho, mapeo de teclas y los DLL overrides, y después dónde se guardó el archivo
   de texto, `C:\orbis\compat\<exe>.txt`.
 
-Mientras corre un juego que inició Steam Big Picture, Big Picture le pasa al overlay su programa, su nombre y su origen
+Mientras corre un juego que inició Big Picture, Big Picture le pasa al overlay su programa, su nombre y su origen
 (`pw_hw_share_game`), y el app id y el modo de inicio de un juego de Steam (`pw_hw_share_steam`); los borra cuando el
 juego termina. Van solo al reporte de ese programa. Sin ellos, el origen sale de la carpeta desde la que arrancó el
 programa. El modelo sale del control de PS4 Pro del lanzador (`pw_neo_pro`) y el firmware de

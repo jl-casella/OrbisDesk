@@ -8,7 +8,7 @@ Los archivos del protocolo de Epic vienen de Playden PS5 (`native/epic/playden/`
 
 ## Inicio de sesión y biblioteca
 
-- **Settings › Epic Games account** inicia sesión con el código de dispositivo de Epic. Se muestran un código QR y un código corto. El código se ingresa en epicgames.com/activate desde un teléfono o desde el navegador de la consola. La pantalla avanza cuando Epic confirma. Círculo cancela mientras se muestra el código.
+- **Accounts › Epic Games** inicia sesión con el código de dispositivo de Epic. Se muestran un código QR y un código corto. El código se ingresa en epicgames.com/activate desde un teléfono o desde el navegador de la consola. La pantalla avanza cuando Epic confirma. Círculo cancela mientras se muestra el código.
 - Los juegos de la cuenta aparecen en **Library › Epic Games**, con las portadas de Epic y una etiqueta EPIC. Triángulo en esa vista vuelve a consultar a Epic. No se listan los ítems del marketplace de Unreal, mods, DLC ni complementos.
 - La sesión se guarda: en el siguiente arranque la lista guardada aparece enseguida mientras se consulta de nuevo a Epic. **Sign out** está en la misma fila de Settings. Borra de la consola la sesión guardada y la lista.
 - Almacenamiento: `/data/orbisdesk/epic`. El refresh token se sella con AES-GCM, igual que la sesión de Steam (`epic_session.cpp`, `SealedSave` de `steam_session.cpp`). La lista de juegos es `library.txt` y las portadas están en `art/`.

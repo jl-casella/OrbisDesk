@@ -20,6 +20,7 @@
 #include <orbis/libkernel.h>
 #include <orbis/VideoOut.h>
 #include "pw_present_pixels.h"
+#include "pw_quiet_mutex.h"
 
 /* A build may lower the BMP dumps (each is a synchronous ~2 MB write before the flip)
  * and add process time to the frame markers. The defaults keep the fork evidence. */
@@ -40,7 +41,7 @@ enum {OUT_WIDTH=1280,OUT_HEIGHT=720,OUT_BUFFERS=2,MAX_DUMPS=PW_SINK_MAX_DUMPS};
 #include "pw_trace.h"
 #define DUMP_LIMIT (pw_trace_on()?MAX_DUMPS:0)
 enum {FORMAT_A8R8G8B8_SRGB=(int)0x80000000,TILING_LINEAR=1,USER_MAIN=255,FLIP_VSYNC=1};
-static pthread_mutex_t lock=PTHREAD_MUTEX_INITIALIZER;
+static struct pw_quiet_mutex lock=PW_QUIET_MUTEX_INIT;
 static int handle=-1,failed;
 static uint32_t *buffers[OUT_BUFFERS];
 static unsigned pitch=OUT_WIDTH;
@@ -76,10 +77,10 @@ void *pw_wine_screen_memory(unsigned int width,unsigned int height);
 void *pw_wine_screen_memory(unsigned int width,unsigned int height)
 {
 #ifdef PW_SINK_GPU
-    pthread_mutex_lock(&lock);
+    pw_quiet_lock(&lock);
     if(!gpu_screen && (gpu_screen=pw_sink_gpu_screen(width,height))) {gpu_width=width;gpu_height=height;}
     void *result=(void *)gpu_screen;
-    pthread_mutex_unlock(&lock);
+    pw_quiet_unlock(&lock);
     return result;
 #else
     (void)width;(void)height;
@@ -92,20 +93,20 @@ static unsigned dumps;
  * MangoHud counts only for the program in front (kernelbase's closer, through native/hw_pad.c). Outside
  * PW_SINK_EXTERNAL_INPUT: win32u calls it in every ELF. */
 enum {VK_WINDOWS=4,VK_WINDOW_FRESH_US=2000000};
-static pthread_mutex_t vk_windows_lock=PTHREAD_MUTEX_INITIALIZER;
+static struct pw_quiet_mutex vk_windows_lock=PW_QUIET_MUTEX_INIT;
 static struct {unsigned long long hwnd;uint64_t us;} vk_windows[VK_WINDOWS];
 void pw_wine_vk_window_presented(unsigned long long hwnd);
 void pw_wine_vk_window_presented(unsigned long long hwnd)
 {
     uint64_t now=sceKernelGetProcessTime();
     unsigned i,slot=0;
-    pthread_mutex_lock(&vk_windows_lock);
+    pw_quiet_lock(&vk_windows_lock);
     for(i=0;i<VK_WINDOWS;i++) {
         if(vk_windows[i].hwnd==hwnd) {slot=i;break;}
         if(vk_windows[i].us<vk_windows[slot].us) slot=i;  /* else the oldest, or an empty one */
     }
     vk_windows[slot].hwnd=hwnd;vk_windows[slot].us=now;
-    pthread_mutex_unlock(&vk_windows_lock);
+    pw_quiet_unlock(&vk_windows_lock);
 }
 /* those presented in the last 2 s; returns how many */
 int pw_hw_sink_vk_windows(unsigned long long *out,int max);
@@ -113,10 +114,10 @@ int pw_hw_sink_vk_windows(unsigned long long *out,int max)
 {
     uint64_t now=sceKernelGetProcessTime();
     int n=0;
-    pthread_mutex_lock(&vk_windows_lock);
+    pw_quiet_lock(&vk_windows_lock);
     for(unsigned i=0;i<VK_WINDOWS && n<max;i++)
         if(vk_windows[i].hwnd && now-vk_windows[i].us<VK_WINDOW_FRESH_US) out[n++]=vk_windows[i].hwnd;
-    pthread_mutex_unlock(&vk_windows_lock);
+    pw_quiet_unlock(&vk_windows_lock);
     return n;
 }
 static uint64_t last_dump_hash;
@@ -306,12 +307,12 @@ static void frame_handed(void)
 void pw_hw_sink_stats(unsigned *vk_tenths,int *vk_fresh,unsigned *frames_tenths,unsigned *avg_us,unsigned *max_us,int *frames_fresh);
 void pw_hw_sink_stats(unsigned *vk_tenths,int *vk_fresh,unsigned *frames_tenths,unsigned *avg_us,unsigned *max_us,int *frames_fresh)
 {
-    pthread_mutex_lock(&lock);
+    pw_quiet_lock(&lock);
     uint64_t now=sceKernelGetProcessTime();
     *vk_tenths=vk_fps_tenths;*vk_fresh=vk_fps_us && now-vk_fps_us<2000000;
     *frames_tenths=handed_tenths;*avg_us=handed_avg_us;*max_us=handed_peak_us;
     *frames_fresh=handed_tenths && handed_last_us && now-handed_last_us<2000000;
-    pthread_mutex_unlock(&lock);
+    pw_quiet_unlock(&lock);
 }
 /* Frame generation, stage 1 (docs/FRAME_GENERATION.md): observation only, nothing shown changes.
  * - sources: every Vulkan present (native/wine_vk_runtime.c pw_vk_present_hook) with its process time, per
@@ -333,7 +334,7 @@ struct ft_source {
     uint64_t n,sum_us,sumsq_us,min_us,max_us;        /* intervals in the current window */
     unsigned bucket[FT_BUCKETS];                     /* interval in vblank periods: <0.5,1,2,3,4,5+ */
 };
-static pthread_mutex_t ft_lock=PTHREAD_MUTEX_INITIALIZER;   /* the presenting threads write sources */
+static struct pw_quiet_mutex ft_lock=PW_QUIET_MUTEX_INIT;   /* the presenting threads write sources */
 static struct ft_source ft_sources[FT_SOURCES];
 static uint64_t ft_present_seq;                      /* presents of every swapchain together */
 static volatile unsigned ft_period_us=FT_NOMINAL_PERIOD_US;  /* measured from vblanks when known */
@@ -379,7 +380,7 @@ static int sink_exp_fg(int value) {return value;}
 #include "pw_present_trace.h"
 extern int pw_hw_overlay_fps_limit(void);
 enum {FL_CHAINS=4,FL_REPORT_US=5000000,FL_POLL_US=250,FL_EARLY_US=1500,FL_SLACK_US=4000,FL_TRUST_US=1000000};
-static pthread_mutex_t fl_lock=PTHREAD_MUTEX_INITIALIZER;
+static struct pw_quiet_mutex fl_lock=PW_QUIET_MUTEX_INIT;
 static struct pw_fpsl_auto fl_auto;
 static struct pw_fpsl_chain fl_chains[FL_CHAINS];
 static unsigned fl_period_us=FT_NOMINAL_PERIOD_US;
@@ -431,13 +432,13 @@ static int fl_present(const void *swapchain)
     uint64_t now=sceKernelGetProcessTime(),target_vb=0,target_us=0,start=now;
     struct pw_vblank_status vb;memset(&vb,0,sizeof(vb));
     int vb_ok=!vblank_status(&vb);
-    pthread_mutex_lock(&fl_lock);
+    pw_quiet_lock(&fl_lock);
     if(pw_fpsl_setting(&fl_auto,setting)) {
         fprintf(stderr,"PWFPS limit=%s cap=%d\n",fl_word(setting),fl_auto.cap);
         memset(fl_chains,0,sizeof(fl_chains));
         fl_presents=fl_held=fl_late=fl_held_max_us=fl_switches=0;fl_held_sum_us=0;fl_report_us=0;
     }
-    if(setting==FPSL_OFF) {pthread_mutex_unlock(&fl_lock);return 0;}
+    if(setting==FPSL_OFF) {pw_quiet_unlock(&fl_lock);return 0;}
     fl_check_vblank(now,vb_ok,&vb);
     struct pw_fpsl_chain *c=NULL;
     for(unsigned i=0;i<FL_CHAINS && !c;i++) if(fl_chains[i].swapchain==swapchain) c=&fl_chains[i];
@@ -457,7 +458,7 @@ static int fl_present(const void *swapchain)
     if(trusted && c->release_vblank) target_vb=pw_fpsl_target_vblank(c,cap,vb.count);
     else target_us=pw_fpsl_target_time(c,cap,period,now);
     if(c->release_us && cap && !target_vb && !target_us) ++fl_late;
-    pthread_mutex_unlock(&fl_lock);
+    pw_quiet_unlock(&fl_lock);
 
     if(target_vb) {
         uint64_t deadline=now+(target_vb-vb.count)*period+FL_SLACK_US;
@@ -473,7 +474,7 @@ static int fl_present(const void *swapchain)
     } else if(target_us) sceKernelUsleep((unsigned)(target_us-now));
     uint64_t release=target_vb || target_us?sceKernelGetProcessTime():now;
 
-    pthread_mutex_lock(&fl_lock);
+    pw_quiet_lock(&fl_lock);
     if(c->swapchain==swapchain) {
         uint64_t release_vblank=vb_ok && fl_vblank_trusted?vb.count:0;
         if(release_vblank && c->release_vblank && release_vblank>c->release_vblank && release_vblank-c->release_vblank<8)
@@ -486,7 +487,7 @@ static int fl_present(const void *swapchain)
         ++fl_held;fl_held_sum_us+=held;if(held>fl_held_max_us) fl_held_max_us=held;
     }
     fl_report(release);
-    pthread_mutex_unlock(&fl_lock);
+    pw_quiet_unlock(&fl_lock);
     return span;
 }
 /* 04.27 (docs/SHADER_CACHE.md): frame time against shader and pipeline compiles. RADV
@@ -504,7 +505,7 @@ static int fl_present(const void *swapchain)
 enum {PF_REPORT_US=5000000,PF_SLOW_US=50000,PF_SLOW_LINES=8,PF_HITCH_MIN_US=40000,PF_HITCH_COMPILE_NS=10000000};
 enum {PF_GFX,PF_LIB,PF_COMPUTE,PF_SHADER,PF_KINDS};
 static const char *const pf_kind_words[PF_KINDS]={"gfx","lib","compute","shader"};
-static pthread_mutex_t pf_lock=PTHREAD_MUTEX_INITIALIZER;
+static struct pw_quiet_mutex pf_lock=PW_QUIET_MUTEX_INIT;
 static uint64_t pf_window_us,pf_last_us,pf_since_ns,pf_prev_avg_us;
 static uint64_t pf_frame_sum_us,pf_frame_max_us,pf_worst_frame_ns,pf_kind_ns[PF_KINDS],pf_miss_ns;
 static unsigned pf_frames,pf_over_50ms,pf_over_100ms,pf_hitches,pf_hitch_compiles;
@@ -527,7 +528,7 @@ void pw_vk_pipeline_note(unsigned kind,uint64_t ns,unsigned flags)
     int slow=0;uint64_t end_us=0;
     if(!pw_perf_on()) return;  /* bounded performance diagnostics or ordinary traces */
     if(kind>=PF_KINDS) kind=PF_GFX;
-    pthread_mutex_lock(&pf_lock);
+    pw_quiet_lock(&pf_lock);
     ++pf_kind_count[kind];pf_kind_ns[kind]+=ns;pf_since_ns+=ns;
     if(flags&1) ++pf_hits; else {++pf_misses;pf_miss_ns+=ns;}
     if(flags&2) ++pf_disk;
@@ -539,7 +540,7 @@ void pw_vk_pipeline_note(unsigned kind,uint64_t ns,unsigned flags)
         }
         if(pf_slow_lines<PF_SLOW_LINES){++pf_slow_lines;slow=1;}
     }
-    pthread_mutex_unlock(&pf_lock);
+    pw_quiet_unlock(&pf_lock);
     if(slow) fprintf(stderr,"PWPERF slow_compile kind=%s us=%u cached=%u disk=%u end_us=%llu native_tid=%d\n",pf_kind_words[kind],us,flags&1,
                      (flags>>1)&1,(unsigned long long)end_us,pthread_getthreadid_np());
 }
@@ -605,7 +606,7 @@ static void pf_present(void)
     if(!pw_perf_on()) return;  /* bounded performance diagnostics or ordinary traces */
     uint64_t now=sceKernelGetProcessTime();
     char line[896],slow_line[256];line[0]=0;slow_line[0]=0;
-    pthread_mutex_lock(&pf_lock);
+    pw_quiet_lock(&pf_lock);
     if(!pf_window_us) pf_start(now);
     else if(pf_last_us && now>pf_last_us) {
         uint64_t frame=now-pf_last_us;
@@ -631,7 +632,7 @@ static void pf_present(void)
     }
     pf_last_us=now;pf_since_ns=0;
     if(now-pf_window_us>=PF_REPORT_US) {pf_report(now,line,sizeof(line));pf_start(now);}
-    pthread_mutex_unlock(&pf_lock);
+    pw_quiet_unlock(&pf_lock);
     if(line[0]) fputs(line,stderr);
     if(slow_line[0])fputs(slow_line,stderr);
 }
@@ -676,7 +677,7 @@ extern int pw_sink_gpu_fg_pick(const void *pixels,unsigned width,unsigned height
 extern int pw_hw_overlay_framegen(void);
 extern int pw_hw_overlay_hud_rect(unsigned width,unsigned height,int *rect);
 /* stage 4: the latest present of a capped swapchain, as the hook saw it, for the presenter (fgd_lock) */
-static pthread_mutex_t fgd_lock=PTHREAD_MUTEX_INITIALIZER;
+static struct pw_quiet_mutex fgd_lock=PW_QUIET_MUTEX_INIT;
 static struct {const void *swapchain,*pixels;unsigned width,height;int span;uint64_t seq;} fgd_note;
 static struct pw_fgd fgd;                            /* the presenter's decisions (sink lock) */
 static uint64_t fgd_seen_seq,fgd_report_us;          /* sink lock */
@@ -717,9 +718,9 @@ void pw_wine_framegen_normalized(const void *swapchain,const void *source,const 
     /* Called under the driver's screen lock, after conversion and before the
      * layer is published. Capture finishes copying before this buffer is reused.
      * The scheduler must follow that same layer pointer, not the packed source. */
-    pthread_mutex_lock(&fgd_lock);
+    pw_quiet_lock(&fgd_lock);
     int current=fgd_note.swapchain==swapchain && fgd_note.pixels==source && fgd_note.width==width && fgd_note.height==height;
-    pthread_mutex_unlock(&fgd_lock);
+    pw_quiet_unlock(&fgd_lock);
     if((!current && fg_mode!=FG_SHADOW) || !bgra || !width || width>UINT_MAX/4 || !height) return;
     if(fg_mode>=FG_SHADOW) {
         static unsigned logged;
@@ -731,15 +732,15 @@ void pw_wine_framegen_normalized(const void *swapchain,const void *source,const 
         }
         fg_capture_frame(swapchain,bgra,width*4,width,height,0);
     }
-    pthread_mutex_lock(&fgd_lock);
+    pw_quiet_lock(&fgd_lock);
     if(fgd_note.swapchain==swapchain && fgd_note.pixels==source && fgd_note.width==width && fgd_note.height==height) fgd_note.pixels=bgra;
-    pthread_mutex_unlock(&fgd_lock);
+    pw_quiet_unlock(&fgd_lock);
 }
 /* pw_vk_present_hook: the presenting thread, before its present returns */
 static void ft_present(const void *swapchain,const void *pixels,unsigned pitch,unsigned width,unsigned height,int format,
                        uint64_t us)
 {
-    pthread_mutex_lock(&ft_lock);
+    pw_quiet_lock(&ft_lock);
     struct ft_source *s=NULL;
     for(unsigned i=0;i<FT_SOURCES && !s;i++) if(ft_sources[i].swapchain==swapchain) s=&ft_sources[i];
     if(!s) {s=&ft_sources[0];for(unsigned i=1;i<FT_SOURCES;i++) if(ft_sources[i].last_us<s->last_us) s=&ft_sources[i];}
@@ -757,7 +758,7 @@ static void ft_present(const void *swapchain,const void *pixels,unsigned pitch,u
         ++s->bucket[b<FT_BUCKETS?b:FT_BUCKETS-1];
     }
     s->last_us=us;++s->presents;__atomic_add_fetch(&ft_present_seq,1,__ATOMIC_RELAXED);
-    pthread_mutex_unlock(&ft_lock);
+    pw_quiet_unlock(&ft_lock);
     if(pw_present_bpp(format)==4) fg_capture_frame(swapchain,pixels,pitch,width,height,pw_present_rgba(format));
     else if(pw_present_bpp(format)!=2) fg_restart_wanted=1;
 }
@@ -781,7 +782,7 @@ static void ft_report(uint64_t now,const struct pw_vblank_status *vb,int vb_ok)
             ft_latency_n?(unsigned)(ft_latency_sum_us/ft_latency_n):0,ft_latency_max_us,ft_pending_max,ft_status_failed,
             __atomic_exchange_n(&ft_generated,0,__ATOMIC_RELAXED),__atomic_exchange_n(&ft_generated_failed,0,__ATOMIC_RELAXED),
             __atomic_exchange_n(&ft_generated_shown,0,__ATOMIC_RELAXED),fg_mode);
-    pthread_mutex_lock(&ft_lock);
+    pw_quiet_lock(&ft_lock);
     for(unsigned i=0;i<FT_SOURCES;i++) {
         struct ft_source *s=&ft_sources[i];
         if(!s->swapchain || now-s->last_us>=FT_FRESH_US || !s->n) {memset(s->bucket,0,sizeof(s->bucket));s->n=0;continue;}
@@ -793,7 +794,7 @@ static void ft_report(uint64_t now,const struct pw_vblank_status *vb,int vb_ok)
                 s->bucket[3],s->bucket[4],s->bucket[5]);
         s->n=s->sum_us=s->sumsq_us=s->min_us=s->max_us=0;memset(s->bucket,0,sizeof(s->bucket));
     }
-    pthread_mutex_unlock(&ft_lock);
+    pw_quiet_unlock(&ft_lock);
     ft_submitted=ft_done=ft_new_shown=ft_latency_n=ft_latency_max_us=ft_pending_max=ft_status_failed=0;
     ft_latency_sum_us=0;ft_window_us=now;
     if(vb_ok) {ft_vb_count0=vb->count;ft_vb_us0=vb->process_time;}
@@ -856,9 +857,9 @@ static void sink_present_hook(const void *swapchain,const void *pixels,unsigned 
     int span=fl_present(swapchain);
     pw_present_trace_mark(PW_PRESENT_TAIL);
     if(mode==FG_DISPLAY) {
-        pthread_mutex_lock(&fgd_lock);
+        pw_quiet_lock(&fgd_lock);
         fgd_note.swapchain=swapchain;fgd_note.pixels=pixels;fgd_note.width=width;fgd_note.height=height;fgd_note.span=span;++fgd_note.seq;
-        pthread_mutex_unlock(&fgd_lock);
+        pw_quiet_unlock(&fgd_lock);
     }
 }
 static void ft_start(void)
@@ -880,25 +881,25 @@ int pw_hw_framegen_prewarm(void)
     extern int pw_hw_overlay_framegen_saved(void);
     extern int pw_sink_gpu_fg_prepare(void);
     int saved=pw_hw_overlay_framegen_saved(),result=0;
-    pthread_mutex_lock(&lock);
+    pw_quiet_lock(&lock);
     ft_start();
     if(gpu && (fg_file_mode>=FG_SHADOW || (fg_file_mode<0 && saved))) {
         char perf_line[640]={0};
         int perf=pw_perf_on();
-        if(perf) {pthread_mutex_lock(&pf_lock);pf_start(sceKernelGetProcessTime());pthread_mutex_unlock(&pf_lock);}
+        if(perf) {pw_quiet_lock(&pf_lock);pf_start(sceKernelGetProcessTime());pw_quiet_unlock(&pf_lock);}
         result=pw_sink_gpu_fg_prepare();
         /* Startup compilation is reported separately, before any guest frame.
          * Do not charge it to the first gameplay interval. */
         if(perf) {
-            pthread_mutex_lock(&pf_lock);
+            pw_quiet_lock(&pf_lock);
             pf_report(sceKernelGetProcessTime(),perf_line,sizeof(perf_line));
             pf_window_us=pf_last_us=pf_since_ns=0;
-            pthread_mutex_unlock(&pf_lock);
+            pw_quiet_unlock(&pf_lock);
             fprintf(stderr,"PWFG startup_performance result=%d\n",result);
             if(perf_line[0]) fputs(perf_line,stderr);
         }
     }
-    pthread_mutex_unlock(&lock);
+    pw_quiet_unlock(&lock);
     return result;
 #else
     return 0;
@@ -953,7 +954,7 @@ static void fgd_report(uint64_t now)
  * or as the second flip of a pair), and each generated frame whose flip VideoOut reported done. Nothing is estimated:
  * a second without a generated frame on screen publishes 0 generated, and MangoHud then shows its own value. */
 enum {FGR_WINDOW_US=1000000,FGR_FRESH_US=2500000};
-static pthread_mutex_t fgr_lock=PTHREAD_MUTEX_INITIALIZER;
+static struct pw_quiet_mutex fgr_lock=PW_QUIET_MUTEX_INIT;
 static struct {unsigned width,height,shown_tenths,real_tenths,generated_tenths;uint64_t us;} fgr_published;  /* fgr_lock */
 static unsigned fgr_real,fgr_generated,fgr_width,fgr_height;  /* sink lock: in the current second */
 static uint64_t fgr_start_us;                                  /* sink lock */
@@ -961,7 +962,7 @@ static uint64_t fgr_start_us;                                  /* sink lock */
 static void fgr_forget(void)
 {
     fgr_start_us=0;fgr_real=fgr_generated=0;
-    pthread_mutex_lock(&fgr_lock);memset(&fgr_published,0,sizeof(fgr_published));pthread_mutex_unlock(&fgr_lock);
+    pw_quiet_lock(&fgr_lock);memset(&fgr_published,0,sizeof(fgr_published));pw_quiet_unlock(&fgr_lock);
 }
 /* sink lock: a new real frame of the followed image (fgd_begin) */
 static void fgr_tick(uint64_t now,unsigned width,unsigned height)
@@ -975,10 +976,10 @@ static void fgr_tick(uint64_t now,unsigned width,unsigned height)
     /* the frame that ends the second starts the next one */
     unsigned real=(unsigned)(((uint64_t)(fgr_real-1)*10000000+span/2)/span);
     unsigned generated=(unsigned)(((uint64_t)fgr_generated*10000000+span/2)/span);
-    pthread_mutex_lock(&fgr_lock);
+    pw_quiet_lock(&fgr_lock);
     fgr_published.width=width;fgr_published.height=height;fgr_published.real_tenths=real;
     fgr_published.generated_tenths=generated;fgr_published.shown_tenths=real+generated;fgr_published.us=now;
-    pthread_mutex_unlock(&fgr_lock);
+    pw_quiet_unlock(&fgr_lock);
     int shown=generated>0;
     if(pw_perf_on()) fprintf(stderr,"PWFG shown_rate %s %ux%u shown_x10=%u real_x10=%u generated_x10=%u window_us=%llu\n",
                 shown?"on":"off",width,height,real+generated,real,generated,(unsigned long long)span);
@@ -992,13 +993,13 @@ int pw_hw_sink_fg_rate(unsigned *width,unsigned *height,unsigned *shown_tenths,u
                        unsigned *generated_tenths,uint64_t *sample_us)
 {
     uint64_t now=sceKernelGetProcessTime();
-    pthread_mutex_lock(&fgr_lock);
+    pw_quiet_lock(&fgr_lock);
     int fresh=fgr_published.us && now-fgr_published.us<FGR_FRESH_US && fgr_published.generated_tenths>0;
     if(fresh) {
         *width=fgr_published.width;*height=fgr_published.height;*shown_tenths=fgr_published.shown_tenths;
         *real_tenths=fgr_published.real_tenths;*generated_tenths=fgr_published.generated_tenths;*sample_us=fgr_published.us;
     }
-    pthread_mutex_unlock(&fgr_lock);
+    pw_quiet_unlock(&fgr_lock);
     return fresh;
 }
 /* sink lock, before show(): 1 when the frame to show is a new frame of the followed image that shows as a pair,
@@ -1007,14 +1008,14 @@ static int fgd_begin(void)
 {
     if(fgd_reset_wanted) {
         fgd_reset_wanted=0;pw_fgd_reset(&fgd);fgd_pairs=fgd_alone=0;fgd_report_us=0;
-        pthread_mutex_lock(&fgd_lock);fgd_seen_seq=fgd_note.seq;pthread_mutex_unlock(&fgd_lock);
+        pw_quiet_lock(&fgd_lock);fgd_seen_seq=fgd_note.seq;pw_quiet_unlock(&fgd_lock);
         fgr_forget();
     }
     if(fg_mode!=FG_DISPLAY || !layered || !gpu || layers_stale) return 0;
-    pthread_mutex_lock(&fgd_lock);
+    pw_quiet_lock(&fgd_lock);
     const void *pixels=fgd_note.pixels;unsigned width=fgd_note.width,height=fgd_note.height;int span=fgd_note.span;
     uint64_t seq=fgd_note.seq;
-    pthread_mutex_unlock(&fgd_lock);
+    pw_quiet_unlock(&fgd_lock);
     if(seq==fgd_seen_seq) return 0;          /* the pointer moved, the desktop changed: no new game frame */
     int in_stack=0;
     for(unsigned i=0;i<layer_count && !in_stack;i++) in_stack=(layers[i].flags&1) && layers[i].pixels==pixels;
@@ -1179,10 +1180,10 @@ static pthread_cond_t wake=PTHREAD_COND_INITIALIZER;
 static int pending,presenter_started;
 static void *presenter(void *unused)
 {
-    (void)unused;
+    (void)unused;  /* a native thread: Wine never ends or suspends it, and the wait below needs the mutex itself */
     for(;;) {
-        pthread_mutex_lock(&lock);
-        while(!pending) pthread_cond_wait(&wake,&lock);
+        pthread_mutex_lock(&lock.mutex);
+        while(!pending) pthread_cond_wait(&wake,&lock.mutex);
         pending=0;
 #ifdef PW_FG_DISPLAY
         /* stage 4: a pair, the generated frame now and the real one on the next vblank (fgd_begin) */
@@ -1192,9 +1193,9 @@ static void *presenter(void *unused)
             uint64_t generated_flip=flips,real_flip=0;
             fgd_variant=0;
             __atomic_add_fetch(&ft_generated_shown,1,__ATOMIC_RELAXED);
-            pthread_mutex_unlock(&lock);
+            pthread_mutex_unlock(&lock.mutex);
             int shown=fgd_wait_flip(generated_flip);
-            pthread_mutex_lock(&lock);
+            pthread_mutex_lock(&lock.mutex);
             if(shown) ++fgr_generated;   /* 04.20: on screen, for MangoHud's FPS row */
             if(shown && layered && !layers_stale) {
                 fgd_variant=2;
@@ -1202,7 +1203,7 @@ static void *presenter(void *unused)
                 fgd_variant=0;
             }
             if(!real_flip) pending=1;    /* the real frame must not stay behind the generated one: show as handed */
-            pthread_mutex_unlock(&lock);
+            pthread_mutex_unlock(&lock.mutex);
             /* the next draw goes to the other buffer: it must be off screen, so this flip has to be done first */
             if(real_flip) fgd_wait_flip(real_flip);
             continue;
@@ -1211,7 +1212,7 @@ static void *presenter(void *unused)
 #else
         show();
 #endif
-        pthread_mutex_unlock(&lock);
+        pthread_mutex_unlock(&lock.mutex);
         usleep(16000);
     }
     return NULL;
@@ -1232,7 +1233,7 @@ int pw_wine_present(const void *pixels,unsigned int width,unsigned int height,un
 {
     const uint8_t *bgra=pixels;
     if(!bgra || !width || !height || stride<width*4) return -1;
-    pthread_mutex_lock(&lock);
+    pw_quiet_lock(&lock);
     ++frames;
     /* hashing reads every byte: only for frames that are logged or may be dumped */
     int logged=frames<=8 || (!(frames%64) && pw_trace_on());
@@ -1259,7 +1260,7 @@ int pw_wine_present(const void *pixels,unsigned int width,unsigned int height,un
 #else
     int rc=show();
 #endif
-    pthread_mutex_unlock(&lock);
+    pw_quiet_unlock(&lock);
     return rc?-1:0;
 }
 /* W144: ps5drv's windows stacked by the GPU. pw_wine_layers says whether the GPU draws;
@@ -1268,9 +1269,9 @@ int pw_wine_present(const void *pixels,unsigned int width,unsigned int height,un
 int pw_wine_layers(void)
 {
 #ifdef PW_SINK_GPU
-    pthread_mutex_lock(&lock);
+    pw_quiet_lock(&lock);
     int on=gpu;
-    pthread_mutex_unlock(&lock);
+    pw_quiet_unlock(&lock);
     return on;
 #else
     return 0;
@@ -1321,9 +1322,9 @@ int pw_wine_pointer_area(unsigned int width,unsigned int height)
 int pw_wine_layer_images(void)
 {
 #ifdef PW_SINK_GPU
-    pthread_mutex_lock(&lock);
+    pw_quiet_lock(&lock);
     int on=gpu && pw_sink_gpu_images();
-    pthread_mutex_unlock(&lock);
+    pw_quiet_unlock(&lock);
     return on;
 #else
     return 0;
@@ -1332,9 +1333,9 @@ int pw_wine_layer_images(void)
 void *pw_wine_layer_alloc(size_t bytes)
 {
 #ifdef PW_SINK_GPU
-    pthread_mutex_lock(&lock);
+    pw_quiet_lock(&lock);
     void *pixels=gpu?pw_sink_gpu_alloc(bytes):NULL;
-    pthread_mutex_unlock(&lock);
+    pw_quiet_unlock(&lock);
     return pixels;
 #else
     (void)bytes;return NULL;
@@ -1344,13 +1345,13 @@ void *pw_wine_layer_alloc(size_t bytes)
 int pw_wine_layer_free(void *pixels)
 {
 #ifdef PW_SINK_GPU
-    pthread_mutex_lock(&lock);
+    pw_quiet_lock(&lock);
     /* the last frame is shown again when the pointer moves: it must not read freed memory.
      * W145: it is not drawn until ps5drv presents the new stack, which follows the free;
      * dropping the layer showed a frame without the window (a flicker on every resize). */
     for(unsigned i=0;i<layer_count;++i) if(layers[i].pixels==pixels) layers_stale=1;
     int owned=pw_sink_gpu_free(pixels);
-    pthread_mutex_unlock(&lock);
+    pw_quiet_unlock(&lock);
     return owned;
 #else
     (void)pixels;return 0;
@@ -1360,8 +1361,8 @@ int pw_wine_present_layers(const struct pw_wine_layer *stack,unsigned int count,
 {
 #ifdef PW_SINK_GPU
     if(!width || !height || count>MAX_LAYERS) return -1;
-    pthread_mutex_lock(&lock);
-    if(!gpu || handle<0) {pthread_mutex_unlock(&lock);return -1;}
+    pw_quiet_lock(&lock);
+    if(!gpu || handle<0) {pw_quiet_unlock(&lock);return -1;}
     ++frames;
     /* the output buffer is dumped only for logged frames (a BMP write costs ~100 ms) */
     if(frames<=8 || (!(frames%64) && pw_trace_on())) {
@@ -1385,7 +1386,7 @@ int pw_wine_present_layers(const struct pw_wine_layer *stack,unsigned int count,
 #else
     int rc=show();
 #endif
-    pthread_mutex_unlock(&lock);
+    pw_quiet_unlock(&lock);
     return rc?-1:0;
 #else
     (void)stack;(void)count;(void)width;(void)height;return -1;
@@ -1404,9 +1405,9 @@ int pw_hw_fps_toggle(void)
     static int title=-1;
     if(title<0) title=getenv("WINE_PS5_FIT")!=NULL;
     if(!title) return 0;
-    pthread_mutex_lock(&lock);
+    pw_quiet_lock(&lock);
     uint64_t now=sceKernelGetProcessTime();
-    if(!vk_fps_us || now-vk_fps_us>=2000000) {pthread_mutex_unlock(&lock);return 0;}
+    if(!vk_fps_us || now-vk_fps_us>=2000000) {pw_quiet_unlock(&lock);return 0;}
     fps_overlay=!fps_overlay;
     fprintf(stderr,"PWSINK fps_overlay=%d\n",fps_overlay);
 #ifdef PW_SINK_ASYNC
@@ -1414,7 +1415,7 @@ int pw_hw_fps_toggle(void)
 #else
     if(last.bgra || layered) show();
 #endif
-    pthread_mutex_unlock(&lock);
+    pw_quiet_unlock(&lock);
     return 1;
 }
 /* W165: a Vulkan program's presents per second (native/wine_vk_runtime.c), once a second; the
@@ -1422,23 +1423,23 @@ int pw_hw_fps_toggle(void)
 void pw_wine_vk_fps(unsigned tenths);
 void pw_wine_vk_fps(unsigned tenths)
 {
-    pthread_mutex_lock(&lock);
+    pw_quiet_lock(&lock);
     vk_fps_tenths=tenths;vk_fps_us=sceKernelGetProcessTime();
 #ifdef PW_SINK_ASYNC
     if(fps_overlay && (last.bgra || layered) && handle>=0) request_show();
 #endif
-    pthread_mutex_unlock(&lock);
+    pw_quiet_unlock(&lock);
 }
 #endif
 void pw_hw_cursor_moved(void)
 {
-    pthread_mutex_lock(&lock);
+    pw_quiet_lock(&lock);
 #ifdef PW_SINK_ASYNC
     if((last.bgra || layered) && handle>=0) request_show();
 #else
     if(last.bgra || layered) show();
 #endif
-    pthread_mutex_unlock(&lock);
+    pw_quiet_unlock(&lock);
 }
 #else
 struct PwWineInput;

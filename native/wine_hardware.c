@@ -25,6 +25,7 @@
 #include <orbis/Pad.h>
 #include <time.h>
 #include "hw_text.h"
+#include "hw_dmem_budget.h"
 #include "pw_brand.h"
 #include "pw_wine_fs.h"
 #include "pw_wine_platform.h"
@@ -202,6 +203,22 @@ static void *usb_watch(void *unused)
     }
     return NULL;
 }
+/* native/hw_dmem_budget.h: with the "Extra 700 MB of RAM patch" on, the kernel's game memory limit is raised at each
+ * jailbreak (Root mode only), while the process is still uid 0. pw_minipool_raised lets the memory figures count the
+ * pool (platform/ps4/pw_wine_memory.c). */
+extern int sysctl(const int *,unsigned int,void *,size_t *,const void *,size_t);
+extern volatile int pw_minipool_raised;
+static int budget_errno(void) {return errno;}
+static void raise_dmem_budget(void)
+{
+    static const struct hw_dmem_ops ops={sysctl,budget_errno};
+    struct stat st;char outcome[128],message[224];
+    if(stat("/data/orbisdesk/minipool.on",&st)) return;
+    pw_minipool_raised=hw_dmem_budget_raise(&ops,sceKernelIsAuthenticNeo(),(uint64_t)sceKernelGetDirectMemorySize(),
+                                            outcome,sizeof(outcome));
+    int n=snprintf(message,sizeof(message),HW_BUILD " PWDMEM budget who=jailbreak %s\n",outcome);
+    if(n>0&&n<(int)sizeof(message)) jailbreak_line(message,n);
+}
 static void pw_hw_unjailbreak(const char *who);
 static void pw_hw_jailbreak(void)
 {
@@ -219,6 +236,7 @@ static void pw_hw_jailbreak(void)
                    rc,error,getuid(),usb,usb_errno);
     jailbreak_line(message,n);
     if(!jailbroken) return;
+    raise_dmem_budget();  /* here the process is still uid 0 */
     /* W228 (W227: "wineserver: lstat .../.wineserver/server-...: Permission denied"): GoldHEN's uid 0
      * does not override file permissions on the console, and Wine's own directories are 0700 of the
      * app's user. Back to that user (the backup's uid); the root directory and prison stay. */
@@ -439,9 +457,9 @@ const char *pw_hw_reset_mode(int root)
              root?"ROOT":"NORMAL");
     return reply;
 }
-/* Steam Big Picture (docs/STEAM_BIG_PICTURE.md): which Explorer a start runs. HW_STARTUP's mode= (the Steam
- * client's Settings; desktop when missing), or once HW_NEXT_MODE (the client's Exit to desktop, Start's "Steam
- * Big Picture"). Big Picture is Explorer with a desktop not named "shell" (no taskbar, Start or icons) and the
+/* Big Picture (docs/STEAM_BIG_PICTURE.md): which Explorer a start runs. HW_STARTUP's mode= (the Steam
+ * client's Settings; desktop when missing), or once HW_NEXT_MODE (the client's Exit to desktop, Start's "Switch
+ * to Big Picture"). Big Picture is Explorer with a desktop not named "shell" (no taskbar, Start or icons) and the
  * Steam client opened on the first frame (native/steam/steam_ui.c). Such a start leaves HW_BIGPICTURE_FAILED
  * until the client's first frame is drawn (pw_hw_bigpicture_ready): still there at the next start, that start
  * is the desktop's. A relaunch keeps the mode chosen at start (ROOT/NORMAL) as for every relaunch. */
@@ -450,7 +468,7 @@ const char *pw_hw_reset_mode(int root)
 #define HW_BIGPICTURE_FAILED "/data/orbisdesk/bigpicture-failed"
 static int bigpicture_boot;
 /* A Big Picture start chosen by startup.ini (OrbisDesk opened from the PS4), not by HW_NEXT_MODE (Start's
- * "Steam Big Picture"): with no saved session the client does not ask for a sign-in, the desktop comes back.
+ * "Switch to Big Picture"); it opens the same with or without accounts.
  * pw_hw_bigpicture_boot says so with 2 (1: any other Big Picture start), so the client's ELF needs no new
  * symbol from the title. */
 static int bigpicture_startup;
@@ -489,7 +507,7 @@ static int startup_bigpicture(void)
     note(HW_BUILD " PWBIGPICTURE mode=%s source=%s\n",want?"bigpicture":"desktop",source);
     return want;
 }
-/* The Steam client's Exit to desktop and Start's "Steam Big Picture" (native/hw_pad.c "<bigpicture>"): the
+/* The Steam client's Exit to desktop and Start's "Switch to Big Picture" (native/hw_pad.c "<bigpicture>"): the
  * title relaunches into `mode` ("desktop" or "bigpicture") once. Returns only when that failed. */
 const char *pw_hw_restart_mode(const char *mode);
 const char *pw_hw_restart_mode(const char *mode)
@@ -1784,7 +1802,7 @@ int main(void)
      * with controller input (native/hw_pad.c); explorer runs until the app closes. */
     enum {MAX_LAUNCH_ARGS=16};  /* W265 (W263: PoP, Worms 3D): was 6, as the switch's */
     static char exe_arg[300],wine_args[MAX_LAUNCH_ARGS][300];
-    char *args[37+MAX_LAUNCH_ARGS+MAX_SWITCH_ENV+HW_GPU_ENV_MAX]={"wine-" HW_BUILD,"--prepared-prefix",exe_arg,"--env=WINE_PS5_DESKTOP=1280x720"};
+    char *args[39+MAX_LAUNCH_ARGS+MAX_SWITCH_ENV+HW_GPU_ENV_MAX]={"wine-" HW_BUILD,"--prepared-prefix",exe_arg,"--env=WINE_PS5_DESKTOP=1280x720"};
     int argc=4;
     snprintf(exe_arg,sizeof(exe_arg),"--wine-exe=" HW_EXE);
     /* W043: a program started from the desktop (HW_NEXT) comes first, once */
@@ -1877,20 +1895,21 @@ int main(void)
      * (kernelbase/ntdll of tools/build-guest-hw.py) instead of relaunching the title */
     static char guests[]="--env=WINE_PS4_GUESTS=1";
     args[argc++]=guests;
-    /* off unless /data/orbisdesk/wow64-fast-crossings.txt holds "1\n" (docs/INPROC_SYNC.md) */
+    /* 32-bit programs' clock and yields without a system call: on, unless /data/orbisdesk/wow64-fast-crossings.txt
+     * is there and does not start with 1 (docs/INPROC_SYNC.md) */
     static char fast_qpc[64]="--env=PW_WOW64_FAST_QPC_HZ=0";
+    char fast_qpc_value='1';
     int qpc_fd=sceKernelOpen("/data/orbisdesk/wow64-fast-crossings.txt",O_RDONLY,0);
     if(qpc_fd>=0) {
-        char value[3];
-        ssize_t n=sceKernelRead(qpc_fd,value,sizeof(value));
+        if(sceKernelRead(qpc_fd,&fast_qpc_value,1)!=1) fast_qpc_value='0';
         sceKernelClose(qpc_fd);
-        if(n==2 && value[0]=='1' && value[1]=='\n') {
-            extern uint64_t sceKernelGetTscFrequency(void);
-            snprintf(fast_qpc,sizeof(fast_qpc),"--env=PW_WOW64_FAST_QPC_HZ=%llu",
-                     (unsigned long long)sceKernelGetTscFrequency());
-            note(HW_BUILD " PWWOW %s\n",fast_qpc+6);
-        }
     }
+    if(fast_qpc_value=='1') {
+        extern uint64_t sceKernelGetTscFrequency(void);
+        snprintf(fast_qpc,sizeof(fast_qpc),"--env=PW_WOW64_FAST_QPC_HZ=%llu",
+                 (unsigned long long)sceKernelGetTscFrequency());
+    }
+    note(HW_BUILD " PWWOW %s\n",fast_qpc+6);
     args[argc++]=fast_qpc;
     /* W078: Mesa's WGL/Zink (opengl32.dll) reports on Windows through stderr and
      * OutputDebugString (util/log ignores MESA_LOG_FILE there, W077); Wine logs the latter
@@ -2121,6 +2140,8 @@ int main(void)
         snprintf(cs_args[i],sizeof(cs_args[i]),"--env=%s=%u",cs_env[i],i==3?cs_experiments.trace:!!(cs_experiments.flags&(1u<<i)));
         args[argc++]=cs_args[i];
     }
+    static char batch_run_arg[32];snprintf(batch_run_arg,sizeof(batch_run_arg),"--env=PW_VK_BATCH_RUN=%d",experiments.active&&experiments.vk_batch_run);args[argc++]=batch_run_arg;
+    static char batch_stage_arg[32];snprintf(batch_stage_arg,sizeof(batch_stage_arg),"--env=PW_VK_BATCH_STAGE=%d",experiments.active&&experiments.vk_batch_stage);args[argc++]=batch_stage_arg;
     static char parallel_arg[48];snprintf(parallel_arg,sizeof(parallel_arg),"--env=PW_PARALLEL_FLAGS=%u",pw_parallel_flags());args[argc++]=parallel_arg;
     /* W256: C:\orbis\winedebug.txt adds Wine debug channels to this run (W254: Vice City's second filter
      * graph, "trace+quartz,trace+devenum"); its first line, letters, digits and "+-,_" only */

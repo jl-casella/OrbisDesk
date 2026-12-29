@@ -292,7 +292,7 @@ int main(int argc,char **argv){
  assert(dll_count==2 && !strcmp(dll_rows[0].name,"ddraw") && !dll_rows[0].saved[0] && !strcmp(dll_rows[1].saved,"builtin"));
  {char v[96];lang=LANG_EN;dll_summary(v,sizeof(v),400);assert(!strcmp(v,"CUSTOM"));}  /* nothing native */
  /* SYSTEM: EXECUTION MODE, DLL OVERRIDES, SNAP TO DIALOG BUTTON, PS4 PRO MODE, SHARE SETTINGS, then LANGUAGE at the foot; EXIT
-  * alone. 05.86: STEAM BIG PICTURE only in STEAM */
+  * alone. 05.86: BIG PICTURE only in STEAM */
  assert(section_items[SEC_SYSTEM][0]==IT_EXECMODE && section_items[SEC_SYSTEM][1]==IT_CPUPROFILE && section_items[SEC_SYSTEM][2]==IT_DLLPRESET);
  assert(section_items[SEC_SYSTEM][3]==IT_SNAP && section_items[SEC_SYSTEM][4]==IT_NEO && section_items[SEC_SYSTEM][5]==IT_SHARE &&
         section_items[SEC_SYSTEM][6]==IT_LANG && section_count(SEC_SYSTEM)==7);  /* #215, #354, #314 */
