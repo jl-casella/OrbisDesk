@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "game": "Lobotomy Corporation",
+  "exe": "lobotomycorp.exe",
+  "steam_app_id": 568220,
+  "source": "steam",
+  "bits": "64",
+  "status": "works",
+  "orbisdesk": {
+    "version": "04.79",
+    "release": "BETA-3"
+  },
+  "console": {
+    "model": "ps4-pro",
+    "firmware": "9.00"
+  },
+  "execution_mode": "auto",
+  "steam": {
+    "launch_mode": "online"
+  },
+  "overlay": {
+    "fps_limit": "30",
+    "renderer": "default",
+    "controller": "generic",
+    "cursor": "game",
+    "key_mapping": "default",
+    "frame_gen": false,
+    "stretch": false,
+    "swap_sticks": false,
+    "swap_buttons": false,
+    "right_stick_mouse": false
+  },
+  "comment": "Steam version (app 568220, x64 Unity, SteamStub DRM). OrbisDesk sets Valve Steam (Online) mode and it starts that way. DXVK 30 FPS. Mouse game: stick pointer + Cross click work on the title menu and tutorial menu, and the tutorial level loads. The tutorial text came up in Korean although the install language is English (the title menu is English); the language can be changed in OPTION. No faults.",
+  "date": "2026-12-29",
+  "source_issue": 541,
+  "exported": false
+}
