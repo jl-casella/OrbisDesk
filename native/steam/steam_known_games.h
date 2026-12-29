@@ -21,6 +21,15 @@ inline constexpr KnownLaunchMode kKnownLaunchModes[] = {
     // The Elder Scrolls V: Skyrim Special Edition. SkyrimSE.exe has SteamStub and asks Steam for Valve's signed
     // ownership ticket: ColdClient's steamclient was refused (exit 51, W303 run-0228/run-0244); Online ran (run-0248).
     {489830, "online"},
+    // Dreamfall: The Longest Journey. A Steam2-era game: without Valve's client it stops at "Unable to load Steam.dll";
+    // Online ran it (04.79, #477).
+    {6300, "online"},
+    // The Longest Journey. game.exe (32-bit, no steam_api.dll) has Steam's DRM wrapper, which looks for a running
+    // client: the emulator and Direct stopped at "Failed to find Steam" (04.79, run-1167); Online ran it (#599).
+    {6310, "online"},
+    // Half-Life 2: Deathmatch, a multiplayer-only game. Online listed servers and the game played (04.79, run-1164,
+    // #595); under the emulator Half-Life Deathmatch: Source, the same engine, listed none (#592).
+    {320, "online"},
 };
 
 // The program Play starts when nobody chose one with EXECUTABLE, in place of Steam's first entry: written as the
@@ -35,6 +44,10 @@ inline constexpr KnownExecutable kKnownExecutables[] = {
     // the title restarts and Online's Valve client host goes with it (SkyrimSE.exe then exited 53, run-0246). The
     // launcher writes SkyrimPrefs.ini from its quality presets (Low.ini...), which the game reads.
     {489830, "SkyrimSE.exe"},
+    // Half-Life 2: Deathmatch. Since Source's 2024 update Steam's entry hl2mp.exe is a 32-bit stub that starts
+    // hl2mp_win64.exe, which a 32-bit guest can't (not_a_guest, exit 1; 04.79, run-1163); hl2mp_win64.exe ran
+    // (run-1164, #595).
+    {320, "hl2mp_win64.exe"},
 };
 
 // A settings file written in the Wine user's Documents when it is not there, at install and before each Play (the
@@ -69,6 +82,10 @@ inline constexpr KnownArguments kKnownArguments[] = {
     // supported"), so the menu showed no text or buttons (06.64, run 0436). bms.exe's -oldgameui starts Source's own
     // menu, drawn by the engine, which showed (run 0437).
     {362890, "-oldgameui"},
+    // The Talos Principle (Bin/x64/Talos.exe). Its default Vulkan renderer crashed in RADV building its first pipeline
+    // (vkCreateGraphicsPipelines, exception 0xc0000005; 04.79, run-1171); Direct3D 11, through DXVK, reached the
+    // menus (run-1173, #601).
+    {257510, "+gfx_strAPI Direct3D11"},
 };
 
 inline const char* KnownArgumentsFor(std::uint32_t app) {
