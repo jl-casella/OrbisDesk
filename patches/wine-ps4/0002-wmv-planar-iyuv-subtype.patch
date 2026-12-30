@@ -1,0 +1,13 @@
+--- a/dlls/winedmo/unix_media_type.c
++++ b/dlls/winedmo/unix_media_type.c
+@@ -201,8 +201,8 @@
+     switch (fmt)
+     {
+     case AV_PIX_FMT_NONE: return MFVideoFormat_Base;
+-    case AV_PIX_FMT_YUV420P: return MFVideoFormat_I420;
+-    case AV_PIX_FMT_YUVJ420P: return MFVideoFormat_I420;
++    case AV_PIX_FMT_YUV420P: return MFVideoFormat_IYUV;
++    case AV_PIX_FMT_YUVJ420P: return MFVideoFormat_IYUV;
+     case AV_PIX_FMT_YUYV422: return MFVideoFormat_YUY2;
+     case AV_PIX_FMT_UYVY422: return MFVideoFormat_UYVY;
+     case AV_PIX_FMT_BGR0: return MFVideoFormat_RGB32;
