@@ -1248,11 +1248,17 @@ InstallResult RunInstall(const std::string& ca, steam::CmClient& cm, const playd
   if (!InitializeRegistrySeedState(root, had_completed_install || had_previous_record_file))
     return fail("registry_seed_state", "COULD NOT SAVE TITLE SETUP STATE.");
   unlink((root + "/" + kRecord).c_str());
+  // What is there counts by the blocks the drive holds for it, not by the file's length: a resumed install's
+  // files are set to their final size first and stay sparse until written, so their length promised space
+  // that was never taken (LEGO DC Super-Villains, #627: free=32 GB, present=20.6 GB of 20.6, need=0, then the
+  // drive filled up while writing).
   std::uint64_t present = 0;
   for (const auto& [key, placed] : files) {
     const int fd = open((root + "/" + placed.file->path).c_str(), O_RDONLY);
     if (fd < 0) continue;
-    present += std::min(FileSize(fd), placed.file->size);
+    struct stat st {};
+    const std::uint64_t held = fstat(fd, &st) == 0 ? static_cast<std::uint64_t>(st.st_blocks) * 512u : 0;
+    present += std::min({FileSize(fd), placed.file->size, held});
     close(fd);
   }
   const auto space = MeasureFreeSpace(root);

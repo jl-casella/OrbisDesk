@@ -3280,7 +3280,17 @@ bp::GameView GameViewFor(Shell& shell, const Game& game, std::vector<Action>* ac
       view.status = "QUEUED \xc2\xb7 STARTS AFTER THE ACTIVE DOWNLOAD";
       add("REMOVE FROM QUEUE", kRemoveQueuedInstall);
     } else {
-      view.status = info.paused ? "PAUSED" : "NOT INSTALLED  \xc2\xb7  NEEDS " + Size(game.windows_bytes);
+      // a download that stopped on its own (a full drive, #627) says why, not only PAUSED: the newest finished
+      // entry of this game, a failure, gives the reason
+      std::string stopped = "PAUSED";
+      for (const auto& f : finished_downloads) {
+        if (f.app != game.app) continue;
+        constexpr char kNotInstalled[] = "NOT INSTALLED \xc2\xb7 ";
+        if (!f.ok && f.detail.rfind(kNotInstalled, 0) == 0)
+          stopped = "PAUSED \xc2\xb7 " + Upper(f.detail.substr(sizeof kNotInstalled - 1));
+        break;
+      }
+      view.status = info.paused ? stopped : "NOT INSTALLED  \xc2\xb7  NEEDS " + Size(game.windows_bytes);
       add(info.paused ? "RESUME DOWNLOAD" : "INSTALL", info.paused ? kResumeDownload : kInstall, other_download);
       add("ADD TO QUEUE", kQueueInstall);
     }
