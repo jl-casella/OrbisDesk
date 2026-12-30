@@ -3881,14 +3881,18 @@ void DrawTab(Shell& shell) {
         // measured in the background: LocalGameBytes)
         std::uint64_t by_store[kStores] = {};
         bool measuring = false;
+        std::set<std::string> counted;  // local folders already added: a shared one counts once
         for (const auto* game : list) {
           std::string size;
           std::uint64_t bytes = Info(shell, *game).bytes;
           if (game->non_steam) {
+            bool shared = false;
+            const std::string folder = LocalGameFolder(shell, *game, &shared);
             const auto measured = LocalGameBytes(shell, *game);
-            bytes = measured.value_or(0);
-            size = measured ? Size(bytes) : LocalGameFolder(shell, *game).empty() ? "NOT MEASURED" : "MEASURING\xe2\x80\xa6";
-            measuring = measuring || (!measured && !LocalGameFolder(shell, *game).empty());
+            size = measured ? Size(*measured) + (shared ? " \xc2\xb7 SHARED" : "")
+                            : folder.empty() ? "NOT MEASURED" : "MEASURING\xe2\x80\xa6";
+            measuring = measuring || (!measured && !folder.empty());
+            bytes = measured && counted.insert(LocalFolderKey(folder)).second ? *measured : 0;
           } else {
             size = Size(bytes);
           }

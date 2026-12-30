@@ -1273,6 +1273,8 @@ void SteamExecutableScreen(Shell& shell, const Game& game, const orbisdesk::Inst
 // select first (its FOLDER, where it starts, when that may be deleted, else its program's), so what Storage counts is
 // what deleting would free. Never a drive's root, Windows or a store's folder (orbisdesk::DeletableFolders). Measured
 // on a thread of its own, one folder at a time, while Storage shows; measured again each time Storage opens.
+// Games whose programs share one folder (a collection: dmc1.exe, dmc2.exe, dmc3.exe side by side) can't delete it,
+// but Storage still counts that folder: once, each of them SHARED.
 
 bool LocalGameOn(const GameInfo& info, const orbisdesk::GameStorage& drive) {
   if (info.letter == "C:" || info.letter == "Z:") return !drive.external;
@@ -1280,27 +1282,40 @@ bool LocalGameOn(const GameInfo& info, const orbisdesk::GameStorage& drive) {
   return drive.external && windows.size() >= 2 && Upper(windows.substr(0, 2)) == info.letter;
 }
 
-std::string LocalGameFolder(Shell& shell, const Game& game) {
-  std::vector<std::string> others;
-  for (const auto& other : shell.library.games)
-    if (other.non_steam && other.app != game.app) others.push_back(other.ns.program);
-  const auto folders = orbisdesk::DeletableFolders(game.ns.program, others);
-  if (folders.empty()) return "";
-  const auto lower = [](std::string s) {
-    for (auto& ch : s) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-    while (s.size() > 3 && (s.back() == '\\' || s.back() == '/')) s.pop_back();
-    return s;
-  };
+std::string LocalFolderKey(std::string s) {
+  for (auto& ch : s) ch = ch == '/' ? '\\' : static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+  while (s.size() > 3 && s.back() == '\\') s.pop_back();
+  return s;
+}
+
+std::string LocalGameFolder(Shell& shell, const Game& game, bool* shared = nullptr) {
+  if (shared) *shared = false;
+  const std::string own = LocalFolderKey(orbisdesk::WindowsFolder(game.ns.program));
+  std::vector<std::string> others, elsewhere;  // every other local game's program; those not beside this one
+  for (const auto& other : shell.library.games) {
+    if (!other.non_steam || other.app == game.app) continue;
+    others.push_back(other.ns.program);
+    if (LocalFolderKey(orbisdesk::WindowsFolder(other.ns.program)) != own) elsewhere.push_back(other.ns.program);
+  }
+  auto folders = orbisdesk::DeletableFolders(game.ns.program, others);
+  if (folders.empty()) {
+    if (elsewhere.size() == others.size()) return "";
+    // only games beside it hold its folder: count that folder, shared, never one above it (it may hold more)
+    folders = orbisdesk::DeletableFolders(game.ns.program, elsewhere);
+    if (folders.empty()) return "";
+    if (shared) *shared = true;
+    return folders.front();
+  }
   for (const auto& folder : folders)
-    if (!game.ns.folder.empty() && lower(folder) == lower(game.ns.folder)) return folder;
+    if (!game.ns.folder.empty() && LocalFolderKey(folder) == LocalFolderKey(game.ns.folder)) return folder;
   return folders.front();
 }
 
 struct LocalSizes {
   std::mutex mutex;
-  std::map<std::uint32_t, std::pair<std::string, std::uint64_t>> measured;  // app: its folder, its bytes
-  std::vector<std::pair<std::uint32_t, std::string>> waiting;               // app, the folder to measure
-  std::set<std::uint32_t> asked;
+  std::map<std::string, std::uint64_t> measured;  // folder (LocalFolderKey): its bytes
+  std::vector<std::string> waiting;                // folders to measure
+  std::set<std::string> asked;
   bool worker = false;
 };
 LocalSizes* local_sizes = new LocalSizes;  // never freed: its thread may outlive Big Picture
@@ -1315,16 +1330,17 @@ void ForgetLocalGameSizes() {
 std::optional<std::uint64_t> LocalGameBytes(Shell& shell, const Game& game) {
   const std::string folder = LocalGameFolder(shell, game);
   if (folder.empty()) return std::nullopt;
+  const std::string key = LocalFolderKey(folder);
   std::lock_guard<std::mutex> lock(local_sizes->mutex);
-  const auto found = local_sizes->measured.find(game.app);
-  if (found != local_sizes->measured.end() && found->second.first == folder) return found->second.second;
-  if (!local_sizes->asked.insert(game.app).second) return std::nullopt;
-  local_sizes->waiting.push_back({game.app, folder});
+  const auto found = local_sizes->measured.find(key);
+  if (found != local_sizes->measured.end()) return found->second;
+  if (!local_sizes->asked.insert(key).second) return std::nullopt;
+  local_sizes->waiting.push_back(folder);
   if (local_sizes->worker) return std::nullopt;
   local_sizes->worker = true;
   std::thread([] {
     for (;;) {
-      std::pair<std::uint32_t, std::string> next;
+      std::string next;
       {
         std::lock_guard<std::mutex> take(local_sizes->mutex);
         if (local_sizes->waiting.empty()) {
@@ -1334,13 +1350,13 @@ std::optional<std::uint64_t> LocalGameBytes(Shell& shell, const Game& game) {
         next = local_sizes->waiting.front();
         local_sizes->waiting.erase(local_sizes->waiting.begin());
       }
-      const std::string root = orbisdesk::WindowsToUnix(next.second);
+      const std::string root = orbisdesk::WindowsToUnix(next);
       const auto totals = root.empty() ? orbisdesk::FolderTotals{} : orbisdesk::MeasureGameFolder(root);
-      note("PWSTEAM nonsteam measured app=%u ok=%d files=%llu", (unsigned)next.first, totals.ok,
+      note("PWSTEAM nonsteam measured folder=%s ok=%d files=%llu", next.c_str(), totals.ok,
            static_cast<unsigned long long>(totals.files));
       {
         std::lock_guard<std::mutex> done(local_sizes->mutex);
-        local_sizes->measured[next.first] = {next.second, totals.bytes};
+        local_sizes->measured[LocalFolderKey(next)] = totals.bytes;
       }
       steam_ui_poke();
     }
