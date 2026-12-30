@@ -6336,6 +6336,35 @@ static BOOL ps4_guest_no_hud( struct ps4_guest *guest )
         return FALSE;
     for (i = 0; i < ARRAY_SIZE(excluded); i++)
         if (!wcsicmp( mod->BaseDllName.Buffer, excluded[i] )) return TRUE;
+    {
+        HANDLE file = CreateFileW( L"Z:\\\\orbisdesk\\\\mangohud-exclude.txt", GENERIC_READ,
+                                   FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                                   OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL );
+        char buf[8193], *line, *end;
+        DWORD got;
+        if (file == INVALID_HANDLE_VALUE) return FALSE;
+        if (!ReadFile( file, buf, sizeof(buf) - 1, &got, NULL )) { CloseHandle( file ); return FALSE; }
+        CloseHandle( file );
+        buf[got] = 0;
+        line = buf;
+        while (*line)
+        {
+            WCHAR name[512];
+            size_t n, j;
+            end = strchr( line, '\\n' );
+            if (!end) { if (got == sizeof(buf) - 1) break; end = line + strlen(line); }
+            n = end - line;
+            while (n && (line[n-1] == '\\r' || line[n-1] == ' ' || line[n-1] == '\\t')) n--;
+            while (n && (*line == ' ' || *line == '\\t')) { line++; n--; }
+            if (n && n < ARRAY_SIZE(name) && *line != '#')
+            {
+                for (j = 0; j < n; j++) name[j] = (unsigned char)line[j];
+                name[n] = 0;
+                if (!wcsicmp( mod->BaseDllName.Buffer, name )) return TRUE;
+            }
+            line = *end ? end + 1 : end;
+        }
+    }
     return FALSE;
 }
 

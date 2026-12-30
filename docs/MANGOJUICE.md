@@ -168,3 +168,7 @@ On 04.25, MangoHud's RAM row read "859.8 GiB" on the console. The MangoHud-Windo
 The vkSpin icon used to be a bare triangle. Its blue corner disappeared on the dark menu and on the highlight, and its white centre on the light menu. A fault in `tools/make-icons.py` made it worse: `raster()` took a pixel's alpha from its most frequent subsample colour. A gradient makes every subsample a different colour, so the triangle came out about 1/16 opaque.
 
 Alpha is now the coverage, and the colour is the mean of the subsamples. vkSpin is now the same triangle on a rounded yellow-to-magenta tile with a dark rim and a white edge, and it stands out on all three backgrounds. The other icons look the same or slightly cleaner, with fewer edge halos, but their bytes change.
+
+### Per-game MangoHud exclusions
+
+Create `/data/orbisdesk/mangohud-exclude.txt` on the console to disable MangoHud for individual games. Put one executable filename per line, for example `game.exe`. Names are matched without regard to case; blank lines and lines starting with `#` are ignored. Restart the game after editing. The built-in exclusions remain in effect. Use ASCII executable names; the file is limited to 8 KiB. OrbisDesk's own Stats overlay remains available for excluded games.

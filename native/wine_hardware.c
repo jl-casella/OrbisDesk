@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <stddef.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
@@ -1970,14 +1971,26 @@ int main(void)
         static char disable_hud[]="--env=DISABLE_MANGOHUD=1";
         const char *path=exe_arg+sizeof("--wine-exe=")-1,*base=path;
         for(const char *at=path;*at;at++) if(*at=='\\' || *at=='/') base=at+1;
-        for(unsigned i=0;i<sizeof(no_hud)/sizeof(no_hud[0]);i++) {
-            const char *a=base,*b=no_hud[i];
-            while(*a && *b && (*a|0x20)==*b) a++,b++;
-            if(!*a && !*b) {
-                args[argc++]=disable_hud;
-                note(HW_BUILD " PWHUD excluded program=%s: DISABLE_MANGOHUD=1\n",base);
-                break;
+        int excluded=0;
+        for(unsigned i=0;i<sizeof(no_hud)/sizeof(no_hud[0]);i++)
+            if(!strcasecmp(base,no_hud[i])) { excluded=1; break; }
+        if(!excluded) {
+            FILE *list=fopen("/data/orbisdesk/mangohud-exclude.txt","r");
+            if(list) {
+                char line[512];
+                while(fgets(line,sizeof(line),list)) {
+                    size_t n=strlen(line);
+                    if(n && line[n-1]!='\n' && !feof(list)) { int c; while((c=fgetc(list))!='\n' && c!=EOF) {} continue; }
+                    while(n && (line[n-1]=='\r' || line[n-1]=='\n' || line[n-1]==' ' || line[n-1]=='\t')) line[--n]=0;
+                    char *name=line; while(*name==' ' || *name=='\t') name++;
+                    if(*name && *name!='#' && !strcasecmp(base,name)) { excluded=1; break; }
+                }
+                fclose(list);
             }
+        }
+        if(excluded) {
+            args[argc++]=disable_hud;
+            note(HW_BUILD " PWHUD excluded program=%s: DISABLE_MANGOHUD=1\n",base);
         }
     }
     /* W087: wined3d without 3D, so dxgi only enumerates (the Khronos loader verifies registry
