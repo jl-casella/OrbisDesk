@@ -1542,15 +1542,18 @@ void RemoveEntries(const std::string& root, const std::string& relative, Uninsta
   for (const auto& name : names) {
     const std::string inner = relative.empty() ? name : relative + "/" + name;
     const std::string path = root + "/" + inner;
-    // a folder opens with O_DIRECTORY | O_NOFOLLOW; a file or a link doesn't, and is unlinked
+    // a folder opens with O_DIRECTORY | O_NOFOLLOW; a file or a link doesn't, and is unlinked. An entry that is
+    // already gone (ENOENT) is what the removal wants: the listing can name a file the drive no longer holds
+    // (Gladius on 09.00: steam_api64.dll listed, unlink ENOENT, FTP showed only the record), and stopping there
+    // left a game that could never be uninstalled.
     const int probe = open(path.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
     if (probe >= 0) {
       close(probe);
       RemoveEntries(root, inner, result, progress);
-      if (pw_steam_rmdir(path.c_str())) fail(inner, errno);
+      if (pw_steam_rmdir(path.c_str()) && errno != ENOENT) fail(inner, errno);
       else ++result->folders;
     } else if (unlink(path.c_str())) {
-      fail(inner, errno);
+      if (errno != ENOENT) fail(inner, errno);
     } else if (++result->files % 500 == 0 && progress) {
       progress(result->files);
     }
@@ -1569,7 +1572,7 @@ UninstallResult RemoveGameFolder(const std::string& root, NoteFn note, void (*pr
       result.failures = 1;
       result.first_errno = errno;
       result.first_failure = kRecord;
-    } else if (pw_steam_rmdir(root.c_str())) {
+    } else if (pw_steam_rmdir(root.c_str()) && errno != ENOENT) {
       result.failures = 1;
       result.first_errno = errno;
       result.first_failure = ".";
