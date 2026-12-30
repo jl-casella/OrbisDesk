@@ -194,6 +194,7 @@ struct Shell {
   int home_shelf = 0, home_index[2] = {0, 0};
   int lib_view = kViewAll, lib_index = 0, sort = 0;
   int store_filter = -1;  // Library's store filter: -1 every store, else a GameStore
+  std::string lib_search;  // Library's search (#629): only games whose name holds it, any case; empty: all
   bool lib_views_focus = false;
   int dl_selected = 0;
   int st_drive = 0, st_game = 0;
@@ -606,6 +607,15 @@ std::vector<int> FilterStores(Shell& shell) {
   return stores;
 }
 const char* FilterName(int store) { return store < 0 ? "ALL" : kStoreRows[store].filter; }
+// the Library's search (#629): the name holds the text, in any case (ASCII); an empty search matches every game
+bool NameMatches(const std::string& name, const std::string& search) {
+  if (search.empty()) return true;
+  const auto lower = [](std::string text) {
+    for (auto& c : text) c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
+    return text;
+  };
+  return lower(name).find(lower(search)) != std::string::npos;
+}
 LibraryViews Views(Shell& shell) {
   LibraryViews views;
   views.names = {"All Games", "Installed"};
@@ -615,6 +625,7 @@ LibraryViews Views(Shell& shell) {
   for (const auto& game : shell.library.games) {
     const auto& info = Info(shell, game);
     const int store = StoreOf(game);
+    if (!NameMatches(game.name, shell.lib_search)) continue;
     stores[store].push_back(&game);
     if (shell.store_filter >= 0 && store != shell.store_filter) continue;
     views.games[kViewAll].push_back(&game);
@@ -3792,8 +3803,10 @@ void DrawTab(Shell& shell) {
       view.index = shell.lib_index;
       view.sort = SortName(shell.sort);
       view.store = FilterName(shell.store_filter);
+      view.search = shell.lib_search;
       const std::string& shown = views.names[static_cast<std::size_t>(shell.lib_view)];
-      const std::string narrowed = shell.store_filter < 0 ? "" : std::string(" FROM ") + FilterName(shell.store_filter);
+      const std::string narrowed = (shell.store_filter < 0 ? "" : std::string(" FROM ") + FilterName(shell.store_filter)) +
+                                   (shell.lib_search.empty() ? "" : " NAMED \"" + Upper(shell.lib_search) + "\"");
       view.empty = shell.lib_view == kViewInstalled ? "NO GAME" + narrowed + " IS INSTALLED YET."
                    : shown == "Favorites"           ? "NO FAVORITES" + narrowed + " YET. SQUARE ON A GAME MAKES IT ONE."
                    : shown == kEpicView             ? "NO EPIC GAMES YET. SIGN IN UNDER ACCOUNTS \xe2\x80\xba EPIC GAMES."
@@ -4114,6 +4127,17 @@ ShellExit TabButton(Shell& shell, unsigned button) {
           else --i;
         } else if (button == STEAM_UI_RIGHT && i + 1 < n) ++i;
         else if (button == STEAM_UI_UP && i >= 6) i -= 6;
+        else if (button == STEAM_UI_UP) {
+          // the top row: the search (#629), on the on-screen keyboard; an empty one shows every game again
+          bp::Cover cover;
+          cover.name = "Library";
+          std::string text = shell.lib_search;
+          if (Keyboard("SEARCH THE LIBRARY", cover, &text, 40)) {
+            shell.lib_search = text;
+            shell.lib_index = 0;
+            trace_note("PWSTEAM library search=%zu", text.size());
+          }
+        }
         else if (button == STEAM_UI_DOWN && i + 6 < n) i += 6;
         else if (button == STEAM_UI_DOWN && i / 6 < (n - 1) / 6) i = n - 1;
         else if (button == STEAM_UI_CROSS && tile && i == games_n) AddNonSteam(shell);
