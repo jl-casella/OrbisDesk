@@ -745,16 +745,25 @@ Library BuildLibrary(const LibraryCache& raw, bool write) {
       // The size the page shows is what an install takes (#628): the depots Playden's selection keeps for the
       // Steam language, one architecture and the owned DLC, as PlanInstall chooses them. Every Windows depot
       // together counted each language and both architectures: Dying Light showed 75.9 GB for a 28.3 GB install.
-      // Licenses are left out (the install's own check), and a game the selection can't plan keeps the sum.
+      // The licenses' depots count too, as in PlanInstall: Dying Light's family license leaves out a 23.8 GB
+      // depot, so without them the page still said 56.2 GB. When they leave nothing of the game (Dreamfall's
+      // family package, #626) the install falls back to every depot of its own, and so does this size. A game
+      // the selection can't plan at all keeps the sum.
       if (depots) {
         steam::DepotSelection selection;
         selection.language = language;
-        steam::SelectionResult selected;
-        if (steam::SelectDepots(game.info, {}, owned, std::nullopt, selection, &selected) && !selected.depots.empty()) {
+        const auto install_bytes = [&](const std::optional<std::set<std::uint32_t>>& licensed) -> std::uint64_t {
+          steam::SelectionResult selected;
+          if (!steam::SelectDepots(game.info, {}, owned, licensed, selection, &selected) || selected.depots.empty())
+            return 0;
           std::uint64_t install = 0, download = 0;
           steam::DepotBytes(selected.depots, &install, &download);
-          if (install) game.windows_bytes = install;
-        }
+          return install;
+        };
+        std::uint64_t install = 0;
+        if (raw.licenses.ok()) install = install_bytes(raw.licenses.owned_depots);
+        if (!install) install = install_bytes(std::nullopt);
+        if (install) game.windows_bytes = install;
       }
     }
     for (auto& c : game.name)
