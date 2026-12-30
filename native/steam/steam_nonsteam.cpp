@@ -474,6 +474,17 @@ bool Container(const std::string& key) {
 }
 }  // namespace
 
+// a folder that only holds a game's programs (bin, Bin32, Binaries\Win64...): its game is the folder above
+static bool ProgramsOnly(const std::string& key) {
+  const auto slash = key.find_last_of('\\');
+  const std::string name = slash == std::string::npos ? key : key.substr(slash + 1);
+  static const char* const kNames[] = {"bin", "bin32", "bin64", "binaries", "binary", "system", "win32", "win64",
+                                       "x86", "x64", "exe"};
+  for (const char* known : kNames)
+    if (name == known) return true;
+  return false;
+}
+
 std::string StorageFolder(const std::string& program, const std::string& start, const std::vector<std::string>& others,
                           bool* shared) {
   if (shared) *shared = false;
@@ -482,12 +493,26 @@ std::string StorageFolder(const std::string& program, const std::string& start, 
   // the start folder when the program is inside it (a game whose exe is in bin\\ starts one folder up)
   if (start.size() >= 2 && start[1] == ':' && Within(FolderKey(folder), FolderKey(start))) folder = start;
   while (folder.size() > 3 && (folder.back() == '\\' || folder.back() == '/')) folder.pop_back();
+  const std::string own = FolderKey(folder);
+  // out of a programs-only folder (Far Cry\Bin32) to the game's, unless that is a container or holds another game
+  while (ProgramsOnly(FolderKey(folder))) {
+    const std::string parent = WindowsFolder(folder);
+    const std::string up = FolderKey(parent);
+    if (up == FolderKey(folder) || NeverInside(up) || Container(up) || up == "z:\\orbisdesk\\import") break;
+    bool other_game = false;
+    for (const auto& other : others) {
+      const std::string theirs = FolderKey(WindowsFolder(other));
+      other_game = other_game || (Within(theirs, up) && !Within(theirs, own));
+    }
+    if (other_game) break;
+    folder = parent;
+  }
   const std::string key = FolderKey(folder);
   if (NeverInside(key) || Container(key) || key == "z:\\orbisdesk\\import") return "";
   bool beside = false;
   for (const auto& other : others) {
     const std::string theirs = FolderKey(WindowsFolder(other));
-    if (theirs == key) beside = true;
+    if (theirs == own || theirs == key) beside = true;
     else if (Within(theirs, key)) return "";  // it holds another game's folder: not this game's alone
   }
   if (shared) *shared = beside;

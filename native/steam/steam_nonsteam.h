@@ -47,7 +47,8 @@ std::string WindowsFolder(const std::string& windows);
 std::string WindowsBasename(const std::string& windows);
 
 // The folder Storage counts for a local game whose program is `program` (Windows paths): the program's folder, or
-// `start` (where it starts) when that holds the program. `shared`: another game in `others` has its program in that
+// `start` (where it starts) when that holds the program; out of a folder that only holds programs (bin, Bin32,
+// Binaries\Win64...) to the one above, unless that is a container or holds another game. `shared`: another game in `others` has its program in that
 // same folder (a collection), so the folder is counted once for all of them. Empty, nothing counted: a drive's root,
 // a folder straight under C: or Z:, a user's own folders, Windows, OrbisDesk's own folders (Z:\\orbisdesk\\import's
 // games excepted), a store's games folder, and a folder holding another game's folder.

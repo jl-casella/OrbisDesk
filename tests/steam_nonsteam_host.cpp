@@ -178,6 +178,16 @@ int main(int argc, char** argv) {
     CHECK(StorageFolder("E:\\Games\\HK\\bin\\hk.exe", "E:\\Games\\HK\\", {}) == "E:\\Games\\HK");
     CHECK(StorageFolder("E:\\Games\\HK\\hk.exe", "E:\\Other", {}) == "E:\\Games\\HK");
     CHECK(StorageFolder("D:\\GTAIV\\GTAIV.exe", "", {}) == "D:\\GTAIV");
+    // out of a programs-only folder to the game's
+    CHECK(StorageFolder("Z:\\orbisdesk\\import\\Far Cry\\Bin32\\FarCry.exe", "Z:\\orbisdesk\\import\\Far Cry\\Bin32", {}) ==
+          "Z:\\orbisdesk\\import\\Far Cry");
+    CHECK(StorageFolder("E:\\Games\\X\\Binaries\\Win64\\x.exe", "", {}) == "E:\\Games\\X");
+    // ...but not into a folder holding another game, a container or the import folder
+    CHECK(StorageFolder("E:\\Pack\\bin\\one.exe", "", {"E:\\Pack\\Two\\two.exe"}) == "E:\\Pack\\bin");
+    CHECK(StorageFolder("D:\\bin\\x.exe", "", {}) == "D:\\bin");
+    CHECK(StorageFolder("Z:\\orbisdesk\\import\\bin\\x.exe", "", {}) == "Z:\\orbisdesk\\import\\bin");
+    // a collection in a programs-only folder: still one folder, shared
+    CHECK(StorageFolder("E:\\Col\\bin\\a.exe", "", {"E:\\Col\\bin\\b.exe"}, &shared) == "E:\\Col" && shared);
     // a folder holding another game's: not counted
     CHECK(StorageFolder("E:\\Pack\\launcher.exe", "", {"E:\\Pack\\Two\\two.exe"}).empty());
     // never counted: roots, folders straight under C: and Z:, Windows, OrbisDesk's own, a store's
