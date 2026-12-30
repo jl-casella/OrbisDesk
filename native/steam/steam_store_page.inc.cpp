@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// A store's game page and its install flows, once for every store besides Steam's own (Epic, GOG and the stores after
-// them). Included by native/steam/steam_bigpicture.inc.cpp, in steam_client.cpp's anonymous namespace, before the
-// stores' screens (native/epic/epic_ui.inc.cpp, native/gog/gog_ui.inc.cpp).
+// A store's game page and its install flows, once for every store: Steam (SteamStore, steam_bigpicture.inc.cpp), Epic,
+// GOG and the stores after them. Included by native/steam/steam_bigpicture.inc.cpp, in steam_client.cpp's anonymous
+// namespace, before the stores' screens (native/epic/epic_ui.inc.cpp, native/gog/gog_ui.inc.cpp).
 //
 // A store says only what is its own (a StorePage): its names, where a game lives on a drive, what the store answers about
 // a game it sells, what its install record says about one installed, and how its download, update and Play start.
@@ -29,7 +29,7 @@ struct StoreOffer {
   bool signed_out = false;  // the store needs its account signed in to say
   bool blocked = false;     // the game can't be installed here: `why`
   std::string why;
-  std::uint64_t download_bytes = 0, install_bytes = 0;
+  std::uint64_t download_bytes = 0, install_bytes = 0;  // install_bytes may be known without `sized` (Steam's)
   std::string unsized_download, unsized_install;  // ok but not sized: what the sizes say instead
   bool dlc = false;          // the sizes count the DLC the account owns
   std::string update_to;     // the build an update brings (UPDATE TO, while it downloads)
@@ -45,7 +45,11 @@ struct StoreRecord {
   StoreFacts facts;         // the store's rows after SIZE and LOCATION (STARTS, VERSION, DLC...)
   std::string note;         // nothing pending: the note (what Play starts, or why it can't)
   bool note_warn = false;
+  bool startable = true;    // readable, and a program to start was found (else PLAY and the PS4 tile wait)
+  std::string chip;         // the page's chip instead of the store's (Steam: COLDCLIENT)
 };
+
+using StoreAdd = std::function<void(const std::string& label, bool disabled)>;
 
 class StorePage {
  public:
@@ -76,6 +80,38 @@ class StorePage {
   virtual bool DiscardUpdate(const std::string& root, std::string* failure) = 0;
   virtual bool Play(Shell& shell, const Game& game) = 0;
   virtual void Executable(Shell& shell, const Game& game, const std::string& root) = 0;
+
+  // ---- what a store may add; the defaults are Epic's and GOG's ----
+  virtual std::string Chip(const Game&) const { return Label(); }
+  // The installed game's folder (the default looks on each drive for its record)
+  virtual std::string InstalledRoot(Shell& shell, const Game& game);
+  // A step stopped halfway that comes before anything else on the page (Steam: a move): its status, button and note
+  virtual bool Interrupted(const Game&, std::string* /*status*/, std::string* /*button*/, std::string* /*note*/) {
+    return false;
+  }
+  // One of the game's programs runs (the default: the one PLAY started)
+  virtual bool Running(Shell& shell, const Game& game, const std::string& /*root*/) {
+    return shell.running_app == game.app;
+  }
+  // Its own buttons, after the page's for `state` (a bp::GameState), and what one does
+  virtual void Buttons(Shell&, const Game&, int /*state*/, const StoreAdd&) {}
+  virtual void Act(Shell&, const Game&, const std::string& /*action*/, const bp::GameView&) {}
+  // Its own keys (besides Cross, Circle, Left, Right and OPTIONS), their hints for `state` and what one does
+  virtual unsigned Keys() const { return 0; }
+  virtual void KeyHints(Shell&, const Game&, int /*state*/, std::vector<bp::Hint>*) {}
+  virtual void Key(Shell&, const Game&, unsigned /*button*/, const bp::GameView&) {}
+  // The page's LANGUAGE row: Settings changes it, unless the store asks per game (Steam's LANGUAGE)
+  virtual bool ChoosesLanguage() const { return false; }
+  // Each turn of the page, before it is drawn
+  virtual void Tick(Shell&, const Game&) {}
+  // The flows: the shared ones below, unless the store has its own (Steam's install asks its depots' questions)
+  virtual void Install(Shell& shell, const Game& game);
+  virtual void Queue(Shell& shell, const Game& game);
+  virtual void Resume(Shell& shell, const Game& game);
+  virtual void Update(Shell& shell, const Game& game);
+  virtual void Uninstall(Shell& shell, const Game& game, const std::string& root);
+  virtual void Tile(Shell& shell, const Game& game, const std::string& root);
+  virtual bool CanDeleteDownload() const { return true; }
 };
 
 // ---- a store's downloads ----
@@ -332,6 +368,19 @@ void StoreDelete(Shell& shell, const StorePage& store, const Game& game, const s
   RefreshGame(shell, game);
 }
 
+std::string StorePage::InstalledRoot(Shell& shell, const Game& game) {
+  return StoreFindRoot(shell, *this, game, true, nullptr);
+}
+void StorePage::Install(Shell& shell, const Game& game) { StoreInstall(shell, *this, game); }
+void StorePage::Queue(Shell& shell, const Game& game) { StoreQueue(shell, *this, game); }
+void StorePage::Resume(Shell& shell, const Game& game) { StoreResume(shell, *this, game); }
+void StorePage::Update(Shell& shell, const Game& game) { StoreStartUpdate(shell, *this, game); }
+void StorePage::Uninstall(Shell& shell, const Game& game, const std::string& root) {
+  StoreDelete(shell, *this, game, root, true);
+}
+void StoreTile(Shell& shell, const Game& game);
+void StorePage::Tile(Shell& shell, const Game& game, const std::string&) { StoreTile(shell, game); }
+
 // ---- the page ----
 
 bp::GameView StoreGameView(Shell& shell, StorePage& store, const Game& game, bool asking_again,
@@ -339,7 +388,7 @@ bp::GameView StoreGameView(Shell& shell, StorePage& store, const Game& game, boo
   bp::GameView view;
   view.frame = FrameFor(shell, bp::kLibrary);
   view.cover = CoverFor(shell, game);
-  view.status_chip = store.Label();
+  view.status_chip = store.Chip(game);
   const auto& info = shell.info[game.app];
   actions->clear();
   auto add = [&](const std::string& label, bool disabled = false) {
@@ -347,85 +396,126 @@ bp::GameView StoreGameView(Shell& shell, StorePage& store, const Game& game, boo
     view.disabled.push_back(disabled);
     actions->push_back(label);
   };
+  const StoreAdd own = [&](const std::string& label, bool disabled) { add(label, disabled); };
+  // another game downloads: an install waits (or joins the queue), an update or a check waits
+  const bool other_download = DownloadRunning() && !DownloadingApp(game.app);
+  const std::string where = info.drive_name.empty() ? "THIS CONSOLE" : Upper(info.drive_name);
+  std::string interrupted, button, note;
+  if (store.Interrupted(game, &interrupted, &button, &note)) {
+    view.state = bp::kMovePending;
+    view.status = interrupted;
+    add(button);
+    view.note = note;
+    return view;
+  }
   const StoreOffer offer = store.Offer(shell, game, asking_again);
   const std::string checking =
       store.Asking(game) ? std::string("Asking ") + store.Name() + "\xe2\x80\xa6" : std::string(store.Name()) + " did not answer";
+  const bool install_known = offer.sized || offer.install_bytes;
   if (DownloadingApp(game.app)) {
     view.state = bp::kDownloading;
     download->Sample();
     const int permille = download->Permille();
     const bool update = StoreUpdating();
     view.progress = permille;
-    view.status = download->cancel.load() ? "STOPPING..." : (update ? "UPDATING \xc2\xb7 " : "DOWNLOADING \xc2\xb7 ") + Percent(permille);
-    add(update ? "STOP UPDATE" : "STOP DOWNLOAD", download->cancel.load());
+    view.status = download->cancel.load()                    ? std::string("PAUSING...")
+                  : download->progress.phase.load() == 0     ? std::string(update ? "UPDATING" : "DOWNLOADING") + " \xc2\xb7 PREPARING..."
+                                                             : std::string(update ? "UPDATING" : "DOWNLOADING") + " \xc2\xb7 " +
+                                                                   Percent(permille) +
+                                                                   (download->fetching ? " \xc2\xb7 " +
+                                                                        Size(static_cast<std::uint64_t>(download->rate)) + "/S"
+                                                                                       : "");
+    add(update ? "PAUSE UPDATE" : "PAUSE DOWNLOAD", download->cancel.load());
     if (update) {
       view.facts = {{"UPDATE TO", offer.sized ? offer.update_to : checking},
                     {"LOCATION", orbisdesk::StorageWindowsPath(download->root, "")}};
       view.note = "Only the files that changed are downloaded, beside the game; it stays playable until they go in "
-                  "place. Stopping keeps what was downloaded.";
+                  "place. Pausing keeps what was downloaded.";
       return view;
     }
-    view.facts = {{"DOWNLOAD SIZE", offer.sized ? Size(offer.download_bytes) : checking},
-                  {"INSTALL SIZE", offer.sized ? Size(offer.install_bytes) : checking},
+    view.facts = {{"DOWNLOAD SIZE", offer.sized ? Size(offer.download_bytes) : offer.ok ? offer.unsized_download : checking},
+                  {"INSTALL SIZE", install_known ? Size(offer.install_bytes) : offer.ok ? offer.unsized_install : checking},
                   {"INSTALL TO", orbisdesk::StorageWindowsPath(download->root, "")}};
-    view.note = "The download goes on while you use the rest of OrbisDesk. Follow it under Downloads; stopping keeps "
+    view.facts.insert(view.facts.end(), offer.facts.begin(), offer.facts.end());
+    view.note = "The download goes on while you use the rest of OrbisDesk. Follow it under Downloads; pausing keeps "
                 "what was downloaded.";
     return view;
   }
+  if (info.installed && info.offline) {
+    view.state = bp::kOffline;
+    view.cover.offline = true;
+    view.status = "RECONNECT " + where + " TO PLAY, MOVE OR UPDATE THIS GAME";
+    add("CHECK DRIVES AGAIN");
+    view.note = "The game's files stay on the drive. Its shortcuts point to " + info.letter +
+                ", so they work again once the drive is back.";
+    view.note_warn = true;
+    return view;
+  }
   if (info.installed) {
-    orbisdesk::GameStorage storage;
-    const std::string root = StoreFindRoot(shell, store, game, true, &storage);
+    const std::string root = store.InstalledRoot(shell, game);
     const StoreRecord record = root.empty() ? StoreRecord{} : store.Record(shell, game, root, offer);
-    view.state = bp::kInstalled;
-    view.status = "INSTALLED ON " + Upper(info.drive_name.empty() ? "this console" : info.drive_name);
-    view.cross_hint = true;
-    // an update runs in the one download slot: while another game downloads its buttons wait
-    const bool other_download = DownloadRunning();
-    switch (record.update) {
-      case StoreUpdate::kApplying:
-        view.status += "  \xc2\xb7  UPDATE HALF IN PLACE";
-        add("FINISH UPDATE", other_download);
-        add("PLAY", true);
-        break;
-      case StoreUpdate::kReady:
-        view.status += "  \xc2\xb7  UPDATE READY";
-        add("PLAY", !record.readable);
-        add("FINISH UPDATE", other_download);
-        add("DISCARD UPDATE");
-        break;
-      case StoreUpdate::kStaging:
-        view.status += "  \xc2\xb7  UPDATE STOPPED";
-        add("PLAY", !record.readable);
-        add("GO ON UPDATING", other_download);
-        add("DISCARD UPDATE");
-        break;
-      case StoreUpdate::kAvailable:
-        view.status += "  \xc2\xb7  UPDATE AVAILABLE";
-        add("PLAY", !record.readable);
-        add("UPDATE", other_download);
-        break;
-      case StoreUpdate::kNone:
-        add("PLAY", !record.readable);
-        break;
-    }
-    if (record.readable && record.update != StoreUpdate::kApplying) add("EXECUTABLE");
-    // as a Steam game's page (2026-12-17): its PS4 tile here, UNINSTALL under OPTIONS, Circle goes back
-    if (HomeTilesAvailable()) {
-      const bool tile = HomeTileMade(game.app);
-      add(tile ? "REMOVE PS4 TILE" : "ADD TO PS4 HOME", !tile && !record.readable);
-    }
+    if (!record.chip.empty()) view.status_chip = record.chip;
     view.chip = info.drive_name.empty() ? "" : Upper(info.drive_name);
     view.facts.push_back({"SIZE", Size(record.bytes ? record.bytes : info.bytes)});
     view.facts.push_back({"LOCATION", orbisdesk::StorageWindowsPath(root, "")});
+    if (record.readable) view.facts.insert(view.facts.end(), record.facts.begin(), record.facts.end());
+    if (!root.empty() && store.Running(shell, game, root)) {
+      view.state = bp::kRunning;
+      view.status = std::string("RUNNING \xc2\xb7 STARTED FROM ") + store.Label();
+      add(shell.running_app == game.app ? "RESUME GAME" : "RUNNING", shell.running_app != game.app);
+      store.Buttons(shell, game, bp::kRunning, own);
+      view.note = "Close the game before changing or uninstalling it (OPTIONS). The overlay menu's Steam entry brings "
+                  "this page back over a running game.";
+      return view;
+    }
+    view.state = bp::kInstalled;
+    view.status = "INSTALLED ON " + where;
+    view.cross_hint = InOrbisDesk();  // #217: CROSS TO <the selected button>
+    const bool playable = InOrbisDesk() && record.readable && record.startable;
+    if (InOrbisDesk()) {
+      switch (record.update) {
+        case StoreUpdate::kApplying:
+          view.status += "  \xc2\xb7  UPDATE HALF IN PLACE";
+          add("FINISH UPDATE", other_download);
+          add("PLAY", true);
+          break;
+        case StoreUpdate::kReady:
+          view.status += "  \xc2\xb7  UPDATE READY";
+          add("PLAY", !playable);
+          add("FINISH UPDATE", other_download);
+          add("DISCARD UPDATE");
+          break;
+        case StoreUpdate::kStaging:
+          view.status += "  \xc2\xb7  UPDATE PAUSED";
+          add("PLAY", !playable);
+          add("RESUME UPDATE", other_download);
+          add("DISCARD UPDATE");
+          break;
+        case StoreUpdate::kAvailable:
+          view.status += "  \xc2\xb7  UPDATE AVAILABLE";
+          add("PLAY", !playable);
+          add("UPDATE", other_download);
+          break;
+        case StoreUpdate::kNone:
+          add("PLAY", !playable);
+          break;
+      }
+    }
+    store.Buttons(shell, game, bp::kInstalled, own);
+    if (InOrbisDesk() && record.readable && record.update != StoreUpdate::kApplying) add("EXECUTABLE");
+    // its PS4 tile here, UNINSTALL under OPTIONS, Circle goes back (as on every store's page since 2026-12-17)
+    if (InOrbisDesk() && HomeTilesAvailable()) {
+      const bool tile = HomeTileMade(game.app);
+      add(tile ? "REMOVE PS4 TILE" : "ADD TO PS4 HOME", !tile && !playable);
+    }
     if (!record.readable) {
       view.note = "The game's install record can't be read, so it can't be started. Uninstall it and install it again.";
       view.note_warn = true;
       return view;
     }
-    view.facts.insert(view.facts.end(), record.facts.begin(), record.facts.end());
     switch (record.update) {
       case StoreUpdate::kApplying:
-        view.note = "An update was stopped while its files were going in place. Finish update completes it from what "
+        view.note = "An update was paused while its files were going in place. Finish update completes it from what "
                     "was downloaded, without the network; the game can't be played until then.";
         view.note_warn = true;
         break;
@@ -434,7 +524,7 @@ bp::GameView StoreGameView(Shell& shell, StorePage& store, const Game& game, boo
                     "discard update deletes it. The game stays as it is meanwhile.";
         break;
       case StoreUpdate::kStaging:
-        view.note = "An update was stopped. Go on updating downloads only what is still missing; discard update deletes "
+        view.note = "An update was paused. Resume update downloads only what is still missing; discard update deletes "
                     "what it downloaded. The game stays as it is meanwhile.";
         break;
       case StoreUpdate::kAvailable:
@@ -450,23 +540,22 @@ bp::GameView StoreGameView(Shell& shell, StorePage& store, const Game& game, boo
   }
   view.state = info.paused ? bp::kPaused : bp::kNotInstalled;
   view.cross_hint = true;
-  // another game downloads: this one can join the queue (its questions asked now) instead
-  const bool other_download = DownloadRunning();
   if (IsInstallQueued(game.app)) {
     view.status = "QUEUED \xc2\xb7 STARTS AFTER THE ACTIVE DOWNLOAD";
     add("REMOVE FROM QUEUE");
   } else if (info.paused) {
-    view.status = "STOPPED  \xc2\xb7  GO ON DOWNLOADS ONLY WHAT IS MISSING";
-    add("GO ON", other_download);
+    view.status = "PAUSED  \xc2\xb7  RESUME DOWNLOADS ONLY WHAT IS MISSING";
+    add("RESUME DOWNLOAD", other_download);
     if (other_download) add("ADD TO QUEUE");
-    add("DELETE DOWNLOAD");
+    if (store.CanDeleteDownload()) add("DELETE DOWNLOAD");
   } else {
-    view.status = offer.sized    ? "NOT INSTALLED  \xc2\xb7  NEEDS " + Size(offer.install_bytes)
+    view.status = install_known  ? "NOT INSTALLED  \xc2\xb7  NEEDS " + Size(offer.install_bytes)
                   : offer.blocked ? "CAN'T BE INSTALLED HERE"
                                   : "NOT INSTALLED";
     add("INSTALL", offer.blocked || other_download);
     if (other_download && !offer.blocked) add("ADD TO QUEUE");
   }
+  store.Buttons(shell, game, view.state, own);
   orbisdesk::GameStorage target;
   std::string to = "Asks every time  \xc2\xb7  SETTINGS CHANGES IT";
   bool short_of_space = false;
@@ -474,7 +563,7 @@ bp::GameView StoreGameView(Shell& shell, StorePage& store, const Game& game, boo
     to = DriveShort(target);
     if (target.free.ok) {
       to += "  \xc2\xb7  " + Size(target.free.bytes) + " free";
-      short_of_space = offer.sized && target.free.bytes < offer.install_bytes;
+      short_of_space = install_known && target.free.bytes < offer.install_bytes;
     }
   }
   if (offer.blocked) {
@@ -484,9 +573,11 @@ bp::GameView StoreGameView(Shell& shell, StorePage& store, const Game& game, boo
     return view;
   }
   view.facts = {{"DOWNLOAD SIZE", offer.sized ? Size(offer.download_bytes) : offer.ok ? offer.unsized_download : checking},
-                {"INSTALL SIZE", offer.sized ? Size(offer.install_bytes) : offer.ok ? offer.unsized_install : checking},
+                {"INSTALL SIZE", install_known ? Size(offer.install_bytes) : offer.ok ? offer.unsized_install : checking},
                 {"INSTALL TO", to},
-                {"LANGUAGE", LanguageName(SteamLanguage()) + "  \xc2\xb7  SETTINGS CHANGES IT"}};
+                {"LANGUAGE", LanguageName(SteamLanguage()) + (store.ChoosesLanguage()
+                                                                  ? "  \xc2\xb7  LANGUAGE CHANGES IT"
+                                                                  : "  \xc2\xb7  SETTINGS CHANGES IT")}};
   view.facts.insert(view.facts.end(), offer.facts.begin(), offer.facts.end());
   if (short_of_space) {
     view.note = "Not enough space on " + DriveShort(target) + ": the game takes " + Size(offer.install_bytes) +
@@ -495,11 +586,13 @@ bp::GameView StoreGameView(Shell& shell, StorePage& store, const Game& game, boo
   } else if (offer.signed_out) {
     view.note = std::string("Sign in under Accounts \xe2\x80\xba ") + store.Title() + " to install this game.";
     view.note_warn = true;
+  } else if (other_download) {
+    view.note = download->name + " is downloading. Add games to the queue; they install in order.";
   } else {
     view.note = std::string("Install downloads the game's Windows version from ") + store.Name() + " into its own " +
                 store.GamesFolder() + " folder on the drive" +
                 std::string(offer.dlc ? ", with the DLC you own (counted in the sizes)" : "") +
-                ". You can keep using OrbisDesk while it downloads.";
+                ", with a shortcut on the desktop and in Start. You can keep using OrbisDesk while it downloads.";
   }
   return view;
 }
@@ -523,7 +616,12 @@ void StoreGameScreen(Shell& shell, StorePage& store, const Game& game) {
   int focus = 0;
   bool ask_again = true;  // a failed answer is asked again once, as the page opens
   std::vector<std::string> shown;  // the buttons last drawn: when they change, focus goes back to the first
+  trace_note("%s bigpicture game_page open", store.Trace());
+  struct Backdrop {  // the drive picker and the store's menus draw over the page
+    ~Backdrop() { has_picker_backdrop = false; }
+  } backdrop;
   for (;;) {
+    store.Tick(shell, game);
     RefreshGame(shell, game);
     std::vector<std::string> actions;
     bp::GameView view = StoreGameView(shell, store, game, ask_again, &actions);
@@ -531,66 +629,80 @@ void StoreGameScreen(Shell& shell, StorePage& store, const Game& game) {
     if (actions != shown || focus >= static_cast<int>(actions.size())) focus = 0;
     shown = actions;
     view.focus = focus;
-    view.hints = {{bp::kCross, "", actions.empty() ? "" : actions[static_cast<std::size_t>(focus)]},
-                  {bp::kNoButton, bp::kLeftRight, "ACTIONS"}};
+    view.hints = {{bp::kCross, "", actions.empty() ? "" : actions[static_cast<std::size_t>(focus)]}};
+    if (actions.size() > 1) view.hints.push_back({bp::kNoButton, bp::kLeftRight, "ACTIONS"});
+    store.KeyHints(shell, game, view.state, &view.hints);
     if (view.state == bp::kInstalled) view.hints.push_back({bp::kNoButton, "OPTIONS", "UNINSTALL"});
     view.hints.push_back({bp::kCircle, "", "BACK"});
+    picker_backdrop = view;
+    has_picker_backdrop = true;
     Present([&](bp::Painter& p) { bp::DrawGame(p, view); });
     const int count = static_cast<int>(actions.size());
-    const unsigned keys = STEAM_UI_CROSS | STEAM_UI_CIRCLE | STEAM_UI_LEFT | STEAM_UI_RIGHT | STEAM_UI_OPTIONS;
-    // drawn again every second while it downloads (its progress bar) or the store is asked (an answer pokes it sooner)
-    const bool moving = view.state == bp::kDownloading || store.Asking(game);
-    const unsigned button = moving ? steam_ui_wait_for(keys, 1000) : steam_ui_wait(keys);
+    const unsigned keys = STEAM_UI_CROSS | STEAM_UI_CIRCLE | STEAM_UI_LEFT | STEAM_UI_RIGHT | STEAM_UI_OPTIONS | store.Keys();
+    // drawn again every second (its progress, a game started or closed meanwhile, the store's answer), twice while
+    // it downloads
+    const unsigned button = steam_ui_wait_for(keys, view.state == bp::kDownloading ? 500 : 1000);
+    if (!button) continue;
     if (button == STEAM_UI_CIRCLE) return;
-    if (button == STEAM_UI_OPTIONS) {  // UNINSTALL, as on a Steam game's page
-      if (view.state != bp::kInstalled) continue;
-      const std::string root = StoreFindRoot(shell, store, game, true, nullptr);
-      if (!root.empty()) StoreDelete(shell, store, game, root, true);
+    const std::string root = view.state == bp::kInstalled ? store.InstalledRoot(shell, game) : "";
+    if (button == STEAM_UI_OPTIONS) {  // UNINSTALL: not while the game runs
+      if (view.state == bp::kInstalled && !root.empty()) store.Uninstall(shell, game, root);
+      shell.drives_loaded = false;
+      continue;
+    }
+    if (!(button & (STEAM_UI_CROSS | STEAM_UI_LEFT | STEAM_UI_RIGHT))) {
+      store.Key(shell, game, button, view);
+      shell.drives_loaded = false;
       continue;
     }
     if (!count) continue;
-    if (button == STEAM_UI_LEFT) focus = (focus + count - 1) % count;
-    else if (button == STEAM_UI_RIGHT) focus = (focus + 1) % count;
-    else if (button == STEAM_UI_CROSS) {
-      if (view.disabled[static_cast<std::size_t>(focus)]) continue;
-      const std::string& action = actions[static_cast<std::size_t>(focus)];
-      if (action == "PLAY") {
-        store.Play(shell, game);
-      } else if (action == "INSTALL") {
-        StoreInstall(shell, store, game);
-        if (DownloadingApp(game.app)) return;  // under Downloads now
-      } else if (action == "ADD TO QUEUE") {
-        StoreQueue(shell, store, game);
-      } else if (action == "REMOVE FROM QUEUE") {
-        RemoveQueuedInstall(game.app);
-      } else if (action == "GO ON") {
-        StoreResume(shell, store, game);
-        if (DownloadingApp(game.app)) return;
-      } else if (action == "UPDATE" || action == "GO ON UPDATING" || action == "FINISH UPDATE") {
-        StoreStartUpdate(shell, store, game);
-        if (DownloadingApp(game.app)) return;  // under Downloads now
-      } else if (action == "DISCARD UPDATE") {
-        const std::string root = StoreFindRoot(shell, store, game, true, nullptr);
-        std::string failure;
-        if (!root.empty() &&
-            Confirm(store.Label(), "Discard the update of " + game.name + "?",
-                    "What the update downloaded is deleted. The game stays at the build it has.", "DISCARD", "KEEP IT",
-                    true, 1) &&
-            !store.DiscardUpdate(root, &failure))
-          StorageMessage(std::string(store.Label()) + "\n" + game.name + "\n" + Upper(failure));
-        note("%s update discard ok=%d", store.Trace(), failure.empty());
-      } else if (action == "STOP DOWNLOAD" || action == "STOP UPDATE") {
-        if (DownloadingApp(game.app)) download->cancel = true;
-        return;
-      } else if (action == "EXECUTABLE") {
-        const std::string root = StoreFindRoot(shell, store, game, true, nullptr);
-        if (!root.empty()) store.Executable(shell, game, root);
-      } else if (action == "ADD TO PS4 HOME" || action == "REMOVE PS4 TILE") {
-        StoreTile(shell, game);
-      } else if (action == "DELETE DOWNLOAD") {
-        const std::string root = StoreFindRoot(shell, store, game, false, nullptr);
-        if (!root.empty()) StoreDelete(shell, store, game, root, false);
-      }
+    if (button == STEAM_UI_LEFT) {
+      focus = (focus + count - 1) % count;
+      continue;
     }
+    if (button == STEAM_UI_RIGHT) {
+      focus = (focus + 1) % count;
+      continue;
+    }
+    if (view.disabled[static_cast<std::size_t>(focus)]) continue;
+    const std::string& action = actions[static_cast<std::size_t>(focus)];
+    if (action == "PLAY") {
+      store.Play(shell, game);
+    } else if (action == "RESUME GAME") {
+      WaitForGame(shell);
+    } else if (action == "INSTALL") {
+      store.Install(shell, game);
+    } else if (action == "ADD TO QUEUE") {
+      store.Queue(shell, game);
+    } else if (action == "REMOVE FROM QUEUE") {
+      RemoveQueuedInstall(game.app);
+    } else if (action == "RESUME DOWNLOAD") {
+      store.Resume(shell, game);
+    } else if (action == "UPDATE" || action == "RESUME UPDATE" || action == "FINISH UPDATE") {
+      store.Update(shell, game);
+    } else if (action == "DISCARD UPDATE") {
+      std::string failure;
+      if (!root.empty() &&
+          Confirm(store.Label(), "Discard the update of " + game.name + "?",
+                  "What the update downloaded is deleted. The game stays at the build it has.", "DISCARD", "KEEP IT",
+                  true, 1) &&
+          !store.DiscardUpdate(root, &failure))
+        StorageMessage(std::string(store.Label()) + "\n" + game.name + "\n" + Upper(failure));
+      note("%s update discard ok=%d", store.Trace(), failure.empty());
+    } else if (action == "PAUSE DOWNLOAD" || action == "PAUSE UPDATE") {
+      if (DownloadingApp(game.app)) download->cancel = true;
+    } else if (action == "EXECUTABLE") {
+      if (!root.empty()) store.Executable(shell, game, root);
+    } else if (action == "ADD TO PS4 HOME" || action == "REMOVE PS4 TILE") {
+      store.Tile(shell, game, root);
+    } else if (action == "DELETE DOWNLOAD") {
+      const std::string stopped = StoreFindRoot(shell, store, game, false, nullptr);
+      if (!stopped.empty()) StoreDelete(shell, store, game, stopped, false);
+    } else if (action == "CHECK DRIVES AGAIN") {
+      // the drives are read again below
+    } else {
+      store.Act(shell, game, action, view);
+    }
+    shell.drives_loaded = false;
   }
 }

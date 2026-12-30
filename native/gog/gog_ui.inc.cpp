@@ -769,8 +769,8 @@ orbisdesk::ShortcutResult GogShortcutsFor(Shell& shell, const Game& game) {
   return GogShortcuts(game.app, game.name, root);
 }
 
-// The page as Steam's games have it (GameViewFor): the cover, a status line, the facts and a note, its buttons in
-// `actions`.
+// What the store answers about a game, for its page (StoreGameView, steam_store_page.inc.cpp: the page every store
+// shares, Steam's too).
 StoreOffer GogStore::Offer(Shell& shell, const Game& game, bool again) {
   og::GameDetails details;
   StoreOffer offer;

@@ -4,7 +4,7 @@
 
 OrbisDesk's Steam client ([Big Picture](STEAM_BIG_PICTURE.md)) also signs in to an Epic Games account and lists its games. The Epic code is only in the client built inside OrbisDesk (`tools/build-steam-hosted.py`, `EPIC_STORE`). The standalone S4 title (`tools/build-steam-s4.py`) compiles it with stubs, with no Epic screens.
 
-The Epic protocol files come from Playden PS5 (`native/epic/playden/`, see its `SOURCE.md`). OrbisDesk's own code is in `native/epic/`. A game's page and its install, queue, delete and uninstall steps are shared with GOG (`native/steam/steam_store_page.inc.cpp`); `epic_ui.inc.cpp` holds what is Epic's own.
+The Epic protocol files come from Playden PS5 (`native/epic/playden/`, see its `SOURCE.md`). OrbisDesk's own code is in `native/epic/`. A game's page and its install, queue, delete and uninstall steps are shared with Steam and GOG (`native/steam/steam_store_page.inc.cpp`); `epic_ui.inc.cpp` holds what is Epic's own.
 
 ## Sign-in and library
 
@@ -26,7 +26,7 @@ Settings shows seven rows around the selected one, with a scroll bar and MORE ma
 - **INSTALL** on an Epic game's page installs it. It uses the default drive when one is set, otherwise the drive picker Steam's games use, showing each drive's "Epic Games" folder. The install runs under Downloads (one download at a time), with progress, speed and pause.
 - **Where:** `/data/orbisdesk/epic-games/<catalog item ID>` on the internal drive, `<drive>/Epic Games/<id>` on a USB drive, beside the Steam folders, never inside them. `.orbisdesk-epic` in that folder records the installed build and how to start it (program, folder, arguments, prerequisite).
 - **One language:** when the build's install tags name languages, only the language set in Settings › Steam language is installed.
-- **Stopped installs:** STOP on the page (or Square on Downloads) pauses. A stopped install can go on, downloading only what is missing, or be deleted. A folder with files but no record is a stopped install: it shows under Downloads › Paused and as GO ON on its page. An install that can never go on (no Windows build, not owned, a partner launcher) and wrote no game file removes its folder, so the game reads as not installed.
+- **Stopped installs:** PAUSE DOWNLOAD on the page (or Square on Downloads) pauses. A stopped install can go on, downloading only what is missing, or be deleted. A folder with files but no record is a stopped install: it shows under Downloads › Paused and as RESUME DOWNLOAD on its page. An install that can never go on (no Windows build, not owned, a partner launcher) and wrote no game file removes its folder, so the game reads as not installed.
 - **Installed games** show under Installed and on their drive's view, with the drive letter. UNINSTALL (OPTIONS on the page) asks first and deletes the game's folder, its shortcuts and its PS4 tile.
 - Each file is checked (SHA-1 and size) after it is written, and a damaged file is downloaded again. Writes cover whole 64 KiB blocks: the PS4's drive loses the part of a write that starts inside a block (`native/epic/playden/SOURCE.md`).
 - On the console, `stat`/`fstat`/`lstat` in Playden's Epic files go through `sceKernelStat`/`sceKernelFstat` (`native/epic/shim/ps4_stat.h`): the SDK's `struct stat` is not the kernel's.
@@ -61,18 +61,18 @@ Settings shows seven rows around the selected one, with a scroll bar and MORE ma
 ## Updates and DLC
 
 - An installed game's page compares its record with Epic's live build. When Epic has another build of the game, or of a DLC the install holds, or a DLC the account owns that the install lacks, the page shows UPDATE AVAILABLE and offers **UPDATE** (VERSION reads `windows.1.0.4 · EPIC HAS windows.1.0.5`).
-- UPDATE runs in the download slot like an install, with progress under Downloads and STOP UPDATE. While another game downloads, UPDATE, GO ON UPDATING and FINISH UPDATE are greyed out.
+- UPDATE runs in the download slot like an install, with progress under Downloads and PAUSE UPDATE. While another game downloads, UPDATE, RESUME UPDATE and FINISH UPDATE are greyed out.
 - Only changed files are downloaded: a file is unchanged when the installed plan has it with the same size and SHA-1 and it is on the drive at that size. The update keeps the language the game was installed in. Changed files go to a staging folder beside the game (`.playden-update/staging`, on the same drive, so files go in place by rename), with an `update.json` step record.
 - Once everything is staged, the files are put in place, files the new build dropped are deleted, and the plan, file list and record move to the new build. Every step can run again after an interruption; nothing outside the game folder is touched and links are never followed.
-- **The game is running:** if the game was started with PLAY from its page, the update waits when staging ends (UPDATE READY under Downloads); GO ON UPDATING on the page then puts the files in place without downloading again. OrbisDesk does not see a copy of the game started from the Windows desktop or the file manager: close the game before updating it.
+- **The game is running:** if the game was started with PLAY from its page, the update waits when staging ends (UPDATE READY under Downloads); RESUME UPDATE on the page then puts the files in place without downloading again. OrbisDesk does not see a copy of the game started from the Windows desktop or the file manager: close the game before updating it.
 - **Half in place:** while files are being put in place the page shows UPDATE HALF IN PLACE, PLAY is off, and FINISH UPDATE completes it (no network needed).
-- **Stopped:** an update stopped while staging shows UPDATE STOPPED with GO ON UPDATING (keeps what was downloaded) or DISCARD UPDATE (deletes only the staging folder; the game stays as it was).
+- **Stopped:** an update stopped while staging shows UPDATE PAUSED with RESUME UPDATE (keeps what was downloaded) or DISCARD UPDATE (deletes only the staging folder; the game stays as it was).
 - **DLC:** the page lists the DLC an install takes (the Windows assets the game's catalog item lists, and owned items in its namespace that name the game as their main game), with their sizes. The install record keeps each DLC's id, app, namespace, build and manifest SHA-1. A game installed before DLC were recorded shows UPDATE AVAILABLE once when the account owns DLC; that update downloads only what is missing and fixes the record.
 - Playden's apply leaves a 3-byte `.playden-files-changed` marker in the game folder; OrbisDesk doesn't read it, and UNINSTALL removes it with the folder.
 
 ## The download queue
 
-- While another game downloads, an Epic game's INSTALL (or GO ON for a stopped download) is greyed out and **ADD TO QUEUE** is offered. A queued game shows "QUEUED · STARTS AFTER THE ACTIVE DOWNLOAD" and **REMOVE FROM QUEUE**.
+- While another game downloads, an Epic game's INSTALL (or RESUME DOWNLOAD for a stopped download) is greyed out and **ADD TO QUEUE** is offered. A queued game shows "QUEUED · STARTS AFTER THE ACTIVE DOWNLOAD" and **REMOVE FROM QUEUE**.
 - ADD TO QUEUE asks everything up front: where (a stopped download goes on in its own folder; otherwise the default drive, or the drive picker with "make it the default"), then a page with the download size, install size, free space on that drive, the folder and what it starts after. Cross queues it; the button reads QUEUE ANYWAY, with a warning, when the drive is short of space or can't be measured.
 - **Its turn** (the queue's front when the active download ends, or Cross on it in Downloads) installs into the stopped download's folder or onto the drive it was queued with, asking nothing. A game that can't start is skipped with a line under FINISHED: signed out of Epic, its drive gone, or installed meanwhile.
 - **At start** the queue waits while Epic's list is being read, rather than dropping an Epic game the library doesn't hold yet. When no list can come (signed in, no saved list, no network) it doesn't wait, so Steam games queued behind are not held.

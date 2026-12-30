@@ -450,7 +450,7 @@ void EpicStore::StartUpdate(Shell& shell, const Game& game, const orbisdesk::Gam
                 " REMOVED).";
     else if (outcome.waiting_for_game)
       d->page = "UPDATE READY\n" + Upper(title) +
-                "\nTHE GAME WAS RUNNING. GO ON UPDATING (OR FINISH UPDATE) ON ITS PAGE PUTS THE NEW FILES IN PLACE, WITHOUT "
+                "\nTHE GAME WAS RUNNING. RESUME UPDATE (OR FINISH UPDATE) ON ITS PAGE PUTS THE NEW FILES IN PLACE, WITHOUT "
                 "DOWNLOADING AGAIN.";
     else if (!d->result.canceled)
       d->page = "NOT UPDATED\n" + Upper(title) + "\n" + Upper(d->result.failure) +
@@ -760,8 +760,8 @@ std::string EpicOnlineFact(bool can_run_offline, bool ownership_token) {
   return "Signs in when online  \xc2\xb7  starts offline too";
 }
 
-// The page as Steam's games have it (GameViewFor): the cover, a status line, the facts and a note, its buttons in
-// `actions`.
+// What the store answers about a game, for its page (StoreGameView, steam_store_page.inc.cpp: the page every store
+// shares, Steam's too).
 StoreOffer EpicStore::Offer(Shell& shell, const Game& game, bool again) {
   oe::GameDetails details;
   StoreOffer offer;
