@@ -1455,6 +1455,133 @@ static BOOL ps4_guest_launch( const WCHAR *app_name, const WCHAR *cmd_line, DWOR
     return TRUE;
 }
 
+#ifndef _WIN64
+/* #619 (run-1026, 1164, 1180: Garry's Mod's gmod.exe, Half-Life 2: Deathmatch's hl2.exe and Gladius's launcher are
+ * 32-bit and start the game's 64-bit EXE): the 32-bit world has no 64-bit guests, the start failed ("not_a_guest")
+ * and the starter quit or showed an error. Explorer's 64-bit side starts it as the title's guest, as it does a
+ * program a separate process hands over (PoP D.4, platform/ps4/pw_shell_open.h): the request goes in title-launch,
+ * the answer comes in title-launch-reply. The starter's process and thread handles are the program's end event
+ * (Global\\\\PWTitleLaunch_<token>), signaled when it has ended, as a separate process gets them
+ * (native/pop_wine_child_stubs.c); the ids are 0. Steam's variables go with it (the title's environment is
+ * explorer's, not this world's). */
+static BOOL ps4_image_amd64( const WCHAR *app_name )
+{
+    IMAGE_DOS_HEADER dos;
+    IMAGE_FILE_HEADER pe;
+    DWORD sig = 0, got = 0;
+    BOOL x64 = FALSE;
+    HANDLE file;
+
+    if (!app_name) return FALSE;
+    file = CreateFileW( app_name, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                        OPEN_EXISTING, 0, NULL );
+    if (file == INVALID_HANDLE_VALUE) return FALSE;
+    if (ReadFile( file, &dos, sizeof(dos), &got, NULL ) && got == sizeof(dos) && dos.e_magic == IMAGE_DOS_SIGNATURE &&
+        SetFilePointer( file, dos.e_lfanew, NULL, FILE_BEGIN ) != INVALID_SET_FILE_POINTER &&
+        ReadFile( file, &sig, sizeof(sig), &got, NULL ) && got == sizeof(sig) && sig == IMAGE_NT_SIGNATURE &&
+        ReadFile( file, &pe, sizeof(pe), &got, NULL ) && got == sizeof(pe))
+        x64 = pe.Machine == IMAGE_FILE_MACHINE_AMD64 && !(pe.Characteristics & IMAGE_FILE_DLL);
+    CloseHandle( file );
+    return x64;
+}
+
+static int ps4_title_launch_utf8( char *out, int room, const WCHAR *text )
+{
+    int n = room > 1 && text ? WideCharToMultiByte( CP_UTF8, 0, text, -1, out, room - 1, NULL, NULL ) : 0;
+    if (n > 0) n--;   /* without the terminator */
+    if (n < room) out[n] = '\\n';
+    return n < room ? n + 1 : 0;
+}
+
+/* "<token> started|ended|failed <value>": 1 started, 2 ended, -1 failed, 0 not this token's yet */
+static int ps4_title_launch_answer( DWORD token, DWORD *value )
+{
+    char text[128], *p = text;
+    DWORD got = 0, number = 0;
+    int state = 0;
+    HANDLE file = CreateFileW( L"Z:\\\\orbisdesk\\\\process-p014\\\\title-launch-reply", GENERIC_READ,
+                               FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL );
+
+    if (file == INVALID_HANDLE_VALUE) return 0;
+    ReadFile( file, text, sizeof(text) - 1, &got, NULL );
+    CloseHandle( file );
+    text[got] = 0;
+    while (*p >= '0' && *p <= '9') number = number * 10 + (*p++ - '0');
+    if (p == text || number != token || *p++ != ' ') return 0;
+    if (!strncmp( p, "started ", 8 )) state = 1;
+    else if (!strncmp( p, "ended ", 6 )) state = 2;
+    else if (!strncmp( p, "failed ", 7 )) state = -1;
+    else return 0;
+    p = strchr( p, ' ' ) + 1;
+    for (number = 0; *p >= '0' && *p <= '9'; p++) number = number * 10 + (*p - '0');
+    *value = number;
+    return state;
+}
+
+static DWORD ps4_title_launch64( const WCHAR *app_name, const WCHAR *cmd_line, const WCHAR *cur_dir, DWORD flags,
+                                 PROCESS_INFORMATION *info )
+{
+    static const WCHAR *const passed[] = { L"SteamAppId", L"SteamGameId", L"SteamOverlayGameId", L"SteamClientLaunch" };
+    static const WCHAR request[] = L"Z:\\\\orbisdesk\\\\process-p014\\\\title-launch";
+    static const WCHAR staged[] = L"Z:\\\\orbisdesk\\\\process-p014\\\\title-launch.tmp";
+    static LONG serial;
+    WCHAR environment[256], value[128], token_text[12], end_name[48];
+    char *text;
+    DWORD token = ((GetTickCount() << 8) ^ (GetCurrentThreadId() << 20) ^ (DWORD)InterlockedIncrement( &serial )) & 0x7fffffff;
+    DWORD answer = 0, wrote = 0, tries, error = 0;
+    int length = 0, room = 4096, state = 0, used = 0;
+    UINT i;
+    HANDLE file, ended;
+
+    if (!token) token = 1;
+    environment[0] = 0;
+    for (i = 0; i < ARRAY_SIZE(passed); i++)
+    {
+        DWORD got = GetEnvironmentVariableW( passed[i], value, ARRAY_SIZE(value) );
+        int need = lstrlenW( passed[i] ) + got + 2;
+
+        if (!got || got >= ARRAY_SIZE(value) || used + need >= ARRAY_SIZE(environment)) continue;
+        swprintf( environment + used, ARRAY_SIZE(environment) - used, L"%s%s=%s", used ? L"\\t" : L"", passed[i], value );
+        used = lstrlenW( environment );
+    }
+    swprintf( token_text, ARRAY_SIZE(token_text), L"%lu", token );
+    if (!(text = HeapAlloc( GetProcessHeap(), 0, room ))) return ERROR_NOT_ENOUGH_MEMORY;
+    length += ps4_title_launch_utf8( text + length, room - length, app_name );
+    length += ps4_title_launch_utf8( text + length, room - length, cmd_line && *cmd_line ? cmd_line : app_name );
+    length += ps4_title_launch_utf8( text + length, room - length, cur_dir ? cur_dir : L"" );
+    length += ps4_title_launch_utf8( text + length, room - length, token_text );
+    length += ps4_title_launch_utf8( text + length, room - length, environment );
+    DeleteFileW( L"Z:\\\\orbisdesk\\\\process-p014\\\\title-launch-reply" );
+    file = CreateFileW( staged, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL );
+    if (file == INVALID_HANDLE_VALUE) error = GetLastError();
+    else
+    {
+        if (!WriteFile( file, text, length, &wrote, NULL ) || wrote != (DWORD)length) error = GetLastError();
+        CloseHandle( file );
+        if (!error && !MoveFileExW( staged, request, MOVEFILE_REPLACE_EXISTING )) error = GetLastError();
+    }
+    HeapFree( GetProcessHeap(), 0, text );
+    ERR( "PWWOW guest32 to_64bit image=%s token=%lu flags=%#lx variables=%d error=%lu\\n", debugstr_w(app_name), token,
+         flags, used ? 1 : 0, error );
+    if (error) return error;
+    /* explorer's watcher reads the request every 500 ms */
+    for (tries = 0; tries < 300 && !(state = ps4_title_launch_answer( token, &answer )); tries++) Sleep( 100 );
+    ERR( "PWWOW guest32 to_64bit token=%lu state=%d value=%lu ms=%lu\\n", token, state, answer, tries * 100 );
+    if (state < 0) return answer ? answer : ERROR_NOT_SUPPORTED;
+    if (!state) return ERROR_TIMEOUT;
+    swprintf( end_name, ARRAY_SIZE(end_name), L"Global\\\\PWTitleLaunch_%lu", token );
+    info->hProcess = OpenEventW( SYNCHRONIZE | EVENT_QUERY_STATE, FALSE, end_name );
+    info->hThread = OpenEventW( SYNCHRONIZE | EVENT_QUERY_STATE, FALSE, end_name );
+    if (!info->hProcess && (ended = CreateEventW( NULL, TRUE, TRUE, NULL )))   /* it has ended already */
+        info->hProcess = ended;
+    if (!info->hThread && info->hProcess)
+        DuplicateHandle( GetCurrentProcess(), info->hProcess, GetCurrentProcess(), &info->hThread, 0, FALSE,
+                         DUPLICATE_SAME_ACCESS );
+    info->dwProcessId = info->dwThreadId = 0;
+    return 0;
+}
+#endif
+
 /* 04.65 (GTA IV, runs 0031-0039 of 20261124T135505Z): the 32-bit GTAIV.exe's socialclub.dll starts the 64-bit
  * Social Club SocialClubHelper.exe every few seconds; the 32-bit world has no route to a 64-bit guest
  * ("not_a_guest") and the game loops on its loading screen. A CEF/Chromium program runs as several processes,
@@ -1990,6 +2117,17 @@ revise('kernelbase','process','''    info->hThread = info->hProcess = 0;
     }
     else
     {
+        /* #619: a 64-bit program goes to explorer's 64-bit side (ps4_title_launch64) */
+        if (ps4_image_amd64( app_name ))
+        {
+            DWORD error = ps4_title_launch64( app_name, tidy_cmdline, cur_dir, flags, info );
+            if (!error)
+            {
+                status = STATUS_SUCCESS;
+                goto done;
+            }
+            SetLastError( error );
+        }
         status = STATUS_NOT_SUPPORTED;
         goto done;
     }
