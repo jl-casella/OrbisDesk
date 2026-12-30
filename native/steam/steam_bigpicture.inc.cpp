@@ -3731,6 +3731,18 @@ void OpenAccount(Shell& shell, StoreAccount account) {
 }
 
 // ---- the tabs ----
+// The games Storage lists on a drive, in library order: drawn and chosen from the same list. A local game is on the
+// drive its program is on (C: and Z: are the console's own, D: to K: its USB drives), a store's on its library's.
+std::vector<const Game*> DriveGames(Shell& shell, const orbisdesk::GameStorage& drive) {
+  std::vector<const Game*> list;
+  for (const auto& game : shell.library.games) {
+    const auto& info = Info(shell, game);
+    if (!info.installed || info.offline) continue;
+    if (game.non_steam ? LocalGameOn(info, drive) : info.library == drive.library) list.push_back(&game);
+  }
+  return list;
+}
+
 void DrawTab(Shell& shell) {
   switch (shell.tab) {
     case bp::kHome: {
@@ -3858,15 +3870,8 @@ void DrawTab(Shell& shell) {
       view.subtitle = std::to_string(shell.drives.size()) + (shell.drives.size() == 1 ? " DRIVE" : " DRIVES") + " \xc2\xb7 " +
                       std::to_string(installed) + " GAMES INSTALLED";
       if (shell.st_drive >= static_cast<int>(shell.drives.size())) shell.st_drive = 0;
-      std::vector<std::vector<const Game*>> games(shell.drives.size());
-      for (std::size_t d = 0; d < shell.drives.size(); ++d)
-        for (const auto& game : shell.library.games) {
-          const auto& info = Info(shell, game);
-          if (!info.installed || info.offline) continue;
-          // a local game is on the drive its program is on: C: and Z: are the console's own, D: to K: its USB drives
-          const bool here = game.non_steam ? LocalGameOn(info, shell.drives[d]) : info.library == shell.drives[d].library;
-          if (here) games[d].push_back(&game);
-        }
+      std::vector<std::vector<const Game*>> games;
+      for (const auto& drive : shell.drives) games.push_back(DriveGames(shell, drive));
       for (std::size_t d = 0; d < shell.drives.size(); ++d)
         view.drives.push_back({DriveShort(shell.drives[d]), static_cast<int>(games[d].size())});
       view.drive = shell.st_drive;
@@ -4194,13 +4199,10 @@ ShellExit TabButton(Shell& shell, unsigned button) {
     case bp::kStorage: {
       if (!shell.drives_loaded) LoadDrives(shell);
       const int drives = static_cast<int>(shell.drives.size());
-      std::vector<const Game*> list;
-      if (shell.st_drive < drives)
-        for (const auto& game : shell.library.games) {
-          const auto& info = Info(shell, game);
-          if (info.installed && !info.offline && info.library == shell.drives[static_cast<std::size_t>(shell.st_drive)].library)
-            list.push_back(&game);
-        }
+      // the list DrawTab shows (a local game too: #639's console test found Cross on USB 0's local games did nothing)
+      const std::vector<const Game*> list =
+          shell.st_drive < drives ? DriveGames(shell, shell.drives[static_cast<std::size_t>(shell.st_drive)])
+                                  : std::vector<const Game*>{};
       const int n = static_cast<int>(list.size());
       if (button == STEAM_UI_TRIANGLE) {
         LoadDrives(shell);
