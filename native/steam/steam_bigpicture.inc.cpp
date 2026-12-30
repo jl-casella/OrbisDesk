@@ -4101,6 +4101,19 @@ ShellExit TabButton(Shell& shell, unsigned button) {
       const int games_n = static_cast<int>(list.size());
       const bool tile = AddTileShown(shell, views);
       const int n = games_n + (tile ? 1 : 0);  // the add tile is the last cell
+      if (button == STEAM_UI_TOUCHPAD) {
+        // the search (#629), on the on-screen keyboard, from the grid or the views; an empty one shows every game
+        // again. The touchpad, not Up from the top row: Up there is a move people make with the D-pad
+        bp::Cover cover;
+        cover.name = "Library";
+        std::string text = shell.lib_search;
+        if (Keyboard("SEARCH THE LIBRARY", cover, &text, 40, false, "LIBRARY")) {
+          shell.lib_search = text;
+          shell.lib_index = 0;
+          trace_note("PWSTEAM library search=%zu", text.size());
+        }
+        return kStay;
+      }
       if (shell.lib_views_focus) {
         if (button == STEAM_UI_UP && shell.lib_view > 0) --shell.lib_view, shell.lib_index = 0;
         else if (button == STEAM_UI_DOWN && shell.lib_view + 1 < static_cast<int>(views.names.size())) ++shell.lib_view, shell.lib_index = 0;
@@ -4127,17 +4140,6 @@ ShellExit TabButton(Shell& shell, unsigned button) {
           else --i;
         } else if (button == STEAM_UI_RIGHT && i + 1 < n) ++i;
         else if (button == STEAM_UI_UP && i >= 6) i -= 6;
-        else if (button == STEAM_UI_UP) {
-          // the top row: the search (#629), on the on-screen keyboard; an empty one shows every game again
-          bp::Cover cover;
-          cover.name = "Library";
-          std::string text = shell.lib_search;
-          if (Keyboard("SEARCH THE LIBRARY", cover, &text, 40, false, "LIBRARY")) {
-            shell.lib_search = text;
-            shell.lib_index = 0;
-            trace_note("PWSTEAM library search=%zu", text.size());
-          }
-        }
         else if (button == STEAM_UI_DOWN && i + 6 < n) i += 6;
         else if (button == STEAM_UI_DOWN && i / 6 < (n - 1) / 6) i = n - 1;
         else if (button == STEAM_UI_CROSS && tile && i == games_n) AddNonSteam(shell);
@@ -4530,7 +4532,7 @@ void BigPictureShell(Context& context, playden::StoredSession& session, Library&
   Welcome(shell);
   ShellExit exit = kStay;
   const unsigned all = STEAM_UI_CROSS | STEAM_UI_CIRCLE | STEAM_UI_TRIANGLE | STEAM_UI_SQUARE | STEAM_UI_UP | STEAM_UI_DOWN |
-                       STEAM_UI_LEFT | STEAM_UI_RIGHT | STEAM_UI_L1 | STEAM_UI_R1 | STEAM_UI_OPTIONS;
+                       STEAM_UI_LEFT | STEAM_UI_RIGHT | STEAM_UI_L1 | STEAM_UI_R1 | STEAM_UI_OPTIONS | STEAM_UI_TOUCHPAD;
   while (exit == kStay) {
     if (CollectDownload(installs, true)) Refresh(shell);
     StartNextQueuedInstall(shell);
