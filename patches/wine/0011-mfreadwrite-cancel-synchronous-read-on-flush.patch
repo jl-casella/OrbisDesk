@@ -1,0 +1,42 @@
+--- a/dlls/mfreadwrite/reader.c
++++ b/dlls/mfreadwrite/reader.c
+@@ -96,6 +96,7 @@
+     enum media_stream_state state;
+     unsigned int flags;
+     unsigned int requests;
++    unsigned int flush_generation;
+     unsigned int responses;
+     LONGLONG last_sample_ts;
+     BOOL has_last_sample_ts;
+@@ -1587,6 +1588,8 @@
+     }
+ 
+     stream->requests = 0;
++    ++stream->flush_generation;
++    WakeAllConditionVariable(&reader->sample_event);
+ }
+ 
+ static HRESULT source_reader_flush(struct source_reader *reader, unsigned int index)
+@@ -2584,6 +2587,8 @@
+             if (!source_reader_get_read_result(reader, stream, flags, &hr, actual_index, stream_flags,
+                    timestamp, sample))
+             {
++                unsigned int flush_generation = stream->flush_generation;
++
+                 while (!source_reader_got_response_for_stream(reader, stream) && stream->state != STREAM_STATE_EOS)
+                 {
+                     stream->requests++;
+@@ -2596,6 +2601,13 @@
+                         break;
+                     }
+                     SleepConditionVariableCS(&reader->sample_event, &reader->cs, INFINITE);
++                    if (flush_generation != stream->flush_generation)
++                    {
++                        WARN("Pending synchronous read cancelled by flush.\n");
++                        *stream_flags = MF_SOURCE_READERF_ERROR;
++                        *timestamp = 0;
++                        return MF_E_NOTACCEPTING;
++                    }
+                 }
+                 if (SUCCEEDED(hr))
+                     source_reader_get_read_result(reader, stream, flags, &hr, actual_index, stream_flags,

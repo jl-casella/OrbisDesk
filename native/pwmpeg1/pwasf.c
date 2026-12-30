@@ -29,6 +29,7 @@ struct pw_asf_pin
     IMFSourceReader *reader;
     AM_MEDIA_TYPE media_type;
     HANDLE thread;
+    SourceSeeking seek;
 };
 
 struct pw_asf_filter
@@ -139,6 +140,7 @@ static HRESULT open_pin(struct pw_asf_pin *pin, const WCHAR *path)
 {
     IMFMediaType *type = NULL;
     GUID output_subtype;
+    PROPVARIANT duration;
     HRESULT hr;
 
     pin->stream_index = pin->video ? MF_SOURCE_READER_FIRST_VIDEO_STREAM : MF_SOURCE_READER_FIRST_AUDIO_STREAM;
@@ -158,6 +160,13 @@ static HRESULT open_pin(struct pw_asf_pin *pin, const WCHAR *path)
     hr = pin->video ? make_video_type(type, &pin->media_type) : make_audio_type(type, &pin->media_type);
     IMFMediaType_Release(type);
     if (FAILED(hr)) goto failed;
+    PropVariantInit(&duration);
+    if (SUCCEEDED(IMFSourceReader_GetPresentationAttribute(pin->reader,
+            MF_SOURCE_READER_MEDIASOURCE, &MF_PD_DURATION, &duration)) &&
+            duration.vt == VT_UI8 && duration.uhVal.QuadPart <= MAXLONGLONG)
+        pin->seek.llDuration = pin->seek.llStop = duration.uhVal.QuadPart;
+    PropVariantClear(&duration);
+    TRACE("PWASF %s duration %lld (100 ns units)\n", pin->video ? "video" : "audio", (long long)pin->seek.llDuration);
     return S_OK;
 
 failed:
@@ -165,6 +174,66 @@ failed:
     if (pin->reader) IMFSourceReader_Release(pin->reader);
     pin->reader = NULL;
     return hr;
+}
+
+static inline struct pw_asf_pin *impl_from_IMediaSeeking(IMediaSeeking *iface)
+{
+    return CONTAINING_RECORD(iface, struct pw_asf_pin, seek.IMediaSeeking_iface);
+}
+
+static HRESULT WINAPI seeking_QueryInterface(IMediaSeeking *iface, REFIID iid, void **out)
+{
+    return IPin_QueryInterface(&impl_from_IMediaSeeking(iface)->source.pin.IPin_iface, iid, out);
+}
+
+static ULONG WINAPI seeking_AddRef(IMediaSeeking *iface)
+{
+    return IPin_AddRef(&impl_from_IMediaSeeking(iface)->source.pin.IPin_iface);
+}
+
+static ULONG WINAPI seeking_Release(IMediaSeeking *iface)
+{
+    return IPin_Release(&impl_from_IMediaSeeking(iface)->source.pin.IPin_iface);
+}
+
+/* Expose duration and stop position like the AVI splitter. Workers start at the beginning. */
+static HRESULT WINAPI seeking_change(IMediaSeeking *iface)
+{
+    return S_OK;
+}
+
+static const IMediaSeekingVtbl seeking_vtbl =
+{
+    seeking_QueryInterface,
+    seeking_AddRef,
+    seeking_Release,
+    SourceSeekingImpl_GetCapabilities,
+    SourceSeekingImpl_CheckCapabilities,
+    SourceSeekingImpl_IsFormatSupported,
+    SourceSeekingImpl_QueryPreferredFormat,
+    SourceSeekingImpl_GetTimeFormat,
+    SourceSeekingImpl_IsUsingTimeFormat,
+    SourceSeekingImpl_SetTimeFormat,
+    SourceSeekingImpl_GetDuration,
+    SourceSeekingImpl_GetStopPosition,
+    SourceSeekingImpl_GetCurrentPosition,
+    SourceSeekingImpl_ConvertTimeFormat,
+    SourceSeekingImpl_SetPositions,
+    SourceSeekingImpl_GetPositions,
+    SourceSeekingImpl_GetAvailable,
+    SourceSeekingImpl_SetRate,
+    SourceSeekingImpl_GetRate,
+    SourceSeekingImpl_GetPreroll,
+};
+
+static HRESULT source_query_interface(struct strmbase_pin *iface, REFIID iid, void **out)
+{
+    struct pw_asf_pin *stream = impl_from_pin(CONTAINING_RECORD(iface, struct strmbase_source, pin));
+
+    if (!stream->seek.llDuration || !IsEqualGUID(iid, &IID_IMediaSeeking)) return E_NOINTERFACE;
+    *out = &stream->seek.IMediaSeeking_iface;
+    IMediaSeeking_AddRef(&stream->seek.IMediaSeeking_iface);
+    return S_OK;
 }
 
 static HRESULT source_query_accept(struct strmbase_pin *iface, const AM_MEDIA_TYPE *mt)
@@ -196,6 +265,7 @@ static HRESULT WINAPI decide_buffer_size(struct strmbase_source *iface, IMemAllo
 }
 
 static const struct strmbase_source_ops source_ops = {
+    .base.pin_query_interface = source_query_interface,
     .base.pin_query_accept = source_query_accept,
     .base.pin_get_media_type = source_get_media_type,
     .pfnAttemptConnection = BaseOutputPinImpl_AttemptConnection,
@@ -209,7 +279,7 @@ static DWORD WINAPI read_thread(void *arg)
     struct pw_asf_filter *filter = pin->filter;
     HRESULT hr = S_OK;
     unsigned int delivered = 0;
-    IPin_NewSegment(pin->source.pin.peer, 0, 0, 1.0);
+    IPin_NewSegment(pin->source.pin.peer, 0, pin->seek.llStop ? pin->seek.llStop : MAXLONGLONG, 1.0);
 
     while (!filter->stopping)
     {
@@ -329,6 +399,7 @@ static void destroy_filter(struct strmbase_filter *iface)
         if (pin->source.pin.peer) { IPin_Disconnect(pin->source.pin.peer); IPin_Disconnect(&pin->source.pin.IPin_iface); }
         if (pin->reader) IMFSourceReader_Release(pin->reader);
         FreeMediaType(&pin->media_type);
+        strmbase_seeking_cleanup(&pin->seek);
         strmbase_source_cleanup(&pin->source);
     }
     free(filter->file_name);
@@ -394,6 +465,8 @@ HRESULT pwasf_create(IUnknown *outer, IUnknown **out)
     strmbase_filter_init(&filter->filter, outer, &CLSID_PWAsfReader, &filter_ops);
     strmbase_source_init(&filter->video.source, &filter->filter, L"Raw Video", &source_ops);
     strmbase_source_init(&filter->audio.source, &filter->filter, L"Raw Audio", &source_ops);
+    strmbase_seeking_init(&filter->video.seek, &seeking_vtbl, seeking_change, seeking_change, seeking_change);
+    strmbase_seeking_init(&filter->audio.seek, &seeking_vtbl, seeking_change, seeking_change, seeking_change);
     filter->video.filter = filter->audio.filter = filter;
     filter->video.video = TRUE;
     filter->file_source.lpVtbl = &file_source_vtbl;

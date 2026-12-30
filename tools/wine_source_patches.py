@@ -17,7 +17,8 @@ PATCHES=(ROOT/'patches/wine/0005-quartz-mp3-without-gstreamer.patch',
          ROOT/'patches/wine/0007-mfsrcsnk-preserve-demuxer-sample-time.patch',
          ROOT/'patches/wine/0008-mfreadwrite-synthesize-missing-sample-time.patch',
          ROOT/'patches/wine/0009-user32-skip-pointer-frame-messages.patch',
-         ROOT/'patches/wine/0010-quartz-honor-extension-source-filter.patch')
+         ROOT/'patches/wine/0010-quartz-honor-extension-source-filter.patch',
+         ROOT/'patches/wine/0011-mfreadwrite-cancel-synchronous-read-on-flush.patch')
 PATCH_SHA256={ROOT/'patches/wine/0010-quartz-honor-extension-source-filter.patch':
               '5017ef3067c89fafde7c80adbcae3a56a949c045658b1b746215eb0d2c677a55'}
 
