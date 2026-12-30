@@ -206,6 +206,17 @@ Desde el 2026-11-25 un juego de Windows que ya está en la consola (instalado po
 
 El registro solo tiene cuentas y resultados: `PWSTEAM nonsteam found shortcuts=… folders=… looked=… ms=…` (looked: carpetas que leyó la búsqueda), `nonsteam added count=… store_covers=… wikipedia=… local=… saved=…`, `nonsteam cover_search named=… terms=… tried=… suggest=… search=… items=… results=… not_games=… other_names=… apps=…` (estados HTTP y cuentas), `nonsteam wiki_search named=… typed=… terms=… tried=… requests=… status=… articles=… images=… image_status=… covers=…`, `nonsteam local_covers files=… decoded=…`, `nonsteam cover provider=local|steam|wikipedia|none found=…`, `nonsteam cover_lookup local=… store=… wikipedia=…`, `nonsteam edited program_changed=… cover=…`, `nonsteam cover kind=… provider=local|file|steam|wikipedia`, `nonsteam removed=1`. Desde el 2026-11-29 las líneas de búsqueda, portadas y Wikipedia se escriben también sin trazas (la corrida de la 05.02 en la consola no tenía ninguna).
 
+## ¿Corre en una PS4?
+
+Desde 2026-12-30 la página de un juego y el resumen antes de instalarlo dicen cuando **probablemente no corra en una PS4**, con el porqué; INSTALL sigue funcionando (el botón del resumen dice INSTALL ANYWAY). Se lee de:
+- **Juegos de Steam:** los requisitos mínimos de la tienda (`store.steampowered.com/api/appdetails`) y el informe de Steam Deck (`ajaxgetdeckappcompatibilityreport`), cuyo resultado UnsupportedAntiCheat indica anti-cheat de kernel.
+- **Juegos de GOG:** el mínimo de Windows del catálogo de GOG (`api.gog.com/v2/games/<id>`).
+- **Juegos de Epic:** Epic no da requisitos, así que se lee la página de Steam del mismo nombre (como la encuentran las portadas), si la hay.
+
+Un juego avisa cuando usa anti-cheat de kernel, pide más de 8 GB de memoria, nombra solo tarjetas gráficas por encima de la de una PS4 Pro (cerca de una RX 470; una GTX 960 o R9 280 pasa, una GTX 970, 1060 o RX 570 no), pide DirectX 12 junto a una tarjeta así nombrada (clase GTX 950 o más nueva), o pide AVX2. Los límites se fijaron con juegos que corren en la consola: Skyrim SE pide 8 GB, Deep Rock Galactic 6 GB, y DELTARUNE dice DirectX 12. No hay chequeo de 64 bits. Un juego visto en la consola decide en cualquier sentido (`steam_known_games.h` `kKnownFits`, con la corrida que lo mostró).
+
+Las respuestas se piden una vez por sesión, en segundo plano al abrir la página (el resumen espera hasta 6 s una que esté en camino); sin respuesta, sin aviso. Código: `native/steam/steam_fit.cpp` (lectura y juicio, `tests/test_steam_fit_host.py`), `steam_storage_ui.inc.cpp` (los pedidos en segundo plano, las líneas del resumen). Log: `PWSTEAM fit app=… judged=… warn=… reasons=…`.
+
 ## Elecciones guardadas
 
 En `/data/orbisdesk/steam/`: `favorites.txt` (app ids), `played.txt` (app id y hora del último Jugar), `install-location.txt` (el id de la unidad predeterminada; vacío significa preguntar siempre), `queued-installs.txt` (cola de instalaciones de Big Picture, en orden), `queued-install-options.txt` (unidad, idioma y elecciones de cada juego en cola) y `art/`. El idioma de Steam sigue en `steam-language.txt`. Los registros nunca tienen nombres de juegos ni el nombre de la cuenta; el nombre de la cuenta solo se dibuja en la pestaña Accounts y en su página de Steam.

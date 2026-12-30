@@ -203,6 +203,17 @@ Since 2026-11-25 a Windows game already on the console (installed by its own ins
 
 The log has counts and outcomes only: `PWSTEAM nonsteam found shortcuts=… folders=… looked=… ms=…` (looked: folders the search read), `nonsteam added count=… store_covers=… wikipedia=… local=… saved=…`, `nonsteam cover_search named=… terms=… tried=… suggest=… search=… items=… results=… not_games=… other_names=… apps=…` (HTTP statuses and counts), `nonsteam wiki_search named=… typed=… terms=… tried=… requests=… status=… articles=… images=… image_status=… covers=…`, `nonsteam local_covers files=… decoded=…`, `nonsteam cover provider=local|steam|wikipedia|none found=…`, `nonsteam cover_lookup local=… store=… wikipedia=…`, `nonsteam edited program_changed=… cover=…`, `nonsteam cover kind=… provider=local|file|steam|wikipedia`, `nonsteam removed=1`. Since 2026-11-29 the search, cover and Wikipedia lines are written without traces too (the 05.02 console run had none of them).
 
+## Will it run on a PS4
+
+Since 2026-12-30 a game's page and the summary before its install say when it **probably won't run on a PS4**, with why; INSTALL still works (the summary's button reads INSTALL ANYWAY). Read from:
+- **Steam games:** the store's minimum requirements (`store.steampowered.com/api/appdetails`) and the Steam Deck report (`ajaxgetdeckappcompatibilityreport`), whose UnsupportedAntiCheat result means kernel anti-cheat.
+- **GOG games:** the Windows minimum in GOG's catalog (`api.gog.com/v2/games/<id>`).
+- **Epic games:** Epic gives no requirements, so the Steam page of the same name is read (as covers find it), when there is one.
+
+A game warns when it uses kernel anti-cheat, asks more than 8 GB of memory, names only graphics cards above a PS4 Pro's (about an RX 470; a GTX 960 or R9 280 passes, a GTX 970, 1060 or RX 570 doesn't), asks DirectX 12 beside such a named card (GTX 950 class or newer), or asks AVX2. The lines were set against games that run on the console: Skyrim SE asks 8 GB, Deep Rock Galactic 6 GB, and DELTARUNE says DirectX 12. There is no 64-bit check. A game seen on the console decides either way (`steam_known_games.h` `kKnownFits`, with the run that showed it).
+
+The answers are asked once a session, in the background as the page opens (the summary waits up to 6 s for one on its way); no answer, no warning. Code: `native/steam/steam_fit.cpp` (reading and judging, `tests/test_steam_fit_host.py`), `steam_storage_ui.inc.cpp` (the background asks, the summary's lines). Log: `PWSTEAM fit app=… judged=… warn=… reasons=…`.
+
 ## Saved choices
 
 In `/data/orbisdesk/steam/`: `favorites.txt` (app ids), `played.txt` (app id and last Play time), `install-location.txt` (the default drive's id; empty means ask every time), `queued-installs.txt` (Big Picture install queue, in order), `queued-install-options.txt` (each queued game's drive, language and choices) and `art/`. The Steam language stays in `steam-language.txt`. Logs never hold game names or the account name; the account name is only drawn on the Accounts tab and its Steam page.

@@ -323,6 +323,8 @@ void StoreQueue(Shell& shell, StorePage& store, const Game& game) {
     root = store.RootOn(storage, game);
   }
   StoreSummary summary = StoreSummaryFor(offer, root, true, paused);
+  Splash(std::string(store.Label()) + ": CHECKING THE GAME'S REQUIREMENTS");
+  summary.wont_run = FitLines(GameFitWait(shell.context.ca, game, 6000));
   summary.lines.push_back("IT STARTS AFTER " +
                           (DownloadRunning() ? Upper(download->name) : std::string("THE GAMES BEFORE IT")) +
                           ", WITHOUT ASKING ANYTHING.");
@@ -387,8 +389,11 @@ void StoreInstall(Shell& shell, StorePage& store, const Game& game) {
     if (!StoreChooseDrive(store.Trace(), store.Folder(), "INSTALL", game, offer.install_bytes, &storage)) return;
     root = store.RootOn(storage, game);
   }
+  StoreSummary summary = StoreSummaryFor(offer, root, false, paused);
+  Splash(std::string(store.Label()) + ": CHECKING THE GAME'S REQUIREMENTS");
+  summary.wont_run = FitLines(GameFitWait(shell.context.ca, game, 6000));
   orbisdesk::FreeSpace space;
-  if (!StoreConfirmInstall(store.Trace(), game, StoreSummaryFor(offer, root, false, paused), &space)) return;
+  if (!StoreConfirmInstall(store.Trace(), game, summary, &space)) return;
   note("%s install chosen paused=%d external=%d space=%d", store.Trace(), paused, storage.external, space.ok);
   store.StartInstall(shell, game, storage, root);
 }
@@ -642,12 +647,23 @@ bp::GameView StoreGameView(Shell& shell, StorePage& store, const Game& game, boo
                                                                   ? "  \xc2\xb7  LANGUAGE CHANGES IT"
                                                                   : "  \xc2\xb7  SETTINGS CHANGES IT")}};
   view.facts.insert(view.facts.end(), offer.facts.begin(), offer.facts.end());
+  // will it run on a PS4: asked in the background as the page opens (steam_fit.h); only a warning, INSTALL stays
+  const auto fit = info.paused ? std::nullopt : GameFitFor(shell.context.ca, game);
+  std::string wont_run;
+  if (fit && fit->warn) {
+    for (const auto& reason : fit->reasons) wont_run += (wont_run.empty() ? "" : "; ") + reason;
+    view.facts.push_back({"PS4", "PROBABLY WON'T RUN"});
+  }
   if (short_of_space) {
     view.note = "Not enough space on " + DriveShort(target) + ": the game takes " + Size(offer.install_bytes) +
                 ". Free some space, or choose another drive under Settings.";
     view.note_warn = true;
   } else if (offer.signed_out) {
     view.note = std::string("Sign in under Accounts \xe2\x80\xba ") + store.Title() + " to install this game.";
+    view.note_warn = true;
+  } else if (!wont_run.empty()) {
+    view.note = "This game probably won't run on a PS4: it " + wont_run +
+                ". You can install it anyway; some games run below their store's minimum.";
     view.note_warn = true;
   } else if (other_download) {
     view.note = download->name + " is downloading. Add games to the queue; they install in order.";

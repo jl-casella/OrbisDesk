@@ -48,6 +48,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <condition_variable>
 #include <functional>
 #include <thread>
 #include <vector>
@@ -73,6 +74,7 @@
 #include "steam_emu.h"
 #include "steam_shortcut.h"
 #include "steam_known_games.h"
+#include "steam_fit.h"
 #include "steam_storage.h"
 #include "steam_nonsteam.h"
 #include "steam_bp.h"
@@ -1141,6 +1143,8 @@ void InstallGame(Context& context, const playden::StoredSession& session, const 
     summary.install = Size(game.windows_bytes);
     summary.install_bytes = game.windows_bytes;
     summary.lines = {"ITS DEPOTS ARE CHOSEN WHEN ITS TURN COMES, AFTER " + Upper(download->name) + "."};
+    steam_ui_show(("ADD TO QUEUE\n" + game.name + "\nCHECKING THE GAME'S REQUIREMENTS...").c_str(), nullptr);
+    summary.wont_run = FitLines(GameFitWait(context.ca, game, 6000));
     orbisdesk::FreeSpace space;
     if (!StoreConfirmInstall("PWSTEAM", game, summary, &space)) return;
     // an empty language: the installed, paused or Steam language when it starts (InstallGame's own order).
@@ -1326,6 +1330,11 @@ void InstallGame(Context& context, const playden::StoredSession& session, const 
   else if (has_folder)
     summary.lines.push_back("THE PAUSED DOWNLOAD GOES ON THERE, DOWNLOADING ONLY WHAT IS MISSING.");
   orbisdesk::FreeSpace space;
+  if (!queued) {
+    steam_ui_show(((queue_add ? "ADD TO QUEUE\n" : "INSTALL\n") + game.name + "\nCHECKING THE GAME'S REQUIREMENTS...").c_str(),
+                  nullptr);
+    summary.wont_run = FitLines(GameFitWait(context.ca, game, 6000));
+  }
   if (queued) {  // a queued run asks nothing: its page was shown when it was queued
     space = orbisdesk::MeasureFreeSpace(root);
   } else if (!StoreConfirmInstall("PWSTEAM", game, summary, &space)) {
