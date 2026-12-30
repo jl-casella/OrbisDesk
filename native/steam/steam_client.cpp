@@ -707,6 +707,8 @@ std::map<std::uint32_t, steam::AppInfo> FetchInfos(Context& context, const playd
   return infos;
 }
 
+std::string SteamLanguage();  // the content language (defined with the Settings choices below)
+
 // The library from what Steam sent (a load, or the cache of the last one). `write`: the list goes to
 // LIBRARY_FILE (0600): app, Windows depots, their bytes, name.
 Library BuildLibrary(const LibraryCache& raw, bool write) {
@@ -723,6 +725,9 @@ Library BuildLibrary(const LibraryCache& raw, bool write) {
   apps.erase(std::unique(apps.begin(), apps.end()), apps.end());
   library.described = infos.size();
   std::string text = "# app\twindows_depots\twindows_bytes\tname\n";
+  const std::string language = SteamLanguage();
+  std::set<std::uint32_t> owned(raw.licenses.owned_apps.begin(), raw.licenses.owned_apps.end());
+  owned.insert(apps.begin(), apps.end());
   for (const auto app : apps) {
     Game game;
     game.app = app;
@@ -737,6 +742,20 @@ Library BuildLibrary(const LibraryCache& raw, bool write) {
           ++depots;
           game.windows_bytes += depot.size;
         }
+      // The size the page shows is what an install takes (#628): the depots Playden's selection keeps for the
+      // Steam language, one architecture and the owned DLC, as PlanInstall chooses them. Every Windows depot
+      // together counted each language and both architectures: Dying Light showed 75.9 GB for a 28.3 GB install.
+      // Licenses are left out (the install's own check), and a game the selection can't plan keeps the sum.
+      if (depots) {
+        steam::DepotSelection selection;
+        selection.language = language;
+        steam::SelectionResult selected;
+        if (steam::SelectDepots(game.info, {}, owned, std::nullopt, selection, &selected) && !selected.depots.empty()) {
+          std::uint64_t install = 0, download = 0;
+          steam::DepotBytes(selected.depots, &install, &download);
+          if (install) game.windows_bytes = install;
+        }
+      }
     }
     for (auto& c : game.name)
       if (c == '\t' || c == '\n' || c == '\r' || c == STEAM_UI_MARK) c = ' ';
