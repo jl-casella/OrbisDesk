@@ -46,13 +46,13 @@ std::string UnixToWindows(const std::string& unix_path);
 std::string WindowsFolder(const std::string& windows);
 std::string WindowsBasename(const std::string& windows);
 
-// The folders "delete game files" offers for a local game whose program is `program` (Windows paths): its program's
-// folder first, then each folder above it, up to the first one that can't be offered. Never offered, nor anything
-// inside: Windows, OrbisDesk's own folders (C:\orbis, Z:\orbisdesk, Z:\wine-prefix) and a USB drive's store folders
-// (Steam Games, Epic Games, GOG Games). Never offered themselves (the walk stops there): a drive's root, a folder
-// straight under Z:, Program Files, ProgramData, a user's own folders (Desktop, Documents, AppData...), and a folder
-// holding the program of another game in `others`. Empty: nothing can be offered.
-std::vector<std::string> DeletableFolders(const std::string& program, const std::vector<std::string>& others);
+// The folder Storage counts for a local game whose program is `program` (Windows paths): the program's folder, or
+// `start` (where it starts) when that holds the program. `shared`: another game in `others` has its program in that
+// same folder (a collection), so the folder is counted once for all of them. Empty, nothing counted: a drive's root,
+// a folder straight under C: or Z:, a user's own folders, Windows, OrbisDesk's own folders (Z:\\orbisdesk\\import's
+// games excepted), a store's games folder, and a folder holding another game's folder.
+std::string StorageFolder(const std::string& program, const std::string& start, const std::vector<std::string>& others,
+                          bool* shared = nullptr);
 
 // An exe's machine and the name it carries (ProductName, else FileDescription, from its version resource).
 struct ExeInfo {

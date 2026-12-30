@@ -420,7 +420,7 @@ std::string WindowsFolder(const std::string& windows) {
 }
 
 namespace {
-// "C:\\Games\\X" in lower case with backslashes and no last one: the form DeletableFolders compares
+// "C:\\Games\\X" in lower case with backslashes and no last one: the form StorageFolder compares
 std::string FolderKey(std::string windows) {
   for (auto& ch : windows) ch = ch == '/' ? '\\' : static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
   while (windows.size() > 3 && windows.back() == '\\') windows.pop_back();
@@ -440,19 +440,20 @@ std::vector<std::string> Parts(const std::string& key) {  // "c:\\users\\orbis" 
     }
   return parts;
 }
-// a folder nothing inside of which is ever deleted
+// a folder whose games aren't local games: nothing inside is counted (Z:\\orbisdesk\\import excepted: games copied in)
 bool NeverInside(const std::string& key) {
   const auto parts = Parts(key);
   if (parts.size() >= 2) {
     const std::string& drive = parts[0];
     const std::string& top = parts[1];
     if (drive == "c:" && (top == "windows" || top == "orbis")) return true;
-    if (drive == "z:" && (top == "orbisdesk" || top == "wine-prefix")) return true;
+    if (drive == "z:" && top == "orbisdesk") return !(parts.size() >= 4 && parts[2] == "import");
+    if (drive == "z:" && top == "wine-prefix") return true;
     if (drive != "c:" && drive != "z:" && (top == "steam games" || top == "epic games" || top == "gog games")) return true;
   }
   return false;
 }
-// a folder that holds other things: never offered itself
+// a folder that holds other things: never counted as one game's
 bool Container(const std::string& key) {
   const auto parts = Parts(key);
   if (parts.size() <= 1) return true;  // a drive's root
@@ -473,24 +474,24 @@ bool Container(const std::string& key) {
 }
 }  // namespace
 
-std::vector<std::string> DeletableFolders(const std::string& program, const std::vector<std::string>& others) {
-  std::vector<std::string> out;
+std::string StorageFolder(const std::string& program, const std::string& start, const std::vector<std::string>& others,
+                          bool* shared) {
+  if (shared) *shared = false;
   std::string folder = WindowsFolder(program);
-  if (folder.size() < 2 || folder[1] != ':' || NeverInside(FolderKey(folder))) return out;
-  for (;;) {
-    const std::string key = FolderKey(folder);
-    if (Container(key)) break;
-    bool holds_other = false;
-    for (const auto& other : others)
-      holds_other = holds_other || Within(FolderKey(WindowsFolder(other)), key);
-    if (holds_other) break;
-    while (folder.size() > 3 && (folder.back() == '\\' || folder.back() == '/')) folder.pop_back();
-    out.push_back(folder);
-    const std::string parent = WindowsFolder(folder);
-    if (parent == folder) break;
-    folder = parent;
+  if (folder.size() < 2 || folder[1] != ':') return "";
+  // the start folder when the program is inside it (a game whose exe is in bin\\ starts one folder up)
+  if (start.size() >= 2 && start[1] == ':' && Within(FolderKey(folder), FolderKey(start))) folder = start;
+  while (folder.size() > 3 && (folder.back() == '\\' || folder.back() == '/')) folder.pop_back();
+  const std::string key = FolderKey(folder);
+  if (NeverInside(key) || Container(key) || key == "z:\\orbisdesk\\import") return "";
+  bool beside = false;
+  for (const auto& other : others) {
+    const std::string theirs = FolderKey(WindowsFolder(other));
+    if (theirs == key) beside = true;
+    else if (Within(theirs, key)) return "";  // it holds another game's folder: not this game's alone
   }
-  return out;
+  if (shared) *shared = beside;
+  return folder;
 }
 
 std::string WindowsBasename(const std::string& windows) {

@@ -167,32 +167,28 @@ int main(int argc, char** argv) {
   CHECK(UnixToWindows(roots.usb[1] + "/Games/NFS Most Wanted/speed.exe") == "E:\\Games\\NFS Most Wanted\\speed.exe");
   CHECK(UnixToWindows(c + "/Games") == "C:\\Games" && UnixToWindows(roots.z + "/orbisdesk") == "Z:\\orbisdesk");
   CHECK(WindowsFolder("C:\\Games\\X\\x.exe") == "C:\\Games\\X" && WindowsFolder("C:\\x.exe") == "C:\\");
-  {  // delete game files: the folders offered, the program's first, never a container or another game's
-    using V = std::vector<std::string>;
-    CHECK((DeletableFolders("E:\\Games\\Hollow Knight\\bin\\hk.exe", {}) ==
-           V{"E:\\Games\\Hollow Knight\\bin", "E:\\Games\\Hollow Knight", "E:\\Games"}));
-    // another game in E:\Games stops the walk below it
-    CHECK((DeletableFolders("E:\\Games\\Hollow Knight\\bin\\hk.exe", {"E:\\Games\\Celeste\\Celeste.exe"}) ==
-           V{"E:\\Games\\Hollow Knight\\bin", "E:\\Games\\Hollow Knight"}));
-    // another game inside this one's folder: not even its own folder... only what holds neither
-    CHECK((DeletableFolders("E:\\Pack\\launcher.exe", {"E:\\Pack\\Two\\two.exe"}).empty()));
-    CHECK((DeletableFolders("e:\\pack\\one\\one.exe", {"E:\\PACK\\Two\\two.exe"}) == V{"e:\\pack\\one"}));
-    // a drive's root, Program Files, a user's own folders and a folder straight under Z: are never offered
-    CHECK(DeletableFolders("E:\\game.exe", {}).empty());
-    CHECK((DeletableFolders("C:\\Program Files (x86)\\Rockstar Games\\GTAIV\\GTAIV.exe", {}) ==
-           V{"C:\\Program Files (x86)\\Rockstar Games\\GTAIV", "C:\\Program Files (x86)\\Rockstar Games"}));
-    CHECK((DeletableFolders("C:\\users\\orbis\\Desktop\\Doom\\doom.exe", {}) == V{"C:\\users\\orbis\\Desktop\\Doom"}));
-    CHECK((DeletableFolders("C:\\users\\orbis\\AppData\\Local\\itch\\apps\\g\\g.exe", {}) ==
-           V{"C:\\users\\orbis\\AppData\\Local\\itch\\apps\\g", "C:\\users\\orbis\\AppData\\Local\\itch\\apps",
-             "C:\\users\\orbis\\AppData\\Local\\itch"}));
-    CHECK((DeletableFolders("Z:\\Games\\X\\x.exe", {}) == V{"Z:\\Games\\X"}));
-    // Windows, OrbisDesk's own folders and a store's games folder: nothing inside them
-    CHECK(DeletableFolders("C:\\windows\\system32\\notepad.exe", {}).empty());
-    CHECK(DeletableFolders("C:\\orbis\\steam-open.exe", {}).empty());
-    CHECK(DeletableFolders("Z:\\orbisdesk\\steam-games\\220\\hl2.exe", {}).empty());
-    CHECK(DeletableFolders("F:\\Steam Games\\220\\hl2.exe", {}).empty());
-    CHECK(DeletableFolders("E:\\GOG Games\\1207659069\\torchlight.exe", {}).empty());
-    CHECK(DeletableFolders("relative\\x.exe", {}).empty());
+  {  // Storage: the folder a local game counts
+    bool shared = true;
+    CHECK(StorageFolder("Z:\\orbisdesk\\import\\SHINY\\MDK\\MDKD3D.EXE", "Z:\\orbisdesk\\import\\SHINY\\MDK", {}, &shared) ==
+          "Z:\\orbisdesk\\import\\SHINY\\MDK" && !shared);
+    // a collection: one folder, shared
+    CHECK(StorageFolder("Z:\\orbisdesk\\import\\DMC\\dmc1.exe", "", {"Z:\\orbisdesk\\import\\DMC\\dmc3.exe"}, &shared) ==
+          "Z:\\orbisdesk\\import\\DMC" && shared);
+    // the start folder when it holds the program, else the program's
+    CHECK(StorageFolder("E:\\Games\\HK\\bin\\hk.exe", "E:\\Games\\HK\\", {}) == "E:\\Games\\HK");
+    CHECK(StorageFolder("E:\\Games\\HK\\hk.exe", "E:\\Other", {}) == "E:\\Games\\HK");
+    CHECK(StorageFolder("D:\\GTAIV\\GTAIV.exe", "", {}) == "D:\\GTAIV");
+    // a folder holding another game's: not counted
+    CHECK(StorageFolder("E:\\Pack\\launcher.exe", "", {"E:\\Pack\\Two\\two.exe"}).empty());
+    // never counted: roots, folders straight under C: and Z:, Windows, OrbisDesk's own, a store's
+    CHECK(StorageFolder("E:\\game.exe", "", {}).empty());
+    CHECK(StorageFolder("Z:\\orbisdesk\\import\\x.exe", "", {}).empty());
+    CHECK(StorageFolder("Z:\\Games\\x.exe", "", {}).empty());
+    CHECK(StorageFolder("C:\\Program Files\\x.exe", "", {}).empty());
+    CHECK(StorageFolder("C:\\windows\\system32\\notepad.exe", "", {}).empty());
+    CHECK(StorageFolder("Z:\\orbisdesk\\steam-games\\220\\hl2.exe", "", {}).empty());
+    CHECK(StorageFolder("F:\\Steam Games\\220\\hl2.exe", "", {}).empty());
+    CHECK(StorageFolder("relative\\x.exe", "", {}).empty());
   }
   CHECK(WindowsBasename("C:\\Games\\X\\x.exe") == "x.exe");
 
