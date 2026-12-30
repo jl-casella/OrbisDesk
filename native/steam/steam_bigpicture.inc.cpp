@@ -4132,7 +4132,7 @@ ShellExit TabButton(Shell& shell, unsigned button) {
           bp::Cover cover;
           cover.name = "Library";
           std::string text = shell.lib_search;
-          if (Keyboard("SEARCH THE LIBRARY", cover, &text, 40)) {
+          if (Keyboard("SEARCH THE LIBRARY", cover, &text, 40, false, "LIBRARY")) {
             shell.lib_search = text;
             shell.lib_index = 0;
             trace_note("PWSTEAM library search=%zu", text.size());
