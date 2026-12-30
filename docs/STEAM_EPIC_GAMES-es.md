@@ -4,7 +4,7 @@
 
 El cliente de Steam de OrbisDesk ([Big Picture](STEAM_BIG_PICTURE-es.md)) también inicia sesión en una cuenta de Epic Games y lista sus juegos. El código de Epic solo está en el cliente compilado dentro de OrbisDesk (`tools/build-steam-hosted.py`, `EPIC_STORE`). El título aparte S4 (`tools/build-steam-s4.py`) lo compila con stubs, sin pantallas de Epic.
 
-Los archivos del protocolo de Epic vienen de Playden PS5 (`native/epic/playden/`, ver su `SOURCE.md`). El código propio de OrbisDesk está en `native/epic/`.
+Los archivos del protocolo de Epic vienen de Playden PS5 (`native/epic/playden/`, ver su `SOURCE.md`). El código propio de OrbisDesk está en `native/epic/`. La página de un juego y sus pasos de instalación, cola, borrado y desinstalación se comparten con GOG (`native/steam/steam_store_page.inc.cpp`); `epic_ui.inc.cpp` tiene lo propio de Epic.
 
 ## Inicio de sesión y biblioteca
 
@@ -23,7 +23,7 @@ Settings muestra siete filas alrededor de la seleccionada, con una barra de desp
 
 ## Instalación
 
-- **INSTALL** en la página de un juego de Epic lo instala. Usa la unidad predeterminada si hay una, si no el selector de unidad que usan los juegos de Steam. La instalación corre en Downloads (una descarga a la vez), con progreso, velocidad y pausa.
+- **INSTALL** en la página de un juego de Epic lo instala. Usa la unidad predeterminada si hay una, si no el selector de unidad que usan los juegos de Steam, que muestra la carpeta "Epic Games" de cada unidad. La instalación corre en Downloads (una descarga a la vez), con progreso, velocidad y pausa.
 - **Dónde:** `/data/orbisdesk/epic-games/<ID del ítem de catálogo>` en la unidad interna, `<unidad>/Epic Games/<id>` en un USB, al lado de las carpetas de Steam, nunca adentro. `.orbisdesk-epic` en esa carpeta guarda la build instalada y cómo arrancarla (programa, carpeta, argumentos, prerrequisito).
 - **Un idioma:** si las etiquetas de instalación de la build nombran idiomas, solo se instala el idioma elegido en Settings › Steam language.
 - **Instalaciones detenidas:** STOP en la página (o Cuadrado en Downloads) pausa. Una instalación detenida puede seguir, bajando solo lo que falta, o borrarse. Una carpeta con archivos pero sin registro es una instalación detenida: aparece en Downloads › Paused y como GO ON en su página. Una instalación que nunca podrá seguir (sin build de Windows, no comprado, un launcher de terceros) y no escribió ningún archivo del juego borra su carpeta, así el juego figura como no instalado.

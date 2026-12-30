@@ -91,7 +91,7 @@ bool CollectDownload(Installs* installs, bool show, bool start_queued = true) {
   // a paused game (Pause on its page, Square in Downloads) leaves the queue waiting: the user stopped the downloads
   const bool next_game = start_queued && !steam_client && !result.canceled && !queued_installs.empty();
   const bool next_queued = start_queued && (steam_client_queued || next_game);
-  // an Epic or GOG game's update (StartEpicUpdate, StartGogUpdate): the game stays installed whatever the outcome
+  // an Epic or GOG game's update (EpicStore::StartUpdate, GogStore::StartUpdate): the game stays installed whatever the outcome
   const bool epic_update = epic && (download->epic_update || download->gog_update);
   const bool update_waits = epic_update && !result.ok && !result.canceled && result.failure == "the game is running";
   if (steam_client) {
@@ -3097,6 +3097,7 @@ int ApplyPendingLaunchMode(const Game& game, bool with_default) {
 }
 
 #include "steam_nonsteam_ui.inc.cpp"
+#include "steam_store_page.inc.cpp"  // a store's game page and install flows, shared by the stores below
 #include "../epic/epic_ui.inc.cpp"  // native/epic: the Epic Games Store (by path: the S4 build has no -I native/epic)
 #include "../gog/gog_ui.inc.cpp"    // native/gog: GOG (by path, as Epic's)
 

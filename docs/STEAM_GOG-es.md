@@ -50,7 +50,7 @@ El protocolo de GOG, el instalador y la página para el teléfono vienen de Play
 ## La cola de descargas
 
 - Mientras se descarga otro juego, INSTALL (o GO ON) queda en gris y se ofrece **ADD TO QUEUE**, como para los juegos de Epic. ADD TO QUEUE pregunta dónde (una descarga detenida sigue en su propia carpeta; si no, la unidad predeterminada o el selector) y luego muestra los tamaños, el espacio libre, la carpeta, y QUEUE ANYWAY cuando la unidad no tiene espacio suficiente o no se puede medir.
-- Cuando le toca, se instala sin preguntar nada. Un juego que no puede empezar se saltea: instalado mientras tanto, o su unidad ya no está. Al arrancar, la cola espera mientras se verifica la sesión guardada y mientras una cuenta con sesión iniciada todavía no tiene juegos de GOG en la lista.
+- Cuando le toca, se instala sin preguntar nada. Un juego que no puede empezar se saltea: instalado mientras tanto, sin sesión iniciada, o su unidad ya no está. Al arrancar, la cola espera mientras se verifica la sesión guardada y mientras una cuenta con sesión iniciada todavía no tiene juegos de GOG en la lista.
 
 ## Ejecución
 
@@ -106,7 +106,7 @@ El protocolo de GOG, el instalador y la página para el teléfono vienen de Play
 
 ## Dónde está el código
 
-- `native/gog/`: la cuenta y el inicio de sesión (`gog_account`, `gog_session`, `gog_signin`, `gog_library`), los datos de la página (`gog_details`), instalaciones, actualizaciones y semillas (`gog_install`), redistribuibles (`gog_redist`) y las pantallas de Big Picture (`gog_ui.inc.cpp`).
+- `native/gog/`: la cuenta y el inicio de sesión (`gog_account`, `gog_session`, `gog_signin`, `gog_library`), los datos de la página (`gog_details`), instalaciones, actualizaciones y semillas (`gog_install`), redistribuibles (`gog_redist`) y las pantallas de Big Picture (`gog_ui.inc.cpp`): la parte de GOG de la página del juego y de los pasos de instalación y desinstalación que comparten todas las tiendas (`native/steam/steam_store_page.inc.cpp`).
 - `native/gog/playden/`: el código de GOG de Playden, su servidor web y la página para el teléfono; `native/gog/shim/`: reemplazos de dos cabeceras de Playden. `SOURCE.md` lista los archivos y los cambios de OrbisDesk.
 - `native/steam/orbis_steam_open.c`: la aplicación y restauración de semillas, y `run_gog_redists`. `native/steam/patches/0015-http-stream-body.patch`: el cuerpo HTTP por streaming que usa el instalador.
 - Pruebas: `tests/test_gog_host.py` (`tests/gog_host.cpp` contra el GOG y CDN de prueba de Playden en `tests/gog`, solo datos sintéticos).

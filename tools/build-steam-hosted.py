@@ -443,7 +443,7 @@ sources=[*sorted(str(p.relative_to(ROOT)) for p in (ROOT/'native/epic').rglob('*
          *sorted(str(p.relative_to(ROOT)) for p in (ROOT/'native/gog').rglob('*') if p.is_file()),
          *sorted(str(p.relative_to(ROOT)) for p in (ROOT/'native/steam/playden-publisher').rglob('*') if p.is_file()),
          'tools/build-steam-hosted.py',
-         'native/steam/steam_client.cpp','native/steam/steam_storage_ui.inc.cpp','native/steam/steam_bigpicture.inc.cpp','native/steam/steam_layouts.inc.cpp','native/hw_layout_link.h','native/steam/steam_input_padmap.h',
+         'native/steam/steam_client.cpp','native/steam/steam_storage_ui.inc.cpp','native/steam/steam_store_page.inc.cpp','native/steam/steam_bigpicture.inc.cpp','native/steam/steam_layouts.inc.cpp','native/hw_layout_link.h','native/steam/steam_input_padmap.h',
          'native/steam/rockstar_support.cpp','native/steam/rockstar_support.h',
          'native/steam/steam_bigpicture_state.inc.cpp','native/steam/steam_library_cache.inc.cpp','native/steam/steam_bp.cpp','native/steam/steam_bp.h',
          'native/steam/steam_covers.cpp','native/steam/steam_covers.h','native/steam/steam_nonsteam.cpp',

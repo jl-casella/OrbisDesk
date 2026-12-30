@@ -339,86 +339,75 @@ std::string GogRootOn(const orbisdesk::GameStorage& storage, std::uint64_t produ
   return og::GogGameRoot(storage.external ? storage.mount : std::string(), product_id);
 }
 
-// The drive holding the game's install (`installed`: a finished one with its record; else one started and stopped).
-// Empty when there is none on the drives present.
+// The drive picker shows each drive's GOG folder, not its Steam one
+const StoreFolder kGogFolder{og::kExternalGogGames, [](const orbisdesk::GameStorage& storage) {
+                               return og::GogGamesDir(storage.external ? storage.mount : std::string());
+                             }};
+
+// GOG's part of the shared game page and its flows (native/steam/steam_store_page.inc.cpp): its names, where its games
+// live, what GOG answers about one and what its install record says, and how its install, update and Play start.
+class GogStore final : public StorePage {
+ public:
+  const char* Label() const override { return "GOG"; }
+  const char* Name() const override { return "GOG"; }
+  const char* Title() const override { return "GOG"; }
+  const char* GamesFolder() const override { return "GOG Games"; }
+  const char* Trace() const override { return "PWGOG"; }
+  const StoreFolder* Folder() const override { return &kGogFolder; }
+  bool Started() const override { return gog_account != nullptr; }
+  bool SignedIn() const override { return gog_account && gog_account->View().state == og::AccountState::kSignedIn; }
+  std::string RootOn(const orbisdesk::GameStorage& storage, const Game& game) const override {
+    return GogRootOn(storage, game.gog_id);
+  }
+  bool HasRecord(const std::string& root) const override { return og::ReadInstallRecord(root).has_value(); }
+  std::uint64_t RecordBytes(const std::string& root) const override {
+    const auto record = og::ReadInstallRecord(root);
+    return record ? record->install_bytes : 0;
+  }
+  StoreOffer Offer(Shell& shell, const Game& game, bool again) override;
+  bool Asking(const Game& game) override;
+  StoreRecord Record(Shell& shell, const Game& game, const std::string& root, const StoreOffer& offer) override;
+  void StartInstall(Shell& shell, const Game& game, const orbisdesk::GameStorage& storage,
+                    const std::string& root) override;
+  void StartUpdate(Shell& shell, const Game& game, const orbisdesk::GameStorage& storage,
+                   const std::string& root) override;
+  bool DiscardUpdate(const std::string& root, std::string* failure) override { return og::DiscardUpdate(root, failure); }
+  bool Play(Shell& shell, const Game& game) override;
+  void Executable(Shell& shell, const Game& game, const std::string& root) override;
+};
+GogStore gog_store;
+
 std::string GogFindRoot(Shell& shell, const Game& game, bool installed, orbisdesk::GameStorage* where) {
-  if (!shell.drives_loaded) LoadDrives(shell);
-  for (const auto& storage : shell.drives) {
-    const std::string root = GogRootOn(storage, game.gog_id);
-    const bool found = installed ? og::ReadInstallRecord(root).has_value()
-                                 : orbisdesk::PathExists(root) && !og::ReadInstallRecord(root).has_value();
-    if (!found) continue;
-    if (where) *where = storage;
-    return root;
-  }
-  return "";
+  return StoreFindRoot(shell, gog_store, game, installed, where);
 }
-
-void GogGameInfo(Shell& shell, const Game& game, GameInfo* info) {
-  orbisdesk::GameStorage storage;
-  const std::string root = GogFindRoot(shell, game, true, &storage);
-  if (root.empty()) {
-    info->paused = !DownloadingApp(game.app) && !GogFindRoot(shell, game, false, nullptr).empty();
-    return;
-  }
-  info->installed = true;
-  info->external = storage.external;
-  info->library = storage.library;
-  info->drive_short = DriveShort(storage);
-  info->drive_name = DriveName(storage);
-  const std::string windows = orbisdesk::StorageWindowsPath(root, "");
-  info->letter = windows.size() >= 2 ? windows.substr(0, 2) : "";
-  if (const auto record = og::ReadInstallRecord(root)) info->bytes = record->install_bytes;
+void GogGameInfo(Shell& shell, const Game& game, GameInfo* info) { StoreGameInfo(shell, gog_store, game, info); }
+bool GogRunQueued(Shell& shell, const Game& game, const std::string& storage_id) {
+  return StoreRunQueued(shell, gog_store, game, storage_id);
 }
-
-// Chunks a GOG download fetches at once: Settings > Download connections, as Epic's (EpicDownloadWorkers).
-int GogDownloadWorkers() {
-  static const int kChoices[] = {2, 4, 6, 8, 12, 16};
-  std::string text;
-  int error = 0;
-  if (!ReadAll(std::string(DATA_DIR) + "/download-workers.txt", &text, &error)) return og::InstallHooks{}.parallel;
-  const int value = std::atoi(text.c_str());
-  for (const int choice : kChoices)
-    if (choice == value) return value;
-  return og::InstallHooks{}.parallel;
-}
+void GogResume(Shell& shell, const Game& game) { StoreResume(shell, gog_store, game); }
 
 // Installs (or resumes) the game into `root` in the background, under Downloads; one download at a time (the caller
 // checked none runs).
-void StartGogInstall(Shell& shell, const Game& game, const orbisdesk::GameStorage& storage, const std::string& root) {
-  download = std::make_unique<Download>();
-  Download* d = download.get();
+void GogStore::StartInstall(Shell& shell, const Game& game, const orbisdesk::GameStorage& storage,
+                            const std::string& root) {
+  Download* d = NewStoreDownload(game, storage, root);
   d->gog = true;
-  d->app = game.app;
-  d->name = game.name;
-  d->root = root;
-  d->storage = storage;
-  d->drive = DriveShort(storage);
   og::InstallJob job;
   job.product_id = game.gog_id;
   job.title = game.name;
   job.root = root;
   // Settings > Steam language picks the language for GOG too: GOG's nearest to it (gog/languages.h), else English
   job.language = SteamLanguage();
-  job.windows_root = orbisdesk::StorageWindowsPath(root, "");
-  while (!job.windows_root.empty() && job.windows_root.back() == '\\') job.windows_root.pop_back();
+  job.windows_root = StoreWindowsRoot(root);
   const std::string ca = shell.context.ca;
   d->work = [d, job, ca] {
     og::InstallHooks hooks;
     hooks.make_transport = [ca] { return playden::gog::ClientTransport(ca); };
-    hooks.free_bytes = [](const std::string& path) -> std::uint64_t {
-      const auto free = orbisdesk::MeasureFreeSpace(path);
-      return free.ok ? free.bytes : std::numeric_limits<std::uint64_t>::max();  // unmeasured: no check, as Steam's
-    };
+    hooks.free_bytes = StoreFreeBytes;
     hooks.log = [](const std::string& line) { note("%s", line.c_str()); };
-    hooks.parallel = GogDownloadWorkers();
+    hooks.parallel = StoreDownloadWorkers(og::InstallHooks{}.parallel);
     d->progress.phase = 0;
-    const auto outcome = og::RunInstall(*gog_account, job, hooks, d->cancel, [d](std::uint64_t done, std::uint64_t total) {
-      d->progress.total_bytes = total;
-      d->progress.done_bytes = done;
-      d->progress.fetched_bytes = done;
-      d->progress.phase = 1;
-    });
+    const auto outcome = og::RunInstall(*gog_account, job, hooks, d->cancel, StoreProgress(d));
     using E = og::InstallOutcome::Error;
     d->result.ok = outcome.error == E::kNone;
     d->result.canceled = outcome.error == E::kCanceled;
@@ -426,114 +415,15 @@ void StartGogInstall(Shell& shell, const Game& game, const orbisdesk::GameStorag
     // the scripts' registry values: applied through steam-open on the game's first start
     if (d->result.ok && outcome.record.registry_values)
       note("PWGOG install registry_seed armed=%d", orbisdesk::SetRegistrySeedState(job.root, "pending"));
-    if (d->result.ok)
-      d->page = "INSTALLED\n" + Upper(job.title) + "\nTHE GAME IS ON " + d->drive + " (" + Size(outcome.record.install_bytes) +
-                ").\nPLAY IT FROM ITS PAGE.";
-    else if (!d->result.canceled)
-      d->page = "NOT INSTALLED\n" + Upper(job.title) + "\n" + Upper(d->result.failure);
+    if (d->result.ok) d->page = StoreInstalledPage(job.title, d->drive, outcome.record.install_bytes);
+    else if (!d->result.canceled) d->page = StoreNotInstalledPage(job.title, d->result.failure);
     d->done = true;
     steam_ui_poke();
   };
-  pthread_attr_t attributes;
-  pthread_attr_init(&attributes);
-  pthread_attr_setstacksize(&attributes, 2 << 20);  // as StartDownload's
-  d->threaded = pthread_create(&d->runner, &attributes, DownloadThread, d) == 0;
-  pthread_attr_destroy(&attributes);
-  note("PWGOG install queued threaded=%d external=%d", d->threaded, storage.external);
-  if (!d->threaded) {
-    d->result.failure = "the download thread could not be started";
-    d->done = true;
-  }
-}
-
-// One download at a time: says so when another runs. True when the game's download can start.
-bool GogCanDownload(const Game& game) {
-  if (!gog_account) return false;
-  if (!DownloadRunning()) return true;
-  StorageMessage("DOWNLOADS\n" + game.name + "\n" + Upper(download->name) +
-                 " IS DOWNLOADING NOW. ADD THIS GAME TO THE QUEUE, OR INSTALL IT ONCE THAT ONE HAS FINISHED.");
-  return false;
+  StartStoreDownload(*this, d, "install", "external=" + std::to_string(storage.external));
 }
 
 bool GogDetailsFor(Shell& shell, const Game& game, bool again, og::GameDetails* out);  // below, with the page
-
-// The drive picker shows each drive's GOG folder, not its Steam one
-const StoreFolder kGogFolder{og::kExternalGogGames, [](const orbisdesk::GameStorage& storage) {
-                               return og::GogGamesDir(storage.external ? storage.mount : std::string());
-                             }};
-
-// The download queue, as an Epic game joins it (EpicQueue): every question asked now, its turn starts it without
-// asking anything (GogRunQueued).
-void GogQueue(Shell& shell, const Game& game) {
-  if (!gog_account) return;
-  if (IsInstallQueued(game.app) || DownloadingApp(game.app)) {
-    StorageMessage("DOWNLOAD QUEUE\n" + game.name + " IS ALREADY DOWNLOADING OR QUEUED.");
-    return;
-  }
-  orbisdesk::GameStorage storage;
-  std::string root = GogFindRoot(shell, game, false, &storage);
-  const bool stopped = !root.empty();
-  if (!stopped) {
-    bool make_default = false;
-    if (!DefaultInstallStorage(&storage) &&
-        !ChooseStorage("ADD TO QUEUE\n" + game.name, "", &storage, 0, true, &make_default, &kGogFolder))
-      return;
-    if (make_default) SaveDefaultStorageId(storage.id);
-    root = GogRootOn(storage, game.gog_id);
-  }
-  og::GameDetails details;
-  const bool sized = GogDetailsFor(shell, game, false, &details) && details.status == og::GameDetails::Status::kOk;
-  const auto space = orbisdesk::MeasureFreeSpace(root);
-  const bool short_of_space = space.ok && sized && space.bytes < details.install_bytes;
-  const bool anyway = !space.ok || short_of_space;
-  steam_ui_show(("ADD TO DOWNLOAD QUEUE\n" + game.name +
-                 "\nDOWNLOAD SIZE: " + (sized ? Size(details.download_bytes) : std::string("NOT KNOWN YET")) +
-                 "\nINSTALL SIZE: " + (sized ? Size(details.install_bytes) : std::string("NOT KNOWN YET")) +
-                 "\nFREE ON SELECTED STORAGE: " + (space.ok ? Size(space.bytes) : std::string("COULD NOT BE MEASURED")) +
-                 (short_of_space ? "\n" WARN_LINE "NOT ENOUGH SPACE FOR THE GAME ON THIS DRIVE." : "") +
-                 "\nFOLDER: " + orbisdesk::StorageWindowsPath(root, "") +
-                 (stopped ? "\nTHE STOPPED DOWNLOAD GOES ON THERE, DOWNLOADING ONLY WHAT IS MISSING." : "") +
-                 "\nIT STARTS AFTER " + (DownloadRunning() ? Upper(download->name) : std::string("THE GAMES BEFORE IT")) +
-                 ", WITHOUT ASKING ANYTHING." +
-                 (anyway ? PAGE_FOOTER "X: QUEUE ANYWAY     O: BACK" : PAGE_FOOTER "X: ADD TO QUEUE     O: BACK"))
-                    .c_str(),
-                nullptr);
-  if (steam_ui_wait(STEAM_UI_CROSS | STEAM_UI_CIRCLE) != STEAM_UI_CROSS) return;
-  if (!QueueInstall(game.app, {storage.id, "", anyway})) {
-    StorageMessage("DOWNLOAD QUEUE\nTHIS GAME IS ALREADY DOWNLOADING OR QUEUED, OR THE QUEUE IS FULL.");
-    return;
-  }
-  note("PWGOG queue added stopped=%d external=%d sized=%d anyway=%d", stopped, storage.external, sized, anyway);
-  if (!DownloadRunning()) queued_install_auto_start = true;
-  StorageMessage("DOWNLOAD QUEUE\n" + game.name + " ADDED. IT STARTS AFTER THE GAMES BEFORE IT.");
-}
-
-// A queued GOG game's turn (RunQueuedInstall): its stopped download's folder, or the drive it was queued with; nothing
-// is asked. False when it can't start (signed out, the drive gone, installed meanwhile): the queue skips it.
-bool GogRunQueued(Shell& shell, const Game& game, const std::string& storage_id) {
-  if (!gog_account || DownloadRunning()) return false;
-  if (!GogFindRoot(shell, game, true, nullptr).empty()) {
-    note("PWGOG queue skipped reason=installed");
-    return false;
-  }
-  orbisdesk::GameStorage storage;
-  std::string root = GogFindRoot(shell, game, false, &storage);
-  if (root.empty()) {
-    auto drives = orbisdesk::GameStorages();
-    const auto selected = std::find_if(drives.begin(), drives.end(),
-                                       [&](const orbisdesk::GameStorage& drive) { return drive.id == storage_id; });
-    std::string storage_error;
-    if (selected == drives.end() || !orbisdesk::PrepareGameStorage(&*selected, &storage_error)) {
-      note("PWGOG queue skipped reason=storage-unavailable");
-      return false;
-    }
-    storage = *selected;
-    root = GogRootOn(storage, game.gog_id);
-  }
-  note("PWGOG queue start external=%d", storage.external);
-  StartGogInstall(shell, game, storage, root);
-  return DownloadingApp(game.app);
-}
 
 // The queue's front is a GOG game the library doesn't hold yet because GOG's list is still being read at start: the
 // queue waits for it rather than dropping it.
@@ -541,49 +431,6 @@ bool GogQueueWaiting(std::uint32_t app) {
   if (!gog_account || !IsGogAppId(app)) return false;
   const auto view = gog_account->View();
   return view.state == og::AccountState::kStarting || (view.state == og::AccountState::kSignedIn && gog_games.empty());
-}
-
-// Install: the default drive when one is set and present, else the picker (the same choice as Steam's games).
-void GogInstall(Shell& shell, const Game& game) {
-  if (!GogCanDownload(game)) return;
-  orbisdesk::GameStorage storage;
-  const bool preset = DefaultInstallStorage(&storage);
-  bool make_default = false;
-  if (!preset && !ChooseStorage("INSTALL\n" + game.name, "", &storage, 0, true, &make_default, &kGogFolder)) return;
-  if (make_default) SaveDefaultStorageId(storage.id);
-  note("PWGOG install chosen default_used=%d external=%d", preset, storage.external);
-  StartGogInstall(shell, game, storage, GogRootOn(storage, game.gog_id));
-}
-
-// Goes on with a stopped install, on the drive it was started on.
-void GogResume(Shell& shell, const Game& game) {
-  if (!GogCanDownload(game)) return;
-  orbisdesk::GameStorage storage;
-  const std::string root = GogFindRoot(shell, game, false, &storage);
-  if (root.empty()) return GogInstall(shell, game);
-  StartGogInstall(shell, game, storage, root);
-}
-
-// Deletes the game's folder (or a stopped install's), after asking.
-void GogDelete(Shell& shell, const Game& game, const std::string& root, bool installed) {
-  if (!Confirm("GOG", installed ? "Uninstall " + game.name + "?" : "Delete the download of " + game.name + "?",
-               installed ? "The game's files are deleted from this drive. It stays in your GOG library, so you can "
-                           "install it again."
-                         : "What was downloaded so far is deleted. Installing the game later starts from the beginning.",
-               installed ? "UNINSTALL" : "DELETE", "KEEP IT", true, 1))
-    return;
-  if (installed) {  // its shortcuts and PS4 tile go with it, as a Steam game's do
-    const auto links = orbisdesk::RemoveStoreShortcuts(game.app, game.name, "GOG");
-    note("PWGOG uninstall shortcuts desktop=%s start=%s", links.desktop.c_str(), links.start.c_str());
-    if (HomeTileMade(game.app)) HomeTileRemove(game, false);
-  }
-  Splash(installed ? "GOG: UNINSTALLING" : "GOG: DELETING THE DOWNLOAD");
-  const auto removed = orbisdesk::RemoveGameFolder(root, note, nullptr);
-  note("PWGOG uninstall installed=%d ok=%d files=%llu failures=%llu", installed, removed.ok,
-       static_cast<unsigned long long>(removed.files), static_cast<unsigned long long>(removed.failures));
-  if (!removed.ok)
-    StorageMessage("GOG\n" + game.name + "\nSOME FILES COULD NOT BE DELETED. TRY AGAIN, OR CHECK THE DRIVE.");
-  RefreshGame(shell, game);
 }
 
 // The program Play starts. The one chosen with EXECUTABLE comes first (orbisdesk::LaunchOverride, kept in the game's
@@ -776,44 +623,24 @@ bool GogPlay(Shell& shell, const Game& game) {
 // Updates the installed game at `root` to GOG's live build, as a download: only the files that changed are downloaded
 // beside the game, then put in place once it isn't running (PLAY marks the game it runs). Started again it carries on:
 // a stopped staging keeps what it got, and files left half put in place are finished first, without the network.
-void StartGogUpdate(Shell& shell, const Game& game, const orbisdesk::GameStorage& storage, const std::string& root) {
-  if (!gog_account) return;
-  if (DownloadRunning()) {  // not GogCanDownload: its text is about installing, and an update can't be queued
-    StorageMessage("DOWNLOADS\n" + game.name + "\n" +Upper(download->name) +
-                   " IS DOWNLOADING NOW. UPDATE THIS GAME ONCE IT HAS FINISHED.");
-    return;
-  }
-  download = std::make_unique<Download>();
-  Download* d = download.get();
+void GogStore::StartUpdate(Shell& shell, const Game& game, const orbisdesk::GameStorage& storage,
+                           const std::string& root) {
+  Download* d = NewStoreDownload(game, storage, root);  // StoreStartUpdate checked none runs
   d->gog = true;
   d->gog_update = true;
-  d->app = game.app;
-  d->name = game.name;
-  d->root = root;
-  d->storage = storage;
-  d->drive = DriveShort(storage);
-  std::string windows_root = orbisdesk::StorageWindowsPath(root, "");
-  while (!windows_root.empty() && windows_root.back() == '\\') windows_root.pop_back();
+  const std::string windows_root = StoreWindowsRoot(root);
   const std::string ca = shell.context.ca, title = game.name;
   const std::uint32_t app = game.app;
   d->work = [d, root, windows_root, title, ca, app] {
     og::InstallHooks hooks;
     hooks.make_transport = [ca] { return playden::gog::ClientTransport(ca); };
-    hooks.free_bytes = [](const std::string& path) -> std::uint64_t {
-      const auto free = orbisdesk::MeasureFreeSpace(path);
-      return free.ok ? free.bytes : std::numeric_limits<std::uint64_t>::max();
-    };
+    hooks.free_bytes = StoreFreeBytes;
     hooks.log = [](const std::string& line) { note("%s", line.c_str()); };
-    hooks.parallel = GogDownloadWorkers();
+    hooks.parallel = StoreDownloadWorkers(og::InstallHooks{}.parallel);
     d->progress.phase = 0;
     const auto outcome = og::RunUpdate(
         *gog_account, root, windows_root, hooks, d->cancel,
-        [d](std::uint64_t done, std::uint64_t total) {
-          d->progress.total_bytes = total;
-          d->progress.done_bytes = done;
-          d->progress.fetched_bytes = done;
-          d->progress.phase = 1;
-        },
+        StoreProgress(d),
         [app] { return gog_playing_app.load() != app; });
     using E = og::InstallOutcome::Error;
     d->result.ok = outcome.error == E::kNone;
@@ -835,16 +662,7 @@ void StartGogUpdate(Shell& shell, const Game& game, const orbisdesk::GameStorage
     d->done = true;
     steam_ui_poke();
   };
-  pthread_attr_t attributes;
-  pthread_attr_init(&attributes);
-  pthread_attr_setstacksize(&attributes, 2 << 20);  // as StartGogInstall's
-  d->threaded = pthread_create(&d->runner, &attributes, DownloadThread, d) == 0;
-  pthread_attr_destroy(&attributes);
-  note("PWGOG update queued threaded=%d step=%s", d->threaded, og::UpdateStepName(og::PendingUpdate(root)));
-  if (!d->threaded) {
-    d->result.failure = "the download thread could not be started";
-    d->done = true;
-  }
+  StartStoreDownload(*this, d, "update", std::string("step=") + og::UpdateStepName(og::PendingUpdate(root)));
 }
 
 // ---- a GOG game's details for its page ----
@@ -953,196 +771,81 @@ orbisdesk::ShortcutResult GogShortcutsFor(Shell& shell, const Game& game) {
 
 // The page as Steam's games have it (GameViewFor): the cover, a status line, the facts and a note, its buttons in
 // `actions`.
-bp::GameView GogGameView(Shell& shell, const Game& game, bool asking_again, std::vector<std::string>* actions) {
-  bp::GameView view;
-  view.frame = FrameFor(shell, bp::kLibrary);
-  view.cover = CoverFor(shell, game);
-  view.status_chip = "GOG";
-  const auto& info = shell.info[game.app];
-  actions->clear();
-  auto add = [&](const std::string& label, bool disabled = false) {
-    view.buttons.push_back(label);
-    view.disabled.push_back(disabled);
-    actions->push_back(label);
-  };
+StoreOffer GogStore::Offer(Shell& shell, const Game& game, bool again) {
   og::GameDetails details;
-  const bool have = GogDetailsFor(shell, game, asking_again, &details);
-  const bool asking = GogDetailsAsking(game);
-  const bool sized = have && details.status == og::GameDetails::Status::kOk;
-  const std::string checking = asking ? "Asking GOG\xe2\x80\xa6" : "GOG did not answer";
-  if (DownloadingApp(game.app)) {
-    view.state = bp::kDownloading;
-    download->Sample();
-    const int permille = download->Permille();
-    view.progress = permille;
-    view.status = download->cancel.load() ? "STOPPING..."
-                  : (download->gog_update ? "UPDATING \xc2\xb7 " : "DOWNLOADING \xc2\xb7 ") + Percent(permille);
-    add(download->gog_update ? "STOP UPDATE" : "STOP DOWNLOAD", download->cancel.load());
-    if (download->gog_update) {
-      view.facts = {{"UPDATE TO", sized ? "Build " + details.build_id : checking},
-                    {"LOCATION", orbisdesk::StorageWindowsPath(download->root, "")}};
-      view.note = "Only the files that changed are downloaded, beside the game; it stays playable until they go in "
-                  "place. Stopping keeps what was downloaded.";
-      return view;
-    }
-    view.facts = {{"DOWNLOAD SIZE", sized ? Size(details.download_bytes) : checking},
-                  {"INSTALL SIZE", sized ? Size(details.install_bytes) : checking},
-                  {"INSTALL TO", orbisdesk::StorageWindowsPath(download->root, "")}};
-    view.note = "The download goes on while you use the rest of OrbisDesk. Follow it under Downloads; stopping keeps "
-                "what was downloaded.";
-    return view;
-  }
-  if (info.installed) {
-    orbisdesk::GameStorage storage;
-    const std::string root = GogFindRoot(shell, game, true, &storage);
-    const auto record = root.empty() ? std::nullopt : og::ReadInstallRecord(root);
-    view.state = bp::kInstalled;
-    view.status = "INSTALLED ON " + Upper(info.drive_name.empty() ? "this console" : info.drive_name);
-    view.cross_hint = true;
-    const auto pending = root.empty() ? og::UpdateStep::kNone : og::PendingUpdate(root);
-    const bool newer =
-        record && sized && og::UpdateAvailable(*record, details.build_id, details.generation, details.product_ids);
-    // one download at a time: an update waits for the running download, as Epic's does
-    const bool other_download = DownloadRunning();
-    if (pending == og::UpdateStep::kApplying) {
-      view.status += "  \xc2\xb7  UPDATE HALF IN PLACE";
-      add("FINISH UPDATE", other_download);
-      add("PLAY", true);
-    } else if (pending == og::UpdateStep::kReady) {
-      view.status += "  \xc2\xb7  UPDATE READY";
-      add("PLAY", !record);
-      add("FINISH UPDATE", other_download);
-      add("DISCARD UPDATE");
-    } else if (pending == og::UpdateStep::kStaging) {
-      view.status += "  \xc2\xb7  UPDATE STOPPED";
-      add("PLAY", !record);
-      add("GO ON UPDATING", other_download);
-      add("DISCARD UPDATE");
-    } else {
-      if (newer) view.status += "  \xc2\xb7  UPDATE AVAILABLE";
-      add("PLAY", !record);
-      if (newer) add("UPDATE", other_download);
-    }
-    if (record && pending != og::UpdateStep::kApplying) add("EXECUTABLE");
-    // as a Steam game's page (2026-12-17): its PS4 tile here, UNINSTALL under OPTIONS, Circle goes back
-    if (HomeTilesAvailable()) {
-      const bool tile = HomeTileMade(game.app);
-      add(tile ? "REMOVE PS4 TILE" : "ADD TO PS4 HOME", !tile && !record);
-    }
-    view.chip = info.drive_name.empty() ? "" : Upper(info.drive_name);
-    view.facts.push_back({"SIZE", Size(record && record->install_bytes ? record->install_bytes : info.bytes)});
-    view.facts.push_back({"LOCATION", orbisdesk::StorageWindowsPath(root, "")});
-    const GogProgram program = record ? GogLaunchProgram(root, *record) : GogProgram{};
-    if (record) {
-      view.facts.push_back({"STARTS", program.exe.empty() ? std::string("GOG names no program")
-                                                          : program.exe + (program.chosen ? "  \xc2\xb7  CHOSEN" : "")});
-      view.facts.push_back({"VERSION", "Build " + record->build_id +
-                                           (record->generation == 1 ? "  \xc2\xb7  older GOG build" : "") +
-                                           (sized && details.build_id != record->build_id
-                                                ? "  \xc2\xb7  GOG HAS " + details.build_id
-                                                : std::string())});
-      const std::size_t owned = sized && details.products ? details.products - 1 : 0;
-      if (record->products.size() > 1 || owned)
-        view.facts.push_back({"DLC", std::to_string(record->products.size() - 1) + " installed" +
-                                         (sized && owned != record->products.size() - 1
-                                              ? "  \xc2\xb7  " + std::to_string(owned) + " owned"
-                                              : std::string())});
-      if (record->registry_values)
-        view.facts.push_back({"REGISTRY", std::to_string(record->registry_values) + " values  \xc2\xb7  " +
-                                              (RegistrySeedArmed(root) ? "set at the next start" : "set")});
-      // GOG's redistributables: run once on the first start, or not needed in OrbisDesk's Wine (og::ChooseRedist)
-      const std::string redist = og::RedistSummary(og::PlanRedists(*record), og::ReadRedistDone(root),
-                                                   orbisdesk::RegistrySeedPrefixId());
-      if (!redist.empty()) view.facts.push_back({"REDISTRIBUTABLES", redist});
-      if (pending == og::UpdateStep::kApplying) {
-        view.note = "An update was stopped while its files were going in place. Finish update completes it from what "
-                    "was downloaded, without the network; the game can't be played until then.";
-        view.note_warn = true;
-      } else if (pending == og::UpdateStep::kReady) {
-        view.note = "The update is downloaded. Finish update puts its files in place, without downloading again; "
-                    "discard update deletes it. The game stays as it is meanwhile.";
-      } else if (pending == og::UpdateStep::kStaging) {
-        view.note = "An update was stopped. Go on updating downloads only what is still missing; discard update deletes "
-                    "what it downloaded. The game stays as it is meanwhile.";
-      } else if (newer) {
-        view.note = std::string(details.build_id != record->build_id ? "GOG has a newer build"
-                                                                     : "Your GOG DLC changed") +
-                    ". Update downloads only the files that changed, beside the game, and puts them in place once the "
-                    "game isn't running.";
-      } else if (program.chosen_missing) {
-        view.note = "The program chosen with EXECUTABLE is not in the game's folder any more, so Play starts GOG's, " +
-                    Basename(program.exe) + ". EXECUTABLE chooses another one.";
-        view.note_warn = true;
-      } else if (program.exe.empty()) {
-        view.note = "GOG names no program to start for this game. EXECUTABLE chooses one in the game's folder.";
-        view.note_warn = true;
-      } else {
-        view.note = "Play starts " + Basename(program.exe) + (program.chosen ? " (chosen with EXECUTABLE)" : "") +
-                    ". The game takes the screen; this page comes back when it closes.";
-      }
-    } else {
-      view.note = "The game's install record can't be read, so it can't be started. Uninstall it and install it again.";
-      view.note_warn = true;
-    }
-    return view;
-  }
-  view.state = info.paused ? bp::kPaused : bp::kNotInstalled;
-  view.cross_hint = true;
-  const bool blocked = have && details.status == og::GameDetails::Status::kNotInstallable;
-  const bool other_download = DownloadRunning();
-  if (IsInstallQueued(game.app)) {
-    view.status = "QUEUED \xc2\xb7 STARTS AFTER THE ACTIVE DOWNLOAD";
-    add("REMOVE FROM QUEUE");
-  } else if (info.paused) {
-    view.status = "STOPPED  \xc2\xb7  GO ON DOWNLOADS ONLY WHAT IS MISSING";
-    add("GO ON", other_download);
-    if (other_download) add("ADD TO QUEUE");
-    add("DELETE DOWNLOAD");
-  } else {
-    view.status = sized ? "NOT INSTALLED  \xc2\xb7  NEEDS " + Size(details.install_bytes)
-                  : blocked ? "CAN'T BE INSTALLED HERE"
-                            : "NOT INSTALLED";
-    add("INSTALL", blocked || other_download);
-    if (other_download && !blocked) add("ADD TO QUEUE");
-  }
-  orbisdesk::GameStorage target;
-  std::string to = "Asks every time  \xc2\xb7  SETTINGS CHANGES IT";
-  bool short_of_space = false;
-  if (DefaultInstallStorage(&target)) {
-    to = DriveShort(target);
-    if (target.free.ok) {
-      to += "  \xc2\xb7  " + Size(target.free.bytes) + " free";
-      short_of_space = sized && target.free.bytes < details.install_bytes;
-    }
-  }
-  if (blocked) {
-    view.facts = {{"GOG", details.why}};
-    view.note = details.why;
-    view.note_warn = true;
-    return view;
-  }
-  view.facts = {{"DOWNLOAD SIZE", sized ? Size(details.download_bytes) : checking},
-                {"INSTALL SIZE", sized ? Size(details.install_bytes) : checking},
-                {"INSTALL TO", to}, {"LANGUAGE", LanguageName(SteamLanguage()) + "  \xc2\xb7  SETTINGS CHANGES IT"}};
-  if (sized) {
-    view.facts.push_back({"VERSION", "Build " + details.build_id + (details.generation == 1 ? "  \xc2\xb7  older GOG build" : "")});
-    if (details.products > 1) view.facts.push_back({"DLC", std::to_string(details.products - 1) + " owned, installed with it"});
+  StoreOffer offer;
+  offer.answered = GogDetailsFor(shell, game, again, &details);
+  using S = og::GameDetails::Status;
+  offer.ok = offer.answered && details.status == S::kOk;
+  offer.sized = offer.ok;
+  offer.signed_out = offer.answered && details.status == S::kSignedOut;
+  offer.blocked = offer.answered && details.status == S::kNotInstallable;
+  offer.why = details.why;
+  offer.download_bytes = details.download_bytes;
+  offer.install_bytes = details.install_bytes;
+  offer.dlc = offer.sized && details.products > 1;
+  offer.update_to = "Build " + details.build_id;
+  if (offer.sized) {
+    offer.facts.push_back({"VERSION", "Build " + details.build_id + (details.generation == 1 ? "  \xc2\xb7  older GOG build" : "")});
+    if (details.products > 1) offer.facts.push_back({"DLC", std::to_string(details.products - 1) + " owned, installed with it"});
   }
   const std::string developer = GogDeveloper(game);
-  if (!developer.empty()) view.facts.push_back({"DEVELOPER", developer});
-  if (short_of_space) {
-    view.note = "Not enough space on " + DriveShort(target) + ": the game takes " + Size(details.install_bytes) +
-                ". Free some space, or choose another drive under Settings.";
-    view.note_warn = true;
-  } else if (have && details.status == og::GameDetails::Status::kSignedOut) {
-    view.note = "Sign in under Accounts \xe2\x80\xba GOG to install this game.";
-    view.note_warn = true;
+  if (!developer.empty()) offer.facts.push_back({"DEVELOPER", developer});
+  return offer;
+}
+
+bool GogStore::Asking(const Game& game) { return GogDetailsAsking(game); }
+
+StoreRecord GogStore::Record(Shell& shell, const Game& game, const std::string& root, const StoreOffer& offer) {
+  StoreRecord out;
+  const auto record = og::ReadInstallRecord(root);
+  if (!record) return out;
+  og::GameDetails details;
+  GogDetailsFor(shell, game, false, &details);  // the answer Offer() already holds: not asked again
+  const bool sized = offer.sized;
+  out.readable = true;
+  out.bytes = record->install_bytes;
+  const auto pending = og::PendingUpdate(root);
+  const bool newer = sized && og::UpdateAvailable(*record, details.build_id, details.generation, details.product_ids);
+  out.update = pending == og::UpdateStep::kApplying ? StoreUpdate::kApplying
+               : pending == og::UpdateStep::kReady  ? StoreUpdate::kReady
+               : pending == og::UpdateStep::kStaging ? StoreUpdate::kStaging
+               : newer                               ? StoreUpdate::kAvailable
+                                                     : StoreUpdate::kNone;
+  out.newer = details.build_id != record->build_id ? "GOG has a newer build" : "Your GOG DLC changed";
+  const GogProgram program = GogLaunchProgram(root, *record);
+  out.facts.push_back({"STARTS", program.exe.empty() ? std::string("GOG names no program")
+                                                     : program.exe + (program.chosen ? "  \xc2\xb7  CHOSEN" : "")});
+  out.facts.push_back({"VERSION", "Build " + record->build_id +
+                                      (record->generation == 1 ? "  \xc2\xb7  older GOG build" : "") +
+                                      (sized && details.build_id != record->build_id
+                                           ? "  \xc2\xb7  GOG HAS " + details.build_id
+                                           : std::string())});
+  const std::size_t owned = sized && details.products ? details.products - 1 : 0;
+  if (record->products.size() > 1 || owned)
+    out.facts.push_back({"DLC", std::to_string(record->products.size() - 1) + " installed" +
+                                    (sized && owned != record->products.size() - 1
+                                         ? "  \xc2\xb7  " + std::to_string(owned) + " owned"
+                                         : std::string())});
+  if (record->registry_values)
+    out.facts.push_back({"REGISTRY", std::to_string(record->registry_values) + " values  \xc2\xb7  " +
+                                         (RegistrySeedArmed(root) ? "set at the next start" : "set")});
+  // GOG's redistributables: run once on the first start, or not needed in OrbisDesk's Wine (og::ChooseRedist)
+  const std::string redist = og::RedistSummary(og::PlanRedists(*record), og::ReadRedistDone(root),
+                                               orbisdesk::RegistrySeedPrefixId());
+  if (!redist.empty()) out.facts.push_back({"REDISTRIBUTABLES", redist});
+  if (program.chosen_missing) {
+    out.note = "The program chosen with EXECUTABLE is not in the game's folder any more, so Play starts GOG's, " +
+               Basename(program.exe) + ". EXECUTABLE chooses another one.";
+    out.note_warn = true;
+  } else if (program.exe.empty()) {
+    out.note = "GOG names no program to start for this game. EXECUTABLE chooses one in the game's folder.";
+    out.note_warn = true;
   } else {
-    view.note = "Install downloads the game's Windows version from GOG into its own GOG Games folder on the drive" +
-                std::string(sized && details.products > 1 ? ", with the DLC you own (counted in the sizes)" : "") +
-                ". You can keep using OrbisDesk while it downloads.";
+    out.note = "Play starts " + Basename(program.exe) + (program.chosen ? " (chosen with EXECUTABLE)" : "") +
+               ". The game takes the screen; this page comes back when it closes.";
   }
-  return view;
+  return out;
 }
 
 // ---- an installed GOG game's executable ----
@@ -1238,97 +941,13 @@ void GogExecutableScreen(Shell& shell, const Game& game, const std::string& root
 
 // A GOG game's page: play it, install it, follow or stop its download, go on with a stopped one, update it, or
 // uninstall it.
-void GogGameScreen(Shell& shell, const Game& game) {
-  int focus = 0;
-  bool ask_again = true;  // a failed answer is asked again once, as the page opens
-  std::vector<std::string> shown;  // the buttons last drawn: when they change, focus goes back to the first
-  for (;;) {
-    RefreshGame(shell, game);
-    std::vector<std::string> actions;
-    bp::GameView view = GogGameView(shell, game, ask_again, &actions);
-    ask_again = false;
-    if (actions != shown || focus >= static_cast<int>(actions.size())) focus = 0;
-    shown = actions;
-    view.focus = focus;
-    view.hints = {{bp::kCross, "", actions.empty() ? "" : actions[static_cast<std::size_t>(focus)]},
-                  {bp::kNoButton, bp::kLeftRight, "ACTIONS"}};
-    if (view.state == bp::kInstalled) view.hints.push_back({bp::kNoButton, "OPTIONS", "UNINSTALL"});
-    view.hints.push_back({bp::kCircle, "", "BACK"});
-    Present([&](bp::Painter& p) { bp::DrawGame(p, view); });
-    const int count = static_cast<int>(actions.size());
-    const unsigned keys = STEAM_UI_CROSS | STEAM_UI_CIRCLE | STEAM_UI_LEFT | STEAM_UI_RIGHT | STEAM_UI_OPTIONS;
-    // drawn again every second while it downloads (its progress bar) or GOG is asked (an answer pokes it sooner)
-    const bool moving = view.state == bp::kDownloading || GogDetailsAsking(game);
-    const unsigned button = moving ? steam_ui_wait_for(keys, 1000) : steam_ui_wait(keys);
-    if (button == STEAM_UI_CIRCLE) return;
-    if (button == STEAM_UI_OPTIONS) {  // UNINSTALL, as on a Steam game's page
-      if (view.state != bp::kInstalled) continue;
-      const std::string root = GogFindRoot(shell, game, true, nullptr);
-      if (!root.empty()) GogDelete(shell, game, root, true);
-      continue;
-    }
-    if (!count) continue;
-    if (button == STEAM_UI_LEFT) focus = (focus + count - 1) % count;
-    else if (button == STEAM_UI_RIGHT) focus = (focus + 1) % count;
-    else if (button == STEAM_UI_CROSS) {
-      if (view.disabled[static_cast<std::size_t>(focus)]) continue;
-      const std::string& action = actions[static_cast<std::size_t>(focus)];
-      if (action == "PLAY") {
-        GogPlay(shell, game);
-      } else if (action == "INSTALL") {
-        GogInstall(shell, game);
-        if (DownloadingApp(game.app)) return;  // under Downloads now
-      } else if (action == "ADD TO QUEUE") {
-        GogQueue(shell, game);
-      } else if (action == "REMOVE FROM QUEUE") {
-        RemoveQueuedInstall(game.app);
-      } else if (action == "GO ON") {
-        GogResume(shell, game);
-        if (DownloadingApp(game.app)) return;
-      } else if (action == "UPDATE" || action == "GO ON UPDATING" || action == "FINISH UPDATE") {
-        orbisdesk::GameStorage storage;
-        const std::string root = GogFindRoot(shell, game, true, &storage);
-        if (!root.empty()) StartGogUpdate(shell, game, storage, root);
-        if (DownloadingApp(game.app)) return;  // under Downloads now
-      } else if (action == "DISCARD UPDATE") {
-        const std::string root = GogFindRoot(shell, game, true, nullptr);
-        std::string failure;
-        if (!root.empty() &&
-            Confirm("GOG", "Discard the update of " + game.name + "?",
-                    "What the update downloaded is deleted. The game stays at the build it has.", "DISCARD", "KEEP IT",
-                    true, 1) &&
-            !og::DiscardUpdate(root, &failure))
-          StorageMessage("GOG\n" + game.name + "\n" + Upper(failure));
-        note("PWGOG update discard ok=%d", failure.empty());
-      } else if (action == "STOP DOWNLOAD" || action == "STOP UPDATE") {
-        if (DownloadingApp(game.app)) download->cancel = true;
-        return;
-      } else if (action == "EXECUTABLE") {
-        const std::string root = GogFindRoot(shell, game, true, nullptr);
-        const auto record = root.empty() ? std::nullopt : og::ReadInstallRecord(root);
-        if (record) GogExecutableScreen(shell, game, root, *record);
-      } else if (action == "ADD TO PS4 HOME" || action == "REMOVE PS4 TILE") {
-        // the tile starts steam-open --store <app>, as the game's shortcuts do: the game starts as PLAY starts it
-        if (HomeTileMade(game.app)) {
-          HomeTileRemove(game, true);
-        } else {
-          orbisdesk::LaunchEntry entry;
-          entry.ok = true;
-          entry.image = orbisdesk::kLauncherImage;
-          entry.arguments = orbisdesk::StoreArguments(game.app);
-          entry.directory = orbisdesk::kLauncherFolder;
-          HomeTileAdd(shell, game, entry, {});
-        }
-      } else if (action == "UNINSTALL") {
-        const std::string root = GogFindRoot(shell, game, true, nullptr);
-        if (!root.empty()) GogDelete(shell, game, root, true);
-      } else if (action == "DELETE DOWNLOAD") {
-        const std::string root = GogFindRoot(shell, game, false, nullptr);
-        if (!root.empty()) GogDelete(shell, game, root, false);
-      }
-    }
-  }
+bool GogStore::Play(Shell& shell, const Game& game) { return GogPlay(shell, game); }
+
+void GogStore::Executable(Shell& shell, const Game& game, const std::string& root) {
+  if (const auto record = og::ReadInstallRecord(root)) GogExecutableScreen(shell, game, root, *record);
 }
+
+void GogGameScreen(Shell& shell, const Game& game) { StoreGameScreen(shell, gog_store, game); }
 
 #else  // no GOG in this build
 

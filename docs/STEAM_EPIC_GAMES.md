@@ -4,7 +4,7 @@
 
 OrbisDesk's Steam client ([Big Picture](STEAM_BIG_PICTURE.md)) also signs in to an Epic Games account and lists its games. The Epic code is only in the client built inside OrbisDesk (`tools/build-steam-hosted.py`, `EPIC_STORE`). The standalone S4 title (`tools/build-steam-s4.py`) compiles it with stubs, with no Epic screens.
 
-The Epic protocol files come from Playden PS5 (`native/epic/playden/`, see its `SOURCE.md`). OrbisDesk's own code is in `native/epic/`.
+The Epic protocol files come from Playden PS5 (`native/epic/playden/`, see its `SOURCE.md`). OrbisDesk's own code is in `native/epic/`. A game's page and its install, queue, delete and uninstall steps are shared with GOG (`native/steam/steam_store_page.inc.cpp`); `epic_ui.inc.cpp` holds what is Epic's own.
 
 ## Sign-in and library
 
@@ -23,7 +23,7 @@ Settings shows seven rows around the selected one, with a scroll bar and MORE ma
 
 ## Installing
 
-- **INSTALL** on an Epic game's page installs it. It uses the default drive when one is set, otherwise the drive picker Steam's games use. The install runs under Downloads (one download at a time), with progress, speed and pause.
+- **INSTALL** on an Epic game's page installs it. It uses the default drive when one is set, otherwise the drive picker Steam's games use, showing each drive's "Epic Games" folder. The install runs under Downloads (one download at a time), with progress, speed and pause.
 - **Where:** `/data/orbisdesk/epic-games/<catalog item ID>` on the internal drive, `<drive>/Epic Games/<id>` on a USB drive, beside the Steam folders, never inside them. `.orbisdesk-epic` in that folder records the installed build and how to start it (program, folder, arguments, prerequisite).
 - **One language:** when the build's install tags name languages, only the language set in Settings › Steam language is installed.
 - **Stopped installs:** STOP on the page (or Square on Downloads) pauses. A stopped install can go on, downloading only what is missing, or be deleted. A folder with files but no record is a stopped install: it shows under Downloads › Paused and as GO ON on its page. An install that can never go on (no Windows build, not owned, a partner launcher) and wrote no game file removes its folder, so the game reads as not installed.

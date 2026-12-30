@@ -323,63 +323,58 @@ std::string EpicRootOn(const orbisdesk::GameStorage& storage, const std::string&
   return oe::EpicGameRoot(storage.external ? storage.mount : std::string(), catalog_item_id);
 }
 
-// The drive holding the game's install (`installed`: a finished one with its record; else one started and stopped).
-// Empty when there is none on the drives present.
+// The drive picker shows each drive's Epic folder, not its Steam one
+const StoreFolder kEpicFolder{oe::kExternalEpicGames, [](const orbisdesk::GameStorage& storage) {
+                                return oe::EpicGamesDir(storage.external ? storage.mount : std::string());
+                              }};
+
+// Epic's part of the shared game page and its flows (native/steam/steam_store_page.inc.cpp): its names, where its
+// games live, what Epic answers about one and what its install record says, and how its install, update and Play start.
+class EpicStore final : public StorePage {
+ public:
+  const char* Label() const override { return "EPIC GAMES"; }
+  const char* Name() const override { return "Epic"; }
+  const char* Title() const override { return "Epic Games"; }
+  const char* GamesFolder() const override { return "Epic Games"; }
+  const char* Trace() const override { return "PWEPIC"; }
+  const StoreFolder* Folder() const override { return &kEpicFolder; }
+  bool Started() const override { return epic_account != nullptr; }
+  // A sign-in not yet confirmed at start (`offline`) is not signed in: a queued install waits for the next session
+  bool SignedIn() const override { return epic_account && epic_account->View().state == oe::AccountState::kSignedIn; }
+  std::string RootOn(const orbisdesk::GameStorage& storage, const Game& game) const override {
+    return EpicRootOn(storage, game.epic_id);
+  }
+  bool HasRecord(const std::string& root) const override { return oe::ReadInstallRecord(root).has_value(); }
+  std::uint64_t RecordBytes(const std::string& root) const override {
+    const auto record = oe::ReadInstallRecord(root);
+    return record ? record->install_bytes : 0;
+  }
+  StoreOffer Offer(Shell& shell, const Game& game, bool again) override;
+  bool Asking(const Game& game) override;
+  StoreRecord Record(Shell& shell, const Game& game, const std::string& root, const StoreOffer& offer) override;
+  void StartInstall(Shell& shell, const Game& game, const orbisdesk::GameStorage& storage,
+                    const std::string& root) override;
+  void StartUpdate(Shell& shell, const Game& game, const orbisdesk::GameStorage& storage,
+                   const std::string& root) override;
+  bool DiscardUpdate(const std::string& root, std::string* failure) override { return oe::DiscardUpdate(root, failure); }
+  bool Play(Shell& shell, const Game& game) override;
+  void Executable(Shell& shell, const Game& game, const std::string& root) override;
+};
+EpicStore epic_store;
+
 std::string EpicFindRoot(Shell& shell, const Game& game, bool installed, orbisdesk::GameStorage* where) {
-  if (!shell.drives_loaded) LoadDrives(shell);
-  for (const auto& storage : shell.drives) {
-    const std::string root = EpicRootOn(storage, game.epic_id);
-    const bool found = installed ? oe::ReadInstallRecord(root).has_value()
-                                 : orbisdesk::PathExists(root) && !oe::ReadInstallRecord(root).has_value();
-    if (!found) continue;
-    if (where) *where = storage;
-    return root;
-  }
-  return "";
+  return StoreFindRoot(shell, epic_store, game, installed, where);
 }
-
-void EpicGameInfo(Shell& shell, const Game& game, GameInfo* info) {
-  orbisdesk::GameStorage storage;
-  const std::string root = EpicFindRoot(shell, game, true, &storage);
-  if (root.empty()) {
-    info->paused = !DownloadingApp(game.app) && !EpicFindRoot(shell, game, false, nullptr).empty();
-    return;
-  }
-  info->installed = true;
-  info->external = storage.external;
-  info->library = storage.library;
-  info->drive_short = DriveShort(storage);
-  info->drive_name = DriveName(storage);
-  const std::string windows = orbisdesk::StorageWindowsPath(root, "");
-  info->letter = windows.size() >= 2 ? windows.substr(0, 2) : "";
-  if (const auto record = oe::ReadInstallRecord(root)) info->bytes = record->install_bytes;
+void EpicGameInfo(Shell& shell, const Game& game, GameInfo* info) { StoreGameInfo(shell, epic_store, game, info); }
+bool EpicRunQueued(Shell& shell, const Game& game, const std::string& storage_id) {
+  return StoreRunQueued(shell, epic_store, game, storage_id);
 }
+void EpicResume(Shell& shell, const Game& game) { StoreResume(shell, epic_store, game); }
 
-// Chunks an Epic download fetches at once: Settings > Download connections, kept with Steam's settings
-// (download-workers.txt, written by the Steam client's Settings tab). Without it, or with a value it doesn't offer,
-// the installer's default.
-int EpicDownloadWorkers() {
-  static const int kChoices[] = {2, 4, 6, 8, 12, 16};
-  std::string text;
-  int error = 0;
-  if (!ReadAll(std::string(DATA_DIR) + "/download-workers.txt", &text, &error)) return oe::InstallHooks{}.parallel;
-  const int value = std::atoi(text.c_str());
-  for (const int choice : kChoices)
-    if (choice == value) return value;
-  return oe::InstallHooks{}.parallel;
-}
-
-// Installs (or resumes) the game into `root` in the background, under Downloads; one download at a time (the caller
-// checked none runs).
-void StartEpicInstall(Shell& shell, const Game& game, const orbisdesk::GameStorage& storage, const std::string& root) {
-  download = std::make_unique<Download>();
-  Download* d = download.get();
+void EpicStore::StartInstall(Shell& shell, const Game& game, const orbisdesk::GameStorage& storage,
+                             const std::string& root) {
+  Download* d = NewStoreDownload(game, storage, root);
   d->epic = true;
-  d->app = game.app;
-  d->name = game.name;
-  d->root = root;
-  d->storage = storage;
-  d->drive = DriveShort(storage);
   oe::InstallJob job;
   job.catalog_item_id = game.epic_id;
   job.title = game.name;
@@ -391,134 +386,23 @@ void StartEpicInstall(Shell& shell, const Game& game, const orbisdesk::GameStora
   d->work = [d, job, ca] {
     oe::InstallHooks hooks;
     hooks.make_transport = [ca] { return playden::epic::ClientTransport(ca); };
-    hooks.free_bytes = [](const std::string& path) -> std::uint64_t {
-      const auto free = orbisdesk::MeasureFreeSpace(path);
-      return free.ok ? free.bytes : std::numeric_limits<std::uint64_t>::max();  // unmeasured: no check, as Steam's
-    };
+    hooks.free_bytes = StoreFreeBytes;
     hooks.log = [](const std::string& line) { note("%s", line.c_str()); };
-    hooks.parallel = EpicDownloadWorkers();
+    hooks.parallel = StoreDownloadWorkers(oe::InstallHooks{}.parallel);
     d->progress.phase = 0;
-    const auto outcome = oe::RunInstall(*epic_account, job, hooks, d->cancel, [d](std::uint64_t done, std::uint64_t total) {
-      d->progress.total_bytes = total;
-      d->progress.done_bytes = done;
-      d->progress.fetched_bytes = done;
-      d->progress.phase = 1;
-    });
+    const auto outcome = oe::RunInstall(*epic_account, job, hooks, d->cancel, StoreProgress(d));
     using E = oe::InstallOutcome::Error;
     d->result.ok = outcome.error == E::kNone;
     d->result.canceled = outcome.error == E::kCanceled;
     d->result.failure = oe::InstallErrorText(outcome.error);
     if (d->result.ok)
-      d->page = "INSTALLED\n" + Upper(job.title) + "\nTHE GAME IS ON " + d->drive + " (" + Size(outcome.record.install_bytes) +
-                ").\nPLAY IT FROM ITS PAGE.";
+      d->page = StoreInstalledPage(job.title, d->drive, outcome.record.install_bytes);
     else if (!d->result.canceled)
-      d->page = "NOT INSTALLED\n" + Upper(job.title) + "\n" + Upper(d->result.failure);
+      d->page = StoreNotInstalledPage(job.title, d->result.failure);
     d->done = true;
     steam_ui_poke();
   };
-  pthread_attr_t attributes;
-  pthread_attr_init(&attributes);
-  pthread_attr_setstacksize(&attributes, 2 << 20);  // as StartDownload's
-  d->threaded = pthread_create(&d->runner, &attributes, DownloadThread, d) == 0;
-  pthread_attr_destroy(&attributes);
-  note("PWEPIC install queued threaded=%d external=%d", d->threaded, storage.external);
-  if (!d->threaded) {
-    d->result.failure = "the download thread could not be started";
-    d->done = true;
-  }
-}
-
-// One download at a time: says so when another runs. True when the game's download can start.
-bool EpicCanDownload(const Game& game) {
-  if (!epic_account) return false;
-  if (!DownloadRunning()) return true;
-  StorageMessage("DOWNLOADS\n" + game.name + "\n" + Upper(download->name) +
-                 " IS DOWNLOADING NOW. ADD THIS GAME TO THE QUEUE, OR INSTALL IT ONCE THAT ONE HAS FINISHED.");
-  return false;
-}
-
-bool EpicDetailsFor(Shell& shell, const Game& game, bool again, oe::GameDetails* out);  // below, with the page
-
-// The download queue (steam_bigpicture_state.inc.cpp), as a Steam game joins it: by its app id, with every question
-// asked now. A stopped download goes on in its own folder; otherwise the drive is the default one or the picker's.
-// The page then shows what it takes and where it goes, and Cross queues it (QUEUE ANYWAY when the drive is short of
-// space or can't be measured). Its turn starts it without asking anything (EpicRunQueued).
-void EpicQueue(Shell& shell, const Game& game) {
-  if (!epic_account) return;
-  if (IsInstallQueued(game.app) || DownloadingApp(game.app)) {
-    StorageMessage("DOWNLOAD QUEUE\n" + game.name + " IS ALREADY DOWNLOADING OR QUEUED.");
-    return;
-  }
-  orbisdesk::GameStorage storage;
-  std::string root = EpicFindRoot(shell, game, false, &storage);
-  const bool stopped = !root.empty();
-  if (!stopped) {
-    bool make_default = false;
-    if (!DefaultInstallStorage(&storage) &&
-        !ChooseStorage("ADD TO QUEUE\n" + game.name, "", &storage, 0, true, &make_default))
-      return;
-    if (make_default) SaveDefaultStorageId(storage.id);
-    root = EpicRootOn(storage, game.epic_id);
-  }
-  oe::GameDetails details;
-  const bool sized = EpicDetailsFor(shell, game, false, &details) && details.status == oe::GameDetails::Status::kOk &&
-                     !details.installer_only;
-  const auto space = orbisdesk::MeasureFreeSpace(root);
-  const bool short_of_space = space.ok && sized && space.bytes < details.install_bytes;
-  const bool anyway = !space.ok || short_of_space;
-  steam_ui_show(("ADD TO DOWNLOAD QUEUE\n" + game.name +
-                 "\nDOWNLOAD SIZE: " + (sized ? Size(details.download_bytes) : std::string("NOT KNOWN YET")) +
-                 "\nINSTALL SIZE: " + (sized ? Size(details.install_bytes) : std::string("NOT KNOWN YET")) +
-                 "\nFREE ON SELECTED STORAGE: " + (space.ok ? Size(space.bytes) : std::string("COULD NOT BE MEASURED")) +
-                 (short_of_space ? "\n" WARN_LINE "NOT ENOUGH SPACE FOR THE GAME ON THIS DRIVE." : "") +
-                 "\nFOLDER: " + orbisdesk::StorageWindowsPath(root, "") +
-                 (stopped ? "\nTHE STOPPED DOWNLOAD GOES ON THERE, DOWNLOADING ONLY WHAT IS MISSING." : "") +
-                 "\nIT STARTS AFTER " + (DownloadRunning() ? Upper(download->name) : std::string("THE GAMES BEFORE IT")) +
-                 ", WITHOUT ASKING ANYTHING." +
-                 (anyway ? PAGE_FOOTER "X: QUEUE ANYWAY     O: BACK" : PAGE_FOOTER "X: ADD TO QUEUE     O: BACK"))
-                    .c_str(),
-                nullptr);
-  if (steam_ui_wait(STEAM_UI_CROSS | STEAM_UI_CIRCLE) != STEAM_UI_CROSS) return;
-  if (!QueueInstall(game.app, {storage.id, "", anyway})) {
-    StorageMessage("DOWNLOAD QUEUE\nTHIS GAME IS ALREADY DOWNLOADING OR QUEUED, OR THE QUEUE IS FULL.");
-    return;
-  }
-  note("PWEPIC queue added stopped=%d external=%d sized=%d anyway=%d", stopped, storage.external, sized, anyway);
-  if (!DownloadRunning()) queued_install_auto_start = true;
-  StorageMessage("DOWNLOAD QUEUE\n" + game.name + " ADDED. IT STARTS AFTER THE GAMES BEFORE IT.");
-}
-
-// A queued Epic game's turn (RunQueuedInstall): its stopped download's folder, or the drive it was queued with;
-// nothing is asked. False when it can't start (signed out, the drive gone, installed meanwhile): the queue skips it.
-bool EpicRunQueued(Shell& shell, const Game& game, const std::string& storage_id) {
-  if (!epic_account || DownloadRunning()) return false;
-  // before the folder is made: signed out, the install can't get a token and would leave it, read as a stopped
-  // download. (A sign-in not yet confirmed at start, `offline`, still starts: the installer's token waits for it.)
-  if (epic_account->View().state != oe::AccountState::kSignedIn) {
-    note("PWEPIC queue skipped reason=signed-out");
-    return false;
-  }
-  if (!EpicFindRoot(shell, game, true, nullptr).empty()) {
-    note("PWEPIC queue skipped reason=installed");
-    return false;
-  }
-  orbisdesk::GameStorage storage;
-  std::string root = EpicFindRoot(shell, game, false, &storage);
-  if (root.empty()) {
-    auto drives = orbisdesk::GameStorages();
-    const auto selected = std::find_if(drives.begin(), drives.end(),
-                                       [&](const orbisdesk::GameStorage& drive) { return drive.id == storage_id; });
-    std::string storage_error;
-    if (selected == drives.end() || !orbisdesk::PrepareGameStorage(&*selected, &storage_error)) {
-      note("PWEPIC queue skipped reason=storage-unavailable");
-      return false;
-    }
-    storage = *selected;
-    root = EpicRootOn(storage, game.epic_id);
-  }
-  note("PWEPIC queue start external=%d", storage.external);
-  StartEpicInstall(shell, game, storage, root);
-  return DownloadingApp(game.app);
+  StartStoreDownload(*this, d, "install", "external=" + std::to_string(storage.external));
 }
 
 // The queue's front is an Epic game the library doesn't hold yet because Epic's list is still being read at start:
@@ -532,69 +416,29 @@ bool EpicQueueWaiting(std::uint32_t app) {
   return view.state == oe::AccountState::kSignedIn && epic_games.empty() && (view.loading || !view.games.empty());
 }
 
-// Install: the default drive when one is set and present, else the picker (the same choice as Steam's games).
-void EpicInstall(Shell& shell, const Game& game) {
-  if (!EpicCanDownload(game)) return;
-  orbisdesk::GameStorage storage;
-  const bool preset = DefaultInstallStorage(&storage);
-  bool make_default = false;
-  if (!preset && !ChooseStorage("INSTALL\n" + game.name, "", &storage, 0, true, &make_default)) return;
-  if (make_default) SaveDefaultStorageId(storage.id);
-  note("PWEPIC install chosen default_used=%d external=%d", preset, storage.external);
-  StartEpicInstall(shell, game, storage, EpicRootOn(storage, game.epic_id));
-}
-
-// Goes on with a stopped install, on the drive it was started on.
-void EpicResume(Shell& shell, const Game& game) {
-  if (!EpicCanDownload(game)) return;
-  orbisdesk::GameStorage storage;
-  const std::string root = EpicFindRoot(shell, game, false, &storage);
-  if (root.empty()) return EpicInstall(shell, game);
-  StartEpicInstall(shell, game, storage, root);
-}
-
 // The Epic game PLAY runs now (0: none): an update stages its files meanwhile and puts them in place once it ends.
 std::atomic<std::uint32_t> epic_playing_app{0};
 
 // Updates the installed game at `root` to Epic's live build, as a download (oe::RunUpdate): only the files that changed
 // are downloaded beside the game, then put in place. Started again it carries on: a stopped staging keeps what it got,
 // and files left half put in place are finished first.
-void StartEpicUpdate(Shell& shell, const Game& game, const orbisdesk::GameStorage& storage, const std::string& root) {
-  if (!epic_account) return;
-  if (DownloadRunning()) {  // not EpicCanDownload: its text is about installing
-    StorageMessage("DOWNLOADS\n" + game.name + "\n" + Upper(download->name) +
-                   " IS DOWNLOADING NOW. UPDATE THIS GAME ONCE IT HAS FINISHED.");
-    return;
-  }
-  download = std::make_unique<Download>();
-  Download* d = download.get();
+void EpicStore::StartUpdate(Shell& shell, const Game& game, const orbisdesk::GameStorage& storage,
+                            const std::string& root) {
+  Download* d = NewStoreDownload(game, storage, root);  // StoreStartUpdate checked none runs
   d->epic = true;
   d->epic_update = true;
-  d->app = game.app;
-  d->name = game.name;
-  d->root = root;
-  d->storage = storage;
-  d->drive = DriveShort(storage);
   const std::string ca = shell.context.ca, title = game.name;
   const std::uint32_t app = game.app;
   d->work = [d, root, title, ca, app] {
     oe::InstallHooks hooks;
     hooks.make_transport = [ca] { return playden::epic::ClientTransport(ca); };
-    hooks.free_bytes = [](const std::string& path) -> std::uint64_t {
-      const auto free = orbisdesk::MeasureFreeSpace(path);
-      return free.ok ? free.bytes : std::numeric_limits<std::uint64_t>::max();
-    };
+    hooks.free_bytes = StoreFreeBytes;
     hooks.log = [](const std::string& line) { note("%s", line.c_str()); };
-    hooks.parallel = EpicDownloadWorkers();
+    hooks.parallel = StoreDownloadWorkers(oe::InstallHooks{}.parallel);
     d->progress.phase = 0;
     const auto outcome = oe::RunUpdate(
         *epic_account, root, title, hooks, d->cancel,
-        [d](std::uint64_t done, std::uint64_t total) {
-          d->progress.total_bytes = total;
-          d->progress.done_bytes = done;
-          d->progress.fetched_bytes = done;
-          d->progress.phase = 1;
-        },
+        StoreProgress(d),
         [app] { return epic_playing_app.load() != app; });
     using E = oe::InstallOutcome::Error;
     d->result.ok = outcome.error == E::kNone;
@@ -614,38 +458,7 @@ void StartEpicUpdate(Shell& shell, const Game& game, const orbisdesk::GameStorag
     d->done = true;
     steam_ui_poke();
   };
-  pthread_attr_t attributes;
-  pthread_attr_init(&attributes);
-  pthread_attr_setstacksize(&attributes, 2 << 20);
-  d->threaded = pthread_create(&d->runner, &attributes, DownloadThread, d) == 0;
-  pthread_attr_destroy(&attributes);
-  note("PWEPIC update queued threaded=%d step=%s", d->threaded, oe::UpdateStepName(oe::PendingUpdate(root)));
-  if (!d->threaded) {
-    d->result.failure = "the download thread could not be started";
-    d->done = true;
-  }
-}
-
-// Deletes the game's folder (or a stopped install's), after asking.
-void EpicDelete(Shell& shell, const Game& game, const std::string& root, bool installed) {
-  if (!Confirm("EPIC GAMES", installed ? "Uninstall " + game.name + "?" : "Delete the download of " + game.name + "?",
-               installed ? "The game's files are deleted from this drive. It stays in your Epic library, so you can "
-                           "install it again."
-                         : "What was downloaded so far is deleted. Installing the game later starts from the beginning.",
-               installed ? "UNINSTALL" : "DELETE", "KEEP IT", true, 1))
-    return;
-  if (installed) {  // its shortcuts and PS4 tile go with it, as a Steam game's do
-    const auto links = orbisdesk::RemoveStoreShortcuts(game.app, game.name, "Epic Games");
-    note("PWEPIC uninstall shortcuts desktop=%s start=%s", links.desktop.c_str(), links.start.c_str());
-    if (HomeTileMade(game.app)) HomeTileRemove(game, false);
-  }
-  Splash(installed ? "EPIC GAMES: UNINSTALLING" : "EPIC GAMES: DELETING THE DOWNLOAD");
-  const auto removed = orbisdesk::RemoveGameFolder(root, note, nullptr);
-  note("PWEPIC uninstall installed=%d ok=%d files=%llu failures=%llu", installed, removed.ok,
-       static_cast<unsigned long long>(removed.files), static_cast<unsigned long long>(removed.failures));
-  if (!removed.ok)
-    StorageMessage("EPIC GAMES\n" + game.name + "\nSOME FILES COULD NOT BE DELETED. TRY AGAIN, OR CHECK THE DRIVE.");
-  RefreshGame(shell, game);
+  StartStoreDownload(*this, d, "update", std::string("step=") + oe::UpdateStepName(oe::PendingUpdate(root)));
 }
 
 // Starts the installed game's program (its install record's launch program, folder and arguments) and waits until it
@@ -949,179 +762,71 @@ std::string EpicOnlineFact(bool can_run_offline, bool ownership_token) {
 
 // The page as Steam's games have it (GameViewFor): the cover, a status line, the facts and a note, its buttons in
 // `actions`.
-bp::GameView EpicGameView(Shell& shell, const Game& game, bool asking_again, std::vector<std::string>* actions) {
-  bp::GameView view;
-  view.frame = FrameFor(shell, bp::kLibrary);
-  view.cover = CoverFor(shell, game);
-  view.status_chip = "EPIC GAMES";
-  const auto& info = shell.info[game.app];
-  actions->clear();
-  auto add = [&](const std::string& label, bool disabled = false) {
-    view.buttons.push_back(label);
-    view.disabled.push_back(disabled);
-    actions->push_back(label);
-  };
+StoreOffer EpicStore::Offer(Shell& shell, const Game& game, bool again) {
   oe::GameDetails details;
-  const bool have = EpicDetailsFor(shell, game, asking_again, &details);
-  const bool asking = EpicDetailsAsking(game);
-  const bool sized = have && details.status == oe::GameDetails::Status::kOk && !details.installer_only;
-  const std::string checking = asking ? "Asking Epic\xe2\x80\xa6" : "Epic did not answer";
-  if (DownloadingApp(game.app)) {
-    view.state = bp::kDownloading;
-    download->Sample();
-    const int permille = download->Permille();
-    view.progress = permille;
-    view.status = download->cancel.load() ? "STOPPING..."
-                  : (download->epic_update ? "UPDATING \xc2\xb7 " : "DOWNLOADING \xc2\xb7 ") + Percent(permille);
-    add(download->epic_update ? "STOP UPDATE" : "STOP DOWNLOAD", download->cancel.load());
-    if (download->epic_update) {
-      view.facts = {{"UPDATE TO", sized ? details.build_version : checking},
-                    {"LOCATION", orbisdesk::StorageWindowsPath(download->root, "")}};
-      view.note = "Only the files that changed are downloaded, beside the game; it stays playable until they go in "
-                  "place. Stopping keeps what was downloaded.";
-      return view;
-    }
-    view.facts = {{"DOWNLOAD SIZE", sized ? Size(details.download_bytes) : checking},
-                  {"INSTALL SIZE", sized ? Size(details.install_bytes) : checking},
-                  {"INSTALL TO", orbisdesk::StorageWindowsPath(download->root, "")}};
-    view.note = "The download goes on while you use the rest of OrbisDesk. Follow it under Downloads; stopping keeps "
-                "what was downloaded.";
-    return view;
+  StoreOffer offer;
+  offer.answered = EpicDetailsFor(shell, game, again, &details);
+  using S = oe::GameDetails::Status;
+  offer.ok = offer.answered && details.status == S::kOk;
+  offer.sized = offer.ok && !details.installer_only;
+  offer.signed_out = offer.answered && details.status == S::kSignedOut;
+  offer.blocked = offer.answered && details.status == S::kNotInstallable;
+  offer.why = details.why;
+  offer.download_bytes = details.download_bytes;
+  offer.install_bytes = details.install_bytes;
+  offer.unsized_download = "Not known: the build is the game's own installer";
+  offer.unsized_install = "Not known";
+  offer.dlc = offer.answered && !details.dlc.empty();
+  offer.update_to = details.build_version;
+  if (offer.ok) {
+    offer.facts.push_back({"VERSION", details.build_version});
+    offer.facts.push_back({"STARTS", details.launch_exe});
+    offer.facts.push_back({"EPIC ONLINE", EpicOnlineFact(details.can_run_offline, details.ownership_token)});
+    if (!details.dlc.empty()) offer.facts.push_back({"DLC", EpicDlcFact(details)});
+    if (!details.developer.empty()) offer.facts.push_back({"DEVELOPER", details.developer});
   }
-  if (info.installed) {
-    orbisdesk::GameStorage storage;
-    const std::string root = EpicFindRoot(shell, game, true, &storage);
-    const auto record = root.empty() ? std::nullopt : oe::ReadInstallRecord(root);
-    view.state = bp::kInstalled;
-    view.status = "INSTALLED ON " + Upper(info.drive_name.empty() ? "this console" : info.drive_name);
-    view.cross_hint = true;
-    const auto pending = root.empty() ? oe::UpdateStep::kNone : oe::PendingUpdate(root);
-    const bool newer = record && sized && EpicNewer(details, *record);
-    // an update runs in the one download slot: while another game downloads its buttons wait (StartEpicUpdate)
-    const bool other_download = DownloadRunning();
-    if (pending == oe::UpdateStep::kApplying) {
-      view.status += "  \xc2\xb7  UPDATE HALF IN PLACE";
-      add("FINISH UPDATE", other_download);
-      add("PLAY", true);
-    } else if (pending == oe::UpdateStep::kStaging) {
-      view.status += "  \xc2\xb7  UPDATE STOPPED";
-      add("PLAY", !record);
-      add("GO ON UPDATING", other_download);
-      add("DISCARD UPDATE");
-    } else {
-      if (newer) view.status += "  \xc2\xb7  UPDATE AVAILABLE";
-      add("PLAY", !record);
-      if (newer) add("UPDATE", other_download);
-    }
-    if (record && pending != oe::UpdateStep::kApplying) add("EXECUTABLE");
-    // as a Steam game's page (2026-12-17): its PS4 tile here, UNINSTALL under OPTIONS, Circle goes back
-    if (HomeTilesAvailable()) {
-      const bool tile = HomeTileMade(game.app);
-      add(tile ? "REMOVE PS4 TILE" : "ADD TO PS4 HOME", !tile && !record);
-    }
-    view.chip = info.drive_name.empty() ? "" : Upper(info.drive_name);
-    view.facts.push_back({"SIZE", Size(record && record->install_bytes ? record->install_bytes : info.bytes)});
-    view.facts.push_back({"LOCATION", orbisdesk::StorageWindowsPath(root, "")});
-    const EpicProgram program = record ? EpicLaunchProgram(root, *record) : EpicProgram{};
-    if (record) {
-      view.facts.push_back({"STARTS", program.exe + (program.chosen ? "  \xc2\xb7  CHOSEN" : "")});
-      view.facts.push_back({"VERSION", record->build_version +
-                                           (sized && details.build_version != record->build_version
-                                                ? "  \xc2\xb7  EPIC HAS " + details.build_version
-                                                : std::string())});
-      view.facts.push_back({"EPIC ONLINE", EpicOnlineFact(record->can_run_offline, record->ownership_token)});
-      if (!record->dlc.empty() || (sized && !details.dlc.empty()))
-        view.facts.push_back({"DLC", std::to_string(record->dlc.size()) + " installed" +
-                                         (sized && details.dlc.size() > record->dlc.size()
-                                              ? "  \xc2\xb7  " + std::to_string(details.dlc.size()) + " owned"
-                                              : std::string())});
-      if (pending == oe::UpdateStep::kApplying) {
-        view.note = "An update was stopped while its files were going in place. Finish update completes it from what "
-                    "was downloaded, without the network; the game can't be played until then.";
-        view.note_warn = true;
-      } else if (pending == oe::UpdateStep::kStaging) {
-        view.note = "An update was stopped. Go on updating downloads only what is still missing; discard update deletes "
-                    "what it downloaded. The game stays as it is meanwhile.";
-      } else if (newer) {
-        view.note = "Epic has a newer build. Update downloads only the files that changed, beside the game, and puts "
-                    "them in place once the game isn't running.";
-      } else if (program.chosen_missing) {
-        view.note = "The program chosen with EXECUTABLE is not in the game's folder any more, so Play starts Epic's, " +
-                    Basename(program.exe) + ". EXECUTABLE chooses another one.";
-        view.note_warn = true;
-      } else {
-        view.note = "Play signs the game in to Epic with your account, then starts " + Basename(program.exe) +
-                    (program.chosen ? " (chosen with EXECUTABLE)" : "") +
-                    ". The game takes the screen; this page comes back when it closes.";
-      }
-    } else {
-      view.note = "The game's install record can't be read, so it can't be started. Uninstall it and install it again.";
-      view.note_warn = true;
-    }
-    return view;
-  }
-  view.state = info.paused ? bp::kPaused : bp::kNotInstalled;
-  view.cross_hint = true;
-  const bool blocked = have && details.status == oe::GameDetails::Status::kNotInstallable;
-  // another game downloads: this one can join the queue (its questions asked now) instead
-  const bool other_download = DownloadRunning();
-  if (IsInstallQueued(game.app)) {
-    view.status = "QUEUED \xc2\xb7 STARTS AFTER THE ACTIVE DOWNLOAD";
-    add("REMOVE FROM QUEUE");
-  } else if (info.paused) {
-    view.status = "STOPPED  \xc2\xb7  GO ON DOWNLOADS ONLY WHAT IS MISSING";
-    add("GO ON", other_download);
-    if (other_download) add("ADD TO QUEUE");
-    add("DELETE DOWNLOAD");
+  return offer;
+}
+
+bool EpicStore::Asking(const Game& game) { return EpicDetailsAsking(game); }
+
+StoreRecord EpicStore::Record(Shell& shell, const Game& game, const std::string& root, const StoreOffer& offer) {
+  StoreRecord out;
+  const auto record = oe::ReadInstallRecord(root);
+  if (!record) return out;
+  oe::GameDetails details;
+  EpicDetailsFor(shell, game, false, &details);  // the answer Offer() already holds: not asked again
+  const bool sized = offer.sized;
+  out.readable = true;
+  out.bytes = record->install_bytes;
+  const auto pending = oe::PendingUpdate(root);
+  const bool newer = sized && EpicNewer(details, *record);
+  out.update = pending == oe::UpdateStep::kApplying ? StoreUpdate::kApplying
+               : pending == oe::UpdateStep::kStaging ? StoreUpdate::kStaging
+               : newer                               ? StoreUpdate::kAvailable
+                                                     : StoreUpdate::kNone;
+  out.newer = "Epic has a newer build";
+  const EpicProgram program = EpicLaunchProgram(root, *record);
+  out.facts.push_back({"STARTS", program.exe + (program.chosen ? "  \xc2\xb7  CHOSEN" : "")});
+  out.facts.push_back({"VERSION", record->build_version + (sized && details.build_version != record->build_version
+                                                               ? "  \xc2\xb7  EPIC HAS " + details.build_version
+                                                               : std::string())});
+  out.facts.push_back({"EPIC ONLINE", EpicOnlineFact(record->can_run_offline, record->ownership_token)});
+  if (!record->dlc.empty() || (sized && !details.dlc.empty()))
+    out.facts.push_back({"DLC", std::to_string(record->dlc.size()) + " installed" +
+                                    (sized && details.dlc.size() > record->dlc.size()
+                                         ? "  \xc2\xb7  " + std::to_string(details.dlc.size()) + " owned"
+                                         : std::string())});
+  if (program.chosen_missing) {
+    out.note = "The program chosen with EXECUTABLE is not in the game's folder any more, so Play starts Epic's, " +
+               Basename(program.exe) + ". EXECUTABLE chooses another one.";
+    out.note_warn = true;
   } else {
-    view.status = sized ? "NOT INSTALLED  \xc2\xb7  NEEDS " + Size(details.install_bytes)
-                  : blocked ? "CAN'T BE INSTALLED HERE"
-                            : "NOT INSTALLED";
-    add("INSTALL", blocked || other_download);
-    if (other_download && !blocked) add("ADD TO QUEUE");
+    out.note = "Play signs the game in to Epic with your account, then starts " + Basename(program.exe) +
+               (program.chosen ? " (chosen with EXECUTABLE)" : "") +
+               ". The game takes the screen; this page comes back when it closes.";
   }
-  orbisdesk::GameStorage target;
-  std::string to = "Asks every time  \xc2\xb7  SETTINGS CHANGES IT";
-  bool short_of_space = false;
-  if (DefaultInstallStorage(&target)) {
-    to = DriveShort(target);
-    if (target.free.ok) {
-      to += "  \xc2\xb7  " + Size(target.free.bytes) + " free";
-      short_of_space = sized && target.free.bytes < details.install_bytes;
-    }
-  }
-  if (blocked) {
-    view.facts = {{"EPIC", details.why}};
-    view.note = details.why;
-    view.note_warn = true;
-    return view;
-  }
-  view.facts = {{"DOWNLOAD SIZE", sized ? Size(details.download_bytes)
-                                        : have && details.installer_only ? "Not known: the build is the game's own "
-                                                                           "installer"
-                                                                         : checking},
-                {"INSTALL SIZE", sized ? Size(details.install_bytes) : have && details.installer_only ? "Not known" : checking},
-                {"INSTALL TO", to}, {"LANGUAGE", LanguageName(SteamLanguage()) + "  \xc2\xb7  SETTINGS CHANGES IT"}};
-  if (have && details.status == oe::GameDetails::Status::kOk) {
-    view.facts.push_back({"VERSION", details.build_version});
-    view.facts.push_back({"STARTS", details.launch_exe});
-    view.facts.push_back({"EPIC ONLINE", EpicOnlineFact(details.can_run_offline, details.ownership_token)});
-    if (!details.dlc.empty()) view.facts.push_back({"DLC", EpicDlcFact(details)});
-    if (!details.developer.empty()) view.facts.push_back({"DEVELOPER", details.developer});
-  }
-  if (short_of_space) {
-    view.note = "Not enough space on " + DriveShort(target) + ": the game takes " + Size(details.install_bytes) +
-                ". Free some space, or choose another drive under Settings.";
-    view.note_warn = true;
-  } else if (have && details.status == oe::GameDetails::Status::kSignedOut) {
-    view.note = "Sign in under Accounts \xe2\x80\xba Epic Games to install this game.";
-    view.note_warn = true;
-  } else {
-    view.note = "Install downloads the game's Windows version from Epic into its own Epic Games folder on the drive" +
-                std::string(have && !details.dlc.empty() ? ", with the DLC you own (counted in the sizes)" : "") +
-                ". You can keep using OrbisDesk while it downloads.";
-  }
-  return view;
+  return out;
 }
 
 // ---- an installed Epic game's executable ----
@@ -1217,99 +922,13 @@ void EpicExecutableScreen(Shell& shell, const Game& game, const std::string& roo
 }
 
 // An Epic game's page: play it, install it, follow or stop its download, go on with a stopped one, or uninstall it.
-void EpicGameScreen(Shell& shell, const Game& game) {
-  int focus = 0;
-  bool ask_again = true;  // a failed answer is asked again once, as the page opens
-  std::vector<std::string> shown;  // the buttons last drawn: when they change, focus goes back to the first
-  for (;;) {
-    RefreshGame(shell, game);
-    std::vector<std::string> actions;
-    bp::GameView view = EpicGameView(shell, game, ask_again, &actions);
-    ask_again = false;
-    if (actions != shown || focus >= static_cast<int>(actions.size())) focus = 0;
-    shown = actions;
-    view.focus = focus;
-    view.hints = {{bp::kCross, "", actions.empty() ? "" : actions[static_cast<std::size_t>(focus)]},
-                  {bp::kNoButton, bp::kLeftRight, "ACTIONS"}};
-    if (view.state == bp::kInstalled) view.hints.push_back({bp::kNoButton, "OPTIONS", "UNINSTALL"});
-    view.hints.push_back({bp::kCircle, "", "BACK"});
-    Present([&](bp::Painter& p) { bp::DrawGame(p, view); });
-    const int count = static_cast<int>(actions.size());
-    const unsigned keys = STEAM_UI_CROSS | STEAM_UI_CIRCLE | STEAM_UI_LEFT | STEAM_UI_RIGHT | STEAM_UI_OPTIONS;
-    // drawn again every second while it downloads (its progress bar) or Epic is asked (an answer pokes it sooner)
-    const bool moving = view.state == bp::kDownloading || EpicDetailsAsking(game);
-    const unsigned button = moving ? steam_ui_wait_for(keys, 1000) : steam_ui_wait(keys);
-    if (button == STEAM_UI_CIRCLE) return;
-    if (button == STEAM_UI_OPTIONS) {  // UNINSTALL, as on a Steam game's page
-      if (view.state != bp::kInstalled) continue;
-      const std::string root = EpicFindRoot(shell, game, true, nullptr);
-      if (!root.empty()) EpicDelete(shell, game, root, true);
-      continue;
-    }
-    if (!count) continue;
-    if (button == STEAM_UI_LEFT) focus = (focus + count - 1) % count;
-    else if (button == STEAM_UI_RIGHT) focus = (focus + 1) % count;
-    else if (button == STEAM_UI_CROSS) {
-      if (view.disabled[static_cast<std::size_t>(focus)]) continue;
-      const std::string& action = actions[static_cast<std::size_t>(focus)];
-      if (action == "PLAY") {
-        EpicPlay(shell, game);
-      } else if (action == "INSTALL") {
-        EpicInstall(shell, game);
-        if (DownloadingApp(game.app)) return;  // under Downloads now
-      } else if (action == "ADD TO QUEUE") {
-        EpicQueue(shell, game);
-      } else if (action == "REMOVE FROM QUEUE") {
-        RemoveQueuedInstall(game.app);
-      } else if (action == "GO ON") {
-        EpicResume(shell, game);
-        if (DownloadingApp(game.app)) return;
-      } else if (action == "UPDATE" || action == "GO ON UPDATING" || action == "FINISH UPDATE") {
-        orbisdesk::GameStorage storage;
-        const std::string root = EpicFindRoot(shell, game, true, &storage);
-        if (!root.empty()) StartEpicUpdate(shell, game, storage, root);
-        if (DownloadingApp(game.app)) return;  // under Downloads now
-      } else if (action == "DISCARD UPDATE") {
-        const std::string root = EpicFindRoot(shell, game, true, nullptr);
-        std::string failure;
-        if (!root.empty() &&
-            Confirm("EPIC GAMES", "Discard the update of " + game.name + "?",
-                    "What the update downloaded is deleted. The game stays at the build it has.", "DISCARD", "KEEP IT",
-                    true, 1) &&
-            !oe::DiscardUpdate(root, &failure))
-          StorageMessage("EPIC GAMES\n" + game.name + "\n" + Upper(failure));
-        note("PWEPIC update discard ok=%d", failure.empty());
-      } else if (action == "STOP DOWNLOAD" || action == "STOP UPDATE") {
-        if (DownloadingApp(game.app)) download->cancel = true;
-        return;
-      } else if (action == "EXECUTABLE") {
-        orbisdesk::GameStorage storage;
-        const std::string root = EpicFindRoot(shell, game, true, &storage);
-        const auto record = root.empty() ? std::nullopt : oe::ReadInstallRecord(root);
-        if (record) EpicExecutableScreen(shell, game, root, *record);
-      } else if (action == "ADD TO PS4 HOME" || action == "REMOVE PS4 TILE") {
-        // the tile starts steam-open --store <app>, as the game's shortcuts do: the game starts as PLAY starts it
-        if (HomeTileMade(game.app)) {
-          HomeTileRemove(game, true);
-        } else {
-          orbisdesk::LaunchEntry entry;
-          entry.ok = true;
-          entry.image = orbisdesk::kLauncherImage;
-          entry.arguments = orbisdesk::StoreArguments(game.app);
-          entry.directory = orbisdesk::kLauncherFolder;
-          HomeTileAdd(shell, game, entry, {});
-        }
-      } else if (action == "UNINSTALL") {
-        orbisdesk::GameStorage storage;
-        const std::string root = EpicFindRoot(shell, game, true, &storage);
-        if (!root.empty()) EpicDelete(shell, game, root, true);
-      } else if (action == "DELETE DOWNLOAD") {
-        const std::string root = EpicFindRoot(shell, game, false, nullptr);
-        if (!root.empty()) EpicDelete(shell, game, root, false);
-      }
-    }
-  }
+bool EpicStore::Play(Shell& shell, const Game& game) { return EpicPlay(shell, game); }
+
+void EpicStore::Executable(Shell& shell, const Game& game, const std::string& root) {
+  if (const auto record = oe::ReadInstallRecord(root)) EpicExecutableScreen(shell, game, root, *record);
 }
+
+void EpicGameScreen(Shell& shell, const Game& game) { StoreGameScreen(shell, epic_store, game); }
 
 #else  // no Epic store in this build
 

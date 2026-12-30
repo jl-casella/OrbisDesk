@@ -50,7 +50,7 @@ The GOG protocol, installer and phone page come from Playden PS5 (`native/gog/pl
 ## The download queue
 
 - While another game downloads, INSTALL (or GO ON) is greyed out and **ADD TO QUEUE** is offered, as for Epic games. ADD TO QUEUE asks where (a stopped download goes on in its own folder; otherwise the default drive, or the picker), then shows the sizes, the free space, the folder, and QUEUE ANYWAY when the drive is short of space or can't be measured.
-- Its turn installs without asking anything. A game that can't start is skipped: installed meanwhile, or its drive gone. At start, the queue waits while the saved sign-in is checked and while a signed-in account has no GOG games listed yet.
+- Its turn installs without asking anything. A game that can't start is skipped: installed meanwhile, signed out, or its drive gone. At start, the queue waits while the saved sign-in is checked and while a signed-in account has no GOG games listed yet.
 
 ## Playing
 
@@ -106,7 +106,7 @@ The GOG protocol, installer and phone page come from Playden PS5 (`native/gog/pl
 
 ## Where the code lives
 
-- `native/gog/`: the account and sign-in (`gog_account`, `gog_session`, `gog_signin`, `gog_library`), the page details (`gog_details`), installs, updates and seeds (`gog_install`), redistributables (`gog_redist`), and the Big Picture screens (`gog_ui.inc.cpp`).
+- `native/gog/`: the account and sign-in (`gog_account`, `gog_session`, `gog_signin`, `gog_library`), the page details (`gog_details`), installs, updates and seeds (`gog_install`), redistributables (`gog_redist`), and the Big Picture screens (`gog_ui.inc.cpp`): GOG's part of the game page, install and uninstall flows that every store shares (`native/steam/steam_store_page.inc.cpp`).
 - `native/gog/playden/`: Playden's GOG code, web server and phone page; `native/gog/shim/`: stand-ins for two Playden headers. `SOURCE.md` lists the files and OrbisDesk's changes.
 - `native/steam/orbis_steam_open.c`: seed apply and restore, and `run_gog_redists`. `native/steam/patches/0015-http-stream-body.patch`: the streaming HTTP body the installer uses.
 - Tests: `tests/test_gog_host.py` (`tests/gog_host.cpp` against Playden's stub GOG and CDN in `tests/gog`, synthetic data only).
