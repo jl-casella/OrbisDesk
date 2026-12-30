@@ -7,7 +7,7 @@ This guide covers the initial Rockstar Games integration in OrbisDesk beta-3. Th
 ## Before you start
 
 - Sign in to the Steam account that owns GTA IV in OrbisDesk.
-- Set GTA IV's launch mode to **Valve Steam (Online)**. Rockstar's Steam entitlement check needs Valve's Steam client online beside the game. Other Steam launch modes do not meet this requirement.
+- Set GTA IV's launch mode to **Valve Steam (Online)**. Rockstar's Steam entitlement check needs Valve's Steam client online beside the game. Other Steam launch modes do not meet this requirement. OrbisDesk sets this mode for GTA IV when you have not chosen one yourself; a mode you chose stays until you change it.
 - Link that same Steam account to the Rockstar Games account you plan to use. Rockstar allows one Rockstar Games account to be linked to a Steam account at a time. If the accounts are already linked, keep that link and use the matching accounts in OrbisDesk.
 - If the Steam copy has never been activated with Rockstar, launch it once on a Windows PC from Steam and complete Rockstar's sign-in, email verification and **Play on Steam** step. Rockstar may refuse the title access token until this first activation is complete.
 
