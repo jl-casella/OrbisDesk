@@ -177,6 +177,9 @@ std::string MergeIni(const std::string& base, const std::string& over);
 // A game listed in steam_known_games.h kKnownSettings: its settings file in the Wine user's Documents, when it is not
 // there (the game's default file, its preset, the listed lines). True when written. Install and Play call it.
 bool WriteKnownSettings(const std::string& root, std::uint32_t app, NoteFn note);
+// #630: a game listed in steam_known_games.h kKnownGameFiles: the overlay settings and pad map files beside its EXE
+// that are not there yet (-1 none listed, 2 there already, 1 written, 0 failed in the note). How many were written.
+unsigned WriteKnownGameFiles(const std::string& root, std::uint32_t app, NoteFn note);
 
 // Whether a file or folder exists, by opening it read-only. Not access(): in this title's libc it fails
 // for every path, existing or not (S4 01.09 on the console walked /data/orbisdesk/steam-games/<app> up

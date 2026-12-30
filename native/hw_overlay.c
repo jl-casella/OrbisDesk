@@ -1996,6 +1996,104 @@ static const char *cpu_profile_label(int choice)
 {
     return choice>0 && choice<=cpu_profile_count?cpu_profiles[choice-1].label:str(S_CPU_HOST);
 }
+/* lock held (or init): one of overlay.ini's lines for a program, "<key>.<program>=<value>"; 0 for another line.
+ * #630: also a game's defaults (overlay_defaults_from_folder) */
+static int config_program_line(char *line)
+{
+    char *eq;int mode=-1,slot;
+    if(!strncmp(line,"dxvk.",5) && (eq=strrchr(line,'='))) {
+        *eq=0;
+        for(int v=1;v<DXVK_VERSIONS;v++)
+            if(!strcmp(eq+1,dxvk_versions[v]) && (slot=cursor_slot(line+5,1))>=0) cursor_saved[slot].dxvk=v;
+        return 1;
+    }
+    if(!strncmp(line,"dxvkmode.",9) && (eq=strrchr(line,'='))) {
+        *eq=0;
+        if(eq[1]>='0' && eq[1]<='9' && !eq[2] && (slot=cursor_slot(line+9,1))>=0) cursor_saved[slot].dxvkmode=eq[1]-'0';
+        return 1;
+    }
+    if((!strncmp(line,"swapsticks.",11) || !strncmp(line,"swapbuttons.",12)) && (eq=strrchr(line,'='))) {
+        int sticks=!strncmp(line,"swapsticks.",11);*eq=0;
+        if((strcmp(eq+1,"on") && strcmp(eq+1,"off")) || (slot=cursor_slot(line+(sticks?11:12),1))<0) return 1;
+        if(sticks) cursor_saved[slot].swapsticks=!strcmp(eq+1,"on");
+        else cursor_saved[slot].swapbuttons=!strcmp(eq+1,"on");
+        return 1;
+    }
+    if(!strncmp(line,"rstickmouse.",12) && (eq=strrchr(line,'='))) {  /* 05.22 */
+        *eq=0;
+        if((strcmp(eq+1,"on") && strcmp(eq+1,"off")) || (slot=cursor_slot(line+12,1))<0) return 1;
+        cursor_saved[slot].rsmouse=!strcmp(eq+1,"on");
+        return 1;
+    }
+    if(!strncmp(line,"scaler.",7) && (eq=strrchr(line,'=')) && eq>line+7) {  /* ESCALADO */
+        int value=-1;
+        *eq=0;
+        for(int m=0;m<SCALERS;m++) if(!strcmp(eq+1,scaler_words[m])) value=m;
+        if(value<0 || (slot=cursor_slot(line+7,1))<0) {fprintf(stderr,"PWOVERLAY config line ignored: %s=%s\n",line,eq+1);return 1;}
+        cursor_saved[slot].scaler=value;
+        return 1;
+    }
+    if(!strncmp(line,"resolution.",11) && (eq=strrchr(line,'=')) && eq>line+11) {  /* RESOLUCION */
+        int value=-1;
+        *eq=0;
+        for(int m=0;m<RESOLUTIONS;m++) if(!strcmp(eq+1,resolution_words[m])) value=m;
+        if(value<0 || (slot=cursor_slot(line+11,1))<0) {fprintf(stderr,"PWOVERLAY config line ignored: %s=%s\n",line,eq+1);return 1;}
+        cursor_saved[slot].resolution=value;
+        return 1;
+    }
+    if(!strncmp(line,"stretch.",8) && (eq=strrchr(line,'=')) && eq>line+8) {  /* W266 */
+        *eq=0;
+        if((strcmp(eq+1,"on") && strcmp(eq+1,"off")) || (slot=cursor_slot(line+8,1))<0) {
+            fprintf(stderr,"PWOVERLAY config line ignored: %s=%s\n",line,eq+1);return 1;
+        }
+        cursor_saved[slot].stretch=!strcmp(eq+1,"on");
+        return 1;
+    }
+    if(!strncmp(line,"fpslimit.",9) && (eq=strrchr(line,'=')) && eq>line+9) {
+        int value=-2;
+        *eq=0;
+        for(int i=0;i<FPS_CHOICES;i++) if(!strcmp(eq+1,fps_words[i])) value=fps_values[i];
+        if(value==-2 || (slot=cursor_slot(line+9,1))<0) {
+            fprintf(stderr,"PWOVERLAY config line ignored: %s=%s\n",line,eq+1);return 1;
+        }
+        cursor_saved[slot].fps=value;
+        return 1;
+    }
+    if(!strncmp(line,"framegen.",9) && (eq=strrchr(line,'=')) && eq>line+9) {  /* stage 5 */
+        *eq=0;
+        if((strcmp(eq+1,"on") && strcmp(eq+1,"off")) || (slot=cursor_slot(line+9,1))<0) {
+            fprintf(stderr,"PWOVERLAY config line ignored: %s=%s\n",line,eq+1);return 1;
+        }
+        cursor_saved[slot].fg=!strcmp(eq+1,"on");
+        return 1;
+    }
+    if(!strncmp(line,"pad.",4) && (eq=strrchr(line,'=')) && eq>line+4) {  /* 04.26 */
+        int type=-1;
+        *eq=0;
+        for(int i=0;i<TYPES;i++) if(!strcmp(eq+1,type_words[i])) type=i;
+        if(type<0 || (slot=cursor_slot(line+4,1))<0) {
+            fprintf(stderr,"PWOVERLAY config line ignored: %s=%s\n",line,eq+1);return 1;
+        }
+        cursor_saved[slot].pad=type;
+        return 1;
+    }
+    if(!strncmp(line,"cpuid.",6) && (eq=strrchr(line,'=')) && eq>line+6) {
+        int choice;
+        *eq=0;choice=cpu_profile_index(eq+1);
+        if(choice<=0 || (slot=cursor_slot(line+6,1))<0) {
+            fprintf(stderr,"PWOVERLAY config line ignored: %s=%s\n",line,eq+1);return 1;
+        }
+        snprintf(cursor_saved[slot].cpuid,sizeof(cursor_saved[slot].cpuid),"%s",cpu_profile_id(choice));
+        return 1;
+    }
+    if(strncmp(line,"cursor.",7)) return 0;
+    if(!(eq=strrchr(line,'=')) || eq==line+7) return 1;
+    *eq=0;
+    for(int m=0;m<CURSOR_MODES;m++) if(!strcmp(eq+1,cursor_words[m])) mode=m;
+    if(mode<0 || (slot=cursor_slot(line+7,1))<0) {fprintf(stderr,"PWOVERLAY config line ignored: %s=%s\n",line,eq+1);return 1;}
+    cursor_saved[slot].mode=mode;
+    return 1;
+}
 /* C:\orbis\overlay.ini: "key=value" lines: lang (es, en, pt, fr, de, it, tr); W261: cursor.<exe> (game, always, hidden) */
 static void read_config(void)
 {
@@ -2010,100 +2108,11 @@ static void read_config(void)
             if(!strncmp(line,"lang=",5) && !strncmp(line+5,lang_words[i],strlen(lang_words[i]))) lang=i;
         if(!strcmp(line,"snaptobutton=off")) {snap_off=1;continue;}  /* #215 */
         if(!strcmp(line,"ps4pro=off")) {neo_off=1;continue;}  /* #354 */
-        if(!strncmp(line,"dxvk.",5) && (eq=strrchr(line,'='))) {
-            *eq=0;
-            for(int v=1;v<DXVK_VERSIONS;v++)
-                if(!strcmp(eq+1,dxvk_versions[v]) && (slot=cursor_slot(line+5,1))>=0) cursor_saved[slot].dxvk=v;
-            continue;
-        }
-        if(!strncmp(line,"dxvkmode.",9) && (eq=strrchr(line,'='))) {
-            *eq=0;
-            if(eq[1]>='0' && eq[1]<='9' && !eq[2] && (slot=cursor_slot(line+9,1))>=0) cursor_saved[slot].dxvkmode=eq[1]-'0';
-            continue;
-        }
         if(!strncmp(line,"profile.",8) && (eq=strrchr(line,'='))) {
             *eq=0;int bits=!strcmp(eq+1,"64")?64:!strcmp(eq+1,"32")?32:0;
             pw_profiles_note(&profile_history,line+8,bits,1);continue;
         }
-        if((!strncmp(line,"swapsticks.",11) || !strncmp(line,"swapbuttons.",12)) && (eq=strrchr(line,'='))) {
-            int sticks=!strncmp(line,"swapsticks.",11);*eq=0;
-            if((strcmp(eq+1,"on") && strcmp(eq+1,"off")) || (slot=cursor_slot(line+(sticks?11:12),1))<0) continue;
-            if(sticks) cursor_saved[slot].swapsticks=!strcmp(eq+1,"on");
-            else cursor_saved[slot].swapbuttons=!strcmp(eq+1,"on");
-            continue;
-        }
-        if(!strncmp(line,"rstickmouse.",12) && (eq=strrchr(line,'='))) {  /* 05.22 */
-            *eq=0;
-            if((strcmp(eq+1,"on") && strcmp(eq+1,"off")) || (slot=cursor_slot(line+12,1))<0) continue;
-            cursor_saved[slot].rsmouse=!strcmp(eq+1,"on");
-            continue;
-        }
-        if(!strncmp(line,"scaler.",7) && (eq=strrchr(line,'=')) && eq>line+7) {  /* ESCALADO */
-            int value=-1;
-            *eq=0;
-            for(int m=0;m<SCALERS;m++) if(!strcmp(eq+1,scaler_words[m])) value=m;
-            if(value<0 || (slot=cursor_slot(line+7,1))<0) {fprintf(stderr,"PWOVERLAY config line ignored: %s=%s\n",line,eq+1);continue;}
-            cursor_saved[slot].scaler=value;
-            continue;
-        }
-        if(!strncmp(line,"resolution.",11) && (eq=strrchr(line,'=')) && eq>line+11) {  /* RESOLUCION */
-            int value=-1;
-            *eq=0;
-            for(int m=0;m<RESOLUTIONS;m++) if(!strcmp(eq+1,resolution_words[m])) value=m;
-            if(value<0 || (slot=cursor_slot(line+11,1))<0) {fprintf(stderr,"PWOVERLAY config line ignored: %s=%s\n",line,eq+1);continue;}
-            cursor_saved[slot].resolution=value;
-            continue;
-        }
-        if(!strncmp(line,"stretch.",8) && (eq=strrchr(line,'=')) && eq>line+8) {  /* W266 */
-            *eq=0;
-            if((strcmp(eq+1,"on") && strcmp(eq+1,"off")) || (slot=cursor_slot(line+8,1))<0) {
-                fprintf(stderr,"PWOVERLAY config line ignored: %s=%s\n",line,eq+1);continue;
-            }
-            cursor_saved[slot].stretch=!strcmp(eq+1,"on");
-            continue;
-        }
-        if(!strncmp(line,"fpslimit.",9) && (eq=strrchr(line,'=')) && eq>line+9) {
-            int value=-2;
-            *eq=0;
-            for(int i=0;i<FPS_CHOICES;i++) if(!strcmp(eq+1,fps_words[i])) value=fps_values[i];
-            if(value==-2 || (slot=cursor_slot(line+9,1))<0) {
-                fprintf(stderr,"PWOVERLAY config line ignored: %s=%s\n",line,eq+1);continue;
-            }
-            cursor_saved[slot].fps=value;
-            continue;
-        }
-        if(!strncmp(line,"framegen.",9) && (eq=strrchr(line,'=')) && eq>line+9) {  /* stage 5 */
-            *eq=0;
-            if((strcmp(eq+1,"on") && strcmp(eq+1,"off")) || (slot=cursor_slot(line+9,1))<0) {
-                fprintf(stderr,"PWOVERLAY config line ignored: %s=%s\n",line,eq+1);continue;
-            }
-            cursor_saved[slot].fg=!strcmp(eq+1,"on");
-            continue;
-        }
-        if(!strncmp(line,"pad.",4) && (eq=strrchr(line,'=')) && eq>line+4) {  /* 04.26 */
-            int type=-1;
-            *eq=0;
-            for(int i=0;i<TYPES;i++) if(!strcmp(eq+1,type_words[i])) type=i;
-            if(type<0 || (slot=cursor_slot(line+4,1))<0) {
-                fprintf(stderr,"PWOVERLAY config line ignored: %s=%s\n",line,eq+1);continue;
-            }
-            cursor_saved[slot].pad=type;
-            continue;
-        }
-        if(!strncmp(line,"cpuid.",6) && (eq=strrchr(line,'=')) && eq>line+6) {
-            int choice;
-            *eq=0;choice=cpu_profile_index(eq+1);
-            if(choice<=0 || (slot=cursor_slot(line+6,1))<0) {
-                fprintf(stderr,"PWOVERLAY config line ignored: %s=%s\n",line,eq+1);continue;
-            }
-            snprintf(cursor_saved[slot].cpuid,sizeof(cursor_saved[slot].cpuid),"%s",cpu_profile_id(choice));
-            continue;
-        }
-        if(strncmp(line,"cursor.",7) || !(eq=strrchr(line,'=')) || eq==line+7) continue;
-        *eq=0;
-        for(int m=0;m<CURSOR_MODES;m++) if(!strcmp(eq+1,cursor_words[m])) mode=m;
-        if(mode<0 || (slot=cursor_slot(line+7,1))<0) {fprintf(stderr,"PWOVERLAY config line ignored: %s=%s\n",line,eq+1);continue;}
-        cursor_saved[slot].mode=mode;
+        config_program_line(line);
     }
     if(file) fclose(file);
     lang_choice=lang;
@@ -2477,6 +2486,30 @@ static void steam_program(const char *base,int load);
 /* lock held, before a starting program joins the running ones: the newest of them that is its launcher, with a Steam
  * app or layout, is noted (native/hw_layout_link.h), for KEY MAPPING and the Steam client's layout code. Then the
  * launchers in a process of their own, which are not in that list (08.01 run-0074: PrinceOfPersia.EXE is one) */
+/* #630: a game's overlay settings, <EXE name without .exe>.overlay.ini beside its EXE, written by a Steam install for a
+ * game OrbisDesk knows needs them (native/steam/steam_known_games.h kKnownOverlay): overlay.ini's per-program lines
+ * without the program's name ("stretch=on", "fpslimit=60"). Read at the program's start while overlay.ini has nothing
+ * for it; the settings are then saved there as the program's, and from then on the panel's choices are the user's. */
+/* lock held */
+static void overlay_defaults_from_folder(const char *exe,const char *name)
+{
+    char folder[400],stem[96],path[520],line[120],full[200];
+    int lines=0,used=0;
+    if(cursor_slot(name,0)>=0 || !hw_windows_program_folder(exe,folder,sizeof(folder),stem,sizeof(stem)) ||
+       snprintf(path,sizeof(path),"%s/%s.overlay.ini",folder,stem)>=(int)sizeof(path)) return;
+    FILE *file=fopen(path,"r");
+    if(!file) return;
+    while(fgets(line,sizeof(line),file)) {
+        char *eq;
+        line[strcspn(line,"\r\n")]=0;
+        if(!line[0] || line[0]=='#' || line[0]==';' || !(eq=strchr(line,'=')) || eq==line) continue;
+        *eq=0;lines++;
+        if(snprintf(full,sizeof(full),"%s.%s=%s",line,name,eq+1)<(int)sizeof(full) && config_program_line(full)) used++;
+    }
+    fclose(file);
+    int saved=cursor_slot(name,0)>=0 && write_config(lang);
+    fprintf(stderr,"PWOVERLAY defaults program=%s file=%s.overlay.ini lines=%d used=%d saved=%d\n",name,stem,lines,used,saved);
+}
 extern int pw_hw_separate_launcher(int nth,char *path,size_t size) __attribute__((weak));  /* native/pop_loader_spawn.h */
 static void layout_link(const char *exe)
 {
@@ -2542,6 +2575,7 @@ void pw_hw_overlay_program_identity(const char *exe,int load,char *identity,size
             memmove(program_launch_paths,program_launch_paths+1,(PROGRAMS-1)*sizeof(program_launch_paths[0]));
             program_count--;
         }
+        overlay_defaults_from_folder(exe,name);  /* #630 */
         snprintf(programs[program_count],sizeof(programs[0]),"%s",name);
         if(snprintf(program_launch_paths[program_count],sizeof(program_launch_paths[0]),"%s",exe)>=(int)sizeof(program_launch_paths[0]))
             program_launch_paths[program_count][0]=0;
