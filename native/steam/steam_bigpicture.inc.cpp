@@ -1352,6 +1352,27 @@ bool WaitForGame(Shell& shell) {
   return ended;
 }
 
+// The game Play started, after Steam was asked back over it (the overlay's STEAM BIG PICTURE, Start): ended since?
+// A game that crashed then stayed "RUNNING · RESUME GAME" on its page with the desktop in front (#625: Factorio,
+// Gladius, Terraria; play ended ... ended=0). Gone when its programs have closed, by the title's list of open
+// programs as WaitForGame counts them (Explorer's word without a list), and none of its EXEs runs. The page then
+// lets go of it as WaitForGame does when a game ends.
+bool RunningGameGone(Shell& shell, bool exe_running) {
+  if (!shell.running_app || exe_running) return false;
+  const int programs = OpenPrograms();
+  unsigned value = 0;
+  const int state = LaunchReply(shell.running_token, &value);
+  const bool gone = programs < 0 ? state == 2 : programs <= shell.running_baseline;
+  if (!gone) return false;
+  note("PWSTEAM play ended_later app=%u programs=%d baseline=%d reply=%d code=%u", shell.running_app, programs,
+       shell.running_baseline, state, value);
+  shell.running_app = 0;
+  ReleaseSteamHost();
+  if (shell.online_token) OnlineReply(shell.online_token, "ended");
+  shell.online_token = 0;
+  return true;
+}
+
 // What a start through Explorer came to: started, ended, how long it ran, and Explorer's last reply value (the
 // exit code once it ended).
 struct LaunchOutcome {
@@ -3195,7 +3216,9 @@ bp::GameView GameViewFor(Shell& shell, const Game& game, std::vector<Action>* ac
                 ", so they work again once the drive is back.";
     view.note_warn = true;
   } else if (info.installed) {
-    const bool running = (shell.running_app == game.app) || (readable && ExeRunning(record, root));
+    const bool exe_running = readable && ExeRunning(record, root);
+    if (shell.running_app == game.app) RunningGameGone(shell, exe_running);
+    const bool running = (shell.running_app == game.app) || exe_running;
     const bool stub = readable && HasSteamStub(record);
     const auto cold = readable ? ReadColdClient(root) : ColdClientState{};
     // Valve Steam (Online) runs Valve's own client, so SteamStub finds a Steam client there: Play takes the entry as
