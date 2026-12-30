@@ -1,13 +1,13 @@
 --- a/dlls/mfreadwrite/reader.c
 +++ b/dlls/mfreadwrite/reader.c
-@@ -96,6 +96,7 @@
-     enum media_stream_state state;
-     unsigned int flags;
-     unsigned int requests;
+@@ -86,6 +86,7 @@
+ 
+ struct media_stream
+ {
 +    unsigned int flush_generation;
-     unsigned int responses;
-     LONGLONG last_sample_ts;
-     BOOL has_last_sample_ts;
+     IMFMediaStream *stream;
+     IMFMediaType *current;
+     struct list transforms;
 @@ -1587,6 +1588,8 @@
      }
  
