@@ -495,9 +495,7 @@ bp::Cover CoverFor(Shell& shell, const Game& game) {
   if (info.installed && info.external) cover.drive = info.letter;
   if (DownloadingApp(game.app)) cover.progress = download->Permille();
   cover.favorite = shell.favorites.count(game.app) != 0;
-  cover.non_steam = game.non_steam;
-  cover.epic = game.epic;
-  cover.gog = game.gog;
+  cover.store = kStoreRows[StoreOf(game)].filter;  // every game says its store, Steam's too
   return cover;
 }
 

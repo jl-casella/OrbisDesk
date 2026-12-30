@@ -59,6 +59,7 @@ static Cover cover(std::uint32_t app, const char* name, bool installed = false, 
   c.progress = progress;
   c.offline = offline;
   if (with_art) c.art = &art;
+  c.store = app < 0x20000000u ? "STEAM" : "";  // as CoverFor: a Steam game's tile says STEAM
   return c;
 }
 
@@ -418,7 +419,7 @@ int main(int argc, char** argv) {
     l.store = "EPIC";
     for (int i = 0; i < 2; ++i) {
       Cover c = cover(0x40000010u + static_cast<std::uint32_t>(i) * 91, i ? "Hades" : "Control", false);
-      c.epic = true;
+      c.store = "EPIC";
       l.games.push_back(c);
     }
     shot("02b-library-store-filter", [&](Painter& p) { DrawLibrary(p, l); },
@@ -503,7 +504,7 @@ int main(int argc, char** argv) {
     const char* names[] = {"Grand Theft Auto IV", "Need for Speed\xe2\x84\xa2 Most Wanted", "Worms Armageddon"};
     for (int i = 0; i < 3; ++i) {
       Cover c = cover(0x80000010u + static_cast<std::uint32_t>(i) * 77, names[i], true, i == 1 ? "E:" : "");
-      c.non_steam = true;
+      c.store = "LOCAL";
       l.games.push_back(c);
     }
     l.add_tile = true;
@@ -560,7 +561,7 @@ int main(int argc, char** argv) {
 
     DetailsView d;
     d.cover = cover(0x80000011u, "Need for Speed Most Wanted");
-    d.cover.non_steam = true;
+    d.cover.store = "LOCAL";
     d.title = "Need for Speed\xe2\x84\xa2 Most Wanted";
     d.rows = {{"Name", "Need for Speed\xe2\x84\xa2 Most Wanted", false, false},
               {"Program", "E:\\Games\\NFS Most Wanted\\speed.exe", false, true},

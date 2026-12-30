@@ -88,9 +88,7 @@ struct Cover {
   std::string drive;       // "E:" for a game on a USB drive
   int progress = -1;       // permille of a running download
   bool favorite = false;
-  bool non_steam = false;  // a game added from the console: the LOCAL chip
-  bool epic = false;       // an Epic Games Store game (native/epic): the EPIC chip
-  bool gog = false;        // a GOG game (native/gog): the GOG chip
+  std::string store;       // its store's chip on the tile: STEAM, EPIC, GOG, LOCAL (a game added from the console)
 };
 void DrawCover(Painter& p, const Cover& cover, float x, float y, float w, float h, bool focus, bool foot = true);
 

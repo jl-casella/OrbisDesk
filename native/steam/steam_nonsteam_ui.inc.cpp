@@ -610,7 +610,7 @@ bool DetailsScreen(Shell& shell, orbisdesk::NonSteamGame* game, bool adding, Cov
     view.label = adding ? "ADD A NON-STEAM GAME" : "EDIT";
     view.cover.app = game->id;
     view.cover.name = game->name;
-    view.cover.non_steam = true;
+    view.cover.store = "LOCAL";
     sd_image image{};
     if (*cover_chosen && !cover->pixels.empty()) {
       image = {orbisdesk::Covers::kWidth, orbisdesk::Covers::kHeight, cover->pixels.data()};
