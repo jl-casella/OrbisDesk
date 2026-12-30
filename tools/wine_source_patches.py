@@ -20,7 +20,9 @@ PATCHES=(ROOT/'patches/wine/0005-quartz-mp3-without-gstreamer.patch',
          ROOT/'patches/wine/0010-quartz-honor-extension-source-filter.patch',
          ROOT/'patches/wine/0011-mfreadwrite-cancel-synchronous-read-on-flush.patch')
 PATCH_SHA256={ROOT/'patches/wine/0010-quartz-honor-extension-source-filter.patch':
-              '5017ef3067c89fafde7c80adbcae3a56a949c045658b1b746215eb0d2c677a55'}
+              '5017ef3067c89fafde7c80adbcae3a56a949c045658b1b746215eb0d2c677a55',
+              ROOT/'patches/wine/0011-mfreadwrite-cancel-synchronous-read-on-flush.patch':
+              '6b7c59efc1f6e4f804bfe5d47ddfc1dd2232aab91636b88cc1d17abc98fdf615'}
 
 def _git(*args,check=False):
     return subprocess.run(['git','-C',str(SOURCE),*args],stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True,check=check)
