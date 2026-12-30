@@ -188,6 +188,66 @@ std::function<void(std::uint64_t, std::uint64_t)> StoreProgress(Download* d) {
 
 bool StoreUpdating() { return download && (download->epic_update || download->gog_update); }
 
+// What an uninstall did with the game's shortcuts, for its result page
+std::string StoreShortcutLines(const orbisdesk::ShortcutRemoval& links, const std::string& start) {
+  if (!links.prefix) return "";
+  const auto said = [](const std::string& where, const std::string& state) {
+    if (state == "removed") return where + ": SHORTCUT DELETED.\n";
+    if (state == "absent") return where + ": NO SHORTCUT.\n";
+    if (state == "not_ours") return where + ": A SHORTCUT WITH THIS NAME POINTS ELSEWHERE AND WAS KEPT.\n";
+    return std::string(WARN_LINE) + where + ": THE SHORTCUT COULD NOT BE DELETED.\n";
+  };
+  return said("DESKTOP", links.desktop) + said("START - PROGRAMS - " + Upper(start), links.start);
+}
+
+// UNINSTALL (OPTIONS on an installed game's page), the same for every store: what goes, its progress, what went.
+// `gone` runs once the folder is deleted (the store's shortcuts and records) and gives the result page's lines about
+// it: a deletion that stops halfway leaves the game installed with its shortcuts and tile, and OPTIONS tries again.
+// True when the game is gone.
+bool StoreUninstallPage(const StorePage& store, const Game& game, const std::string& root, std::uint64_t bytes,
+                        const std::function<std::string()>& gone) {
+  note("%s uninstall page app=%u", store.Trace(), game.app);
+  steam_ui_show(("UNINSTALL\n" + game.name + "\nSIZE: " + Size(bytes) + "\nFOLDER: " +
+                 orbisdesk::StorageWindowsPath(root, "") +
+                 "\n" WARN_LINE "THIS DELETES THE WHOLE FOLDER, THE GAME'S SHORTCUTS ON THE DESKTOP AND IN START, AND ITS "
+                 "PS4 TILE. IT CANNOT BE UNDONE: TO PLAY IT AGAIN IT HAS TO BE DOWNLOADED AGAIN. IT STAYS IN YOUR " +
+                 Upper(store.Name()) +
+                 " LIBRARY.\nSAVES THE GAME KEEPS IN ITS OWN FOLDER ARE DELETED TOO. SAVES IN THE DOCUMENTS OR APPDATA "
+                 "OF THE ORBISDESK USER STAY." PAGE_FOOTER "X: UNINSTALL     O: KEEP IT")
+                    .c_str(),
+                nullptr);
+  if (steam_ui_wait(STEAM_UI_CROSS | STEAM_UI_CIRCLE) != STEAM_UI_CROSS) {
+    note("%s uninstall canceled", store.Trace());
+    return false;
+  }
+  note("%s uninstall confirmed bytes=%llu", store.Trace(), static_cast<unsigned long long>(bytes));
+  uninstall_name = game.name;
+  UninstallProgress(0);
+  const auto start = std::chrono::steady_clock::now();
+  const auto removed = orbisdesk::RemoveGameFolder(root, note, UninstallProgress);
+  const auto ms =
+      std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
+  note("%s uninstall done ok=%d ms=%lld files=%llu failures=%llu", store.Trace(), removed.ok, static_cast<long long>(ms),
+       static_cast<unsigned long long>(removed.files), static_cast<unsigned long long>(removed.failures));
+  std::string page;
+  if (removed.ok) {
+    page = "UNINSTALLED\n" + game.name + "\nDELETED: " + std::to_string(removed.files) + " FILES IN " +
+           std::to_string(removed.folders + 1) + " FOLDERS.\n" + gone();
+    if (HomeTileMade(game.app))
+      page += HomeTileRemove(game, false) ? "PS4 HOME: TILE REMOVED.\n"
+                                          : WARN_LINE "PS4 HOME: THE TILE COULD NOT BE REMOVED. ITS GAME IS GONE.\n";
+  } else {
+    page = "NOT UNINSTALLED\n" + game.name + "\n" WARN_LINE + std::to_string(removed.failures) +
+           (removed.failures == 1 ? " ITEM" : " ITEMS") + " COULD NOT BE DELETED. FIRST: " +
+           (removed.first_failure.empty() ? std::string(".") : removed.first_failure) + " - ERROR " +
+           std::to_string(removed.first_errno) + ".\n" + "DELETED BEFORE IT STOPPED: " + std::to_string(removed.files) +
+           " FILES. THE GAME STAYS INSTALLED WITH ITS SHORTCUTS: OPTIONS ON ITS PAGE TRIES AGAIN.\n";
+  }
+  steam_ui_show((page + PAGE_FOOTER "O: BACK TO THE GAME").c_str(), nullptr);
+  steam_ui_wait(STEAM_UI_CIRCLE);
+  return removed.ok;
+}
+
 // ---- where a store's game is ----
 
 // The drive holding the game's install (`installed`: a finished one with its record; else one started and stopped).
@@ -233,6 +293,20 @@ bool StoreCanDownload(const StorePage& store, const Game& game) {
   return false;
 }
 
+// The summary of an Epic or GOG install (any store with an offer): its sizes from the store's answer, its folder
+StoreSummary StoreSummaryFor(const StoreOffer& offer, const std::string& root, bool queue, bool paused) {
+  StoreSummary summary;
+  summary.queue = queue;
+  summary.root = root;
+  const bool install_known = offer.sized || offer.install_bytes;
+  summary.download = offer.sized ? Size(offer.download_bytes) : offer.ok ? Upper(offer.unsized_download) : "NOT KNOWN YET";
+  summary.install = install_known ? Size(offer.install_bytes) : offer.ok ? Upper(offer.unsized_install) : "NOT KNOWN YET";
+  if (install_known) summary.install_bytes = offer.install_bytes;
+  if (offer.dlc) summary.lines.push_back("THE SIZES COUNT THE DLC YOU OWN.");
+  if (paused) summary.lines.push_back("THE PAUSED DOWNLOAD GOES ON THERE, DOWNLOADING ONLY WHAT IS MISSING.");
+  return summary;
+}
+
 // The download queue: every question asked now, its turn starts it without asking anything (StoreRunQueued).
 void StoreQueue(Shell& shell, StorePage& store, const Game& game) {
   if (!store.Started()) return;
@@ -240,39 +314,26 @@ void StoreQueue(Shell& shell, StorePage& store, const Game& game) {
     StorageMessage("DOWNLOAD QUEUE\n" + game.name + " IS ALREADY DOWNLOADING OR QUEUED.");
     return;
   }
+  const StoreOffer offer = store.Offer(shell, game, false);
   orbisdesk::GameStorage storage;
   std::string root = StoreFindRoot(shell, store, game, false, &storage);
-  const bool stopped = !root.empty();
-  if (!stopped) {
-    bool make_default = false;
-    if (!DefaultInstallStorage(&storage) &&
-        !ChooseStorage("ADD TO QUEUE\n" + game.name, "", &storage, 0, true, &make_default, store.Folder()))
-      return;
-    if (make_default) SaveDefaultStorageId(storage.id);
+  const bool paused = !root.empty();
+  if (!paused) {
+    if (!StoreChooseDrive(store.Trace(), store.Folder(), "ADD TO QUEUE", game, offer.install_bytes, &storage)) return;
     root = store.RootOn(storage, game);
   }
-  const StoreOffer offer = store.Offer(shell, game, false);
-  const auto space = orbisdesk::MeasureFreeSpace(root);
-  const bool short_of_space = space.ok && offer.sized && space.bytes < offer.install_bytes;
-  const bool anyway = !space.ok || short_of_space;
-  steam_ui_show(("ADD TO DOWNLOAD QUEUE\n" + game.name +
-                 "\nDOWNLOAD SIZE: " + (offer.sized ? Size(offer.download_bytes) : std::string("NOT KNOWN YET")) +
-                 "\nINSTALL SIZE: " + (offer.sized ? Size(offer.install_bytes) : std::string("NOT KNOWN YET")) +
-                 "\nFREE ON SELECTED STORAGE: " + (space.ok ? Size(space.bytes) : std::string("COULD NOT BE MEASURED")) +
-                 (short_of_space ? "\n" WARN_LINE "NOT ENOUGH SPACE FOR THE GAME ON THIS DRIVE." : "") +
-                 "\nFOLDER: " + orbisdesk::StorageWindowsPath(root, "") +
-                 (stopped ? "\nTHE STOPPED DOWNLOAD GOES ON THERE, DOWNLOADING ONLY WHAT IS MISSING." : "") +
-                 "\nIT STARTS AFTER " + (DownloadRunning() ? Upper(download->name) : std::string("THE GAMES BEFORE IT")) +
-                 ", WITHOUT ASKING ANYTHING." +
-                 (anyway ? PAGE_FOOTER "X: QUEUE ANYWAY     O: BACK" : PAGE_FOOTER "X: ADD TO QUEUE     O: BACK"))
-                    .c_str(),
-                nullptr);
-  if (steam_ui_wait(STEAM_UI_CROSS | STEAM_UI_CIRCLE) != STEAM_UI_CROSS) return;
+  StoreSummary summary = StoreSummaryFor(offer, root, true, paused);
+  summary.lines.push_back("IT STARTS AFTER " +
+                          (DownloadRunning() ? Upper(download->name) : std::string("THE GAMES BEFORE IT")) +
+                          ", WITHOUT ASKING ANYTHING.");
+  orbisdesk::FreeSpace space;
+  if (!StoreConfirmInstall(store.Trace(), game, summary, &space)) return;
+  const bool anyway = !space.ok || (summary.install_bytes && space.bytes < summary.install_bytes);
   if (!QueueInstall(game.app, {storage.id, "", anyway})) {
     StorageMessage("DOWNLOAD QUEUE\nTHIS GAME IS ALREADY DOWNLOADING OR QUEUED, OR THE QUEUE IS FULL.");
     return;
   }
-  note("%s queue added stopped=%d external=%d sized=%d anyway=%d", store.Trace(), stopped, storage.external,
+  note("%s queue added stopped=%d external=%d sized=%d anyway=%d", store.Trace(), paused, storage.external,
        offer.sized, anyway);
   if (!DownloadRunning()) queued_install_auto_start = true;
   StorageMessage("DOWNLOAD QUEUE\n" + game.name + " ADDED. IT STARTS AFTER THE GAMES BEFORE IT.");
@@ -310,26 +371,29 @@ bool StoreRunQueued(Shell& shell, StorePage& store, const Game& game, const std:
   return DownloadingApp(game.app);
 }
 
-// Install: the default drive when one is set and present, else the picker (the same choice as Steam's games).
+// Install, and RESUME DOWNLOAD: a paused download goes on in its own folder; a new one goes on the default drive when
+// one is set and present, else the picker (the same choice as Steam's games). Then the summary, then the download.
 void StoreInstall(Shell& shell, StorePage& store, const Game& game) {
   if (!StoreCanDownload(store, game)) return;
+  const StoreOffer offer = store.Offer(shell, game, false);
+  if (offer.blocked) {
+    StorageMessage("CANNOT INSTALL\n" + game.name + "\n" + Upper(offer.why));
+    return;
+  }
   orbisdesk::GameStorage storage;
-  const bool preset = DefaultInstallStorage(&storage);
-  bool make_default = false;
-  if (!preset && !ChooseStorage("INSTALL\n" + game.name, "", &storage, 0, true, &make_default, store.Folder())) return;
-  if (make_default) SaveDefaultStorageId(storage.id);
-  note("%s install chosen default_used=%d external=%d", store.Trace(), preset, storage.external);
-  store.StartInstall(shell, game, storage, store.RootOn(storage, game));
-}
-
-// Goes on with a stopped install, on the drive it was started on.
-void StoreResume(Shell& shell, StorePage& store, const Game& game) {
-  if (!StoreCanDownload(store, game)) return;
-  orbisdesk::GameStorage storage;
-  const std::string root = StoreFindRoot(shell, store, game, false, &storage);
-  if (root.empty()) return StoreInstall(shell, store, game);
+  std::string root = StoreFindRoot(shell, store, game, false, &storage);
+  const bool paused = !root.empty();
+  if (!paused) {
+    if (!StoreChooseDrive(store.Trace(), store.Folder(), "INSTALL", game, offer.install_bytes, &storage)) return;
+    root = store.RootOn(storage, game);
+  }
+  orbisdesk::FreeSpace space;
+  if (!StoreConfirmInstall(store.Trace(), game, StoreSummaryFor(offer, root, false, paused), &space)) return;
+  note("%s install chosen paused=%d external=%d space=%d", store.Trace(), paused, storage.external, space.ok);
   store.StartInstall(shell, game, storage, root);
 }
+
+void StoreResume(Shell& shell, StorePage& store, const Game& game) { StoreInstall(shell, store, game); }
 
 // An update, from the game's page: one download at a time, and an update can't be queued
 void StoreStartUpdate(Shell& shell, StorePage& store, const Game& game) {
@@ -345,22 +409,15 @@ void StoreStartUpdate(Shell& shell, StorePage& store, const Game& game) {
   store.StartUpdate(shell, game, storage, root);
 }
 
-// Deletes the game's folder (or a stopped install's), after asking.
-void StoreDelete(Shell& shell, const StorePage& store, const Game& game, const std::string& root, bool installed) {
-  if (!Confirm(store.Label(), installed ? "Uninstall " + game.name + "?" : "Delete the download of " + game.name + "?",
-               installed ? std::string("The game's files are deleted from this drive. It stays in your ") + store.Name() +
-                               " library, so you can install it again."
-                         : "What was downloaded so far is deleted. Installing the game later starts from the beginning.",
-               installed ? "UNINSTALL" : "DELETE", "KEEP IT", true, 1))
+// DELETE DOWNLOAD: a paused download's folder, after asking
+void StoreDeleteDownload(Shell& shell, const StorePage& store, const Game& game, const std::string& root) {
+  if (!Confirm(store.Label(), "Delete the download of " + game.name + "?",
+               "What was downloaded so far is deleted. Installing the game later starts from the beginning.", "DELETE",
+               "KEEP IT", true, 1))
     return;
-  if (installed) {  // its shortcuts and PS4 tile go with it, as a Steam game's do
-    const auto links = orbisdesk::RemoveStoreShortcuts(game.app, game.name, store.Title());
-    note("%s uninstall shortcuts desktop=%s start=%s", store.Trace(), links.desktop.c_str(), links.start.c_str());
-    if (HomeTileMade(game.app)) HomeTileRemove(game, false);
-  }
-  Splash(std::string(store.Label()) + (installed ? ": UNINSTALLING" : ": DELETING THE DOWNLOAD"));
+  Splash(std::string(store.Label()) + ": DELETING THE DOWNLOAD");
   const auto removed = orbisdesk::RemoveGameFolder(root, note, nullptr);
-  note("%s uninstall installed=%d ok=%d files=%llu failures=%llu", store.Trace(), installed, removed.ok,
+  note("%s delete_download ok=%d files=%llu failures=%llu", store.Trace(), removed.ok,
        static_cast<unsigned long long>(removed.files), static_cast<unsigned long long>(removed.failures));
   if (!removed.ok)
     StorageMessage(std::string(store.Label()) + "\n" + game.name +
@@ -375,8 +432,14 @@ void StorePage::Install(Shell& shell, const Game& game) { StoreInstall(shell, *t
 void StorePage::Queue(Shell& shell, const Game& game) { StoreQueue(shell, *this, game); }
 void StorePage::Resume(Shell& shell, const Game& game) { StoreResume(shell, *this, game); }
 void StorePage::Update(Shell& shell, const Game& game) { StoreStartUpdate(shell, *this, game); }
+// An Epic or GOG game's uninstall: its steam-open shortcuts go once its folder is gone
 void StorePage::Uninstall(Shell& shell, const Game& game, const std::string& root) {
-  StoreDelete(shell, *this, game, root, true);
+  StoreUninstallPage(*this, game, root, RecordBytes(root), [&] {
+    const auto links = orbisdesk::RemoveStoreShortcuts(game.app, game.name, Title());
+    note("%s uninstall shortcuts desktop=%s start=%s", Trace(), links.desktop.c_str(), links.start.c_str());
+    return StoreShortcutLines(links, Title());
+  });
+  RefreshGame(shell, game);
 }
 void StoreTile(Shell& shell, const Game& game);
 void StorePage::Tile(Shell& shell, const Game& game, const std::string&) { StoreTile(shell, game); }
@@ -697,7 +760,7 @@ void StoreGameScreen(Shell& shell, StorePage& store, const Game& game) {
       store.Tile(shell, game, root);
     } else if (action == "DELETE DOWNLOAD") {
       const std::string stopped = StoreFindRoot(shell, store, game, false, nullptr);
-      if (!stopped.empty()) StoreDelete(shell, store, game, stopped, false);
+      if (!stopped.empty()) StoreDeleteDownload(shell, store, game, stopped);
     } else if (action == "CHECK DRIVES AGAIN") {
       // the drives are read again below
     } else {

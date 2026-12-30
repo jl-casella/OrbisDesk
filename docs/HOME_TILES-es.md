@@ -127,7 +127,7 @@ Tests de host: `tests/test_home_link_host.py` (formatos, ID, la comprobación de
 - **Una instalación fallida.** Antes de reintentar hay que borrar a mano la entrada en Descargas de la PS4 (CE-38603-0).
 - **Pantalla de espera.** El gestor espera al instalador (hasta 180 s) detrás de la pantalla de espera de Big Picture, en lugar de hacerlo en segundo plano.
 - **Un ícono conserva lo que tenía al crearse.** El registro guarda el programa, las opciones y la carpeta del momento de la creación, y el paquete guarda el nombre y la imagen. Si se cambia el EXECUTABLE de un juego de Steam, o las opciones, la carpeta, el nombre o la portada de uno no Steam, el ícono no lo sigue: hay que quitarlo y volver a agregarlo.
-- **Desinstalar el juego no quita su ícono.** Un ícono cuyo juego ya no está registra en el log el programa faltante al arrancar.
+- **Desinstalar el juego quita su ícono** (Steam, Epic Games y GOG, que comparten una página de desinstalación), una vez borrada la carpeta del juego; un borrado que se corta a la mitad deja el ícono con el juego. Un ícono cuyo juego ya no está por otra causa (borrado a mano) registra en el log el programa faltante al arrancar.
 
 ## Logs
 

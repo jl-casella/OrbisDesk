@@ -33,13 +33,13 @@ The GOG protocol, installer and phone page come from Playden PS5 (`native/gog/pl
 
 ## Installing
 
-- **INSTALL** uses the default drive when one is set, otherwise the drive picker, which shows each drive's GOG folder. The install runs under Downloads (one download at a time), with progress and PAUSE DOWNLOAD. Settings › Download connections sets how many chunks are fetched at once.
+- **INSTALL** uses the default drive when one is set, otherwise the drive picker, which shows each drive's GOG folder. Before it starts, the same summary as a Steam install's shows the download and install sizes, the drive's free space (INSTALL ANYWAY when it is short or can't be measured), the folder and, for a paused download, that it goes on there. The install runs under Downloads (one download at a time), with progress and PAUSE DOWNLOAD. Settings › Download connections sets how many chunks are fetched at once.
 - **Where:** `/data/orbisdesk/gog-games/<product id>` on the internal drive, `<drive>/GOG Games/<product id>` on a USB drive, beside the Steam and Epic folders.
 - **What is downloaded:** a gen 2 build as chunks, or an older gen 1 build as byte ranges of its `main.bin`, with every DLC the account owns. Every chunk's MD5 and every finished file's hashes are checked; a file that fails is downloaded again, and one still damaged after that stops the install. Free space is checked first. Writes cover whole 64 KiB blocks (`native/gog/playden/SOURCE.md`).
 - **Language:** the one in Settings › Steam language, as GOG's nearest code. When the base depots don't carry it, English is installed. Steam's Arabic, Bulgarian, Thai and Vietnamese have no GOG code and install English.
 - **After the files:** the base game's `goggame-<id>.info` gives the primary play task (program, working folder, arguments). Each product's `goggame-<id>.script` then runs once: `supportData` copies (never over a file already there, unless the script says to overwrite) and `setIni` values. The registry values become the game's `registry.seed` (see [Registry values](#registry-values)). The record, `.orbisdesk-gog`, is written last, and the installer's journal (`.playden-download`) is removed.
 - **Stopped installs:** a folder without a record is a stopped install. It shows under Downloads › Paused and as RESUME DOWNLOAD and DELETE DOWNLOAD on its page. RESUME DOWNLOAD downloads only what is missing; the saved plan is reused, so a resume never moves to a newer build. An install that fails before writing anything (not owned, no Windows build, GOG not reached) removes its empty folder, so it is not listed as stopped.
-- **UNINSTALL** (OPTIONS on the page) asks first and deletes the game's folder, its shortcuts and its PS4 tile. The game stays in the GOG library.
+- **UNINSTALL** (OPTIONS on the page, not while the game runs) shows the same page as a Steam game's: its size, folder and what goes, then the deletion's progress and what it deleted. It deletes the game's folder, then its shortcuts and its PS4 tile; a deletion that stops halfway keeps them and OPTIONS tries again. The game stays in the GOG library.
 
 ## Shortcuts and PS4 tiles
 

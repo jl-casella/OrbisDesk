@@ -211,3 +211,52 @@ bool MoveGame(const Game& game) {
     return key==STEAM_UI_CROSS&&move.buttons[static_cast<std::size_t>(move.focus)]=="PLAY";
   }
 }
+
+// ---- the install's pages, the same for every store (Steam's InstallGame, steam_store_page.inc.cpp) ----
+
+// Where a new install goes: the default drive when one is set and present, else the picker (with "make it the
+// default"). `bytes`: the install's size for the picker's "free after" (0: not known yet).
+// `trace`: the store's log prefix ("PWSTEAM"), `folder`: its games' folder in the picker (nullptr: Steam's).
+bool StoreChooseDrive(const char* trace, const StoreFolder* folder, const std::string& heading, const Game& game,
+                      std::uint64_t bytes, orbisdesk::GameStorage* storage) {
+  const bool preset = DefaultInstallStorage(storage);
+  trace_note("%s storage install default_used=%d", trace, preset);
+  if (preset) return true;
+  bool make_default = false;
+  if (!ChooseStorage(heading + "\n" + game.name, "", storage, bytes, true, &make_default, folder)) return false;
+  if (make_default) SaveDefaultStorageId(storage->id);
+  return true;
+}
+
+// What the page before an install says
+struct StoreSummary {
+  bool queue = false;                // ADD TO DOWNLOAD QUEUE, else INSTALL
+  std::string download, install;     // the sizes, as the page says them
+  std::uint64_t install_bytes = 0;   // when known: checked against the drive's free space
+  std::string root;                  // the game's folder
+  std::vector<std::string> lines;    // the store's own: the language, already installed, what resumes...
+};
+
+// The page before every install and every game added to the queue: the sizes, the drive's free space, the folder and
+// the store's lines. True on Cross. *space: the free space measured; INSTALL ANYWAY when it couldn't be, or is short.
+bool StoreConfirmInstall(const char* trace, const Game& game, const StoreSummary& summary, orbisdesk::FreeSpace* space) {
+  *space = orbisdesk::MeasureFreeSpace(summary.root);
+  note("%s plan space ok=%d free=%llu", trace, space->ok, static_cast<unsigned long long>(space->bytes));
+  const bool short_of_space = space->ok && summary.install_bytes && space->bytes < summary.install_bytes;
+  std::string page = (summary.queue ? "ADD TO DOWNLOAD QUEUE\n" : "INSTALL\n") + game.name +
+                     "\nDOWNLOAD SIZE: " + summary.download + "\nINSTALL SIZE: " + summary.install +
+                     "\nFREE ON THIS DRIVE: " + (space->ok ? Size(space->bytes) : std::string("COULD NOT BE MEASURED")) +
+                     "\n";
+  if (short_of_space) page += WARN_LINE "NOT ENOUGH SPACE FOR THE GAME ON THIS DRIVE.\n";
+  if (!space->ok)
+    page += WARN_LINE "CHECK THE FREE SPACE UNDER STORAGE. IF THE DRIVE FILLS UP THE INSTALL STOPS WITH A MESSAGE "
+            "AND WHAT WAS DOWNLOADED STAYS.\n";
+  page += "FOLDER: " + orbisdesk::StorageWindowsPath(summary.root, "") + "\n";
+  for (const auto& line : summary.lines) page += line + "\n";
+  const bool anyway = !space->ok || short_of_space;
+  page += summary.queue ? (anyway ? PAGE_FOOTER "X: QUEUE ANYWAY     O: BACK" : PAGE_FOOTER "X: ADD TO QUEUE     O: BACK")
+                        : (anyway ? PAGE_FOOTER "X: INSTALL ANYWAY     O: BACK" : PAGE_FOOTER "X: INSTALL     O: BACK");
+  steam_ui_show(page.c_str(), nullptr);
+  return steam_ui_wait(STEAM_UI_CROSS | STEAM_UI_CIRCLE) == STEAM_UI_CROSS;
+}
+

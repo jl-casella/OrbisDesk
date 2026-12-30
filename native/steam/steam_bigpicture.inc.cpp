@@ -3275,10 +3275,22 @@ class SteamStore final : public StorePage {
   }
   void Resume(Shell& shell, const Game& game) override { Install(shell, game); }
   void Update(Shell& shell, const Game& game) override { Install(shell, game); }
-  void Uninstall(Shell&, const Game& game, const std::string& root) override {
+  // the shared uninstall page; once the folder is gone, Valve's client forgets the game, its shortcuts and drive go
+  void Uninstall(Shell& shell, const Game& game, const std::string& root) override {
     orbisdesk::InstalledRecord record;
     orbisdesk::ReadInstallRecord(root, &record);
-    UninstallGame(game, record);
+    StoreUninstallPage(*this, game, root, record.bytes, [&] {
+      bool valve_removed = true;
+      if (orbisdesk::PathExists(std::string(kValveClientFolder) + "/steamapps"))
+        valve_removed = orbisdesk::UnregisterValveSteamGame(record, root, kValveClientFolder);
+      const auto links = orbisdesk::RemoveGameShortcuts(game.app, game.name);
+      orbisdesk::ForgetGameStorage(game.app);
+      note("PWSTEAM uninstall shortcuts_prefix=%d desktop=%s start=%s shortcut_errno=%d valve_library_removed=%d",
+           links.prefix, links.desktop.c_str(), links.start.c_str(), links.error, valve_removed);
+      return StoreShortcutLines(links, "Steam") +
+             (valve_removed ? "" : WARN_LINE "THE STEAM CLIENT'S INSTALLED-GAME ENTRY COULD NOT BE REMOVED.\n");
+    });
+    RefreshGame(shell, game);
   }
   void Tile(Shell& shell, const Game& game, const std::string& root) override {
     orbisdesk::InstalledRecord record;

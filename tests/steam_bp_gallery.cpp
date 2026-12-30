@@ -463,8 +463,8 @@ int main(int argc, char** argv) {
   shot("11-splash", [&](Painter& p) { DrawSplash(p, "OPENING BIG PICTURE"); }, {"ORBISDESK", "OPENING BIG PICTURE"});
   {
     const char* page =
-        "INSTALL\nPortal 2\nINSTALLED SIZE: 12.3 GB\nDOWNLOAD: UP TO 11.0 GB\nFREE ON SELECTED STORAGE: 1.2 TB\n"
-        "FOLDER: /mnt/usb1/Steam Games/620\n\x03THE EXECUTABLE COULD NOT BE CHECKED FOR STEAMSTUB BEFORE THE DOWNLOAD: "
+        "INSTALL\nPortal 2\nDOWNLOAD SIZE: UP TO 11.0 GB\nINSTALL SIZE: 12.3 GB\nFREE ON THIS DRIVE: 1.2 TB\n"
+        "FOLDER: E:\\Steam Games\\620\n\x03THE EXECUTABLE COULD NOT BE CHECKED FOR STEAMSTUB BEFORE THE DOWNLOAD: "
         "NETWORK.\nLANGUAGE: ESPA\xc3\x91OL - ESPA\xc3\x91" "A\n\x02X: INSTALL     O: BACK";
     shot("12-text-page", [&](Painter&) {}, {});
     pixels.assign(static_cast<std::size_t>(width) * height, 0);

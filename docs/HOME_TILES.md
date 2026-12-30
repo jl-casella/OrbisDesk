@@ -127,7 +127,7 @@ Host tests: `tests/test_home_link_host.py` (formats, IDs, the picture check), `t
 - **A failed install.** The entry in the PS4's Downloads must be deleted by hand before trying again (CE-38603-0).
 - **Busy screen.** The manager waits for the installer (up to 180 s) behind Big Picture's busy screen, instead of in the background.
 - **A tile keeps what it was made with.** The record holds the program, options and folder at creation, and the package holds the name and picture. Changing a Steam game's EXECUTABLE, or a non-Steam game's options, folder, name or cover, is not followed: remove the tile and add it again.
-- **Uninstalling the game does not remove its tile.** A tile whose game is gone logs the missing program at start.
+- **Uninstalling the game removes its tile** (Steam, Epic Games and GOG, since the stores share one uninstall page), once the game's folder is gone; a deletion that stops halfway keeps the tile with the game. A tile whose game is gone otherwise (deleted by hand) logs the missing program at start.
 
 ## Logs
 
