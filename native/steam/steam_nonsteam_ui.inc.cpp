@@ -894,17 +894,11 @@ bp::GameView NonSteamView(Shell& shell, const Game& game, std::vector<NonSteamAc
   return view;
 }
 
-// True when the game left the library (the page must close).
-// A game with a PS4 Home tile takes it along: the tile would otherwise outlive the only page that can remove it. The
-// tile goes first; if it cannot (the installer refused), the game stays in the library and the message says why.
-bool RemoveNonSteam(Shell& shell, const Game& game) {
-  const bool tile = HomeTileMade(game.app);
-  if (!Confirm("REMOVE FROM LIBRARY", game.name,
-               std::string("The game leaves Big Picture. Its files and its Desktop and Start shortcuts stay where they are.") +
-                   (tile ? " Its PS4 Home tile is removed too." : ""),
-               "REMOVE", "CANCEL", true, 1))
-    return false;
-  if (tile && !HomeTileRemove(game, false)) return false;
+// Takes the game out of the library. A game with a PS4 Home tile takes it along: the tile would otherwise outlive the
+// only page that can remove it. The tile goes first; if it cannot (the installer refused), the game stays in the
+// library and the message says why. True when the game left.
+bool DropNonSteam(Shell& shell, const Game& game) {
+  if (HomeTileMade(game.app) && !HomeTileRemove(game, false)) return false;
   auto games = orbisdesk::LoadNonSteamGames(NONSTEAM_FILE);
   games.erase(std::remove_if(games.begin(), games.end(), [&](const orbisdesk::NonSteamGame& g) { return g.id == game.app; }),
               games.end());
@@ -919,6 +913,107 @@ bool RemoveNonSteam(Shell& shell, const Game& game) {
   shell.nonsteam_dirty = true;
   note("PWSTEAM nonsteam removed=1 app=%u name=%s program=%s", (unsigned)game.app, game.name.c_str(),
        game.ns.program.c_str());
+  return true;
+}
+
+// DELETE GAME FILES: the folder to delete, chosen among the program's folder and those above it that may be deleted
+// (orbisdesk::DeletableFolders); the game's FOLDER, where it starts, is selected first. "" when cancelled, or when
+// none may be (said why).
+std::string ChooseGameFiles(Shell& shell, const Game& game) {
+  std::vector<std::string> others;  // the other local games: a folder holding one of them is not offered
+  for (const auto& other : shell.library.games)
+    if (other.non_steam && other.app != game.app) others.push_back(other.ns.program);
+  const auto folders = orbisdesk::DeletableFolders(game.ns.program, others);
+  if (folders.empty()) {
+    StorageMessage("DELETE GAME FILES\n" + game.name + "\nITS FILES CAN'T BE DELETED FROM HERE: " +
+                   orbisdesk::WindowsFolder(game.ns.program) +
+                   " IS A DRIVE'S ROOT, A WINDOWS, ORBISDESK OR STORE FOLDER, OR HOLDS ANOTHER GAME OF THE LIBRARY. "
+                   "REMOVE TAKES THE GAME OUT OF THE LIBRARY ONLY.");
+    return "";
+  }
+  const auto lower = [](std::string s) {
+    for (auto& ch : s) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    while (s.size() > 3 && (s.back() == '\\' || s.back() == '/')) s.pop_back();
+    return s;
+  };
+  int selected = 0, starts = -1;
+  for (std::size_t i = 0; i < folders.size(); ++i)
+    if (!game.ns.folder.empty() && lower(folders[i]) == lower(game.ns.folder)) selected = starts = static_cast<int>(i);
+  for (;;) {
+    Present([&](bp::Painter& p) {
+      bp::BrowseView view;
+      view.label = "DELETE GAME FILES";
+      view.places = {game.name};
+      view.path = game.ns.program;
+      for (std::size_t i = 0; i < folders.size(); ++i)
+        view.entries.push_back({folders[i],
+                                i == 0 ? (static_cast<int>(i) == starts ? "THE PROGRAM'S FOLDER \xc2\xb7 IT STARTS HERE"
+                                                                        : "THE PROGRAM'S FOLDER")
+                                       : static_cast<int>(i) == starts ? "IT STARTS HERE"
+                                                                       : "",
+                                1});
+      view.selected = selected;
+      view.note = "Choose the folder that holds the whole game: everything in it is deleted. A drive's root, Windows, "
+                  "OrbisDesk's and the stores' folders, and a folder holding another game of the library, are not "
+                  "listed.";
+      view.hints = {{bp::kNoButton, bp::kUpDown, "CHOOSE"}, {bp::kCross, "", "DELETE THIS FOLDER"},
+                    {bp::kCircle, "", "CANCEL"}};
+      bp::DrawBrowse(p, view);
+    });
+    const unsigned button = steam_ui_wait(STEAM_UI_UP | STEAM_UI_DOWN | STEAM_UI_CROSS | STEAM_UI_CIRCLE);
+    if (button == STEAM_UI_CIRCLE) return "";
+    if (button == STEAM_UI_UP && selected > 0) --selected;
+    else if (button == STEAM_UI_DOWN && selected + 1 < static_cast<int>(folders.size())) ++selected;
+    else if (button == STEAM_UI_CROSS) return folders[static_cast<std::size_t>(selected)];
+  }
+}
+
+// OPTIONS on a local game's page: REMOVE takes it out of the library, its files kept; DELETE GAME FILES deletes the
+// folder chosen (ChooseGameFiles) first, and the game leaves the library only once the folder is gone, so a deletion
+// that stops halfway can be tried again from the same page. True when the game left the library (the page must close).
+bool RemoveNonSteam(Shell& shell, const Game& game) {
+  const bool tile = HomeTileMade(game.app);
+  const int choice =
+      Choice("REMOVE FROM LIBRARY", game.name,
+             std::string("REMOVE takes the game out of Big Picture: its files and its Desktop and Start shortcuts stay "
+                         "where they are. DELETE GAME FILES also deletes its folder from the drive, once you have chosen "
+                         "it and seen what it holds.") +
+                 (tile ? " Its PS4 Home tile is removed too." : ""),
+             {"REMOVE", "DELETE GAME FILES", "CANCEL"}, 2, true);
+  if (choice == 0) return DropNonSteam(shell, game);
+  if (choice != 1) return false;
+  const std::string folder = ChooseGameFiles(shell, game);
+  if (folder.empty()) return false;
+  const std::string root = orbisdesk::WindowsToUnix(folder);
+  Splash("LOCAL: MEASURING " + folder);
+  const auto totals = root.empty() ? orbisdesk::FolderTotals{} : orbisdesk::MeasureGameFolder(root);
+  if (!totals.ok) {
+    StorageMessage("DELETE GAME FILES\n" + game.name + "\n" + folder + " CAN'T BE OPENED. IS ITS DRIVE CONNECTED?");
+    return false;
+  }
+  if (!Confirm("DELETE GAME FILES", "Delete " + folder + "?",
+               std::to_string(totals.files) + " files in " + std::to_string(totals.folders) + " folders, " +
+                   Size(totals.bytes) +
+                   ", are deleted for good. Saves kept in this folder go with them; saves in Documents or AppData "
+                   "stay. Then the game leaves the library.",
+               "DELETE", "KEEP THEM", true, 1))
+    return false;
+  Splash("LOCAL: DELETING GAME FILES");
+  const auto removed = orbisdesk::RemoveGameFolder(root, note, nullptr);
+  note("PWSTEAM nonsteam delete_files app=%u ok=%d files=%llu folders=%llu failures=%llu errno=%d", (unsigned)game.app,
+       removed.ok, static_cast<unsigned long long>(removed.files), static_cast<unsigned long long>(removed.folders),
+       static_cast<unsigned long long>(removed.failures), removed.first_errno);
+  if (!removed.ok) {
+    StorageMessage("NOT ALL FILES DELETED\n" + game.name + "\n" WARN_LINE + std::to_string(removed.failures) +
+                   " ITEM(S) COULD NOT BE DELETED. FIRST: " + removed.first_failure + " - ERROR " +
+                   std::to_string(removed.first_errno) + ".\nDELETED BEFORE IT STOPPED: " + std::to_string(removed.files) +
+                   " FILES. THE GAME STAYS IN THE LIBRARY: OPTIONS ON ITS PAGE TRIES AGAIN.");
+    return false;
+  }
+  if (!DropNonSteam(shell, game)) return false;
+  StorageMessage("FILES DELETED\n" + game.name + "\n" + std::to_string(removed.files) + " FILES IN " +
+                 std::to_string(removed.folders) + " FOLDERS DELETED FROM " + folder +
+                 ". THE GAME LEFT THE LIBRARY. DESKTOP AND START SHORTCUTS TO IT, IF ANY, STAY.");
   return true;
 }
 
@@ -1171,4 +1266,84 @@ void SteamExecutableScreen(Shell& shell, const Game& game, const orbisdesk::Inst
       if (Keyboard("LAUNCH OPTIONS", view.cover, &options, 240)) edited.arguments = options;
     }
   }
+}
+
+// ---- local games under Storage ----
+// A local game counts on the drive its program is on, with the size of its folder: the one DELETE GAME FILES would
+// select first (its FOLDER, where it starts, when that may be deleted, else its program's), so what Storage counts is
+// what deleting would free. Never a drive's root, Windows or a store's folder (orbisdesk::DeletableFolders). Measured
+// on a thread of its own, one folder at a time, while Storage shows; measured again each time Storage opens.
+
+bool LocalGameOn(const GameInfo& info, const orbisdesk::GameStorage& drive) {
+  if (info.letter == "C:" || info.letter == "Z:") return !drive.external;
+  const std::string windows = orbisdesk::StorageWindowsPath(drive.library, "");
+  return drive.external && windows.size() >= 2 && Upper(windows.substr(0, 2)) == info.letter;
+}
+
+std::string LocalGameFolder(Shell& shell, const Game& game) {
+  std::vector<std::string> others;
+  for (const auto& other : shell.library.games)
+    if (other.non_steam && other.app != game.app) others.push_back(other.ns.program);
+  const auto folders = orbisdesk::DeletableFolders(game.ns.program, others);
+  if (folders.empty()) return "";
+  const auto lower = [](std::string s) {
+    for (auto& ch : s) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    while (s.size() > 3 && (s.back() == '\\' || s.back() == '/')) s.pop_back();
+    return s;
+  };
+  for (const auto& folder : folders)
+    if (!game.ns.folder.empty() && lower(folder) == lower(game.ns.folder)) return folder;
+  return folders.front();
+}
+
+struct LocalSizes {
+  std::mutex mutex;
+  std::map<std::uint32_t, std::pair<std::string, std::uint64_t>> measured;  // app: its folder, its bytes
+  std::vector<std::pair<std::uint32_t, std::string>> waiting;               // app, the folder to measure
+  std::set<std::uint32_t> asked;
+  bool worker = false;
+};
+LocalSizes* local_sizes = new LocalSizes;  // never freed: its thread may outlive Big Picture
+
+void ForgetLocalGameSizes() {
+  std::lock_guard<std::mutex> lock(local_sizes->mutex);
+  local_sizes->measured.clear();
+  local_sizes->asked.clear();
+}
+
+// The bytes of the game's folder; nothing while it is measured (started now when it isn't) or when it has none
+std::optional<std::uint64_t> LocalGameBytes(Shell& shell, const Game& game) {
+  const std::string folder = LocalGameFolder(shell, game);
+  if (folder.empty()) return std::nullopt;
+  std::lock_guard<std::mutex> lock(local_sizes->mutex);
+  const auto found = local_sizes->measured.find(game.app);
+  if (found != local_sizes->measured.end() && found->second.first == folder) return found->second.second;
+  if (!local_sizes->asked.insert(game.app).second) return std::nullopt;
+  local_sizes->waiting.push_back({game.app, folder});
+  if (local_sizes->worker) return std::nullopt;
+  local_sizes->worker = true;
+  std::thread([] {
+    for (;;) {
+      std::pair<std::uint32_t, std::string> next;
+      {
+        std::lock_guard<std::mutex> take(local_sizes->mutex);
+        if (local_sizes->waiting.empty()) {
+          local_sizes->worker = false;
+          return;
+        }
+        next = local_sizes->waiting.front();
+        local_sizes->waiting.erase(local_sizes->waiting.begin());
+      }
+      const std::string root = orbisdesk::WindowsToUnix(next.second);
+      const auto totals = root.empty() ? orbisdesk::FolderTotals{} : orbisdesk::MeasureGameFolder(root);
+      note("PWSTEAM nonsteam measured app=%u ok=%d files=%llu", (unsigned)next.first, totals.ok,
+           static_cast<unsigned long long>(totals.files));
+      {
+        std::lock_guard<std::mutex> done(local_sizes->mutex);
+        local_sizes->measured[next.first] = {next.second, totals.bytes};
+      }
+      steam_ui_poke();
+    }
+  }).detach();
+  return std::nullopt;
 }

@@ -1526,6 +1526,50 @@ void RemoveEntries(const std::string& root, const std::string& relative, Uninsta
 
 }  // namespace
 
+namespace {
+void MeasureEntries(const std::string& folder, FolderTotals* totals, int depth) {
+  const int fd = open(folder.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
+  if (fd < 0) return;
+  DIR* listing = fdopendir(fd);
+  if (!listing) {
+    close(fd);
+    return;
+  }
+  std::vector<std::string> names;
+  for (dirent* entry = readdir(listing); entry; entry = readdir(listing)) {
+    const std::string name = entry->d_name;
+    if (name != "." && name != "..") names.push_back(name);
+  }
+  closedir(listing);
+  for (const auto& name : names) {
+    const std::string path = folder + "/" + name;
+    const int probe = open(path.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
+    if (probe >= 0) {
+      close(probe);
+      ++totals->folders;
+      if (depth < 64) MeasureEntries(path, totals, depth + 1);
+      continue;
+    }
+    ++totals->files;
+    const int file = open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
+    if (file < 0) continue;  // a link: counted, its size is not the target's
+    const off_t end = lseek(file, 0, SEEK_END);
+    if (end > 0) totals->bytes += static_cast<std::uint64_t>(end);
+    close(file);
+  }
+}
+}  // namespace
+
+FolderTotals MeasureGameFolder(const std::string& root) {
+  FolderTotals totals;
+  const int fd = open(root.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
+  if (fd < 0) return totals;
+  close(fd);
+  totals.ok = true;
+  MeasureEntries(root, &totals, 0);
+  return totals;
+}
+
 UninstallResult RemoveGameFolder(const std::string& root, NoteFn note, void (*progress)(std::uint64_t files)) {
   UninstallResult result;
   note("PWSTEAM uninstall remove start record=%d", Installed(root));

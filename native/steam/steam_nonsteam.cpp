@@ -419,6 +419,80 @@ std::string WindowsFolder(const std::string& windows) {
   return slash == 2 ? windows.substr(0, 3) : windows.substr(0, slash);
 }
 
+namespace {
+// "C:\\Games\\X" in lower case with backslashes and no last one: the form DeletableFolders compares
+std::string FolderKey(std::string windows) {
+  for (auto& ch : windows) ch = ch == '/' ? '\\' : static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+  while (windows.size() > 3 && windows.back() == '\\') windows.pop_back();
+  return windows;
+}
+bool Within(const std::string& key, const std::string& folder) {  // `key` is `folder` or inside it
+  return key == folder || (key.size() > folder.size() && key.compare(0, folder.size(), folder) == 0 &&
+                           key[folder.size()] == '\\');
+}
+std::vector<std::string> Parts(const std::string& key) {  // "c:\\users\\orbis" -> {"c:", "users", "orbis"}
+  std::vector<std::string> parts;
+  std::size_t start = 0;
+  for (std::size_t i = 0; i <= key.size(); ++i)
+    if (i == key.size() || key[i] == '\\') {
+      if (i > start) parts.push_back(key.substr(start, i - start));
+      start = i + 1;
+    }
+  return parts;
+}
+// a folder nothing inside of which is ever deleted
+bool NeverInside(const std::string& key) {
+  const auto parts = Parts(key);
+  if (parts.size() >= 2) {
+    const std::string& drive = parts[0];
+    const std::string& top = parts[1];
+    if (drive == "c:" && (top == "windows" || top == "orbis")) return true;
+    if (drive == "z:" && (top == "orbisdesk" || top == "wine-prefix")) return true;
+    if (drive != "c:" && drive != "z:" && (top == "steam games" || top == "epic games" || top == "gog games")) return true;
+  }
+  return false;
+}
+// a folder that holds other things: never offered itself
+bool Container(const std::string& key) {
+  const auto parts = Parts(key);
+  if (parts.size() <= 1) return true;  // a drive's root
+  const std::string& drive = parts[0];
+  if (drive == "z:" && parts.size() == 2) return true;  // the console's own data, one folder each
+  if (drive != "c:") return false;
+  const std::string& top = parts[1];
+  if (parts.size() == 2)
+    return top == "program files" || top == "program files (x86)" || top == "programdata" || top == "users";
+  if (top == "program files" || top == "program files (x86)")
+    return parts.size() == 3 && parts[2] == "common files";
+  if (top == "users") {
+    if (parts.size() <= 4) return true;  // C:\\users\\<name> and its own folders (Desktop, Documents, AppData...)
+    if (parts.size() == 5 && parts[3] == "appdata") return true;  // Local, Roaming, LocalLow
+    if (parts.size() == 5 && parts[3] == "documents" && parts[4] == "my games") return true;
+  }
+  return false;
+}
+}  // namespace
+
+std::vector<std::string> DeletableFolders(const std::string& program, const std::vector<std::string>& others) {
+  std::vector<std::string> out;
+  std::string folder = WindowsFolder(program);
+  if (folder.size() < 2 || folder[1] != ':' || NeverInside(FolderKey(folder))) return out;
+  for (;;) {
+    const std::string key = FolderKey(folder);
+    if (Container(key)) break;
+    bool holds_other = false;
+    for (const auto& other : others)
+      holds_other = holds_other || Within(FolderKey(WindowsFolder(other)), key);
+    if (holds_other) break;
+    while (folder.size() > 3 && (folder.back() == '\\' || folder.back() == '/')) folder.pop_back();
+    out.push_back(folder);
+    const std::string parent = WindowsFolder(folder);
+    if (parent == folder) break;
+    folder = parent;
+  }
+  return out;
+}
+
 std::string WindowsBasename(const std::string& windows) {
   const auto slash = windows.find_last_of("\\/");
   return slash == std::string::npos ? windows : windows.substr(slash + 1);

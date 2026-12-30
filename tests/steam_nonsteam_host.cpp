@@ -167,6 +167,33 @@ int main(int argc, char** argv) {
   CHECK(UnixToWindows(roots.usb[1] + "/Games/NFS Most Wanted/speed.exe") == "E:\\Games\\NFS Most Wanted\\speed.exe");
   CHECK(UnixToWindows(c + "/Games") == "C:\\Games" && UnixToWindows(roots.z + "/orbisdesk") == "Z:\\orbisdesk");
   CHECK(WindowsFolder("C:\\Games\\X\\x.exe") == "C:\\Games\\X" && WindowsFolder("C:\\x.exe") == "C:\\");
+  {  // delete game files: the folders offered, the program's first, never a container or another game's
+    using V = std::vector<std::string>;
+    CHECK((DeletableFolders("E:\\Games\\Hollow Knight\\bin\\hk.exe", {}) ==
+           V{"E:\\Games\\Hollow Knight\\bin", "E:\\Games\\Hollow Knight", "E:\\Games"}));
+    // another game in E:\Games stops the walk below it
+    CHECK((DeletableFolders("E:\\Games\\Hollow Knight\\bin\\hk.exe", {"E:\\Games\\Celeste\\Celeste.exe"}) ==
+           V{"E:\\Games\\Hollow Knight\\bin", "E:\\Games\\Hollow Knight"}));
+    // another game inside this one's folder: not even its own folder... only what holds neither
+    CHECK((DeletableFolders("E:\\Pack\\launcher.exe", {"E:\\Pack\\Two\\two.exe"}).empty()));
+    CHECK((DeletableFolders("e:\\pack\\one\\one.exe", {"E:\\PACK\\Two\\two.exe"}) == V{"e:\\pack\\one"}));
+    // a drive's root, Program Files, a user's own folders and a folder straight under Z: are never offered
+    CHECK(DeletableFolders("E:\\game.exe", {}).empty());
+    CHECK((DeletableFolders("C:\\Program Files (x86)\\Rockstar Games\\GTAIV\\GTAIV.exe", {}) ==
+           V{"C:\\Program Files (x86)\\Rockstar Games\\GTAIV", "C:\\Program Files (x86)\\Rockstar Games"}));
+    CHECK((DeletableFolders("C:\\users\\orbis\\Desktop\\Doom\\doom.exe", {}) == V{"C:\\users\\orbis\\Desktop\\Doom"}));
+    CHECK((DeletableFolders("C:\\users\\orbis\\AppData\\Local\\itch\\apps\\g\\g.exe", {}) ==
+           V{"C:\\users\\orbis\\AppData\\Local\\itch\\apps\\g", "C:\\users\\orbis\\AppData\\Local\\itch\\apps",
+             "C:\\users\\orbis\\AppData\\Local\\itch"}));
+    CHECK((DeletableFolders("Z:\\Games\\X\\x.exe", {}) == V{"Z:\\Games\\X"}));
+    // Windows, OrbisDesk's own folders and a store's games folder: nothing inside them
+    CHECK(DeletableFolders("C:\\windows\\system32\\notepad.exe", {}).empty());
+    CHECK(DeletableFolders("C:\\orbis\\steam-open.exe", {}).empty());
+    CHECK(DeletableFolders("Z:\\orbisdesk\\steam-games\\220\\hl2.exe", {}).empty());
+    CHECK(DeletableFolders("F:\\Steam Games\\220\\hl2.exe", {}).empty());
+    CHECK(DeletableFolders("E:\\GOG Games\\1207659069\\torchlight.exe", {}).empty());
+    CHECK(DeletableFolders("relative\\x.exe", {}).empty());
+  }
   CHECK(WindowsBasename("C:\\Games\\X\\x.exe") == "x.exe");
 
   // a shortcut on the desktop: its own name, target, folder and arguments
