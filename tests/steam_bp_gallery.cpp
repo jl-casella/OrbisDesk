@@ -284,10 +284,8 @@ int main(int argc, char** argv) {
     s.name = "USB 1";
     s.chip = "DEFAULT INSTALL LOCATION";
     s.paths = "E:\\Steam Games \xc2\xb7 /mnt/usb1/Steam Games";
-    s.steam_permille = 12;
-    s.other_permille = 310;
-    s.steam_label = "STEAM GAMES 21.5 GB";
-    s.other_label = "OTHER FILES 590 GB";
+    s.segments = {{"STEAM GAMES 21.5 GB", 12, kAccent}, {"EPIC GAMES 0 B", 0, kWarn}, {"GOG GAMES 0 B", 0, 0xffe886b5},
+                  {"LOCAL GAMES 8.1 GB", 5, kOk}, {"OTHER FILES 590 GB", 310, kMuted}};
     s.free_label = "1.21 TB FREE OF 1.82 TB";
     s.games = {{"Half-Life 2", "6.2 GB"}, {"Left 4 Dead 2", "15.3 GB"}};
     s.games_focus = true;

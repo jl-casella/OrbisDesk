@@ -244,8 +244,9 @@ ShortcutResult WriteGameShortcuts(std::uint32_t app, const std::string& name, co
           while((n=read(old,block,sizeof(block)))>0&&content.size()<(1u<<20))content.append(block,static_cast<std::size_t>(n));
           close(old);if(n<0){shortcut.failed=true;return false;}
           const auto before=StorageWindowsPath(previous_root,"")+"\\",after=StorageWindowsPath(root,"")+"\\";
-          // the launcher's names no folder of the game in ANSI: its --play <app> (UTF-16) says it is this game's
-          std::string play;PutString(play,LauncherArguments(app));play.erase(0,2);
+          // the launcher's names no folder of the game in ANSI: its --play <app> (UTF-16) says it is this game's;
+          // with its count, as in RemoveStoreShortcuts: --play 7 is not --play 71
+          std::string play;PutString(play,LauncherArguments(app));
           const bool launcher_ours=shortcut.launcher&&content.find(play)!=std::string::npos;
           if(content.find(before)==std::string::npos&&content.find(after)==std::string::npos&&!launcher_ours)return false;
         }else if(errno!=ENOENT){shortcut.failed=true;return false;}
@@ -438,9 +439,11 @@ ShortcutRemoval RemoveStoreShortcuts(std::uint32_t app, const std::string& name,
   const std::string prefix = kPrefix;
   removal.prefix = PathExists(prefix + "/drive_c");
   const std::string file = FileName(name, app) + ".lnk";
+  // the arguments as the link stores them, their count first: --store 12 (count 10) is not --store 123 (count 11).
+  // Matching the units alone and reading the next unit as a further digit took the icon path's count after them
+  // for one: a 51-character icon path is "3" (Tyrian 2000 from GOG kept both shortcuts after its uninstall).
   std::string store;
   PutString(store, StoreArguments(app));
-  store.erase(0, 2);  // without the count: the units alone
   const auto remove = [&](const std::string& path) -> std::string {
     const int fd = open(path.c_str(), O_RDONLY);
     if (fd < 0) {
@@ -453,11 +456,8 @@ ShortcutRemoval RemoveStoreShortcuts(std::uint32_t app, const std::string& name,
     ssize_t got;
     while (bytes.size() < (1u << 20) && (got = read(fd, buffer, sizeof(buffer))) > 0) bytes.append(buffer, static_cast<std::size_t>(got));
     close(fd);
-    // steam-open with this game's --store and nothing after it (--store 12 is not --store 123)
-    const std::size_t at = bytes.find(store);
-    const bool longer = at != std::string::npos && at + store.size() + 1 < bytes.size() &&
-                        bytes[at + store.size()] >= '0' && bytes[at + store.size()] <= '9' && bytes[at + store.size() + 1] == 0;
-    if (bytes.find(std::string(kLauncherImage) + '\0') == std::string::npos || at == std::string::npos || longer)
+    // steam-open with exactly this game's --store
+    if (bytes.find(std::string(kLauncherImage) + '\0') == std::string::npos || bytes.find(store) == std::string::npos)
       return "not_ours";
     if (unlink(path.c_str())) {
       if (!removal.error) removal.error = errno;
@@ -478,8 +478,7 @@ ShortcutRemoval RemoveGameShortcuts(std::uint32_t app, const std::string& name) 
   // the LinkInfo's ANSI target: Z:\orbisdesk\steam-games\<app>\...
   const std::string ours = GameWindowsPath(app, "") + "\\";
   std::string play;
-  PutString(play, LauncherArguments(app));
-  play.erase(0, 2);  // without the count: the units alone
+  PutString(play, LauncherArguments(app));  // with its count, as RemoveStoreShortcuts: --play 7 is not --play 71
   const auto remove = [&](const std::string& path) -> std::string {
     const int fd = open(path.c_str(), O_RDONLY);
     if (fd < 0) {

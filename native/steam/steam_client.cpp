@@ -723,6 +723,15 @@ Library BuildLibrary(const LibraryCache& raw, bool write) {
   apps.insert(apps.end(), raw.family_apps.begin(), raw.family_apps.end());
   std::sort(apps.begin(), apps.end());
   apps.erase(std::unique(apps.begin(), apps.end()), apps.end());
+  // issue 653: free games never played and demos, from the account's own licenses (a game or a demo only)
+  std::vector<std::uint32_t> licensed;
+  if (raw.licenses.ok())
+    licensed = orbisdesk::LicensedOnlyApps(raw.licenses.package_apps, raw.licenses.shared_apps, apps);
+  for (const auto app : licensed) {
+    const auto found = infos.find(app);
+    if (found != infos.end() && orbisdesk::LicensedAppShown(found->second.type)) apps.push_back(app);
+  }
+  std::sort(apps.begin(), apps.end());
   library.described = infos.size();
   std::string text = "# app\twindows_depots\twindows_bytes\tname\n";
   const std::string language = SteamLanguage();
@@ -837,11 +846,27 @@ Library LoadLibrary(Context& context, const playden::StoredSession& session, con
   pics_apps.insert(pics_apps.end(), raw->family_apps.begin(), raw->family_apps.end());
   std::sort(pics_apps.begin(), pics_apps.end());
   pics_apps.erase(std::unique(pics_apps.begin(), pics_apps.end()), pics_apps.end());
+  // issue 653: PICS says which of the licensed-only apps are games or demos (BuildLibrary keeps those)
+  const auto licensed = licenses.ok() ? orbisdesk::LicensedOnlyApps(licenses.package_apps, licenses.shared_apps,
+                                                                    pics_apps)
+                                      : std::vector<std::uint32_t>{};
+  pics_apps.insert(pics_apps.end(), licensed.begin(), licensed.end());
+  std::sort(pics_apps.begin(), pics_apps.end());
+  pics_apps.erase(std::unique(pics_apps.begin(), pics_apps.end()), pics_apps.end());
   std::size_t unanswered = 0, failed = 0;
   raw->buffers = FetchBuffers(context, session, pics_apps, &unanswered, cancel, &failed);
   library = BuildLibrary(*raw, !cancel);
   note("PWSTEAM library pics described=%zu unanswered=%zu windows=%zu", library.described, unanswered,
        library.games.size());
+  // the cache keeps the app info of the ones shown, not of the tools, servers and DLC beside them
+  std::set<std::uint32_t> shown;
+  for (const auto& game : library.games) shown.insert(game.app);
+  std::size_t licensed_shown = 0;
+  for (const auto app : licensed) {
+    if (shown.count(app)) ++licensed_shown;
+    else raw->buffers.erase(app);
+  }
+  note("PWSTEAM library licensed_only candidates=%zu shown=%zu", licensed.size(), licensed_shown);
   const bool family_complete = !family_probe || family_probe->outcome == steam::FamilyProbe::Outcome::kNoGroup ||
                                (family_probe->outcome == steam::FamilyProbe::Outcome::kGroup && family_probe->library);
   *complete = licenses.ok() && failed == 0 && family_complete && !cancel;

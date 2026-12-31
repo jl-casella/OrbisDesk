@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: LGPL-2.1-or-later
-"""W225: DirectShow for 32-bit programs, and an MPEG-1 decoder for it.
+"""W225/W304: DirectShow for 32-bit programs, including MPEG-1 and WM ASF source filters.
 
 GTA Vice City plays movies/Logo.mpg and GTAtitles.mpg (MPEG-1 system streams: MPEG-1 video
 640x480 at 25 fps, MPEG-1 layer II audio at 48 kHz) through CLSID_FilterGraph, which was not
@@ -11,7 +11,7 @@ registered"). docs/investigacion-gta-vc-base-0x400000.md.
    same tree (as stage-wine-i386.py); modules already in the sealed syswow64 or staged by another
    stager are left out: quartz, devenum, msdmo, avicap32 (its v4l Unix side is absent; DllMain
    ignores that, as on a host without a camera), msvfw32.
-2. pwmpeg1.ax (native/pwmpeg1): the MPEG-1 system stream filter. In the pinned Wine the MPEG-1
+2. pwmpeg1.ax (native/pwmpeg1): DirectShow source/splitter filters. In the pinned Wine the MPEG-1
    splitter and decoders exist only in winegstreamer, which needs GStreamer; the PS4 has none.
    pwmpeg1 decodes with pl_mpeg (MIT, .deps/downloads/pl_mpeg-c871f2be) into RGB32 and PCM.
    Built here like build-dmsynth-i386.py builds dmsynth (i686-w64-mingw32-gcc, winegcc, the
@@ -37,6 +37,9 @@ registered"). docs/investigacion-gta-vc-base-0x400000.md.
    MEDIATYPE_Stream/MEDIASUBTYPE_Avi above the merit of the sealed prefix's winegstreamer splitters, which
    fail to load here, so that quartz tries it first.
    The audio renderers are registered by devenum at run time (DirectSound devices), as on Wine.
+5. W304 (BlazBlue Centralfiction): replace Wine's GStreamer-backed WM ASF Reader with a source
+   filter using the existing FFmpeg-backed Media Foundation SourceReader. This selects OrbisDesk's
+   winedmo ASF demuxer and WMV/WMA transforms, and is registered for `.wmv` and `.asf` files.
 Output: out/dshow-i386/i386-windows/, system.reg.add and manifest.json; tools/build-wine-hardware.py
 copies the Wine modules to wine/lib/wine/i386-windows and syswow64, pwmpeg1.ax to syswow64, and
 appends system.reg.add to system.reg.
@@ -262,11 +265,14 @@ i386_flags=['-fno-strict-aliasing','-ffunction-sections','-fno-omit-frame-pointe
             '-mpreferred-stack-boundary=2','-mlong-double-64',*PREFIX_MAP]
 filter_source=ROOT/'native/pwmpeg1/pwmpeg1.c';spec=ROOT/'native/pwmpeg1/pwmpeg1.spec'
 avi_source=ROOT/'native/pwmpeg1/pwavi.c'  # alpha-1: the AVI splitter, the module's second class
-obj=work/'pwmpeg1.o';avi_obj=work/'pwavi.o'
+asf_source=ROOT/'native/pwmpeg1/pwasf.c'  # W304: SourceReader-backed WM ASF Reader
+obj=work/'pwmpeg1.o';avi_obj=work/'pwavi.o';asf_obj=work/'pwasf.o'
 run(['i686-w64-mingw32-gcc','-c','-o',obj,filter_source,'-I'+str(PLMPEG),*wine_inc,'-Wall',*i386_flags])
 run(['i686-w64-mingw32-gcc','-c','-o',avi_obj,avi_source,*wine_inc,'-Wall',*i386_flags])
+run(['i686-w64-mingw32-gcc','-c','-o',asf_obj,asf_source,*wine_inc,'-Wall',*i386_flags])
 libs=[BUILD/p for p in ('libs/strmbase/i386-windows/libstrmbase.a','libs/strmiids/i386-windows/libstrmiids.a',
       'libs/uuid/i386-windows/libuuid.a','libs/dxguid/i386-windows/libdxguid.a','dlls/ole32/i386-windows/libole32.a',
+      'dlls/mfreadwrite/i386-windows/libmfreadwrite.a','dlls/mfplat/i386-windows/libmfplat.a','libs/mfuuid/i386-windows/libmfuuid.a',
       'dlls/user32/i386-windows/libuser32.a','libs/winecrt0/i386-windows/libwinecrt0.a',
       'libs/compiler-rt/i386-windows/libcompiler-rt.a','dlls/ucrtbase/i386-windows/libucrtbase.a',
       'dlls/kernel32/i386-windows/libkernel32.a','dlls/ntdll/i386-windows/libntdll.a')]
@@ -274,12 +280,12 @@ for lib in libs:
     if not lib.is_file():raise SystemExit('missing library: '+str(lib))
 ax=out/ARCH/'pwmpeg1.ax'
 run(['tools/winegcc/winegcc','-o',ax,'--wine-objdir','.','--cc-cmd=i686-w64-mingw32-gcc','-b','i686-w64-mingw32',
-     '-shared',spec,obj,avi_obj,*libs,'-Wl,--disable-stdcall-fixup','-Wl,--build-id'])
+     '-shared',spec,obj,avi_obj,asf_obj,*libs,'-Wl,--disable-stdcall-fixup','-Wl,--build-id'])
 for name in imports(ax):
     if name not in present and name not in modules:raise SystemExit('pwmpeg1.ax imports '+name+', which is not staged')
 modules['pwmpeg1.ax']={'path':ARCH+'/pwmpeg1.ax','sha256':sha(ax),'source':str(filter_source.relative_to(ROOT)),
                        'source_sha256':sha(filter_source),'builtin':False,'imports':imports(ax),
-                       'sources':{str(s.relative_to(ROOT)):sha(s) for s in (filter_source,avi_source,spec)}}
+                       'sources':{str(s.relative_to(ROOT)):sha(s) for s in (filter_source,avi_source,asf_source,spec)}}
 
 # ---- 3. registration ----
 writes={};order=[]
@@ -312,6 +318,9 @@ if b'0xd1abd1fb, 0x1295, 0x47e2, {0xa8, 0xfc, 0x65, 0x86, 0x8f, 0x9c, 0x0c, 0x90
 PWAVI=struct.pack('<IHH',0xd1abd1fc,0x1295,0x47e2)+bytes([0xa8,0xfc,0x65,0x86,0x8f,0x9c,0x0c,0x90])
 if b'0xd1abd1fc, 0x1295, 0x47e2, {0xa8, 0xfc, 0x65, 0x86, 0x8f, 0x9c, 0x0c, 0x90}' not in avi_source.read_bytes():
     raise SystemExit('pwavi.c CLSID differs from the stager')
+PWASF=struct.pack('<IHH',0x187463a0,0x5bb7,0x11d3)+bytes([0xac,0xbe,0x00,0x80,0xc7,0x5e,0x24,0x6e])
+if b'0x187463a0, 0x5bb7, 0x11d3, {0xac,0xbe,0x00,0x80,0xc7,0x5e,0x24,0x6e}' not in asf_source.read_bytes():
+    raise SystemExit('pwasf.c CLSID differs from the stager')
 MERIT_PREFERRED,MERIT_NORMAL,MERIT_UNLIKELY,MERIT_DO_NOT_USE=0x800000,0x600000,0x400000,0x200000
 REG_PINFLAG_B_ZERO,REG_PINFLAG_B_RENDERER,REG_PINFLAG_B_OUTPUT=1,2,8
 def filter_data(merit,pins):
@@ -397,6 +406,11 @@ emit(key+['InprocServer32'],'ThreadingModel',('sz','Both'))
 instance('CLSID_LegacyAmFilterCategory',PWAVI,'PW AVI Splitter',MERIT_NORMAL+1,
          [(0,[(S,uuids['MEDIASUBTYPE_Avi'])]),
           (REG_PINFLAG_B_OUTPUT,[(V,GUID_NULL)])])
+# W304: override Wine's GStreamer-backed WM ASF Reader with the Media Foundation SourceReader path.
+register_class(PWASF,'WM ASF Reader','pwmpeg1.ax')
+# The 32-bit view only: pwmpeg1.ax is i386, and the 64-bit class is still the prefix's own qasf.dll.
+for extension in ('.wmv','.asf'):
+    emit(['Software','Classes','Wow6432Node','Media Type','Extensions',extension],'Source Filter',('sz',guid_text(PWASF)))
 text='';count=0
 for key,name in order:
     if name is not None:continue
@@ -418,6 +432,9 @@ manifest={'schema_version':1,'wine_commit':commit,'builder_sha256':sha(__file__)
           'mp3_fallback':{'splitter':'CLSID_MPEG1Splitter','decoder':'CLSID_MPEGLayer3Decoder',
                           'decoder_module':'l3codecx.ax','codec':'Wine mp3dmod / bundled mpg123',
                           'scope':'elementary MPEG audio only'},
+          'asf_source':{'class':'CLSID_WMAsfReader','module':'pwmpeg1.ax',
+                        'backend':'MFCreateSourceReaderFromURL via winedmo FFmpeg ASF/WMV and WMV/WMA transforms',
+                        'extensions':['.wmv','.asf']},
           'not_registered':['CLSID_AviSplitter','CLSID_WAVEParser','CLSID_CMpegAudioCodec',
                             'CLSID_CMpegVideoCodec'],
           'source_patches':True}

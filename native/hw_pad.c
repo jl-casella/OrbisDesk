@@ -910,7 +910,11 @@ static int poll_controller(unsigned reads,uint32_t *previous,int *moved)
     static int touching,last_finger,last_tx,last_ty;
     if(data.touch.fingers>0) {
         int finger=data.touch.touch[0].finger,tx=data.touch.touch[0].x,ty=data.touch.touch[0].y;
-        if(touching && finger==last_finger && !mouse_off && move_by((tx-last_tx)*0.75,(ty-last_ty)*0.75)) *moved=1;
+        if(touching && finger==last_finger && !mouse_off) {
+            extern int pw_hw_overlay_mouse_speed(void);
+            double sensitivity=pw_hw_overlay_mouse_speed()/100.0;
+            if(move_by((tx-last_tx)*0.75*sensitivity,(ty-last_ty)*0.75*sensitivity)) *moved=1;
+        }
         touching=1;last_finger=finger;last_tx=tx;last_ty=ty;
     } else touching=0;
     /* right stick (W038): vertical tilt scrolls; one notch per 120 accumulated units,
@@ -928,8 +932,11 @@ static int poll_controller(unsigned reads,uint32_t *previous,int *moved)
     }
     /* W248: a profile's right stick as mouse look, in game mode too (VC reads the pad through DirectInput and
      * turns its camera with the mouse): relative motion, quadratic past the dead zone up to rstick_speed pixels
-     * a second at full tilt; the remainder carries to the next read. Off with the overlay's Mouse off. */
+     * a second at full tilt; scaled by the overlay's MOUSE SPEED (#644); the remainder carries to the next read. The
+     * overlay's RIGHT STICK AS MOUSE turns it on too. */
     if(rs_mouse && !mouse_off) {
+        extern int pw_hw_overlay_mouse_speed(void);
+        int speed=rstick_speed*pw_hw_overlay_mouse_speed()/100;
         int axes[2]={(int)data.rightStick.x-128,ry};
         double *carry[2]={&rstick_fx,&rstick_fy},range=128.0-rstick_deadzone;
         int delta[2];
@@ -937,7 +944,7 @@ static int poll_controller(unsigned reads,uint32_t *previous,int *moved)
             int tilt=abs(axes[a]);
             double v=tilt>rstick_deadzone?(tilt-rstick_deadzone)/range:0;
             if(v>1) v=1;
-            *carry[a]+=(axes[a]<0?-1:1)*v*v*rstick_speed*(POLL_US/1e6);
+            *carry[a]+=(axes[a]<0?-1:1)*v*v*speed*(POLL_US/1e6);
             delta[a]=(int)*carry[a];*carry[a]-=delta[a];
         }
         if(delta[0] || delta[1]) {

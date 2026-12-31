@@ -691,31 +691,26 @@ void DrawStorage(Painter& p, const StorageView& view) {
       remaining -= width;
       return width;
     };
-    const float steam = segment_width(view.steam_permille);
-    const float epic = segment_width(view.epic_permille);
-    const float gog = segment_width(view.gog_permille);
-    const float other = segment_width(view.other_permille);
     sd_round(p.canvas(), 590, 322, bar_width, 26, 8, kBg);
     float used_x = 590;
-    auto draw_segment = [&](float width, std::uint32_t color) {
-      if (width <= 0) return;
-      sd_rect(p.canvas(), used_x, 324, width, 22, color);
+    for (const auto& segment : view.segments) {
+      const float width = segment_width(segment.permille);
+      if (width <= 0) continue;
+      sd_rect(p.canvas(), used_x, 324, width, 22, segment.color);
       used_x += width;
+    }
+    // the legend: each segment, then the free space, on as many lines as they take (two for four stores)
+    float x = 590, y = 362;
+    auto legend_room = [&](float width) {
+      if (x > 590 && x + width > 590 + bar_width) x = 590, y += 30;
     };
-    draw_segment(steam, kAccent);
-    draw_segment(epic, kWarn);
-    constexpr std::uint32_t kGogColor = 0xffe886b5;
-    draw_segment(gog, kGogColor);
-    draw_segment(other, kMuted);
-    auto legend = [&](float x, float y, std::uint32_t color, const std::string& label) {
-      sd_round(p.canvas(), x, y + 3, 14, 14, 4, color);
-      return x + 24 + p.Text(x + 24, y, 17, kDim, label) + 34;
-    };
-    float x = legend(590, 362, kAccent, view.steam_label);
-    x = legend(x, 362, kWarn, view.epic_label);
-    legend(x, 362, kGogColor, view.gog_label);
-    x = legend(590, 392, kMuted, view.other_label);
-    p.Text(x, 392, 17, kInk, view.free_label);
+    for (const auto& segment : view.segments) {
+      legend_room(24 + p.Width(17, segment.label));
+      sd_round(p.canvas(), x, y + 3, 14, 14, 4, segment.color);
+      x += 24 + p.Text(x + 24, y, 17, kDim, segment.label) + 34;
+    }
+    legend_room(p.Width(17, view.free_label));
+    p.Text(x, y, 17, kInk, view.free_label);
     p.Text(590, 430, 20, kDim, "GAMES ON THIS DRIVE");
     float gy = 466;
     const int shown = 3;

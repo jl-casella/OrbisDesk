@@ -30,6 +30,17 @@ static int fail_rename;
 #include <errno.h>
 static int test_rename(const char *a,const char *b){if(fail_rename){errno=EACCES;return -1;}return rename(a,b);}
 #define rename test_rename
+#include <sys/stat.h>
+#include "hw_winpath.h"
+#define HW_INSTALL_SHARED_FILE "launchers.txt"
+/* D:\one\x.exe is one/x.exe here; any other path has no folder */
+static int test_folder(const char *exe,char *folder,size_t size,char *stem,size_t stem_size){
+ const char *slash=strrchr(exe,'\\');
+ if(strncmp(exe,"D:\\",3) || slash<=exe+3) return 0;
+ snprintf(folder,size,"%.*s",(int)(slash-exe-3),exe+3);snprintf(stem,stem_size,"%s",slash+1);
+ *strrchr(stem,'.')=0;return 1;
+}
+#define hw_windows_program_folder test_folder
 #include "OVERLAY_SOURCE"
 void pw_cpu_profile_set_active(const struct pw_cpu_profile *p){(void)p;}
 static int key_events,reloads;
@@ -41,6 +52,8 @@ void pw_hw_cursor_moved(void){}
 int pw_hw_overlay_exit_title(int ask){return 0;}
 unsigned int pw_wine_vk_presents(void){return 0;}
 void pw_hw_pad_profile_reload(const char *exe){reloads++;}
+static int steam_opens;
+const char *pw_hw_steam_open(void){steam_opens++;return "opened";}
 static void reply_get(void){char b[128],c[128],second[8];pw_hw_overlay_render_poll(b,sizeof(b));assert(!strncmp(b,"get ",4));pw_hw_overlay_render_poll(second,sizeof(second));assert(!strcmp(second,"-"));snprintf(c,sizeof(c),"get 0 0 %s",b+4);pw_hw_overlay_render_result(c);}
 static void expect_file(const char *name,const char *needle){char b[32768];FILE *f=fopen(name,"r");assert(f);size_t n=fread(b,1,sizeof(b)-1,f);fclose(f);b[n]=0;assert(strstr(b,needle));}
 static void expect_live(void){assert(fps_limit==30 && !framegen_on && !stretch_on && cursor_mode==CURSOR_GAME && pad_type==TYPE_GENERIC);}
@@ -117,17 +130,29 @@ static void tests(void){
  assert(profile_select("left4dead2.exe"));reply_get();fps_choice=2;fps_choose();assert(fps_limit==60);
  profile_store(IT_SWAPSTICKS,1);assert(pw_hw_overlay_input_options()==PW_PAD_SWAP_STICKS);
  fail_rename=1;assert(!profile_store(IT_SWAPSTICKS,0));assert(pw_hw_overlay_input_options()==PW_PAD_SWAP_STICKS);fail_rename=0;
- /* 05.22: RIGHT STICK MOUSE replaces the session MOUSE toggle: per EXE, off by default, applied live with swap sticks,
-  * saved as rstickmouse.<exe>=on and read back; a failed save keeps the live option. */
+ /* 05.22 / issue 644: right-stick mouse enable is per EXE; mouse speed is global for both stick and touchpad. */
  assert(!profile_value(IT_MOUSE));
+ assert(section_count(SEC_CONTROLS)==8);
+ {int n,current,*pending=choice_of(IT_MOUSE_SPEED,&n,&current);assert(n==MOUSE_SPEED_CHOICES && mouse_speed_values[current]==100 && pending==&mouse_speed_choice);}
  assert(profile_store(IT_MOUSE,1));assert(pw_hw_overlay_input_options()==(PW_PAD_SWAP_STICKS|PW_PAD_RSTICK_MOUSE));
- expect_file(CONFIG_FILE,"rstickmouse.left4dead2.exe=on");
- fail_rename=1;assert(!profile_store(IT_MOUSE,0));assert(pw_hw_overlay_input_options()&PW_PAD_RSTICK_MOUSE);fail_rename=0;
+ assert(pw_hw_overlay_mouse_speed()==100);
+ assert(mouse_speed_store(150));assert(pw_hw_overlay_mouse_speed()==150);
+ expect_file(CONFIG_FILE,"rstickmouse.left4dead2.exe=on");expect_file(CONFIG_FILE,"mouse_speed=150");
+ fail_rename=1;assert(!mouse_speed_store(200));assert(pw_hw_overlay_mouse_speed()==150);fail_rename=0;
  {int n=cursor_saved_count;memset(cursor_saved,0,sizeof(cursor_saved));cursor_saved_count=0;read_config();
-  int s=cursor_slot("left4dead2.exe",0);assert(cursor_saved_count==n && s>=0 && cursor_saved[s].rsmouse && cursor_saved[s].swapsticks);}
+  int s=cursor_slot("left4dead2.exe",0);assert(cursor_saved_count==n && s>=0 && cursor_saved[s].rsmouse && mouse_speed==150 && cursor_saved[s].swapsticks);}
  assert(cursor_slot("hl2.exe",0)>=0 && !cursor_saved[cursor_slot("hl2.exe",0)].rsmouse);
  assert(profile_store(IT_MOUSE,0));assert(pw_hw_overlay_input_options()==PW_PAD_SWAP_STICKS);
+ assert(pw_hw_overlay_mouse_speed()==150);
  fail_rename=1;fps_choice=0;fps_choose();assert(fps_limit==60);fail_rename=0;
+ /* STEAM BIG PICTURE opens Steam over the game: not EXIT's answer, which closed the game it was opened over. */
+ for(int sec=0;sec<SECTIONS;sec++)for(int i=0;i<section_count(sec);i++){
+  int it=section_items[sec][i];if(it!=IT_STEAM && it!=IT_EXIT)continue;
+  int opens=steam_opens;view=VIEW_PANEL;focus=FOCUS_ITEMS;section=sec;item=i;
+  int exit=panel_input(ORBIS_PAD_BUTTON_CROSS,0);
+  assert(it==IT_STEAM?!exit && steam_opens==opens+1:exit && steam_opens==opens);
+ }
+ assert(steam_opens==1);
  /* Header/list navigation and internal filtering; list order remains fixed on guest exit. */
  cursor_slot("wfm.exe",1);cursor_slot("explorer.exe",1);focus=FOCUS_ITEMS;section=SEC_PERF;item=0;
  panel_input(0,NAV_UP);assert(focus==FOCUS_PROFILE);
@@ -170,6 +195,59 @@ static void tests(void){
  pw_hw_overlay_program("C:\\Games\\gta3.exe",0);assert(!stretch_on && strcmp(cursor_program,"gta3.exe"));
  puts("PASS: real overlay profile isolation, failure rollback, offline renderer RPC, crash history, architecture, internal filtering, navigation, local OSK and keymap isolation");
 }
+static void write_text(const char *name,const char *contents){FILE *f=fopen(name,"w");assert(f);fputs(contents,f);fclose(f);}
+static void fresh(const char *config){program_count=0;memset(programs,0,sizeof(programs));memset(cursor_saved,0,sizeof(cursor_saved));cursor_saved_count=0;write_text(CONFIG_FILE,config);read_config();}
+/* #630: <name>.overlay.ini beside the EXE */
+static void folder_defaults(void){
+ const char *tlj="D:\\tlj\\game.exe",*syberia="D:\\syberia\\game.exe";char key[HW_INSTALL_KEY_MAX],line[200];
+ mkdir("tlj",0777);mkdir("syberia",0777);write_text("tlj/game.overlay.ini","; c\r\nstretch=on\r\nnonsense=1\r\n");
+ /* a program without settings takes them, saved as its own; without the file nothing is saved */
+ unlink(HW_INSTALL_SHARED_FILE);fresh("lang=en\n");
+ pw_hw_overlay_program(tlj,1);assert(stretch_on && fps_limit==30);expect_file(CONFIG_FILE,"stretch.game.exe=on");pw_hw_overlay_program(tlj,0);
+ fresh("lang=en\n");pw_hw_overlay_program(syberia,1);assert(!stretch_on && cursor_slot("game.exe",0)<0);pw_hw_overlay_program(syberia,0);
+ /* the user's own stay, here with STRETCH off */
+ fresh("lang=en\nfpslimit.game.exe=60\n");pw_hw_overlay_program(tlj,1);assert(!stretch_on && fps_limit==60);pw_hw_overlay_program(tlj,0);
+ /* a shared EXE, the launcher's settings another game's: the install copies them, then the file's lines */
+ assert(!hw_install_note(syberia) && hw_install_note(tlj));
+ fresh("lang=en\ncursor.game.exe=hidden\nfpslimit.game.exe=60\n");
+ pw_hw_overlay_program(tlj,1);assert(stretch_on && fps_limit==60 && cursor_mode==CURSOR_HIDDEN);
+ assert(hw_install_key(tlj,key,sizeof(key)));snprintf(line,sizeof(line),"stretch.%s=on",key);expect_file(CONFIG_FILE,line);
+ snprintf(line,sizeof(line),"fpslimit.%s=60",key);expect_file(CONFIG_FILE,line);pw_hw_overlay_program(tlj,0);
+ pw_hw_overlay_program(syberia,1);assert(!stretch_on && fps_limit==60 && cursor_mode==CURSOR_HIDDEN);pw_hw_overlay_program(syberia,0);
+ /* the first folder the EXE was seen in: the launcher's settings are its own */
+ unlink(HW_INSTALL_SHARED_FILE);assert(!hw_install_note(tlj) && hw_install_note(syberia));
+ fresh("lang=en\nfpslimit.game.exe=60\n");pw_hw_overlay_program(tlj,1);assert(!stretch_on && fps_limit==60 && cursor_slot(key,0)<0);
+ /* KEY MAPPING: DEFAULT offers the map kept with the game, and a map saved without keys stays as a file */
+ unlink(HW_INSTALL_SHARED_FILE);fresh("lang=en\n");write_text("tlj/game.padmap.ini","cross = space\n");
+ write_text("padmaps/game.exe.ini","cross = space\n");pw_hw_overlay_program_path(tlj);pw_hw_overlay_program(tlj,1);desktop_front=0;view=VIEW_PANEL;profile_editor_begin();
+ map_open();assert(!strcmp(map_key[MAP_CROSS],"space"));map_key[MAP_CROSS][0]=0;assert(map_save());
+ struct stat st;assert(!stat("padmaps/game.exe.ini",&st));map_load();assert(!map_any(0,MAPS-1));
+ map_default();assert(!strcmp(map_key[MAP_CROSS],"space") && map_dirty());
+ view=VIEW_PANEL;pw_hw_overlay_program(tlj,0);
+ puts("PASS: overlay settings and pad map kept with a game: taken once, over a shared launcher's, never over the user's");
+}
+/* #644: the global mouse speed's import and the scrolled list */
+static void mouse_speed_checks(void){
+ /* a plain on, of any game and in any order, leaves the speed; #644's test builds' numbers are imported */
+ fresh("lang=en\nrstickmouse.a.exe=on\n");assert(mouse_speed==100 && cursor_saved[cursor_slot("a.exe",0)].rsmouse);
+ fresh("lang=en\nrstickmouse.a.exe=1350\nrstickmouse.b.exe=on\nrstickmouse.c.exe=0\n");
+ assert(mouse_speed==150 && cursor_saved[cursor_slot("a.exe",0)].rsmouse && cursor_saved[cursor_slot("b.exe",0)].rsmouse && !cursor_saved[cursor_slot("c.exe",0)].rsmouse);
+ fresh("lang=en\ntouchpad.a.exe=200\nrstickmouse.b.exe=on\n");assert(mouse_speed==200 && cursor_slot("a.exe",0)<0);
+ fresh("lang=en\nmouse_speed=50\nrstickmouse.a.exe=1350\n");assert(mouse_speed==50);
+ fresh("lang=en\nmouse_speed=33\nrstickmouse.a.exe=77\n");assert(mouse_speed==100 && cursor_slot("a.exe",0)<0);
+ /* a short screen: the selected row is always inside; back on the rail, a shorter section starts at its top */
+ focus=FOCUS_ITEMS;section=SEC_CONTROLS;item_scroll=0;
+ for(item=0;item<section_count(section);item++){
+  panel_scroll_adjust(0,200);int used=0;assert(item_scroll<=item);
+  for(int i=item_scroll;i<=item;i++)used+=panel_item_height(i)+6;
+  assert(used-6<=200);
+ }
+ item=section_count(section)-1;assert(item_scroll>0);
+ focus=FOCUS_RAIL;
+ for(section=0;section<SECTIONS;section++){item_scroll=item;panel_scroll_adjust(0,200);assert(!item_scroll);}
+ section=0;item=0;
+ puts("PASS: global mouse speed import, and the item list on a short screen");
+}
 static void ppm(const char *path,const struct surface *s){FILE *f=fopen(path,"wb");assert(f);fprintf(f,"P6\n%d %d\n255\n",s->width,s->height);for(int y=0;y<s->height;y++)for(int x=0;x<s->width;x++){uint32_t c=s->pixels[y*s->pitch+x];unsigned char rgb[]={c>>16,c>>8,c};fwrite(rgb,1,3,f);}fclose(f);}
 static void previews(void){
  enum {W=1280,H=720};uint32_t *pixels=calloc(W*H,sizeof(*pixels));assert(pixels);struct surface s={pixels,W,W,H};
@@ -188,7 +266,7 @@ static void previews(void){
  }
  free(pixels);
 }
-int main(int argc,char **argv){unlink(CONFIG_FILE);unlink(TYPE_FILE);tests();if(argc>1)previews();return 0;}
+int main(int argc,char **argv){unlink(CONFIG_FILE);unlink(TYPE_FILE);tests();folder_defaults();mouse_speed_checks();if(argc>1)previews();return 0;}
 '''.replace('OVERLAY_SOURCE',str(source))
 def run(d):
     inc=d/'include/orbis';inc.mkdir(parents=True,exist_ok=True)

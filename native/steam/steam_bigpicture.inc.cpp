@@ -173,10 +173,14 @@ enum LibraryViewIndex { kViewAll, kViewInstalled, kViewFixed };
 // which narrows All Games, Installed, Favorites and the drives to one store. A new store is one more row here.
 enum GameStore { kStoreSteam, kStoreEpic, kStoreGog, kStoreLocal, kStores };
 struct StoreRow {
-  const char* view;    // its view in Library's column
-  const char* filter;  // its name in the store filter
+  const char* view;     // its view in Library's column
+  const char* filter;   // its name in the store filter
+  std::uint32_t color;  // its games' part of a drive's bar under Storage
 };
-constexpr StoreRow kStoreRows[kStores] = {{"Steam", "STEAM"}, {"Epic Games", "EPIC"}, {"GOG", "GOG"}, {"Local", "LOCAL"}};
+constexpr StoreRow kStoreRows[kStores] = {{"Steam", "STEAM", bp::kAccent},
+                                          {"Epic Games", "EPIC", bp::kWarn},
+                                          {"GOG", "GOG", 0xffe886b5},
+                                          {"Local", "LOCAL", bp::kOk}};
 constexpr char kEpicView[] = "Epic Games";
 constexpr char kGogView[] = "GOG";
 constexpr char kLocalView[] = "Local";
@@ -734,6 +738,7 @@ int LaunchReply(unsigned token, unsigned* value) {
 }
 
 bool LaunchThroughExplorer(const orbisdesk::LaunchEntry& entry, unsigned* token);
+void ForgetLocalGameSizes();  // Storage's measuring of local games stops (steam_nonsteam_ui.inc.cpp)
 
 constexpr char kValveHostExe[] = "/data/wine-prefix/drive_c/orbis/steam/steam-host.exe";
 // the host's handshake files (steam_valve_host.h): DATA_DIR, which the host sees as Z:\orbisdesk\steam
@@ -1234,6 +1239,7 @@ bool ReuseSteamHostLocked(Shell& shell, const Game& game) {
 }
 
 bool LaunchThroughExplorer(const orbisdesk::LaunchEntry& entry, unsigned* token) {
+  ForgetLocalGameSizes();
   const std::string dir = kTitleLaunchDir;
   mkdir(dir.c_str(), 0777);
   unlink((dir + "/title-launch-reply").c_str());
@@ -1876,13 +1882,15 @@ int ApplyPendingLaunchMode(const Game& game, bool with_default = true);
 std::string LaunchModesPath(std::uint32_t app, const char* suffix);
 void AskLibraryRefresh(Shell& shell);
 
-int CloudChoice(const std::string& title, const std::string& text, const std::vector<std::string>& buttons) {
-  int focus = 0;
+// A modal with any number of buttons: the one chosen, or -1 (Circle)
+int Choice(const std::string& label, const std::string& title, const std::string& text,
+           const std::vector<std::string>& buttons, int focus = 0, bool warn = false) {
   for (;;) {
     bp::MessageView view;
-    view.label = "STEAM CLOUD";
+    view.label = label;
     view.title = title;
     view.text = text;
+    view.warn = warn;
     view.buttons = buttons;
     view.focus = focus;
     view.hints = {{bp::kNoButton, bp::kLeftRight, "CHOOSE"}, {bp::kCross, "", "SELECT"},
@@ -1897,6 +1905,10 @@ int CloudChoice(const std::string& title, const std::string& text, const std::ve
       return focus;
     }
   }
+}
+
+int CloudChoice(const std::string& title, const std::string& text, const std::vector<std::string>& buttons) {
+  return Choice("STEAM CLOUD", title, text, buttons);
 }
 
 void CloudNotice(const std::string& title, const std::string& text, bool warning = false) {
@@ -2289,6 +2301,8 @@ bool ServeOnlineRequest(Shell& shell) {
   if (!orbisdesk::ReadInstallRecord(root, &record))
     return fail(game->name + "\nTHE GAME'S INSTALL RECORD COULD NOT BE READ. VERIFY IT WITH VERIFY AND UPDATE.");
   orbisdesk::WriteKnownSettings(root, request.app, note);  // as Play does, for a tile, shortcut or steam://run
+  orbisdesk::ApplyLauncherFirst(root, request.app, note);
+  orbisdesk::WriteKnownGameFiles(root, request.app, note);  // #630
   // a Cloud game in another mode (launch plan "state=client"): started as its Play starts it, Cloud check and sync
   // included, with a steam://run's arguments; the reply comes from WaitForGame's end
   const bool cloud_start = CurrentLaunchMode(root) != kModeOnline && CloudRouted(request.app);
@@ -2436,6 +2450,9 @@ bool PlayGame(Shell& shell, const Game& game, const std::string& extra_arguments
   }
   // a known game's settings file, when the game would otherwise write its own defaults (steam_known_games.h)
   orbisdesk::WriteKnownSettings(root, game.app, note);
+  // a game whose launcher runs first (Fallout): its game once the launcher wrote its settings file
+  orbisdesk::ApplyLauncherFirst(root, game.app, note);
+  orbisdesk::WriteKnownGameFiles(root, game.app, note);  // #630
   {  // issue 278: the community controller layout, named after the executable Direct mode starts
     const auto program = orbisdesk::ChooseLaunchEntry(record.launches, record.checks, root, record.language, false);
     if (program.ok) FetchSteamLayout(shell, game.app, program.image);
@@ -3731,6 +3748,18 @@ void OpenAccount(Shell& shell, StoreAccount account) {
 }
 
 // ---- the tabs ----
+// The games Storage lists on a drive, in library order: drawn and chosen from the same list. A local game is on the
+// drive its program is on (C: and Z: are the console's own, D: to K: its USB drives), a store's on its library's.
+std::vector<const Game*> DriveGames(Shell& shell, const orbisdesk::GameStorage& drive) {
+  std::vector<const Game*> list;
+  for (const auto& game : shell.library.games) {
+    const auto& info = Info(shell, game);
+    if (!info.installed || info.offline) continue;
+    if (game.non_steam ? LocalGameOn(info, drive) : info.library == drive.library) list.push_back(&game);
+  }
+  return list;
+}
+
 void DrawTab(Shell& shell) {
   switch (shell.tab) {
     case bp::kHome: {
@@ -3858,12 +3887,8 @@ void DrawTab(Shell& shell) {
       view.subtitle = std::to_string(shell.drives.size()) + (shell.drives.size() == 1 ? " DRIVE" : " DRIVES") + " \xc2\xb7 " +
                       std::to_string(installed) + " GAMES INSTALLED";
       if (shell.st_drive >= static_cast<int>(shell.drives.size())) shell.st_drive = 0;
-      std::vector<std::vector<const Game*>> games(shell.drives.size());
-      for (std::size_t d = 0; d < shell.drives.size(); ++d)
-        for (const auto& game : shell.library.games) {
-          const auto& info = Info(shell, game);
-          if (info.installed && !info.offline && info.library == shell.drives[d].library) games[d].push_back(&game);
-        }
+      std::vector<std::vector<const Game*>> games;
+      for (const auto& drive : shell.drives) games.push_back(DriveGames(shell, drive));
       for (std::size_t d = 0; d < shell.drives.size(); ++d)
         view.drives.push_back({DriveShort(shell.drives[d]), static_cast<int>(games[d].size())});
       view.drive = shell.st_drive;
@@ -3874,32 +3899,48 @@ void DrawTab(Shell& shell) {
         view.name = DriveName(drive);
         if (!drive.id.empty() && drive.id == DefaultStorageId()) view.chip = "DEFAULT INSTALL LOCATION";
         view.paths = orbisdesk::StorageWindowsPath(drive.library, "") + " \xc2\xb7 " + drive.library;
-        std::uint64_t steam = 0, epic = 0, gog = 0;
+        // each store's games add up to its part of the bar, in the store table's order (a local game's size is
+        // measured in the background: LocalFolderSize)
+        std::uint64_t by_store[kStores] = {};
+        bool measuring = false;
+        std::set<std::string> counted;  // local folders already added: a shared one counts once
         for (const auto* game : list) {
-          const auto bytes = Info(shell, *game).bytes;
-          if (game->epic) epic += bytes;
-          else if (game->gog) gog += bytes;
-          else steam += bytes;
-          view.games.push_back({game->name, Size(bytes)});
+          std::string size;
+          std::uint64_t bytes = Info(shell, *game).bytes;
+          if (game->non_steam) {
+            bool shared = false;
+            const std::string folder = LocalGameFolder(shell, *game, &shared);
+            const auto local = LocalFolderSize(folder);
+            size = local.ok ? Size(local.bytes) + (shared ? " \xc2\xb7 SHARED" : "")
+                            : local.measuring ? "MEASURING\xe2\x80\xa6" : "NOT MEASURED";
+            measuring = measuring || local.measuring;
+            bytes = local.ok && counted.insert(LocalFolderKey(folder)).second ? local.bytes : 0;
+          } else {
+            size = Size(bytes);
+          }
+          by_store[StoreOf(*game)] += bytes;
+          view.games.push_back({game->name, size});
         }
         const auto total = drive.free.total_bytes, free = drive.free.bytes;
+        const auto permille = [&](std::uint64_t bytes) {
+          return drive.free.ok && total ? static_cast<int>(std::min<std::uint64_t>(1000, bytes * 1000 / total)) : 0;
+        };
+        std::uint64_t known_games = 0;
+        for (int store = 0; store < kStores; ++store) {
+          known_games += by_store[store];
+          view.segments.push_back({Upper(kStoreRows[store].filter) + " GAMES " + Size(by_store[store]) +
+                                       (store == kStoreLocal && measuring ? "\xe2\x80\xa6" : ""),
+                                   permille(by_store[store]), kStoreRows[store].color});
+        }
         if (drive.free.ok && total) {
           const auto used = total > free ? total - free : 0;
-          view.steam_permille = static_cast<int>(std::min<std::uint64_t>(1000, steam * 1000 / total));
-          view.epic_permille = static_cast<int>(std::min<std::uint64_t>(1000, epic * 1000 / total));
-          view.gog_permille = static_cast<int>(std::min<std::uint64_t>(1000, gog * 1000 / total));
-          const auto known_games = steam + epic + gog;
           const auto other = used > known_games ? used - known_games : 0;
-          view.other_permille = static_cast<int>(std::min<std::uint64_t>(1000, other * 1000 / total));
-          view.other_label = "OTHER FILES " + Size(other);
+          view.segments.push_back({"OTHER FILES " + Size(other), permille(other), bp::kMuted});
           view.free_label = Size(free) + " FREE OF " + Size(total);
         } else {
-          view.other_label = "OTHER FILES UNKNOWN";
+          view.segments.push_back({"OTHER FILES UNKNOWN", 0, bp::kMuted});
           view.free_label = drive.free.ok ? Size(free) + " FREE" : "FREE SPACE UNKNOWN";
         }
-        view.steam_label = "STEAM GAMES " + Size(steam);
-        view.epic_label = "EPIC GAMES " + Size(epic);
-        view.gog_label = "GOG GAMES " + Size(gog);
         if (shell.st_game >= static_cast<int>(list.size())) shell.st_game = list.empty() ? 0 : static_cast<int>(list.size()) - 1;
         view.game = shell.st_game;
         view.note = drive.external ? "Unplugging this drive marks its games DRIVE OFFLINE until it is back. Nothing is forgotten."
@@ -4175,15 +4216,13 @@ ShellExit TabButton(Shell& shell, unsigned button) {
     case bp::kStorage: {
       if (!shell.drives_loaded) LoadDrives(shell);
       const int drives = static_cast<int>(shell.drives.size());
-      std::vector<const Game*> list;
-      if (shell.st_drive < drives)
-        for (const auto& game : shell.library.games) {
-          const auto& info = Info(shell, game);
-          if (info.installed && !info.offline && info.library == shell.drives[static_cast<std::size_t>(shell.st_drive)].library)
-            list.push_back(&game);
-        }
+      // the list DrawTab shows (a local game too: #639's console test found Cross on USB 0's local games did nothing)
+      const std::vector<const Game*> list =
+          shell.st_drive < drives ? DriveGames(shell, shell.drives[static_cast<std::size_t>(shell.st_drive)])
+                                  : std::vector<const Game*>{};
       const int n = static_cast<int>(list.size());
       if (button == STEAM_UI_TRIANGLE) {
+        ForgetLocalGameSizes();
         LoadDrives(shell);
         Refresh(shell);
       } else if (button == STEAM_UI_SQUARE && shell.st_drive < drives) {
@@ -4521,6 +4560,7 @@ void BigPictureShell(Context& context, playden::StoredSession& session, Library&
     if (button == STEAM_UI_L1 || button == STEAM_UI_R1) {
       shell.tab = (shell.tab + (button == STEAM_UI_R1 ? 1 : bp::kTabs - 1)) % bp::kTabs;
       if (shell.tab == bp::kStorage || shell.tab == bp::kSettings) shell.drives_loaded = false;
+      ForgetLocalGameSizes();  // into Storage: measured again, their folders may have changed; out of it: no more reads
       if (shell.tab == bp::kDownloads || shell.tab == bp::kHome) Refresh(shell);
       trace_note("PWSTEAM bigpicture tab=%d", shell.tab);
       continue;
@@ -4531,6 +4571,7 @@ void BigPictureShell(Context& context, playden::StoredSession& session, Library&
     }
     exit = TabButton(shell, button);
   }
+  ForgetLocalGameSizes();
   shell.covers.Stop();
   StopEpicCovers();
   StopGogCovers();
