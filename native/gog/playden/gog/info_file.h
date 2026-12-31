@@ -60,7 +60,8 @@ std::vector<stores::LaunchOption> LaunchesFromInfo(const Info& info);
 // starts: its first hidden `game` FileTask, else its first `game` FileTask, with the launcher after it. In the shared
 // 32-bit world a launcher holds the address its game needs, and alone it has no GPU or sound device (Fallout 3 GOTY,
 // "No sound device detected"). LaunchesFromInfo itself stays GOG's choice: the install record and the GOG registry
-// values (exe, exeFile) name the primary task, as Galaxy writes them.
+// values (exe, exeFile) name the primary task, as Galaxy writes them. Used only for the games listed in
+// native/steam/steam_known_games.h (kKnownGogLauncherFirst).
 std::vector<stores::LaunchOption> PlayLaunchesFromInfo(const Info& info);
 
 // The absolute path of goggame-<product>.info at the install root, matched ignoring case in the root's listing and

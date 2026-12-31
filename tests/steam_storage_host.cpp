@@ -316,8 +316,35 @@ int main(int argc,char**argv){
     LaunchOverride mine;mine.set=true;mine.program="FalloutNVLauncher.exe";assert(WriteLaunchOverride(nv,mine));
     ApplyLauncherFirst(nv,22380,note);assert(ReadLaunchOverride(nv).program=="FalloutNVLauncher.exe");  // a chosen one stays
     ApplyLauncherFirst(nv,70,note);
+    // a file the launcher wrote without 3D: not done, and the game this function chose gives way to the launcher again
+    LaunchOverride game;game.set=true;game.program="FalloutNV.exe";
+    const std::string bad="[Display]\r\nsD3DDevice=\"WineD3D DirectDraw Emulation\"\r\niSize W=1280\r\n";
+    put(prefs,bad);assert(!LauncherFirstDone(*steam));
+    ApplyLauncherFirst(nv,22380,note);assert(ReadLaunchOverride(nv).program=="FalloutNVLauncher.exe");
+    assert(WriteLaunchOverride(nv,game));ApplyLauncherFirst(nv,22380,note);assert(!ReadLaunchOverride(nv).set);
+    ApplyLauncherFirst(nv,22380,note);assert(!ReadLaunchOverride(nv).set);  // until the launcher wrote it well
+    game.arguments="-x";assert(WriteLaunchOverride(nv,game));
+    ApplyLauncherFirst(nv,22380,note);assert(ReadLaunchOverride(nv).arguments=="-x");  // the user's options stay
+    game.arguments.clear();assert(WriteLaunchOverride(nv,game));fs::remove(nv+"/FalloutNVLauncher.exe");
+    ApplyLauncherFirst(nv,22380,note);assert(ReadLaunchOverride(nv).set);  // no launcher to go back to
+    put(prefs,"[Display]\r\nsD3DDevice=\"AMD Liverpool (PS4) (RADV BONAIRE)\"\r\n");assert(LauncherFirstDone(*steam));
+    const std::string gog_prefs=work+"/wine-prefix/drive_c/users/orbis/Documents/"+gog->prefs;
+    fs::create_directories(fs::path(gog_prefs).parent_path());put(gog_prefs,bad);assert(!LauncherFirstDone(*gog));
     fs::current_path(cwd);
     pass("launcher first: the game once the launcher wrote its settings file");
+  }
+  {
+    // a local game's folder under Storage: a link is one file, never followed; stopped or gone midway is not ok
+    const std::string root=home+"/measured";
+    put(root+"/a.bin",std::string(1000,'a'));put(root+"/sub/deep/b.bin",std::string(234,'b'));put(home+"/outside.bin",std::string(5000,'c'));
+    fs::create_symlink(home+"/outside.bin",root+"/link.bin");fs::create_directory_symlink(root,root+"/sub/loop");
+    const auto all=MeasureGameFolder(root);
+    assert(all.ok&&all.files==4&&all.folders==2&&all.bytes==1234);
+    assert(!MeasureGameFolder(home+"/absent").ok);
+    unsigned asked=0;
+    assert(!MeasureGameFolder(root,[&]{return ++asked==2;}).ok&&asked==2);
+    assert(!MeasureGameFolder(root,[&]{fs::remove_all(root);return false;}).ok);  // its drive unplugged
+    pass("local game folder measured: links, stop, folder gone midway");
   }
   StorageTestHook({});fs::current_path("/");fs::remove_all(home);std::cout<<"Storage cases passed: "<<cases<<std::endl;
 }

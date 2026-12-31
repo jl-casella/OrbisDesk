@@ -23,6 +23,10 @@ inline constexpr KnownLaunchMode kKnownLaunchModes[] = {
     {489830, "online"},
     // Fallout: New Vegas: started without Steam online it does not get past its start (console, 07.77).
     {22380, "online"},
+    // Grand Theft Auto IV: Complete Edition. Rockstar's entitlement check needs Valve's client beside the game, and
+    // only Online starts the Rockstar helper (docs/ROCKSTAR_GAMES.md); under the emulator the game ran Rockstar's
+    // launcher installer instead (a user's 04.79 report).
+    {12210, "online"},
 };
 
 // The program Play starts when nobody chose one with EXECUTABLE, in place of Steam's first entry: written as the
@@ -96,8 +100,8 @@ inline const char* KnownLaunchModeName(std::uint32_t app) {
 // launcher started that way runs apart, with no 3D: Fallout 3's wrote "WineD3D DirectDraw Emulation" as the device
 // and crashed (07.87 run-1031). A settings file OrbisDesk writes can't name the device either: the game's DXVK named
 // it "PS5 (radv 26.0.8)" in one session and the launcher "AMD Liverpool (PS4) (RADV BONAIRE)" in another (07.88).
-// So Play starts `launcher` while `prefs` (in the Wine user's Documents) is missing, and `game` once the launcher
-// wrote it. A program chosen with EXECUTABLE goes first.
+// So Play starts `launcher` while `prefs` (in the Wine user's Documents) is missing or names that device without 3D,
+// and `game` once the launcher wrote it. Another program chosen with EXECUTABLE goes first.
 struct KnownLauncherFirst {
   std::uint64_t id;  // Steam app id or GOG product id
   const char* launcher;

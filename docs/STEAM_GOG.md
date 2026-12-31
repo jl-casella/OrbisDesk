@@ -8,7 +8,7 @@ The GOG protocol, installer and phone page come from Playden PS5 (`native/gog/pl
 
 ## Signing in from the phone
 
-- GOG signs in only in a web browser. **Settings › GOG account** opens a small page that the console serves on the local network (ports 7031-7039) and shows its address as a QR code. The phone has to be on the same network. A console with no network address says so and the page does not open.
+- GOG signs in only in a web browser. **Accounts › GOG** opens a small page that the console serves on the local network (ports 7031-7039) and shows its address as a QR code. The phone has to be on the same network. A console with no network address says so and the page does not open.
 - The page links to GOG's login. After signing in there, copy the address of the page GOG opens next (it starts with `embed.gog.com` and can look empty), paste it into the console's page and send it. The console takes the one-time code from that address and trades it for a session. The screen moves on by itself. Circle cancels.
 - The address in the QR code carries a one-time token that works for 10 minutes and for one code. A refused code gives the page a new token, and the QR code follows it. When the token runs out, the console says so and the sign-in has to be started again. The page server runs only while that screen is open.
 - The password never reaches the console. What is kept in `/data/orbisdesk/gog` is `session.bin` (the user ID, username and refresh token, sealed with AES-GCM as the Steam session is, `gog_session.cpp`, `steam_session.cpp` `SealedSave`) and the game list, `library.txt`. Each token refresh gives a new refresh token, which is saved at once. An expired sign-in asks to sign in again.
@@ -18,7 +18,7 @@ The GOG protocol, installer and phone page come from Playden PS5 (`native/gog/pl
 ## Library › GOG and the store filter
 
 - The account's games show under **Library › GOG**, with GOG's covers and a GOG chip. The GOG view appears while signed in, or while GOG games are listed. Hidden products, DLC and other non-game products are not listed.
-- On the next start the saved list shows at once while GOG is asked again. Each game's details are kept for 7 days, then asked again with their ETag. The first read shows games as they arrive; a later read keeps the saved list until it ends. Triangle on the GOG view, or REFRESH in Settings, reads the list again.
+- On the next start the saved list shows at once while GOG is asked again. Each game's details are kept for 7 days, then asked again with their ETag. The first read shows games as they arrive; a later read keeps the saved list until it ends. Triangle on the GOG view, or REFRESH in Accounts, reads the list again.
 - Covers are downloaded on a thread into Big Picture's cover folder (`/data/orbisdesk/steam/art/<app>.cov`). A cover GOG doesn't have is marked and not asked again; a network failure is asked again next time.
 - The store filter (Square on the Library column) cycles ALL, STEAM, EPIC, GOG, LOCAL. GOG is in it while the GOG view is. The Storage screen counts GOG GAMES as its own part of each drive.
 - A GOG game's app ID is in `0x20000000`-`0x3fffffff` (FNV-1a of the product ID, `GogAppId`): above Steam's, below Epic's and the local games'.
@@ -56,6 +56,7 @@ The GOG protocol, installer and phone page come from Playden PS5 (`native/gog/pl
 
 - **PLAY** starts the program of the primary play task (or the one chosen with EXECUTABLE) through Explorer, and waits until the game ends, as Play does for a Steam game. Paths in the play task are matched ignoring case.
 - When the game has a registry seed to apply, or redistributables still to run, Play writes a launch plan and starts `C:\orbis\steam-open.exe --play <app>`. steam-open applies the seed, runs the redistributables, then starts the game.
+- **Fallout 3 GOTY** (`kKnownGogLauncherFirst` in `native/steam/steam_known_games.h`): PLAY starts `FalloutLauncher.exe` until it has written `My Games/Fallout3/FalloutPrefs.ini` with a usable graphics device, and `Fallout3.exe` after that. Close the launcher and press PLAY again; the launcher's own Play can't start the game, because both need the same address. The game starts its launcher itself when that file is missing or names another device, and a launcher started that way has no sound or 3D ("No sound device detected"). Another program chosen with EXECUTABLE goes first. Log: `PWGOG play launcher_first launcher=…`. Other GOG games keep their primary play task, launchers included.
 - PLAY is off while an update is half in place. A game whose play task names no program asks for one with EXECUTABLE.
 
 ## Registry values

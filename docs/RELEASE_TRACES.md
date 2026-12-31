@@ -94,7 +94,7 @@ Three things are unchanged: `PW_NATIVE_PROFILE` stays opt-in through `nativeprof
 
 ## Alpha 3 lines
 
-Alpha 3 (04.37–04.95) added lines for Steam Big Picture, non-Steam games, launch modes, guest compatibility (Burn, the VC++ runtime fallback, services, the 32/64-bit exit bridge), per-EXE overlay profiles and the performance work. Before the release they were sorted with the same rule as alpha 2. The diagnostics written only to investigate one crash were removed: the unhandled-exception dumps of 04.93–04.95 (`PWSEH`), the thread id on `PWBOOT static_unixlib_by_name`, `PWBURN startup` and `PWBURN inherited`, `PWHEAP region` and the constant `PWCOMPILER policy` line.
+Alpha 3 (04.37–04.95) added lines for Big Picture, non-Steam games, launch modes, guest compatibility (Burn, the VC++ runtime fallback, services, the 32/64-bit exit bridge), per-EXE overlay profiles and the performance work. Before the release they were sorted with the same rule as alpha 2. The diagnostics written only to investigate one crash were removed: the unhandled-exception dumps of 04.93–04.95 (`PWSEH`), the thread id on `PWBOOT static_unixlib_by_name`, `PWBURN startup` and `PWBURN inherited`, `PWHEAP region` and the constant `PWCOMPILER policy` line.
 
 **Traced only (`trace.txt`):**
 

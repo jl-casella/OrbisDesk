@@ -14,6 +14,7 @@ extern int32_t sceKernelOpen(const char *,int32_t,mode_t);
 extern size_t sceKernelRead(int32_t,void *,size_t);
 extern int32_t sceKernelClose(int32_t);
 #endif
+extern uint64_t sceKernelGetTscFrequency(void);
 #endif
 #include "../platform/ps4/pw_perf_experiments.h"
 #include "../platform/ps4/pw_perf_defaults.h"
@@ -24,6 +25,9 @@ struct hw_perf_experiments {
     unsigned flags;
     int active, trace, limit, fg;
     char run[49];
+    int vk_batch_run; /* 32-bit winevulkan (tools/wine_vk_batch_run.py); not a graphics backend flag */
+    int vk_batch_stage; /* the same, tools/wine_vk_batch_stage.py */
+    int fast_qpc; /* 64-bit ntdll.dll (platform/ps4/pw_qpc64.inc.c); not a graphics backend flag */
 };
 /* Strict, transactional configuration: malformed/duplicate/unknown rows reject the whole file.
  * No shell expansion, paths, cache deletion or changes to persistent overlay preferences. */
@@ -44,8 +48,8 @@ static int hw_perf_line(struct hw_perf_reader *r,char *line,size_t capacity)
 }
 static int hw_perf_experiments_parse_reader(struct hw_perf_reader *reader, struct hw_perf_experiments *out)
 {
-    static const char *const names[]={"submit_batch","copy_coalesce","stream_updates","upload_onion","wait_spin","trace","limit","fg","run"};
-    struct hw_perf_experiments c={PW_DEFAULT_GPU_FLAGS,1,PW_DEFAULT_PERF_TRACE,-1,-1,"product"};
+    static const char *const names[]={"submit_batch","copy_coalesce","stream_updates","upload_onion","wait_spin","raster_8rb","trace","limit","fg","run","vk_batch_run","vk_batch_stage","fast_qpc"};
+    struct hw_perf_experiments c={PW_DEFAULT_GPU_FLAGS,1,PW_DEFAULT_PERF_TRACE,-1,-1,"product",PW_DEFAULT_VK_BATCH_RUN,PW_DEFAULT_VK_BATCH_STAGE,PW_DEFAULT_FAST_QPC};
     unsigned seen=0;
     char line[256];
     int status;
@@ -58,20 +62,29 @@ static int hw_perf_experiments_parse_reader(struct hw_perf_reader *reader, struc
         for(k=0;k<sizeof(names)/sizeof(names[0]);k++) if(!strcmp(line,names[k])) break;
         if(k==sizeof(names)/sizeof(names[0])||(seen&(1u<<k))) return 0;
         seen|=1u<<k;
-        if(k<6) {
+        if(k<7) {
             if(strcmp(eq,"0")&&strcmp(eq,"1")) return 0;
-            if(k<5) {if(eq[0]=='1') c.flags|=1u<<k;else c.flags&=~(1u<<k);}
+            if(k<6) {if(eq[0]=='1') c.flags|=1u<<k;else c.flags&=~(1u<<k);}
             else c.trace=eq[0]=='1';
-        } else if(k==6) {
+        } else if(k==7) {
             if(!strcmp(eq,"keep")) c.limit=-1;
             else if(!strcmp(eq,"off")) c.limit=0;
             else if(!strcmp(eq,"30")) c.limit=30;
             else if(!strcmp(eq,"60")) c.limit=60;
             else return 0;
-        } else if(k==7) {
+        } else if(k==8) {
             if(!strcmp(eq,"keep")) c.fg=-1;
             else if(!strcmp(eq,"0")||!strcmp(eq,"1")) c.fg=eq[0]-'0';
             else return 0;
+        } else if(k==10) {
+            if(strcmp(eq,"0")&&strcmp(eq,"1")) return 0;
+            c.vk_batch_run=eq[0]=='1';
+        } else if(k==11) {
+            if(strcmp(eq,"0")&&strcmp(eq,"1")) return 0;
+            c.vk_batch_stage=eq[0]=='1';
+        } else if(k==12) {
+            if(strcmp(eq,"0")&&strcmp(eq,"1")) return 0;
+            c.fast_qpc=eq[0]=='1';
         } else {
             if(!*eq||strlen(eq)>=sizeof(c.run)) return 0;
             for(const char *p=eq;*p;p++) if(!((*p>='a'&&*p<='z')||(*p>='A'&&*p<='Z')||(*p>='0'&&*p<='9')||*p=='_'||*p=='-')) return 0;
@@ -89,7 +102,7 @@ static int hw_perf_experiments_parse(FILE *file,struct hw_perf_experiments *out)
 }
 static struct hw_perf_experiments hw_perf_experiments_load(void)
 {
-    struct hw_perf_experiments c={PW_DEFAULT_GPU_FLAGS,1,PW_DEFAULT_PERF_TRACE,-1,-1,"product"};
+    struct hw_perf_experiments c={PW_DEFAULT_GPU_FLAGS,1,PW_DEFAULT_PERF_TRACE,-1,-1,"product",PW_DEFAULT_VK_BATCH_RUN,PW_DEFAULT_VK_BATCH_STAGE,PW_DEFAULT_FAST_QPC};
 #ifdef __ORBIS__
     /* Root-title libc opens can fail for a file the kernel can read (same policy as trace.txt). */
     int fd=sceKernelOpen(HW_PERF_EXPERIMENTS_FILE,0,0);
@@ -104,7 +117,7 @@ static struct hw_perf_experiments hw_perf_experiments_load(void)
         sceKernelClose(fd);
         struct hw_perf_reader reader={NULL,data,used,0};
         if(failed||used==sizeof(data)||!hw_perf_experiments_parse_reader(&reader,&c)) {
-            c=(struct hw_perf_experiments){0,0,0,-1,-1,"rejected"};
+            c=(struct hw_perf_experiments){0,0,0,-1,-1,"rejected",0,0,0};
             fprintf(stderr,"PWEXPERIMENT rejected=invalid_kernel_file flags=0\n");
         }
         return c;
@@ -112,9 +125,9 @@ static struct hw_perf_experiments hw_perf_experiments_load(void)
 #endif
     FILE *file=fopen(HW_PERF_EXPERIMENTS_FILE,"r");
     if(file) {
-        if(!hw_perf_experiments_parse(file,&c)) {c=(struct hw_perf_experiments){0,0,0,-1,-1,"rejected"};fprintf(stderr,"PWEXPERIMENT rejected=invalid_file flags=0\n");}
+        if(!hw_perf_experiments_parse(file,&c)) {c=(struct hw_perf_experiments){0,0,0,-1,-1,"rejected",0,0,0};fprintf(stderr,"PWEXPERIMENT rejected=invalid_file flags=0\n");}
         fclose(file);
-    } else if(errno!=ENOENT) {c=(struct hw_perf_experiments){0,0,0,-1,-1,"rejected"};fprintf(stderr,"PWEXPERIMENT rejected=open_failed errno=%d flags=0\n",errno);}
+    } else if(errno!=ENOENT) {c=(struct hw_perf_experiments){0,0,0,-1,-1,"rejected",0,0,0};fprintf(stderr,"PWEXPERIMENT rejected=open_failed errno=%d flags=0\n",errno);}
     return c;
 }
 static void hw_perf_setenv(const char *name,const char *value)
@@ -129,7 +142,14 @@ static void hw_perf_experiments_export(const struct hw_perf_experiments *c)
     snprintf(word,sizeof(word),"%d",c->limit);hw_perf_setenv("ORBIS_PERF_LIMIT",word);
     snprintf(word,sizeof(word),"%d",c->fg);hw_perf_setenv("ORBIS_PERF_FG",word);
     hw_perf_setenv("ORBIS_PERF_RUN",c->run);
-    fprintf(stderr,"PWEXPERIMENT version=1 active=%d run=%s flags=%u submit_batch=%d copy_coalesce=%d stream_updates=%d upload_onion=%d wait_spin=%d trace=%d limit=%d fg=%d restart=required\n",
-        c->active,c->run,c->flags,!!(c->flags&1),!!(c->flags&2),!!(c->flags&4),!!(c->flags&8),!!(c->flags&16),c->active&&c->trace,c->limit,c->fg);
+    hw_perf_setenv("PW_VK_BATCH_RUN",c->active&&c->vk_batch_run?"1":"0");
+    hw_perf_setenv("PW_VK_BATCH_STAGE",c->active&&c->vk_batch_stage?"1":"0");
+#ifdef __ORBIS__
+    /* read by the 64-bit ntdll.dll (platform/ps4/pw_qpc64.inc.c); 0 keeps Wine's clock */
+    snprintf(word,sizeof(word),"%llu",(unsigned long long)(c->active&&c->fast_qpc?sceKernelGetTscFrequency():0));
+    hw_perf_setenv("PW_FAST_QPC_HZ",word);
+#endif
+    fprintf(stderr,"PWEXPERIMENT version=1 active=%d run=%s flags=%u submit_batch=%d copy_coalesce=%d stream_updates=%d upload_onion=%d wait_spin=%d raster_8rb=%d trace=%d limit=%d fg=%d vk_batch_run=%d vk_batch_stage=%d fast_qpc=%d restart=required\n",
+        c->active,c->run,c->flags,!!(c->flags&1),!!(c->flags&2),!!(c->flags&4),!!(c->flags&8),!!(c->flags&16),!!(c->flags&32),c->active&&c->trace,c->limit,c->fg,c->active&&c->vk_batch_run,c->active&&c->vk_batch_stage,c->active&&c->fast_qpc);
 }
 #endif

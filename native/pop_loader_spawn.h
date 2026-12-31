@@ -114,10 +114,13 @@ enum {POP_SEP_STARTING_S=30,POP_SEP_PROGRAMS=8};
 struct pop_sep_program {
     int used,steam_client,starting,seen;   /* seen: the pid was found alive once */
     long pid,until;                        /* 0: not known yet; CLOCK_MONOTONIC seconds */
+    unsigned long serial;                  /* start order, for pw_hw_separate_launcher */
+    char image[512];                       /* its Windows path; empty when the request has none or it is longer */
 };
 static pthread_mutex_t pop_sep_programs_lock=PTHREAD_MUTEX_INITIALIZER;
 static struct pop_sep_program pop_sep_programs[POP_SEP_PROGRAMS];
 static int pop_sep_program_next,pop_sep_connected;
+static unsigned long pop_sep_program_serial;
 static int pop_sep_is_steam_client(const char *request){
     /* the request is token, image, command line and folder, one a line (kernelbase, tools/build-guest-hw.py) */
     const char *image=strchr(request,'\n');char low[600];size_t n=0;
@@ -144,7 +147,10 @@ static struct pop_sep_program *pop_sep_program_add(const char *request){
     }
     if(!p){p=&pop_sep_programs[pop_sep_program_next];pop_sep_program_next=(pop_sep_program_next+1)%POP_SEP_PROGRAMS;}
     *p=(struct pop_sep_program){.used=1,.starting=1,.steam_client=pop_sep_is_steam_client(request),
-                                .until=pop_sep_now_s()+POP_SEP_STARTING_S};
+                                .until=pop_sep_now_s()+POP_SEP_STARTING_S,.serial=++pop_sep_program_serial};
+    const char *image=strchr(request,'\n');
+    const size_t length=image?strcspn(++image,"\r\n"):0;
+    if(length&&length<sizeof(p->image))memcpy(p->image,image,length);
     pthread_mutex_unlock(&pop_sep_programs_lock);
     return p;
 }
@@ -185,6 +191,30 @@ int pw_hw_separate_open(void){
     }
     pthread_mutex_unlock(&pop_sep_programs_lock);
     return open;
+}
+
+/* The path of the `nth` newest separate program still running (0: the newest), for the overlay's list of launchers
+ * (native/hw_overlay.c layout_link): these run in their own process, so the title's program list never has them.
+ * Returns 0 after the last one. The Steam client is no game's launcher. */
+int pw_hw_separate_launcher(int nth,char *path,size_t size);
+int pw_hw_separate_launcher(int nth,char *path,size_t size){
+    unsigned long below=~0ul;
+    const struct pop_sep_program *found=NULL;
+    path[0]=0;
+    pthread_mutex_lock(&pop_sep_programs_lock);
+    for(int i=0;i<POP_SEP_PROGRAMS;i++)pop_sep_program_look(&pop_sep_programs[i]);
+    for(;nth>=0;nth--){
+        found=NULL;
+        for(int i=0;i<POP_SEP_PROGRAMS;i++){
+            const struct pop_sep_program *p=&pop_sep_programs[i];
+            if(p->used&&!p->steam_client&&p->image[0]&&p->serial<below&&(!found||p->serial>found->serial))found=p;
+        }
+        if(!found)break;
+        below=found->serial;
+    }
+    int ok=found&&snprintf(path,size,"%s",found->image)<(int)size;
+    pthread_mutex_unlock(&pop_sep_programs_lock);
+    return ok;
 }
 
 /* send the bundled child ELF to the loader's socksrv (raw ELF bytes -> elfldr_spawn). Returns bytes sent, or <0.

@@ -63,7 +63,7 @@ def analyse(path, start=0, end=float('inf')):
             'max_frame_ms':max((w.get('frame_us_max',0) for w in windows),default=0)/1000,
             'gpu_busy_pct_weighted':sum(p*ms for p,ms in gpu)/gpu_duration if gpu_duration else None,
             'limiter_share_callback':limiter/callback if callback else None,
-            'sums':sums,'backend_last_cumulative':work[-10:],'batch_last_cumulative':batches[-1:] or [],
+            'sums':sums,'backend_last_cumulative':work[-12:],'batch_last_cumulative':batches[-1:] or [],
             'limits':['compile_ms is aggregate wall time across workers, not blocked main-thread time',
                       'hitches_with_compile is correlation', 'GPU busy is uncalibrated title GFX telemetry',
                       'FPS is source presents, not generated frames; no per-frame percentiles from window summaries',

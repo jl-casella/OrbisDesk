@@ -492,8 +492,6 @@ bool InOrbisDesk() {
 #endif
 }
 bool BigPictureBoot() { return pw_hw_bigpicture_boot && pw_hw_bigpicture_boot(); }
-// Big Picture because startup.ini says so, not because Start's "Steam Big Picture" asked for it
-bool BigPictureStartup() { return pw_hw_bigpicture_boot && pw_hw_bigpicture_boot() == 2; }
 
 std::string FirstLine(const std::string& path) {
   std::string text;
@@ -531,6 +529,21 @@ bool SaveUpdateChannel(bool dev) {
 bool SaveStartupMode(bool bigpicture) {
   const bool ok = WriteText(kStartupFile, bigpicture ? "mode=bigpicture\n" : "mode=desktop\n", 0644);
   note("PWSTEAM bigpicture startup_mode=%s saved=%d", bigpicture ? "bigpicture" : "desktop", ok);
+  return ok;
+}
+
+// "Extra 700 MB of RAM patch" (experimental, a.k.a. "download more RAM"): GPU buffers may borrow the PS4's 768 MB mini-app pool (/dev/dmem0) when the
+// game's own pool can't fit them. Crema reads the switch file when a game creates its first GPU buffer
+// (tools/vk-h0/patch-crema-minipool.py).
+constexpr char kMiniPoolFile[] = "/data/orbisdesk/minipool.on";
+bool MiniPoolOn() {
+  struct stat st;
+  return stat(kMiniPoolFile, &st) == 0;
+}
+bool SaveMiniPool(bool on) {
+  const bool ok = on ? WriteText(kMiniPoolFile, "on\n", 0644) : (unlink(kMiniPoolFile) == 0 || errno == ENOENT);
+  note("PWSTEAM minipool set=%d saved=%d errno=%d", on, ok, ok ? 0 : errno);
+  // the kernel's game limit it also needs is raised at the next start in Root mode (native/hw_dmem_budget.h)
   return ok;
 }
 
@@ -843,6 +856,12 @@ void OnlineReply(unsigned token, const std::string& what) {
   unsigned expected = token;
   online_inflight.compare_exchange_strong(expected, 0);
   note("PWSTEAM online reply=%s written=%d", what.substr(0, what.find(' ')).c_str(), written);
+}
+
+// The request waiting is for an Epic or GOG game (OrbisDesk's own ids), which starts without a Steam session.
+bool StoreRequestPending() {
+  std::lock_guard<std::mutex> hold(online_lock);
+  return online_pending.token && online_pending.app >= 0x20000000u;
 }
 
 bool TakeOnlineRequest(OnlineRequest* request) {

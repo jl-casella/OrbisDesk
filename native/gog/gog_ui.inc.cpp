@@ -3,7 +3,7 @@
 // steam_client.cpp's anonymous namespace, after the Epic screens, whose shape it follows
 // (native/epic/epic_ui.inc.cpp).
 //
-// Settings > GOG account signs in from a phone: the TV shows a QR code for a page the console serves on the local
+// Accounts > GOG signs in from a phone: the TV shows a QR code for a page the console serves on the local
 // network (native/gog/gog_signin.h), which leads to GOG's login and sends back the address GOG ends at. The account's
 // games then join the library under Library > GOG, with their GOG covers. A game's page installs it into its own GOG
 // Games folder on the chosen drive (native/gog/gog_install.h), as a download under Downloads; once installed, the page
@@ -169,28 +169,43 @@ std::string GogSubtitle() {
   return text;
 }
 
-// Settings' GOG account row: its value, and its explanation
-std::string GogSettingValue() {
-  if (!gog_account) return "NOT AVAILABLE";
+// The Accounts tab's row for GOG, and its explanation
+bp::AccountRow GogAccountRow() {
+  bp::AccountRow row;
+  row.mark = "G", row.store = "GOG";
+  if (!gog_account) {
+    row.state = bp::AccountRow::kBusy, row.status = "NOT AVAILABLE";
+    return row;
+  }
   const auto view = gog_account->View();
   switch (view.state) {
-    case og::AccountState::kStarting: return "CHECKING...";
-    case og::AccountState::kSignedOut: return "SIGN IN";
+    case og::AccountState::kStarting: row.state = bp::AccountRow::kBusy, row.status = "CHECKING..."; break;
+    case og::AccountState::kSignedOut:
+      row.status = "SIGN IN";
+      row.who = view.message.empty() ? "Not signed in" : view.message;
+      break;
     case og::AccountState::kWaiting:
-    case og::AccountState::kExchanging: return "SIGNING IN...";
-    case og::AccountState::kSignedIn: return view.username.empty() ? "SIGNED IN" : view.username;
+    case og::AccountState::kExchanging:
+      row.state = bp::AccountRow::kBusy, row.status = "SIGNING IN...";
+      break;
+    case og::AccountState::kSignedIn:
+      row.state = bp::AccountRow::kSignedIn, row.status = "SIGNED IN";
+      row.who = (view.username.empty() ? "" : view.username + " \xc2\xb7 ") +
+                (view.loading ? std::string("Asking GOG for your games...")
+                              : std::to_string(view.games.size()) + (view.games.size() == 1 ? " game" : " games"));
+      break;
   }
-  return "";
+  return row;
 }
 
-void GogSettingText(bp::SettingsView* view) {
+void GogAccountText(bp::AccountsView* view) {
   view->lead = "Your GOG library, next to your Steam games.";
   view->detail = "Sign in on your phone: scan the code, sign in to GOG there and send back the address GOG shows. "
                  "Your GOG games show under Library \xe2\x80\xba GOG. Install one from its page, then play it from there.";
   view->saved = "The sign-in is kept encrypted on the console in /data/orbisdesk/gog.";
 }
 
-// Settings > GOG account: sign in from the phone, or refresh and sign out
+// Accounts > GOG: sign in from the phone, or refresh and sign out
 void GogAccountScreen(Shell& shell) {
   if (!gog_account) return;
   int focus = 0;
@@ -641,6 +656,28 @@ GogProgram GogLaunchProgram(const std::string& root, const og::InstallRecord& re
   return out;
 }
 
+// The record whose program Play starts. Only for a game listed in steam_known_games.h (Fallout 3) does GOG's launcher
+// give way to the game: the other games keep GOG's primary task (Diablo's launcher starts it, and chooses Hellfire).
+og::InstallRecord GogPlayRecord(const std::string& root, const og::InstallRecord& record) {
+  return orbisdesk::KnownGogLauncherFirst(record.product_id) ? og::WithInfoLaunch(root, record) : record;
+}
+// What Play starts now: GogLaunchProgram's, or the launcher of a listed game until it wrote the game's settings file,
+// also when the game itself was chosen with EXECUTABLE (it would start that launcher, without sound or 3D).
+GogProgram GogPlayProgram(const std::string& root, const og::InstallRecord& record, bool* launcher_first) {
+  *launcher_first = false;
+  GogProgram program = GogLaunchProgram(root, GogPlayRecord(root, record));
+  const auto* known = orbisdesk::KnownGogLauncherFirst(record.product_id);
+  if (!known || (program.chosen && orbisdesk::LowerAscii(program.exe) != orbisdesk::LowerAscii(known->game)) ||
+      orbisdesk::LauncherFirstDone(*known))
+    return program;
+  const std::string launcher = GogOnDisk(root, known->launcher);
+  if (launcher.empty()) return program;
+  *launcher_first = true;
+  program = GogProgram{};
+  program.exe = launcher;
+  return program;
+}
+
 // The GOG game PLAY runs now (0: none)
 std::atomic<std::uint32_t> gog_playing_app{0};
 
@@ -660,19 +697,9 @@ bool GogPlay(Shell& shell, const Game& game) {
     StorageMessage("PLAY\n" + game.name + "\nAN UPDATE IS BEING PUT IN PLACE. FINISH UPDATE ON THE GAME'S PAGE FIRST.");
     return false;
   }
-  record = og::WithInfoLaunch(root, *record);  // 07.08: an install from before the launcher rule plays its game
-  GogProgram program = GogLaunchProgram(root, *record);
-  // a game whose launcher runs first (Fallout 3): the launcher until it wrote the game's settings file
-  if (const auto* known = orbisdesk::KnownGogLauncherFirst(record->product_id); known && !program.chosen) {
-    const bool done = orbisdesk::LauncherFirstDone(*known);
-    const std::string launcher = done ? std::string() : GogOnDisk(root, known->launcher);
-    if (!launcher.empty()) {
-      program.exe = launcher;
-      program.folder.clear();
-      program.arguments.clear();
-    }
-    note("PWGOG play launcher_first prefs=%d launcher=%d", done, !launcher.empty());
-  }
+  bool launcher_first = false;
+  const GogProgram program = GogPlayProgram(root, *record, &launcher_first);
+  if (orbisdesk::KnownGogLauncherFirst(record->product_id)) note("PWGOG play launcher_first launcher=%d", launcher_first);
   if (program.exe.empty() || !orbisdesk::PathExists(root + "/" + program.exe)) {
     note("PWGOG play no_program record_exe=%d chosen_missing=%d", !record->launch_exe.empty(), program.chosen_missing);
     StorageMessage("PLAY\n" + game.name +
@@ -1029,7 +1056,8 @@ bp::GameView GogGameView(Shell& shell, const Game& game, bool asking_again, std:
     view.chip = info.drive_name.empty() ? "" : Upper(info.drive_name);
     view.facts.push_back({"SIZE", Size(record && record->install_bytes ? record->install_bytes : info.bytes)});
     view.facts.push_back({"LOCATION", orbisdesk::StorageWindowsPath(root, "")});
-    const GogProgram program = record ? GogLaunchProgram(root, og::WithInfoLaunch(root, *record)) : GogProgram{};
+    bool launcher_first = false;
+    const GogProgram program = record ? GogPlayProgram(root, *record, &launcher_first) : GogProgram{};
     if (record) {
       view.facts.push_back({"STARTS", program.exe.empty() ? std::string("GOG names no program")
                                                           : program.exe + (program.chosen ? "  \xc2\xb7  CHOSEN" : "")});
@@ -1073,6 +1101,9 @@ bp::GameView GogGameView(Shell& shell, const Game& game, bool asking_again, std:
       } else if (program.exe.empty()) {
         view.note = "GOG names no program to start for this game. EXECUTABLE chooses one in the game's folder.";
         view.note_warn = true;
+      } else if (launcher_first) {
+        view.note = "Play starts " + Basename(program.exe) + " this time, to detect the hardware. Close it when it is "
+                    "done, not with its own Play, and press Play here again to start the game.";
       } else {
         view.note = "Play starts " + Basename(program.exe) + (program.chosen ? " (chosen with EXECUTABLE)" : "") +
                     ". The game takes the screen; this page comes back when it closes.";
@@ -1132,7 +1163,7 @@ bp::GameView GogGameView(Shell& shell, const Game& game, bool asking_again, std:
                 ". Free some space, or choose another drive under Settings.";
     view.note_warn = true;
   } else if (have && details.status == og::GameDetails::Status::kSignedOut) {
-    view.note = "Sign in under Settings \xe2\x80\xba GOG account to install this game.";
+    view.note = "Sign in under Accounts \xe2\x80\xba GOG to install this game.";
     view.note_warn = true;
   } else {
     view.note = "Install downloads the game's Windows version from GOG into its own GOG Games folder on the drive" +
@@ -1150,7 +1181,8 @@ void GogExecutableScreen(Shell& shell, const Game& game, const std::string& root
   auto windows = [&](const std::string& relative) {
     return relative.empty() || relative == "." ? orbisdesk::StorageWindowsPath(root, "") : orbisdesk::StorageWindowsPath(root, relative);
   };
-  const std::string task = GogRelative(og::WithInfoLaunch(root, record).launch_exe);
+  const auto play_record = GogPlayRecord(root, record);
+  const std::string task = GogRelative(play_record.launch_exe);
   const std::string gogs = task.empty() ? "GOG'S" : "GOG'S: " + Basename(task);
   trace_note("PWGOG launch_exe open chosen=%d", had);
   int selected = 0;
@@ -1206,7 +1238,7 @@ void GogExecutableScreen(Shell& shell, const Game& game, const std::string& root
       edited.folder.clear();
       // GOG's own program brings its arguments
       edited.arguments = orbisdesk::LowerAscii(relative) == orbisdesk::LowerAscii(GogOnDisk(root, task))
-                             ? record.launch_arguments
+                             ? play_record.launch_arguments
                              : std::string();
     } else if (button == STEAM_UI_CROSS && selected == 1) {
       if (!edited.set) {
@@ -1331,8 +1363,8 @@ void GogGameScreen(Shell& shell, const Game& game) {
 
 bool GogAvailable() { return false; }
 bool GogListShown() { return false; }
-std::string GogSettingValue() { return ""; }
-void GogSettingText(bp::SettingsView*) {}
+bp::AccountRow GogAccountRow() { return {}; }
+void GogAccountText(bp::AccountsView*) {}
 void StartGog(Shell&) {}
 void MergeGog(Library*) {}
 void TakeGog(Shell&) {}

@@ -271,7 +271,7 @@ std::string InstallErrorText(Error error) {
   switch (error) {
     case Error::kNone: return "";
     case Error::kCanceled: return "The install was stopped. What was downloaded is kept for the next try.";
-    case Error::kSignedOut: return "You're signed out of Epic Games. Sign in under Settings, then install again.";
+    case Error::kSignedOut: return "You're signed out of Epic Games. Sign in under Accounts, then install again.";
     case Error::kNetwork: return "Epic can't be reached. What was downloaded is kept: install again to go on.";
     case Error::kCorrupt: return "A game file was still damaged after it was downloaded again. Install again to download it once more.";
     case Error::kNoSpace: return "There isn't enough free space on this drive. Choose another drive or free some space.";

@@ -4537,6 +4537,33 @@ static void separate_follow_foreground( HWND foreground )
 }
 
 static BOOL ps5_ProcessEvents( DWORD mask )''','06.29: the separate window follows the foreground.')
+# 07.99 (07.98 run-0058: closing a second GTA IV froze the picture and the pointer): the locks a game's threads take on the
+# way to the screen keep their owner from being ended or suspended (platform/ps4/pw_quiet_mutex.h). All of them, because
+# a signal held back by an inner lock (the sink's) arrives at its unlock, with the outer one still held.
+def quiet(path,names):
+    target=overlay/path;text=target.read_text()
+    for index,name in enumerate(names):
+        old='static pthread_mutex_t %s = PTHREAD_MUTEX_INITIALIZER;'%name
+        if text.count(old)!=1:raise SystemExit('%s: %s not found'%(path,name))
+        text=text.replace(old,('#include "pw_quiet_mutex.h"\n' if not index else '')+
+                          'static struct pw_quiet_mutex %s = PW_QUIET_MUTEX_INIT;'%name)
+        lock,unlock='pthread_mutex_lock( &%s );'%name,'pthread_mutex_unlock( &%s );'%name
+        if not text.count(lock) or not text.count(unlock):raise SystemExit('%s: %s is not used'%(path,name))
+        text=text.replace(lock,'pw_quiet_lock( &%s );'%name).replace(unlock,'pw_quiet_unlock( &%s );'%name)
+        if re.search(r'pthread_\w+\( ?&%s\b'%name,text):raise SystemExit('%s: another use of %s'%(path,name))
+    target.write_text(text)
+    manifest['revisions'].append({'path':path,'why':'A thread is not ended with these locks held (07.99): '+', '.join(names)})
+revise('dlls/win32u/ps5drv.c','''    pw_lock_wait( &screen_lock, "ps5_screen", &screen_lock_thread );
+''','''    sigset_t previous;
+    int masked = pw_quiet_block( &previous );  /* 07.99: pw_quiet_mutex.h */
+
+    pw_lock_wait( &screen_lock.mutex, "ps5_screen", &screen_lock_thread );
+    screen_lock.masked = masked;
+    if (masked) screen_lock.saved = previous;
+''',"The screen lock's owner is not ended or suspended (07.99).")
+quiet('dlls/win32u/ps5drv.c',('screen_lock','pointer_lock'))
+quiet('dlls/win32u/vulkan.c',('pw_swapchain_lock','pw_vk_lock'))
+manifest['quiet_mutex_sha256']=sha(ROOT/'platform/ps4/pw_quiet_mutex.h')
 makefile=(UNIX/'Makefile').read_text().splitlines()
 def recipe(target):
     index=next((i for i,line in enumerate(makefile) if line.startswith(target+': ') and i+1<len(makefile)

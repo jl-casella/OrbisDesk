@@ -2,13 +2,13 @@
 
 [English](STEAM_HOSTED.md) | [Español](STEAM_HOSTED-es.md)
 
-The Steam client of [S1–S5](STEAM_S5.md) used to be a title of its own (ORBS00001). This change puts it inside OrbisDesk's title (ORBW00002), as the user asked: **"Open Steam Client"** in the Start menu, right above "Exit desktop", and a Desktop link with the same name. Either one switches the screen to the Steam UI, and leaving the client returns to the same running desktop. The UI is in English. With this, OrbisDesk's package becomes GPL-3.0-or-later (the user's decision).
+The Steam client of [S1–S5](STEAM_S5.md) used to be a title of its own (ORBS00001). This change puts it inside OrbisDesk's title (ORBW00002), as the user asked: **"Big Picture app"** ("Open Steam Client" until 2026-12-29) in the Start menu, right above "Exit desktop", and a Desktop link with the same name. Either one switches the screen to the Steam UI, and leaving the client returns to the same running desktop. The UI is in English. With this, OrbisDesk's package becomes GPL-3.0-or-later (the user's decision).
 
 **Status, 2026-11-10:** the client is integrated into OrbisDesk's title and its complete hosted product recipe (`build-steam-deps.py --target ps4`, then `build-steam-hosted.py`). It is part of the W303 product base. Login, downloads and game launching require their own evidence for the integrated client; neither successful packaging nor clean-install desktop acceptance establishes those flows. The standalone ORBS00001 remains buildable through `tools/build-steam-s4.py` as a separate diagnostic path. See [current state](CURRENT_STATE.md).
 
-## Steam Big Picture (2026-11-24, not yet on a console)
+## Big Picture (2026-11-24, not yet on a console)
 
-The client's screens are being replaced by [Steam Big Picture](STEAM_BIG_PICTURE.md): tabs, covers and Tahoma text, Play through Explorer, downloads in the background, and a Big Picture startup mode. "Open Steam Client" opens the same UI over the desktop. The sections below describe the text client's pages; their text remains as dialogs in the new look.
+The client's screens are being replaced by [Big Picture](STEAM_BIG_PICTURE.md): tabs, covers and Tahoma text, Play through Explorer, downloads in the background, and a Big Picture startup mode. "Big Picture app" opens the same UI over the desktop. The sections below describe the text client's pages; their text remains as dialogs in the new look.
 
 ## Steam family-shared games (candidate)
 
@@ -35,7 +35,7 @@ Sources: `steam_storage.cpp/.h`, `steam_storage_ui.inc.cpp`, the install/shortcu
 | Opening | `native/steam/steam_client.cpp`, `pw_hw_steam_open()` | Starts the client on a thread of its own (2 MB stack) and returns `opened`, or `busy` if it is already open. When the client ends, it closes its screen and the desktop comes back. |
 | Request | `native/steam/orbis_steam_open.c` → `C:\orbis\steam-open.exe` | A 64-bit guest that sends `<steam-open>` through the same channel as kernelbase's overlay closer: xinput1_3's Unix library, call 3. `native/hw_pad.c` answers in the same buffer. |
 | Start menu | `tools/build-explorer-hw.py` | `MENU_ID_STEAM` between the separator and "Exit desktop", with its own glyph. It opens `C:\orbis\steam-open.exe`. |
-| Desktop | `C:\users\orbis\Desktop\Open Steam Client.lnk` | The same helper, written in `tools/make-start-menu.py`'s format. Wine's explorer leaves out a Desktop link with no icon (`programs/explorer/desktop.c`, `add_launcher`), and W289's helper had none, so the link didn't show. Since SH1's rebuild of 2026-11-08 the helper carries an icon resource: the Start menu glyph's blue disc with a white hub, drawn by the builder at 16, 32 and 48 pixels and linked with `windres`. |
+| Desktop | `C:\users\orbis\Desktop\Big Picture app.lnk` | The same helper, written in `tools/make-start-menu.py`'s format. Wine's explorer leaves out a Desktop link with no icon (`programs/explorer/desktop.c`, `add_launcher`), and W289's helper had none, so the link didn't show. Since SH1's rebuild of 2026-11-08 the helper carries an icon resource: the Start menu glyph's blue disc with a white hub, drawn by the builder at 16, 32 and 48 pixels and linked with `windres`. |
 | Files | `C:\orbis\steam\` | `cacert.pem`, gbe_fork's DLLs (`gbe-x86-steam_api.dll`, `gbe-x64-steam_api64.dll`), their LGPL-3.0 text and `gbe-SOURCE.txt`. |
 | Data | `/data/orbisdesk/steam`, `/data/orbisdesk/steam-games` | The same as the standalone title: saved session, library, games. The log is still `/data/orbisdesk/steam-client.txt`, with `PWSTEAM client hosted …` lines. |
 
