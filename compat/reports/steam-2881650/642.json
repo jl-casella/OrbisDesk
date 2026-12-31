@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "game": "Family Time",
+  "exe": "familytime.exe",
+  "steam_app_id": 2881650,
+  "source": "other",
+  "bits": "64",
+  "status": "works",
+  "orbisdesk": {
+    "version": "04.79",
+    "release": "BETA-3"
+  },
+  "console": {
+    "model": "ps4-pro",
+    "firmware": "9.00"
+  },
+  "execution_mode": "auto",
+  "steam": {
+    "launch_mode": "online"
+  },
+  "overlay": {
+    "fps_limit": "off",
+    "renderer": "default",
+    "controller": "dualsense",
+    "cursor": "game",
+    "key_mapping": "none",
+    "frame_gen": false,
+    "stretch": false,
+    "swap_sticks": false,
+    "swap_buttons": false,
+    "right_stick_mouse": false
+  },
+  "comment": "Works 100+ fps",
+  "date": "2026-12-30",
+  "source_issue": 642,
+  "exported": true
+}
