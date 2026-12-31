@@ -165,6 +165,15 @@ int main(int argc,char**argv){
     pass("depotfromapp engine depots adopted with their language, low violence and unlisted left out");
   }
   {
+    // a game's folder that is already gone counts as removed; one with files in folders goes whole
+    const auto root=home+"/uninstall-gone";
+    const auto gone=RemoveGameFolder(root,keep_note,nullptr);assert(gone.ok&&!gone.failures&&!gone.first_errno);
+    fs::create_directories(root+"/bin/sub");std::ofstream(root+"/bin/sub/a.dll")<<"x";std::ofstream(root+"/game.exe")<<"x";
+    const auto removed=RemoveGameFolder(root,keep_note,nullptr);
+    assert(removed.ok&&removed.files==2&&removed.folders==2&&!fs::exists(root));
+    pass("uninstall: a folder that is already gone counts as removed");
+  }
+  {
     // Dreamfall Chapters' shape (#626): Windows 32/64-bit content depots, Mac/Linux ones, a DLC depot without an OS.
     // The family license's package lists only the DLC depot: the game's own Windows depots are tried anyway (the
     // depot key request decides), and a license list that covers them keeps its own choice without the fallback.

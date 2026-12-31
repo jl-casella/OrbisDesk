@@ -631,7 +631,7 @@ struct Game {
   std::uint32_t app = 0;
   std::string name;
   steam::AppInfo info;
-  std::uint64_t windows_bytes = 0;  // the Windows depots with a public manifest, before selection
+  std::uint64_t windows_bytes = 0;  // what an install takes (BuildLibrary); every Windows depot when it can't be planned
   bool family_shared = false;
   bool non_steam = false;            // added from the console (steam_nonsteam.h): `ns` holds it
   orbisdesk::NonSteamGame ns;

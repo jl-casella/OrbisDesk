@@ -132,7 +132,12 @@ bool CollectDownload(Installs* installs, bool show, bool start_queued = true) {
                       : result.canceled ? "PAUSED \xc2\xb7 THE NEXT INSTALL RESUMES IT"
                                         : "NOT INSTALLED \xc2\xb7 " + result.failure;
   // a paused game is listed under PAUSED from its folder; a stopped client download has no such place
-  // (nor has a stopped update: its game is installed)
+  // (nor has a stopped update: its game is installed). The user's pause replaces an earlier failure of that game: its
+  // page gives the newest failure as the reason it is paused.
+  if (result.canceled && !steam_client && !epic_update)
+    finished_downloads.erase(std::remove_if(finished_downloads.begin(), finished_downloads.end(),
+                                            [&](const FinishedDownload& f) { return f.app == finished.app && !f.ok; }),
+                             finished_downloads.end());
   if (!result.canceled || steam_client || epic_update) finished_downloads.insert(finished_downloads.begin(), finished);
   const std::string page = download->page;
   if (next_game) queued_install_auto_start = true;

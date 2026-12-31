@@ -1594,7 +1594,7 @@ void RemoveEntries(const std::string& root, const std::string& relative, Uninsta
   };
   const int fd = open(folder.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
   if (fd < 0) {
-    fail(relative, errno);
+    if (errno != ENOENT) fail(relative, errno);  // already gone: nothing of it is left to remove
     return;
   }
   DIR* listing = fdopendir(fd);
