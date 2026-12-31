@@ -2,13 +2,13 @@
 
 [English](STEAM_HOSTED.md) | [Español](STEAM_HOSTED-es.md)
 
-El cliente de Steam de [S1–S5](STEAM_S5-es.md) era un título aparte (ORBS00001). Este cambio lo pone dentro del título de OrbisDesk (ORBW00002), como pidió el usuario: **"Open Steam Client"** en el menú Inicio, justo arriba de "Exit desktop", y un acceso con el mismo nombre en el Escritorio. Cualquiera de los dos pasa la pantalla a la UI de Steam, y al salir del cliente se vuelve al mismo escritorio en marcha. La UI está en inglés. Con esto, el paquete de OrbisDesk pasa a ser GPL-3.0-or-later (decisión del usuario).
+El cliente de Steam de [S1–S5](STEAM_S5-es.md) era un título aparte (ORBS00001). Este cambio lo pone dentro del título de OrbisDesk (ORBW00002), como pidió el usuario: **"Big Picture app"** ("Open Steam Client" hasta el 2026-12-29) en el menú Inicio, justo arriba de "Exit desktop", y un acceso con el mismo nombre en el Escritorio. Cualquiera de los dos pasa la pantalla a la UI de Steam, y al salir del cliente se vuelve al mismo escritorio en marcha. La UI está en inglés. Con esto, el paquete de OrbisDesk pasa a ser GPL-3.0-or-later (decisión del usuario).
 
 **Estado, 2026-11-10:** el cliente está integrado en el título de OrbisDesk y en su receta alojada completa (`build-steam-deps.py --target ps4`, seguido por `build-steam-hosted.py`). Forma parte de la base W303 del producto. Login, descargas y apertura de juegos requieren su propia evidencia para el cliente integrado; ni el empaquetado exitoso ni la aceptación del escritorio con instalación limpia demuestran esos flujos. El título aparte ORBS00001 sigue compilando mediante `tools/build-steam-s4.py` como vía diagnóstica separada. Ver [estado actual](CURRENT_STATE-es.md).
 
-## Steam Big Picture (2026-11-24, todavía no en una consola)
+## Big Picture (2026-11-24, todavía no en una consola)
 
-Las pantallas del cliente se están reemplazando por [Steam Big Picture](STEAM_BIG_PICTURE-es.md): pestañas, portadas y texto en Tahoma, Jugar a través de Explorer, descargas en segundo plano y un modo de arranque Big Picture. "Open Steam Client" abre la misma interfaz sobre el escritorio. Las secciones de abajo describen las páginas del cliente de texto; su texto sigue como diálogos con el aspecto nuevo.
+Las pantallas del cliente se están reemplazando por [Big Picture](STEAM_BIG_PICTURE-es.md): pestañas, portadas y texto en Tahoma, Jugar a través de Explorer, descargas en segundo plano y un modo de arranque Big Picture. "Big Picture app" abre la misma interfaz sobre el escritorio. Las secciones de abajo describen las páginas del cliente de texto; su texto sigue como diálogos con el aspecto nuevo.
 
 ## Juegos compartidos por una familia de Steam (candidato)
 
@@ -35,7 +35,7 @@ Fuentes: `steam_storage.cpp/.h`, `steam_storage_ui.inc.cpp`, los auxiliares de i
 | Apertura | `native/steam/steam_client.cpp`, `pw_hw_steam_open()` | Arranca el cliente en un hilo propio (pila de 2 MB) y devuelve `opened`, o `busy` si ya está abierto. Cuando el cliente termina, cierra su pantalla y vuelve el escritorio. |
 | Pedido | `native/steam/orbis_steam_open.c` → `C:\orbis\steam-open.exe` | Un invitado de 64 bits que manda `<steam-open>` por el mismo canal que usa el cerrador del overlay de kernelbase: la biblioteca Unix de xinput1_3, llamada 3. `native/hw_pad.c` responde en el mismo buffer. |
 | Menú Inicio | `tools/build-explorer-hw.py` | `MENU_ID_STEAM` entre el separador y "Exit desktop", con su propio ícono. Abre `C:\orbis\steam-open.exe`. |
-| Escritorio | `C:\users\orbis\Desktop\Open Steam Client.lnk` | El mismo programa auxiliar, escrito en el formato de `tools/make-start-menu.py`. El explorer de Wine descarta un acceso del Escritorio sin ícono (`programs/explorer/desktop.c`, `add_launcher`), y el programa auxiliar de W289 no tenía, así que el acceso no aparecía. Desde la recompilación de SH1 del 2026-11-08 el programa lleva un recurso de ícono: el disco azul con centro blanco del glifo del menú Inicio, que el builder dibuja a 16, 32 y 48 píxeles y enlaza con `windres`. |
+| Escritorio | `C:\users\orbis\Desktop\Big Picture app.lnk` | El mismo programa auxiliar, escrito en el formato de `tools/make-start-menu.py`. El explorer de Wine descarta un acceso del Escritorio sin ícono (`programs/explorer/desktop.c`, `add_launcher`), y el programa auxiliar de W289 no tenía, así que el acceso no aparecía. Desde la recompilación de SH1 del 2026-11-08 el programa lleva un recurso de ícono: el disco azul con centro blanco del glifo del menú Inicio, que el builder dibuja a 16, 32 y 48 píxeles y enlaza con `windres`. |
 | Archivos | `C:\orbis\steam\` | `cacert.pem`, las DLL de gbe_fork (`gbe-x86-steam_api.dll`, `gbe-x64-steam_api64.dll`), su texto LGPL-3.0 y `gbe-SOURCE.txt`. |
 | Datos | `/data/orbisdesk/steam`, `/data/orbisdesk/steam-games` | Los mismos que el título aparte: sesión guardada, biblioteca, juegos. El log sigue siendo `/data/orbisdesk/steam-client.txt`, con líneas `PWSTEAM client hosted …`. |
 

@@ -1526,6 +1526,56 @@ void RemoveEntries(const std::string& root, const std::string& relative, Uninsta
 
 }  // namespace
 
+namespace {
+// false: stopped
+bool MeasureEntries(const std::string& folder, FolderTotals* totals, const std::function<bool()>& stop, int depth) {
+  const int fd = open(folder.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
+  if (fd < 0) return true;
+  DIR* listing = fdopendir(fd);
+  if (!listing) {
+    close(fd);
+    return true;
+  }
+  std::vector<std::string> names;
+  for (dirent* entry = readdir(listing); entry; entry = readdir(listing)) {
+    const std::string name = entry->d_name;
+    if (name != "." && name != "..") names.push_back(name);
+  }
+  closedir(listing);
+  for (const auto& name : names) {
+    if (stop && stop()) return false;
+    const std::string path = folder + "/" + name;
+    const int probe = open(path.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
+    if (probe >= 0) {
+      close(probe);
+      ++totals->folders;
+      if (depth < 64 && !MeasureEntries(path, totals, stop, depth + 1)) return false;
+      continue;
+    }
+    ++totals->files;
+    const int file = open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
+    if (file < 0) continue;  // a link: counted, its size is not the target's
+    const off_t end = lseek(file, 0, SEEK_END);
+    if (end > 0) totals->bytes += static_cast<std::uint64_t>(end);
+    close(file);
+  }
+  return true;
+}
+}  // namespace
+
+FolderTotals MeasureGameFolder(const std::string& root, const std::function<bool()>& stop) {
+  const auto opens = [&] {
+    const int fd = open(root.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
+    if (fd >= 0) close(fd);
+    return fd >= 0;
+  };
+  FolderTotals totals;
+  if (!opens()) return totals;
+  // looked at again at the end: a drive unplugged midway leaves a part of the size, not the size
+  totals.ok = MeasureEntries(root, &totals, stop, 0) && opens();
+  return totals;
+}
+
 UninstallResult RemoveGameFolder(const std::string& root, NoteFn note, void (*progress)(std::uint64_t files)) {
   UninstallResult result;
   note("PWSTEAM uninstall remove start record=%d", Installed(root));

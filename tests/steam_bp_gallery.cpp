@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Steam Big Picture's screens from made-up views (no Steam, no console), as PNG snapshots to compare with the
+// Big Picture's screens from made-up views (no Steam, no console), as PNG snapshots to compare with the
 // approved mockups, and checks that each frame says what it must. tests/test_steam_bigpicture_host.py builds it.
 // Usage: steam_bp_gallery <out-dir> <fonts-dir|-> [width height]
 #include <sys/stat.h>
@@ -66,7 +66,6 @@ static Frame frame(int tab) {
   Frame f;
   f.tab = tab;
   f.clock = "21:47";
-  f.download_name = "Portal 2";
   f.download_permille = 620;
   return f;
 }
@@ -285,10 +284,8 @@ int main(int argc, char** argv) {
     s.name = "USB 1";
     s.chip = "DEFAULT INSTALL LOCATION";
     s.paths = "E:\\Steam Games \xc2\xb7 /mnt/usb1/Steam Games";
-    s.steam_permille = 12;
-    s.other_permille = 310;
-    s.steam_label = "STEAM GAMES 21.5 GB";
-    s.other_label = "OTHER FILES 590 GB";
+    s.segments = {{"STEAM GAMES 21.5 GB", 12, kAccent}, {"EPIC GAMES 0 B", 0, kWarn}, {"GOG GAMES 0 B", 0, 0xffe886b5},
+                  {"LOCAL GAMES 8.1 GB", 5, kOk}, {"OTHER FILES 590 GB", 310, kMuted}};
     s.free_label = "1.21 TB FREE OF 1.82 TB";
     s.games = {{"Half-Life 2", "6.2 GB"}, {"Left 4 Dead 2", "15.3 GB"}};
     s.games_focus = true;
@@ -296,52 +293,113 @@ int main(int argc, char** argv) {
     shot("07-storage", [&](Painter& p) { DrawStorage(p, s); }, {"STORAGE", "DEFAULT INSTALL LOCATION", "GAMES ON THIS DRIVE", "Left 4 Dead 2"});
   }
   {
+    // the first start with no account, then with one signed in and one that couldn't be reached
+    WelcomeView w;
+    w.clock = "21:40";
+    w.rows = {{"S", "Steam", "Not signed in", "SIGN IN", AccountRow::kSignedOut},
+              {"E", "Epic Games", "Not signed in", "SIGN IN", AccountRow::kSignedOut},
+              {"G", "GOG", "Not signed in", "SIGN IN", AccountRow::kSignedOut},
+              {"R", "Rockstar Games", "Not signed in", "SIGN IN", AccountRow::kSignedOut}};
+    shot("14-welcome", [&](Painter& p) { DrawWelcome(p, w); },
+         {"Welcome to\nBig Picture", "add your own games", "Steam", "Epic Games", "GOG", "Rockstar Games", "OPEN WITHOUT SIGNING IN"});
+    w.rows[0] = {"S", "Steam", "Steam did not answer. The sign-in is still saved", "TRY AGAIN", AccountRow::kOffline};
+    w.rows[1] = {"E", "Epic Games", "Player One \xc2\xb7 18 games", "SIGNED IN", AccountRow::kSignedIn};
+    w.selected = 4;
+    w.signed_in = true;
+    const auto drawn = shot("14b-welcome-signed-in", [&](Painter& p) { DrawWelcome(p, w); }, {"OPEN BIG PICTURE", "TRY AGAIN"});
+    if (drawn.find("WITHOUT SIGNING IN") != std::string::npos) {
+      std::cerr << "FAIL 14b-welcome-signed-in: offers to open without signing in\n";
+      ++failures;
+    }
+  }
+  {
+    // the DOWNLOADS tab carries the downloads: nothing, one, several behind it, one waiting
+    AccountsView a;
+    a.frame = frame(kAccounts);
+    a.frame.queued = 2;
+    a.subtitle = "2 OF 4 SIGNED IN";
+    a.rows = {{"S", "Steam", "orbis_player \xc2\xb7 42 games", "SIGNED IN", AccountRow::kSignedIn},
+              {"E", "Epic Games", "Player One \xc2\xb7 18 games", "SIGNED IN", AccountRow::kSignedIn},
+              {"G", "GOG", "Not signed in", "SIGN IN", AccountRow::kSignedOut},
+              {"R", "Rockstar Games", "The saved sign-in has expired", "SIGN IN AGAIN", AccountRow::kExpired}};
+    a.lead = "The account your Steam games come from.";
+    a.detail = "Signing out deletes the saved Steam session from this console. Installed games and their shortcuts stay, "
+               "and they are listed again when you sign in.";
+    shot("13-accounts", [&](Painter& p) { DrawAccounts(p, a); },
+         {"DOWNLOADS\n62%\n+2\nSTORAGE\nACCOUNTS\nSETTINGS", "2 OF 4 SIGNED IN", "orbis_player", "Epic Games", "MANAGE"});
+    a.selected = 2;
+    a.frame.queued = 0;
+    auto drawn = shot("13b-accounts-signed-out", [&](Painter& p) { DrawAccounts(p, a); }, {"62%", "Not signed in"});
+    if (drawn.find("+0") != std::string::npos || drawn.find("MANAGE") != std::string::npos) {
+      std::cerr << "FAIL 13b-accounts-signed-out: an empty queue's count, or MANAGE on a signed-out store\n";
+      ++failures;
+    }
+    a.selected = 3;
+    a.frame.download_permille = -1;
+    a.frame.downloads_waiting = true;
+    a.frame.update_banner = "UPDATE 07.12";
+    drawn = shot("13c-accounts-waiting", [&](Painter& p) { DrawAccounts(p, a); }, {"DOWNLOADS WAITING", "SIGN IN AGAIN"});
+    if (drawn.find('%') != std::string::npos) {
+      std::cerr << "FAIL 13c-accounts-waiting: a percentage with no download\n";
+      ++failures;
+    }
+    if (strcmp(argv[2], "-") && (drawn.find("UPDATE 07.12") == std::string::npos || drawn.find("ORBISDESK") != std::string::npos)) {
+      std::cerr << "FAIL 13c-accounts-waiting: the update doesn't take the brand's place\n";
+      ++failures;
+    }
+    // the longest names stay inside their row
+    a.selected = 0;
+    a.frame = frame(kAccounts);
+    a.frame.download_permille = 1000;
+    a.frame.queued = 101;
+    a.rows[0].who = "an_account_name_as_long_as_steam_lets_one_be_and_then_some_more_characters_to_cut_it \xc2\xb7 12345 games";
+    a.rows[1].status = "SIGNING IN...", a.rows[1].state = AccountRow::kBusy;
+    shot("13d-accounts-long", [&](Painter& p) { DrawAccounts(p, a); }, {"100%", "+101", "SIGNING IN..."});
+  }
+  {
     SettingsView s;
     s.frame = frame(kSettings);
-    s.subtitle = "SIGNED IN AS orbis_player";
-    s.rows = {{"Start OrbisDesk in", "STEAM BIG PICTURE", true, false}, {"Install location", "E: USB 1", true, false},
-              {"Steam language", "English", false, false}, {"Exit to desktop", "CROSS", false, true},
-              {"Steam account", "orbis_player", false, false}};
-    s.lead = "OrbisDesk opens Steam Big Picture when it starts.";
+    s.rows = {{"Start OrbisDesk in", "BIG PICTURE", true, false}, {"Install location", "E: USB 1", true, false},
+              {"Steam language", "English", false, false}, {"Exit to desktop", "CROSS", false, true}};
+    s.lead = "OrbisDesk opens Big Picture when it starts.";
     s.detail = "The desktop is one step away under Exit to desktop. If Big Picture can't open, OrbisDesk starts the desktop instead.";
     s.saved = "Applies from the next start. Saved on the console in /data/orbisdesk/startup.ini.";
-    shot("08-settings", [&](Painter& p) { DrawSettings(p, s); }, {"Start OrbisDesk in", "STEAM BIG PICTURE", "startup.ini"});
+    shot("08-settings", [&](Painter& p) { DrawSettings(p, s); }, {"Start OrbisDesk in", "BIG PICTURE", "startup.ini"});
     // More rows than the panel holds: the list scrolls with the selection and the description stays inside
-    s.rows = {{"Start OrbisDesk in", "STEAM BIG PICTURE", true, false}, {"Install location", "E: USB 1", true, false},
+    s.rows = {{"Start OrbisDesk in", "BIG PICTURE", true, false}, {"Install location", "E: USB 1", true, false},
               {"Steam language", "English", false, false}, {"Download connections", "8", true, false},
               {"Exit to desktop", "CROSS", false, true}, {"Add a non-Steam game", "CROSS", false, true},
               {"Create shortcuts", "CROSS", false, true}, {"Steam Online", "NOT RUNNING", false, true},
-              {"OrbisDesk updates", "UP TO DATE", false, false}, {"Steam account", "orbis_player", false, false}};
+              {"OrbisDesk updates", "UP TO DATE", false, false}};
     s.selected = 8;
     s.lead = "Check for the latest published OrbisDesk release. Drafts and CI artifacts are ignored.";
     s.detail = "No newer release was found (newest published: 04.56). Press X to check again.";
     s.saved = "Installed: OrbisDesk 04.56.";
-    shot("08b-settings-scroll", [&](Painter& p) { DrawSettings(p, s); }, {"OrbisDesk updates", "Steam account"});
+    shot("08b-settings-scroll", [&](Painter& p) { DrawSettings(p, s); }, {"OrbisDesk updates", "Steam Online"});
   }
   {
     // a long Settings list scrolls: seven rows around the selected one, a scroll bar, MORE above and below
     SettingsView s;
     s.frame = frame(kSettings);
-    s.subtitle = "SIGNED IN AS orbis_player";
-    s.rows = {{"Start OrbisDesk in", "STEAM BIG PICTURE", true, false}, {"Install location", "E: USB 1", true, false},
+    s.rows = {{"Start OrbisDesk in", "BIG PICTURE", true, false}, {"Install location", "E: USB 1", true, false},
               {"Steam language", "English", false, false}, {"Exit to desktop", "CROSS", false, true},
               {"Add a non-Steam game", "CROSS", false, true}, {"Install a program", "CROSS", false, true},
               {"Eject the disc image", "CROSS", false, true}, {"Create shortcuts", "CROSS", false, true},
-              {"Steam Online", "NOT RUNNING", false, true}, {"Epic Games account", "SIGN IN", false, true},
-              {"Steam account", "orbis_player", false, false}};
+              {"Steam Online", "NOT RUNNING", false, true}, {"OrbisDesk update channel", "RELEASES", true, false},
+              {"OrbisDesk updates", "UP TO DATE", false, false}};
     s.selected = 9;
-    s.lead = "Your Epic Games library, next to your Steam games.";
-    s.detail = "Sign in with a code: scan it with your phone, or open epicgames.com/activate in the console's browser.";
-    s.saved = "The sign-in is kept encrypted on the console in /data/orbisdesk/epic.";
+    s.lead = "OrbisDesk updates come from the published releases.";
+    s.detail = "Choose Dev builds to try newer development versions that may have problems.";
+    s.saved = "Your choice is saved on this console. The next check uses it.";
     const auto drawn = shot("08b-settings-scrolled", [&](Painter& p) { DrawSettings(p, s); },
-                            {"Epic Games account", "Steam account", "MORE", "Create shortcuts"});
+                            {"OrbisDesk update channel", "OrbisDesk updates", "MORE", "Create shortcuts"});
     if (drawn.find("Start OrbisDesk in") != std::string::npos) {
       std::cerr << "FAIL 08b-settings-scrolled: the first row is still drawn\n";
       ++failures;
     }
     s.selected = 0;
     const auto top = shot("08c-settings-top", [&](Painter& p) { DrawSettings(p, s); }, {"Start OrbisDesk in", "MORE"});
-    if (top.find("Epic Games account") != std::string::npos) {
+    if (top.find("OrbisDesk update channel") != std::string::npos) {
       std::cerr << "FAIL 08c-settings-top: a row past the window is drawn\n";
       ++failures;
     }
@@ -399,7 +457,7 @@ int main(int argc, char** argv) {
     m.hints = {{kCross, "", "KEEP IT"}, {kNoButton, kLeftRight, "CHOOSE"}, {kCircle, "", "KEEP IT"}};  // as AskYesNo: Cross names the focus
     shot("10-message", [&](Painter& p) { DrawMessage(p, m); }, {"UNINSTALL", "KEEP IT"});
   }
-  shot("11-splash", [&](Painter& p) { DrawSplash(p, "OPENING STEAM BIG PICTURE"); }, {"ORBISDESK", "OPENING STEAM BIG PICTURE"});
+  shot("11-splash", [&](Painter& p) { DrawSplash(p, "OPENING BIG PICTURE"); }, {"ORBISDESK", "OPENING BIG PICTURE"});
   {
     const char* page =
         "INSTALL\nPortal 2\nINSTALLED SIZE: 12.3 GB\nDOWNLOAD: UP TO 11.0 GB\nFREE ON SELECTED STORAGE: 1.2 TB\n"

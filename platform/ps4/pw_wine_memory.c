@@ -19,10 +19,22 @@
  * between the two methods.
  *
  * The SDK's orbis/libkernel.h declares the two Available functions with their output
- * pointers as plain values, so they are declared here as the kernel takes them. */
+ * pointers as plain values, so they are declared here as the kernel takes them.
+ *
+ * The mini-app pool (Settings, "Extra 700 MB of RAM patch", /data/orbisdesk/minipool.on): Crema's GPU
+ * buffers may borrow /dev/dmem0 (768 MB, tools/vk-h0/patch-crema-minipool.py), which the kernel keeps
+ * apart from the title's direct memory, so without this the borrowed memory showed nowhere (MangoHud's
+ * RAM figure is this one): the total stayed the same and "used" even went down, because a buffer in
+ * dmem0 leaves game-pool memory free. Once the kernel's limit was raised at this start (native/hw_dmem_budget.h) and
+ * while the switch file exists, 640 MB are added to the total (the app's 5248 MB budget less the 4608 MB pool: the
+ * rest of dmem0's 768 MB cannot be used) and dmem0's free bytes, at most 640 MB, to the available figure. Without the
+ * raise (Normal mode, a PS4 Pro, a refused write) borrowing adds nothing, so nothing is added here. The free bytes
+ * are the sum of dmem0's free runs (the kernel's largest-free-run query, asked again on each side of the
+ * run it returns), kept for 250 ms because some games ask every frame; on a query failure the pool is left out. */
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <sys/stat.h>
 #include <sys/types.h>
 #include "pw_trace.h"  /* alpha 2 */
 
@@ -33,6 +45,98 @@ extern int32_t sceKernelAvailableDirectMemorySize( off_t start, off_t end, size_
 extern int32_t sceKernelDirectMemoryQuery( off_t offset, int32_t flags, void *info, size_t info_size );
 
 int pw_wine_memory_info( unsigned long long *total, unsigned long long *available );
+
+#define PW_MINIPOOL_SWITCH "/data/orbisdesk/minipool.on"
+#define PW_MINIPOOL_BYTES (768ull << 20)
+#define PW_MINIPOOL_USABLE (640ull << 20)
+
+extern uint64_t sceKernelGetProcessTime(void);  /* microseconds */
+
+volatile int pw_minipool_raised;  /* set by native/wine_hardware.c when the kernel took the higher limit */
+
+/* a raw FreeBSD system call: the result, or -errno (as Crema's ps4_mp_sys) */
+static long pw_mp_sys( long n, long a1, long a2, long a3 )
+{
+    long ret;
+    unsigned char cf;
+    __asm__ volatile( "syscall\n\tsetc %1"
+                      : "=a"(ret), "=q"(cf)
+                      : "a"(n), "D"(a1), "S"(a2), "d"(a3)
+                      : "rcx", "r11", "r8", "r9", "r10", "memory", "cc" );
+    return cf ? -ret : ret;
+}
+
+/* free bytes of dmem0 in [start, end): the largest free run there plus, recursively, the free runs on
+ * either side of it. Ranges under 1 MB are skipped, so the sum can be a little low. The kernel gives an
+ * error, or a run outside the range, for a part with nothing free: that part counts as 0 (the first such
+ * answer is kept in *none, for the log). For the whole pool only ENOMEM and EAGAIN mean full; any other
+ * failure there is -1. */
+static long long pw_minipool_free_in( long fd, unsigned long long start, unsigned long long end, unsigned *queries,
+                                      long *none )
+{
+    unsigned long long q[4] = { start, end, 0x4000, 0 };
+    const int whole = !*queries;
+    long ret;
+    if (end - start < (1ull << 20)) return 0;
+    ++*queries;
+    ret = pw_mp_sys( 54, fd, (long)0xc0208016ul, (long)q );  /* ioctl: largest free run */
+    if (ret < 0)
+    {
+        if (!*none) *none = ret;
+        return whole && ret != -12 && ret != -35 ? -1 : 0;
+    }
+    if (!q[3]) return 0;
+    if (q[0] < start || q[0] >= end || q[3] > end - q[0])
+    {
+        if (!*none) *none = 1;
+        return whole ? -1 : 0;
+    }
+    return (long long)q[3] + pw_minipool_free_in( fd, start, q[0], queries, none )
+           + pw_minipool_free_in( fd, q[0] + q[3], end, queries, none );
+}
+
+/* dmem0's free bytes while the switch is on, else -1 (the pool is then not counted) */
+static long long pw_minipool_walk( void )
+{
+    static long fd = -1;
+    static int logged;
+    unsigned queries = 0;
+    long none = 0;
+    long long free_bytes;
+    struct stat st;
+    if (stat( PW_MINIPOOL_SWITCH, &st )) return -1;
+    if (fd < 0) fd = pw_mp_sys( 5, (long)"/dev/dmem0", 2 /* O_RDWR */, 0 );
+    if (fd < 0) return -1;
+    free_bytes = pw_minipool_free_in( fd, 0, PW_MINIPOOL_BYTES, &queries, &none );
+    /* the first count, before a game borrows: under 640 MB free, the extra memory cannot all be reached */
+    if (!logged && free_bytes >= 0 && (unsigned long long)free_bytes < PW_MINIPOOL_USABLE)
+        fprintf( stderr, "PWMEM minipool low: %llu of %llu MB already in use at the first count; close other apps, or"
+                 " restart the console if none is open\n", (PW_MINIPOOL_BYTES - free_bytes) >> 20,
+                 PW_MINIPOOL_BYTES >> 20 );
+    if (logged++ < 4)
+        fprintf( stderr, "PWMEM minipool counted: pool=%llu free=%lld queries=%u none=%ld\n", PW_MINIPOOL_BYTES,
+                 free_bytes, queries, none );
+    return free_bytes >= 0 && (unsigned long long)free_bytes <= PW_MINIPOOL_BYTES ? free_bytes : -1;
+}
+
+/* pw_minipool_walk's answer, at most 250 ms old: one thread walks, the others use the last figure meanwhile */
+static long long pw_minipool_free( void )
+{
+    static long long last = -2;  /* -2: never walked */
+    static uint64_t walked;
+    const uint64_t now = sceKernelGetProcessTime();
+    uint64_t before = __atomic_load_n( &walked, __ATOMIC_RELAXED );
+    long long free_bytes = __atomic_load_n( &last, __ATOMIC_ACQUIRE );
+    if (!pw_minipool_raised) return -1;
+    if (free_bytes != -2 && (now - before < 250000 ||
+        !__atomic_compare_exchange_n( &walked, &before, now, 0, __ATOMIC_RELAXED, __ATOMIC_RELAXED )))
+        return free_bytes;
+    free_bytes = pw_minipool_walk();
+    if (free_bytes > (long long)PW_MINIPOOL_USABLE) free_bytes = PW_MINIPOOL_USABLE;
+    __atomic_store_n( &walked, now, __ATOMIC_RELAXED );
+    __atomic_store_n( &last, free_bytes, __ATOMIC_RELEASE );
+    return free_bytes;
+}
 
 /* SceKernelDirectMemoryQueryInfo */
 struct pw_dmem_query { off_t start, end; int32_t type; };
@@ -122,5 +226,13 @@ int pw_wine_memory_info( unsigned long long *total, unsigned long long *availabl
     if (flexible_result || !direct) return -1;
     *total = (unsigned long long)direct + flexible;
     *available = (unsigned long long)direct_free + flexible;
+    {
+        const long long mini_free = pw_minipool_free();
+        if (mini_free >= 0)
+        {
+            *total += PW_MINIPOOL_USABLE;
+            *available += (unsigned long long)mini_free;
+        }
+    }
     return 0;
 }

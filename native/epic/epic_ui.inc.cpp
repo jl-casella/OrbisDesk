@@ -2,7 +2,7 @@
 // The Epic Games Store in Big Picture (only with EPIC_STORE: inside OrbisDesk). Included by
 // native/steam/steam_bigpicture.inc.cpp, in steam_client.cpp's anonymous namespace, after the non-Steam screens.
 //
-// Settings > Epic Games account signs in with a device code: a QR code and a short code the player enters at
+// Accounts > Epic Games signs in with a device code: a QR code and a short code the player enters at
 // epicgames.com/activate, on a phone or in the console's browser. The account's games then join the library under
 // Library > Epic Games, with their Epic covers. A game's page installs it into its own Epic Games folder on the chosen
 // drive (native/epic/epic_install.h), as a download under Downloads; once installed, the page plays it with Epic's
@@ -167,21 +167,36 @@ std::string EpicSubtitle() {
   return text;
 }
 
-// Settings' Epic Games account row: its value, and its explanation
-std::string EpicSettingValue() {
-  if (!epic_account) return "NOT AVAILABLE";
+// The Accounts tab's row for Epic Games, and its explanation
+bp::AccountRow EpicAccountRow() {
+  bp::AccountRow row;
+  row.mark = "E", row.store = "Epic Games";
+  if (!epic_account) {
+    row.state = bp::AccountRow::kBusy, row.status = "NOT AVAILABLE";
+    return row;
+  }
   const auto view = epic_account->View();
   switch (view.state) {
-    case oe::AccountState::kStarting: return "CHECKING...";
-    case oe::AccountState::kSignedOut: return "SIGN IN";
+    case oe::AccountState::kStarting: row.state = bp::AccountRow::kBusy, row.status = "CHECKING..."; break;
+    case oe::AccountState::kSignedOut:
+      row.status = "SIGN IN";
+      row.who = view.message.empty() ? "Not signed in" : view.message;
+      break;
     case oe::AccountState::kAsking:
-    case oe::AccountState::kCode: return "SIGNING IN...";
-    case oe::AccountState::kSignedIn: return view.display_name.empty() ? "SIGNED IN" : view.display_name;
+    case oe::AccountState::kCode:
+      row.state = bp::AccountRow::kBusy, row.status = "SIGNING IN...";
+      break;
+    case oe::AccountState::kSignedIn:
+      row.state = bp::AccountRow::kSignedIn, row.status = "SIGNED IN";
+      row.who = (view.display_name.empty() ? "" : view.display_name + " \xc2\xb7 ") +
+                (view.loading ? std::string("Asking Epic for your games...")
+                              : std::to_string(view.games.size()) + (view.games.size() == 1 ? " game" : " games"));
+      break;
   }
-  return "";
+  return row;
 }
 
-void EpicSettingText(bp::SettingsView* view) {
+void EpicAccountText(bp::AccountsView* view) {
   view->lead = "Your Epic Games library, next to your Steam games.";
   view->detail = "Sign in with a code: scan it with your phone, or open epicgames.com/activate in the console's "
                  "browser and enter it. Your Epic games show under Library \xe2\x80\xba Epic Games. Install one from its "
@@ -196,7 +211,7 @@ std::string EpicCodePage(const oe::AccountView& view) {
          "THEN SIGN IN TO EPIC AND ALLOW THE SIGN-IN. THIS SCREEN MOVES ON BY ITSELF." PAGE_FOOTER "O: CANCEL";
 }
 
-// Settings > Epic Games account: sign in, or refresh and sign out
+// Accounts > Epic Games: sign in, or refresh and sign out
 void EpicAccountScreen(Shell& shell) {
   if (!epic_account) return;
   int focus = 0;
@@ -743,7 +758,7 @@ bool EpicPlay(Shell& shell, const Game& game) {
   if (sign_in.ownership_failed || (!signed_in && record->ownership_token)) {
     StorageMessage("PLAY\n" + game.name + "\n" +
                    (sign_in.status == oe::LaunchSignIn::Status::kSignedOut
-                        ? std::string("YOU ARE SIGNED OUT OF EPIC GAMES. SIGN IN UNDER SETTINGS \xe2\x80\xba EPIC GAMES ACCOUNT.")
+                        ? std::string("YOU ARE SIGNED OUT OF EPIC GAMES. SIGN IN UNDER ACCOUNTS \xe2\x80\xba EPIC GAMES.")
                         : std::string("EPIC DID NOT GIVE THIS GAME ITS OWNERSHIP TOKEN.")) +
                    " THIS GAME NEEDS EPIC ONLINE TO START.");
     note("PWEPIC play canceled sign_in=%s ownership_token=1", oe::LaunchSignInName(sign_in.status));
@@ -754,7 +769,7 @@ bool EpicPlay(Shell& shell, const Game& game) {
     entry.arguments += (entry.arguments.empty() ? "" : " ") + sign_in.arguments;
   } else {
     const std::string why = sign_in.status == oe::LaunchSignIn::Status::kSignedOut
-                                ? "You are signed out of Epic Games. Sign in under Settings \xe2\x80\xba Epic Games account."
+                                ? "You are signed out of Epic Games. Sign in under Accounts \xe2\x80\xba Epic Games."
                                 : "Epic did not answer, so the game can't sign in to Epic.";
     if (!record->can_run_offline) {
       StorageMessage("PLAY\n" + game.name + "\n" + Upper(why) + " THIS GAME NEEDS EPIC TO START.");
@@ -1099,7 +1114,7 @@ bp::GameView EpicGameView(Shell& shell, const Game& game, bool asking_again, std
                 ". Free some space, or choose another drive under Settings.";
     view.note_warn = true;
   } else if (have && details.status == oe::GameDetails::Status::kSignedOut) {
-    view.note = "Sign in under Settings \xe2\x80\xba Epic Games account to install this game.";
+    view.note = "Sign in under Accounts \xe2\x80\xba Epic Games to install this game.";
     view.note_warn = true;
   } else {
     view.note = "Install downloads the game's Windows version from Epic into its own Epic Games folder on the drive" +
@@ -1300,8 +1315,8 @@ void EpicGameScreen(Shell& shell, const Game& game) {
 
 bool EpicAvailable() { return false; }
 bool EpicListShown() { return false; }
-std::string EpicSettingValue() { return ""; }
-void EpicSettingText(bp::SettingsView*) {}
+bp::AccountRow EpicAccountRow() { return {}; }
+void EpicAccountText(bp::AccountsView*) {}
 void StartEpic(Shell&) {}
 void MergeEpic(Library*) {}
 void TakeEpic(Shell&) {}

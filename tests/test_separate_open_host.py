@@ -84,6 +84,20 @@ int main(int argc,char **argv){
     for(int i=0;i<3*POP_SEP_PROGRAMS;i++)pop_sep_program_add(LAUNCHER);
     assert(pw_hw_separate_open());
 
+    /* the paths of those still running, the newest first, without the Steam client (native/hw_overlay.c layout_link) */
+    char path[512];
+    reset();assert(!pw_hw_separate_launcher(0,path,sizeof(path)));
+    a=sleeper();b=sleeper();
+    p=pop_sep_program_add(LAUNCHER);assert(pop_sep_program_pid(p,a)==1);
+    pop_sep_program_add(STEAM);
+    p=pop_sep_program_add("3\nE:\\PC\\Sands\\PrinceOfPersia.EXE\nx\nE:\\PC\n");assert(pop_sep_program_pid(p,b)==1);
+    assert(pw_hw_separate_launcher(0,path,sizeof(path))&&!strcmp(path,"E:\\PC\\Sands\\PrinceOfPersia.EXE"));
+    assert(pw_hw_separate_launcher(1,path,sizeof(path))&&!strcmp(path,"C:\\GOG\\Diablo\\dx\\DiabloLauncher.exe"));
+    assert(!pw_hw_separate_launcher(2,path,sizeof(path))&&!path[0]);
+    end(b);assert(pw_hw_separate_launcher(0,path,sizeof(path))&&strstr(path,"Diablo"));   /* it ended */
+    end(a);assert(!pw_hw_separate_launcher(0,path,sizeof(path)));
+    pop_sep_program_add("4\n");pop_sep_program_add("");assert(!pw_hw_separate_launcher(0,path,sizeof(path)));
+
     /* the pid from the loader's stream, its line in two pieces after other text */
     assert(!pop_sep_stream_pid("")&&!pop_sep_stream_pid("P014 child pid=12")&&!pop_sep_stream_pid("P014 child pid=x "));
     assert(pop_sep_stream_pid("[elfldr] ok\nP014 child pid=123 joining wineserver\n")==123);

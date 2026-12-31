@@ -69,6 +69,10 @@ if [ "${VARIANT:-}" = wine ]; then
   python3 ${ORBISDESK_ROOT}/tools/vk-h0/patch-mesa-placed.py "$MESA"
   # PEAK run-0084: a buffer with no free direct memory range of its size is made of pieces
   python3 ${ORBISDESK_ROOT}/tools/vk-h0/patch-crema-pieces.py "$MESA/src/amd/common/ac_ps4_drm.c"
+  # experimental ("Extra 700 MB of RAM patch", /data/orbisdesk/minipool.on): a buffer the game pool can't fit borrows dmem0
+  python3 ${ORBISDESK_ROOT}/tools/vk-h0/patch-crema-minipool.py "$MESA/src/amd/common/ac_ps4_drm.c"
+  # a buffer nothing can hold: Wine gives back the direct memory its decommits kept, then one more try
+  python3 ${ORBISDESK_ROOT}/tools/vk-h0/patch-crema-reclaim.py "$MESA/src/amd/common/ac_ps4_drm.c"
   # 07.51: indirect draws without the _INDIRECT_MULTI packets, which the PS4's CP firmware hangs on (ULTRAKILL)
   python3 ${ORBISDESK_ROOT}/tools/vk-h0/patch-mesa-ps4-indirect-single.py "$MESA"
   # 07.54: RADV_PS4_TRACE's flight recorder stops reading a destroyed device's trace id (Queen's Domain)
@@ -97,6 +101,10 @@ if [ "${VARIANT:-}" = wine ]; then
   # #354: in Neo mode on a PS4 Pro, 4 shader engines and the 4-SE draw fixes (docs/PS4_PRO_NEO.md)
   python3 ${ORBISDESK_ROOT}/tools/vk-h0/patch-crema-neo.py "$MESA"
   python3 ${ORBISDESK_ROOT}/tools/vk-h0/patch-mesa-perf-experiments.py "$MESA"
+  # All 8 render backends with 2 shader engines, off by default (docs/PERFORMANCE_EXPERIMENTS.md)
+  python3 ${ORBISDESK_ROOT}/tools/vk-h0/patch-mesa-raster-8rb.py "$MESA"
+  # ACO gives a shader at most 252 VGPRs: a wave with all 256 never finishes on the PS4 (Playrooms' ending)
+  python3 ${ORBISDESK_ROOT}/tools/vk-h0/patch-mesa-ps4-vgpr-limit.py "$MESA"
   shader_cache="-Dshader-cache=enabled -Dshader-cache-max-size=256M"
 fi
 # alpha-4 (VF3 GFX7 textures): libc++ must not reach the SDK libc's 16-bit wmemchr/wmemcmp/wcslen behind std::find,

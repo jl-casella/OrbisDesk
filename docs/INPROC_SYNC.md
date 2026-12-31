@@ -40,13 +40,19 @@ Wine 11 already has client-side synchronization: inproc syncs. When a Linux `nts
   - the device exists unless `/data/orbisdesk/inproc-sync.txt` contains `0`;
   - it is handed only to clients in the server's own process, matched by Unix pid at `init_first_thread`.
 
-## Experimental WoW64 timer and yield paths
+## Timer and yield paths of 32-bit programs
 
-An independent WoW64 experiment uses the native CPU clock for performance-counter reads after calibration and calls
-the PS4 scheduler directly for yields and zero-duration non-alertable sleeps. For a controlled console comparison,
-`/data/orbisdesk/wow64-fast-crossings.txt` containing `1` followed by a newline enables it on the next title start.
-Use the launcher and WoW64 DLL from the same build. Object waits and releases still use the synchronization paths
-described here. The experiment has no PS4 acceptance or measured frame rate result.
+32-bit programs read the performance counter from the CPU's time stamp counter, without a system call, and call the PS4
+scheduler directly for yields and zero-duration non-alertable sleeps. On by default. The clock is
+[the one 64-bit programs use](../platform/ps4/pw_qpc64.inc.c): it is checked against Wine's about four times a second, never
+goes back, and takes no lock, so a thread that is ended while it reads the clock blocks no other program.
+
+`/data/orbisdesk/wow64-fast-crossings.txt` containing `0` turns all of it off on the next title start. `PWWOW
+PW_WOW64_FAST_QPC_HZ=` in the log is 0 when it is off. Use the launcher and WoW64 DLL from the same build. Object waits and
+releases still use the synchronization paths described here.
+
+On a PS4 Pro, an earlier version with a lock took GTA IV's system calls for the clock from about 4,400 to about 240 a second,
+near 0.3% of one core, with no measurable change in frame rate.
 
 ## Separate processes and mixed waits
 

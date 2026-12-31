@@ -76,7 +76,12 @@ jobs:
           python3 tests/test_orbis_stat_fix_host.py
           python3 tests/test_steamstub_launch_mode_host.py
           python3 tests/test_steam_keyboard_host.py
+          python3 tests/test_dead_thread_locks_host.py
+          python3 tests/test_quiet_mutex_host.py
+          python3 tests/test_foreign_iosb_host.py
+          python3 tests/test_guest_args_host.py
           python3 tests/test_rockstar_review_fixes_host.py
+          python3 tests/test_steam_accounts_host.py
           python3 tools/restore-dependencies.py --fetch --only playden-ps5
           python3 tests/test_steam_release_update_host.py
   host:
@@ -101,6 +106,7 @@ jobs:
           bash tools/test-pe32.sh
           python3 tests/test_file_dates_host.py
           python3 tests/test_separate_open_host.py
+          python3 tests/test_guest_clash_path_host.py
           python3 tests/test_getprop_cache_host.py
       - name: Host failure evidence
         if: failure()

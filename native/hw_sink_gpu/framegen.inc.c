@@ -99,7 +99,7 @@ static struct {
     /* the generation's whole GPU time (four passes), averaged over the last ones (1/8 each), and how many */
     unsigned gpu_avg_us,gpu_timed;
 } fg;
-static pthread_mutex_t fg_lock=PTHREAD_MUTEX_INITIALIZER;
+static struct pw_quiet_mutex fg_lock=PW_QUIET_MUTEX_INIT;
 
 #define FG_TRY(call) do { VkResult r_=(call); \
     if(r_!=VK_SUCCESS) {fprintf(stderr,"PWFG failed %s = %d\n",#call,(int)r_);return -1;} } while(0)
@@ -175,9 +175,9 @@ static VkResult fg_wait_fence(VkFence fence,uint64_t timeout_us,uint64_t *waited
 static VkResult fg_submit(VkCommandBuffer cmd,VkFence fence)
 {
     VkSubmitInfo submit={.sType=VK_STRUCTURE_TYPE_SUBMIT_INFO,.commandBufferCount=1,.pCommandBuffers=&cmd};
-    pthread_mutex_lock(&queue_lock);
+    pw_quiet_lock(&queue_lock);
     VkResult r=vkQueueSubmit(queue,1,&submit,fence);
-    pthread_mutex_unlock(&queue_lock);
+    pw_quiet_unlock(&queue_lock);
     return r;
 }
 static const char *fg_result_word(VkResult r)
@@ -455,9 +455,9 @@ static int fg_prepare_locked(void)
 int pw_sink_gpu_fg_prepare(void)
 {
     uint64_t start=sceKernelGetProcessTime();
-    pthread_mutex_lock(&fg_lock);
+    pw_quiet_lock(&fg_lock);
     int result=fg_prepare_locked();
-    pthread_mutex_unlock(&fg_lock);
+    pw_quiet_unlock(&fg_lock);
     if(result<0||fg_perf())
         fprintf(stderr,"PWFG prepare result=%d elapsed_us=%llu\n",result,
                 (unsigned long long)(sceKernelGetProcessTime()-start));
@@ -523,7 +523,7 @@ int pw_sink_gpu_fg_frame(const void *swapchain,const void *pixels,unsigned pitch
     int result=0;
     const char *why=NULL;
     uint64_t start=sceKernelGetProcessTime();
-    pthread_mutex_lock(&fg_lock);
+    pw_quiet_lock(&fg_lock);
     if(fg_prepare_locked()<0) {result=-1;goto done;}
     if(swapchain!=fg.target) {
         if(fg.target && start-fg.target_us<FG_SWITCH_US) goto done;   /* the followed swapchain still presents */
@@ -608,7 +608,7 @@ fail:
     fg_shutdown(why?why:"unknown");
     result=-1;
 done:
-    pthread_mutex_unlock(&fg_lock);
+    pw_quiet_unlock(&fg_lock);
     return result;
 }
 
@@ -625,7 +625,7 @@ int pw_sink_gpu_fg_pick(const void *pixels,unsigned width,unsigned height,unsign
                         const void **real,unsigned *gpu_us,unsigned *timed)
 {
     int result=FG_PICK_NONE;
-    pthread_mutex_lock(&fg_lock);
+    pw_quiet_lock(&fg_lock);
     *gpu_us=fg.gpu_avg_us;*timed=fg.gpu_timed;
     if(fg.state<0) {result=FG_PICK_OFF;goto done;}
     if(fg.state!=1 || !fg.frames || width!=fg.width || height!=fg.height) goto done;
@@ -640,6 +640,6 @@ int pw_sink_gpu_fg_pick(const void *pixels,unsigned width,unsigned height,unsign
     *generated=fg.out[s].data;*real=fg.color[s].data;
     result=FG_PICK_READY;
 done:
-    pthread_mutex_unlock(&fg_lock);
+    pw_quiet_unlock(&fg_lock);
     return result;
 }

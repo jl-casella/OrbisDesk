@@ -257,27 +257,33 @@ SISTEMA → COMPARTIR AJUSTES (X) abre una pantalla sobre toda la salida para el
 TECLAS. Le pide al worker de registro de Explorer el modo de ejecución y los DLL overrides, espera hasta tres segundos
 (`LEYENDO EL REGISTRO...`) y después muestra:
 
-- a la izquierda, un código QR sobre blanco del formulario de reporte de compatibilidad con los ajustes de este perfil
-  ya completos ([reportes de compatibilidad](COMPATIBILITY_REPORTS-es.md#exportar-la-configuración-compartir-ajustes));
-- a la derecha, los valores que contiene: versión, arquitectura, modo de ejecución, renderizado, límite de FPS,
-  generación de cuadros, estirar, control, cursor, los intercambios, mouse en el stick derecho, mapeo de teclas y los
-  DLL overrides, y después dónde se guardó el archivo de texto, `C:\orbis\compat\<exe>.txt`.
+- a la izquierda, un código QR sobre blanco del formulario de reporte de compatibilidad de la consola con todos los
+  campos completos ([reportes de compatibilidad](COMPATIBILITY_REPORTS-es.md#exportar-la-configuración-compartir-ajustes));
+- a la derecha, RESULTADO, la única elección de la pantalla (`SIN ELEGIR` hasta que izquierda o derecha elige
+  FUNCIONA, JUGABLE CON PROBLEMAS, SOLO MENÚS o NO ARRANCA; se mantiene para el programa hasta que se comparte otro),
+  y después los valores que contiene: juego, origen, consola (modelo y firmware), versión, arquitectura, modo de
+  ejecución, renderizado, límite de FPS, generación de cuadros, estirar, control, app del layout de Steam, cursor, los
+  intercambios, mouse en el stick derecho, mapeo de teclas y los DLL overrides, y después dónde se guardó el archivo
+  de texto, `C:\orbis\compat\<exe>.txt`.
 
-Mientras corre un juego de Steam que inició Steam Big Picture, la línea de configuración también lleva su app id y su
-modo de inicio (`app=…;steam=…`), que completan los campos Steam app id y Steam launch mode del formulario. Big Picture
-se los pasa al overlay cuando el juego arranca y los borra cuando termina (`pw_hw_share_steam`); un juego que no es de
-Steam no lleva ninguno.
+Mientras corre un juego que inició Big Picture, Big Picture le pasa al overlay su programa, su nombre y su origen
+(`pw_hw_share_game`), y el app id y el modo de inicio de un juego de Steam (`pw_hw_share_steam`); los borra cuando el
+juego termina. Van solo al reporte de ese programa. Sin ellos, el origen sale de la carpeta desde la que arrancó el
+programa. El modelo sale del control de PS4 Pro del lanzador (`pw_neo_pro`) y el firmware de
+`sceKernelGetSystemSwVersion` (`pw_hw_firmware`, native/wine_hardware.c).
 
-X vuelve a leer todo y reescribe el archivo; O vuelve a SISTEMA. Solo lee ajustes, así que la banda dice
+Izquierda y derecha cambian RESULTADO y rearman el código y el archivo en el momento; X vuelve a leer todo y reescribe
+el archivo; O vuelve a SISTEMA. Solo lee ajustes, así que la banda dice
 `PERFIL ELEGIDO: SOLO LECTURA`. Sin respuesta del registro, la pantalla lo dice y deja afuera el modo y los DLL
 overrides. El intercambio con el registro es `<overlay-share-poll>` / `<overlay-share-result>` (native/hw_pad.c,
 platform/ps4/pw_overlay_registry_guest.inc.c); la línea de configuración, el link y el texto del archivo los arma
-[hw_share.h](../native/hw_share.h). Log: `PWOVERLAY share exe=… registry=0|1 mode=… dlls=… render=… url=…
-qr=<versión> saved=0|1`.
+[hw_share.h](../native/hw_share.h). Log: `PWOVERLAY share exe=… registry=0|1 mode=… dlls=… render=… source=…
+status=<-1..3> game=0|1 layout=<app> url=… qr=<versión> saved=0|1`.
 
 Validación: `tests/test_overlay_share_host.py` maneja el overlay real en el host (el ítem, un pedido, su respuesta,
-una respuesta equivocada o tardía, el vencimiento, el archivo, un perfil de 64 bits, sin perfil), decodifica el QR con
-un lector independiente y controla la línea de configuración con `tools/compat_report.py`. Todavía no está en un
+una respuesta equivocada o tardía, el vencimiento, el archivo, la elección del resultado, un juego que inició Big
+Picture, un perfil de 64 bits, sin perfil), decodifica el QR con un lector independiente y manda los campos del link,
+como lo haría el formulario de la consola, a `tools/compat_report.py`. Todavía no está en un
 paquete ni se probó en una consola.
 
 ## MAPEO DE TECLAS (04.36)
@@ -316,6 +322,22 @@ de teclas y los diseños de Steam (128 bytes de espacio, incluido el terminador)
 de 63 bytes. Los ajustes anteriores guardados solo por EXE siguen siendo la alternativa por defecto.
 
 **APP DE STEAM.** L1 edita el id de la app de Steam con el que R1 y Jugar piden diseños. Mientras se edita, CUADRADO quita el id mostrado, con el diseño que Steam dio para él: el de la instalación o, si no, el del lanzador. Esos archivos los escribió el cliente de Steam, así que él los borra (el servidor FTP de la consola no puede). Jugar usa entonces el id de la app del juego, o el que encuentra su nombre.
+
+**Un juego que inicia su lanzador.** Jugar guarda la app y el diseño de Steam con el nombre del EXE que inicia. Cuando ese EXE es un lanzador (`PrinceOfPersia.EXE`, que inicia `POP.exe`), el juego usa los del lanzador: APP DE STEAM muestra ese id y R1 carga ese diseño. Se anota al arrancar el juego, en `C:\orbis\steam-layouts\<exe>.from` (`native/hw_layout_link.h`), cuando se cumple todo esto:
+
+- el lanzador sigue abierto, se haya iniciado como se haya iniciado (escritorio, Big Picture o ícono del inicio), en el escritorio o en un proceso propio;
+- el EXE del juego está en la carpeta del lanzador o más adentro (un lanzador en la raíz de una unidad no cuenta);
+- el lanzador tiene una app o un diseño de Steam propios;
+- el programa no es un informe de fallos, instalador, redistribuible u otro auxiliar, por su nombre o su subcarpeta.
+
+Hacen falta las dos cosas, el lanzador abierto y la carpeta: la carpeta sola incluiría cualquier herramienta que esté junto a un juego, y el lanzador abierto solo, cualquier cosa que se abra después. El archivo queda, así que MAPEO DE TECLAS conoce la app con el juego cerrado, y también el juego iniciado sin su lanzador.
+
+- Sólo llena un hueco. Primero van la app o el diseño propios del programa, después los de un lanzador compartido (`DOSBox.exe`, arriba) y por último estos. Nada se carga solo en el mando: un mapa guardado se conserva, y R1 sigue necesitando OPTIONS para guardar.
+- La marca de XInput (abajo) es de cada programa. Un juego marcado muestra la app del lanzador, pero no recibe un diseño hasta que la confirmes: L1 y después X. Si el id es el del lanzador, su diseño se copia sin volver a preguntarle a Steam.
+- CUADRADO sobre una app que viene del lanzador deja de usarla para ese juego, de forma permanente; el lanzador conserva la suya. Poner un id a mano sigue funcionando.
+- Límites: no se reconoce un juego en una carpeta al lado de la subcarpeta propia del lanzador (`Launcher\` y `bin\`), ni uno que OrbisDesk vuelve a iniciar solo o como proceso separado (el juego, no su lanzador) antes de haberlo reconocido una vez.
+
+Pruebas de host: `tests/test_layout_link_host.py`, `tests/test_steam_layouts_host.py` y `tests/test_overlay_share_host.py`. Todavía no se probó en una consola.
 
 **Juegos que leen el mando por su cuenta.** Un programa que lee XInput durante 30 segundos seguidos (modo juego) maneja el mando él mismo, y un diseño de la comunidad de Steam, hecho de teclas y mouse, solo se lo quitaría (Titan Quest). Recibe `<exe>.xinput` en `C:\orbis\steam-layouts\`: Jugar no le pide un diseño a Steam, y R1 dice EL JUEGO USA EL MANDO: SIN PERFIL DE STEAM. Un `steam_input.vdf` junto al EXE y los mapas ya guardados siguen funcionando. Una instalación de un lanzador compartido usa la marca de su EXE. Para usar diseños igual en un juego marcado (Prince of Persia lee XInput pero se juega mejor con teclas), poné su APP DE STEAM: la marca se apaga y queda apagada.
 

@@ -457,7 +457,7 @@ shutil.copyfile(ROOT/'out/wowprospero-ps4/x86_64-windows/wowprospero.dll',prefix
 # wowprospero.dll as fallback (tools/build-wow64native-ps4.py); this wow64.dll replaces the one above.
 native_cpu=json.loads((ROOT/'out/wow64native-ps4/manifest.json').read_text())
 if native_cpu['builder_sha256']!=sha(ROOT/'tools/build-wow64native-ps4.py'):raise SystemExit('wow64native differs from its builder')
-if native_cpu['qpc_source_sha256']!=sha(ROOT/'platform/ps4/pw_wow64_qpc.inc.c'):
+if (native_cpu['qpc_source_sha256'],native_cpu.get('qpc_clock_sha256'))!=(sha(ROOT/'platform/ps4/pw_wow64_qpc.inc.c'),sha(ROOT/'platform/ps4/pw_qpc64.inc.c')):
     raise SystemExit('WoW64 fast crossings source changed after staging the CPU provider')
 for name,digest in native_cpu['sync_perf_sources'].items():
     if sha(ROOT/name)!=digest:raise SystemExit('WoW64 PE sync source changed: '+name)
@@ -556,6 +556,8 @@ for target in (data/'wine/lib/wine/i386-windows/ddraw.dll',prefix/'drive_c/windo
 vk_batch=json.loads((ROOT/'out/winevulkan-batch/manifest.json').read_text())
 if vk_batch['builder_sha256']!=sha(ROOT/'tools/build-winevulkan-batch.py'):raise SystemExit('winevulkan batch differs from its builder')
 if vk_batch.get('cs_patch_sha256')!=sha(ROOT/'tools/wine_vk_cs_experiments.py'):raise SystemExit('winevulkan CS experiments differ from their build')
+if vk_batch.get('run_patch_sha256')!=sha(ROOT/'tools/wine_vk_batch_run.py'):raise SystemExit('winevulkan batch run patch differs from its build')
+if vk_batch.get('stage_patch_sha256')!=[sha(ROOT/'tools/wine_vk_batch_stage.py'),sha(ROOT/'platform/ps4/pw_vk_stage.h')]:raise SystemExit('winevulkan batch stage patch differs from its build')
 if vk_batch.get('hotpath_patch_sha256')!=sha(ROOT/'tools/wine_vk_batch_hotpath.py'):raise SystemExit('winevulkan hotpath patch differs from its build')
 for name in ('tools/wine_vk_descriptor_cache.py','platform/ps4/pw_vk_descriptor_cache.h','platform/ps4/pw_vk_descriptor_cache_pe.inc.c'):
     if vk_batch.get('descriptor_sources',{}).get(name)!=sha(ROOT/name):raise SystemExit('winevulkan descriptor cache differs from its build: '+name)
@@ -1744,6 +1746,8 @@ print(json.dumps({'library_copies_removed':len(library_copies_removed),
 # file a build stops shipping stays. W168's shortcut in the common Desktop showed File Manager
 # twice next to W169's one in the user's Desktop. upload-hardware.py deletes these paths.
 obsolete_files=['wine-prefix/drive_c/users/Public/Desktop/File Manager.lnk',
+    # its Desktop link is "Big Picture app" now (tools/build-steam-hosted.py)
+    'wine-prefix/drive_c/users/orbis/Desktop/Open Steam Client.lnk',
     # Keep the developer benchmark available by path, without a product Start-menu entry.
     'wine-prefix/drive_c/ProgramData/Microsoft/Windows/Start Menu/Graphics Tools/Performance benchmark.lnk',
     # MangoJuice replaces the "MangoHud Config" shortcut, which opened MangoHud.conf in Notepad (W090-W303)
@@ -1959,12 +1963,13 @@ manifest['performance_diagnostics']={'enabled':args.performance_diagnostics,
     'mesa_async_patch_sha256':sha(ROOT/'tools/vk-h0/patch-mesa-async-empty-submit.py')}
 manifest['source_hashes']['native/wine_vk_runtime.c']=sha(ROOT/'native/wine_vk_runtime.c')
 for source in ('native/hw_perf_experiments.h','native/hw_cs_experiments.h','native/hw_cpu_profile.h','platform/ps4/pw_perf_experiments.h',
-               'platform/ps4/pw_perf_experiments.inc.c','tools/vk-h0/patch-mesa-perf-experiments.py'):
+               'platform/ps4/pw_perf_experiments.inc.c','tools/vk-h0/patch-mesa-perf-experiments.py',
+               'tools/vk-h0/patch-mesa-raster-8rb.py','platform/ps4/pw_qpc64.inc.c'):
     manifest['source_hashes'][source]=sha(ROOT/source)
-manifest['performance_experiments']={'schema':1,'default_flags':31,'default_trace':0,
+manifest['performance_experiments']={'schema':1,'default_flags':63,'default_trace':0,
     'compiled_source_rev':experiment_source_rev,'compiled_code_hash':experiment_code_hash,
     'control_file':'/data/orbisdesk/perf-experiments.txt',
-    'flags':['submit_batch','copy_coalesce','stream_updates','upload_onion','wait_spin'],
+    'flags':['submit_batch','copy_coalesce','stream_updates','upload_onion','wait_spin','raster_8rb'],
     'restart_required':True,'hardware_validation':'pending'}
 manifest['performance_experiments']['mesa_proof']=experiment_proof
 manifest['performance_benchmark']={**benchmark_build,'campaign_controller_sha256':sha(ROOT/'native/hw_perf_benchmark.h'),
@@ -1993,11 +1998,12 @@ manifest['overlay_profiles']['renderer_timeout']='all GET/SET requests bounded t
 for source in ('platform/ps4/pw_overlay_registry_guest.inc.c','platform/ps4/pw_dll_presets.h','platform/ps4/pw_dll_preset_table.h',
                'tools/build-explorer-hw.py'):
     manifest['source_hashes'][source]=sha(ROOT/source)
-for source in ('platform/ps4/pw_present_trace.h','platform/ps4/pw_present_trace.inc.c'):
+for source in ('platform/ps4/pw_present_trace.h','platform/ps4/pw_present_trace.inc.c','platform/ps4/pw_quiet_mutex.h'):
     manifest['source_hashes'][source]=sha(ROOT/source)
 manifest['performance_diagnostics']['presentation_stages']='per-thread outside callback, frame metadata lock/work, preparation (including FG), limiter and tail; wall time includes waits; blit is non-additive'
 manifest['source_hashes']['platform/ps4/pw_trace.h']=sha(ROOT/'platform/ps4/pw_trace.h')
 manifest['source_hashes']['tools/wine_vk_batch_hotpath.py']=sha(ROOT/'tools/wine_vk_batch_hotpath.py')
+for source in ('tools/wine_vk_batch_run.py','tools/wine_vk_batch_stage.py','platform/ps4/pw_vk_stage.h'):manifest['source_hashes'][source]=sha(ROOT/source)
 manifest['source_hashes']['tools/build-winevulkan-batch.py']=sha(ROOT/'tools/build-winevulkan-batch.py')
 for source,digest in vk_batch['descriptor_sources'].items():manifest['source_hashes'][source]=digest
 manifest['descriptor_cache']={'mode':'synchronous per-producer cache, masked writes and resource epoch invalidation',
@@ -2227,7 +2233,7 @@ manifest['source_hashes'][str(request_writer_source.relative_to(ROOT))]=sha(requ
 for source in ('platform/ps4/pw_brand.h','tools/project_brand.py','tools/orbis_package.py'):
     manifest['source_hashes'][source]=sha(ROOT/source)
 manifest['steamstub_process32']=startup32
-for source in ('platform/ps4/pw_guest_steamstub.inc.c','platform/ps4/pw_steamstub_profile.h','tools/wine_steamstub_startup.py',
+for source in ('platform/ps4/pw_guest_steamstub.inc.c','platform/ps4/pw_steamstub_profile.h','tools/wine_steamstub_startup.py','tools/wine_wait_address.py',
                'platform/ps4/pw_regworker_start.inc.c','native/pwregworker.c'):
     manifest['source_hashes'][source]=sha(ROOT/source)
 (out/'manifest.json').write_text(json.dumps(manifest,indent=2)+'\n')

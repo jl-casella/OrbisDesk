@@ -7,7 +7,7 @@ This guide covers the initial Rockstar Games integration in OrbisDesk beta-3. Th
 ## Before you start
 
 - Sign in to the Steam account that owns GTA IV in OrbisDesk.
-- Set GTA IV's launch mode to **Valve Steam (Online)**. Rockstar's Steam entitlement check needs Valve's Steam client online beside the game. Other Steam launch modes do not meet this requirement.
+- Set GTA IV's launch mode to **Valve Steam (Online)**. Rockstar's Steam entitlement check needs Valve's Steam client online beside the game. Other Steam launch modes do not meet this requirement. OrbisDesk sets this mode for GTA IV when you have not chosen one yourself; a mode you chose stays until you change it.
 - Link that same Steam account to the Rockstar Games account you plan to use. Rockstar allows one Rockstar Games account to be linked to a Steam account at a time. If the accounts are already linked, keep that link and use the matching accounts in OrbisDesk.
 - If the Steam copy has never been activated with Rockstar, launch it once on a Windows PC from Steam and complete Rockstar's sign-in, email verification and **Play on Steam** step. Rockstar may refuse the title access token until this first activation is complete.
 
@@ -15,7 +15,7 @@ Rockstar's support guide describes the Steam linking flow: [Linking a Steam acco
 
 ## Sign in on OrbisDesk
 
-1. Open **Settings → Accounts → Rockstar Games**.
+1. Open **Accounts → Rockstar Games**.
 2. Choose **Sign in**. OrbisDesk shows a QR code and a sign-in address.
 3. Open the address on a phone or browser, sign in to the linked Rockstar Games account, and complete any email or two-step verification prompts.
 4. Return to OrbisDesk and wait for the account to show as signed in. Use **Refresh** if needed.
@@ -33,11 +33,11 @@ Steam and Rockstar still check the accounts and game entitlement. OrbisDesk does
 ## If it does not start
 
 - If OrbisDesk says to choose Valve Steam (Online), change GTA IV's launch mode and try again.
-- If the account is signed out or expired, sign in or refresh it under **Settings → Accounts → Rockstar Games**.
+- If the account is signed out or expired, sign in or refresh it under **Accounts → Rockstar Games**.
 - If Rockstar reports that the Steam account is linked to a different Rockstar account, use the Rockstar account that is linked to the Steam account that owns GTA IV. OrbisDesk cannot change the link.
 - If Rockstar refuses the title access token, verify the Steam/Rockstar account link and complete the first Windows launch from Steam described above.
 - If setup or launch still fails, keep the OrbisDesk run log and report the exact screen or message. A successful Rockstar sign-in alone does not prove that the game launch or Steam entitlement check succeeded.
 
 ## How this relates to Playden
 
-Playden's [0.12 release notes](https://github.com/leolobato/playden-ps5/releases/tag/v0.12.0) describe Rockstar sign-in from a phone/browser and a helper running beside supported games. Its [helper-program issue #160](https://github.com/leolobato/playden-ps5/issues/160) records the background process work. OrbisDesk adapts that approach for its own Steam Big Picture, account storage and launch flow; its initial implementation is tracked in [OrbisDesk PR #391](https://github.com/jl-casella/OrbisDesk/pull/391).
+Playden's [0.12 release notes](https://github.com/leolobato/playden-ps5/releases/tag/v0.12.0) describe Rockstar sign-in from a phone/browser and a helper running beside supported games. Its [helper-program issue #160](https://github.com/leolobato/playden-ps5/issues/160) records the background process work. OrbisDesk adapts that approach for its own Big Picture, account storage and launch flow; its initial implementation is tracked in [OrbisDesk PR #391](https://github.com/jl-casella/OrbisDesk/pull/391).
