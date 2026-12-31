@@ -56,6 +56,7 @@ El protocolo de GOG, el instalador y la página para el teléfono vienen de Play
 
 - **PLAY** inicia el programa de la tarea de juego principal (o el elegido con EXECUTABLE) a través de Explorer y espera a que el juego termine, como Play con un juego de Steam. Las rutas de la tarea de juego se buscan sin distinguir mayúsculas.
 - Cuando el juego tiene una semilla de registro por aplicar o redistribuibles por ejecutar, Play escribe un plan de inicio y arranca `C:\orbis\steam-open.exe --play <app>`. steam-open aplica la semilla, ejecuta los redistribuibles y luego inicia el juego.
+- **Fallout 3 GOTY** (`kKnownGogLauncherFirst` en `native/steam/steam_known_games.h`): PLAY inicia `FalloutLauncher.exe` hasta que escribió `My Games/Fallout3/FalloutPrefs.ini` con un dispositivo gráfico válido, y después `Fallout3.exe`. Hay que cerrar el launcher y apretar PLAY de nuevo; el Play del propio launcher no puede iniciar el juego, porque los dos necesitan la misma dirección. El juego inicia su launcher por su cuenta cuando ese archivo falta o nombra otro dispositivo, y un launcher iniciado así no tiene sonido ni 3D ("No sound device detected"). Otro programa elegido con EXECUTABLE va primero. Registro: `PWGOG play launcher_first launcher=…`. Los demás juegos de GOG conservan su tarea de juego principal, launchers incluidos.
 - PLAY está desactivado mientras una actualización está a medio colocar. Un juego cuya tarea de juego no nombra un programa pide elegir uno con EXECUTABLE.
 
 ## Valores del registro

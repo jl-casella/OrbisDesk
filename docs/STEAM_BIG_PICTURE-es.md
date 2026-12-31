@@ -148,6 +148,11 @@ del usuario siempre les gana.
   toma solo mientras no tiene ajustes o mapa propios, así que los del usuario siempre quedan
   ([menú de la superposición](OVERLAY_MENU-es.md)). Un juego ya instalado los recibe en su próximo Jugar. Registro:
   `PWSTEAM known_files app=… overlay=… padmap=…` (-1 ninguno en la lista, 0 falló, 1 escrito, 2 ya estaba).
+- **Primero el launcher.** Jugar inicia el launcher del juego hasta que escribió el archivo de configuración con un
+  dispositivo gráfico válido, y después escribe el juego como el ejecutable elegido. Si ese archivo falta o nombra el
+  dispositivo sin 3D de Wine, el launcher corre de nuevo. Si se eligió otro programa, una carpeta u opciones de
+  lanzamiento, la elección queda. Un juego de Steam, Fallout: New Vegas (22380), que además usa Online; el Fallout 3 de
+  GOG está en [STEAM_GOG](STEAM_GOG-es.md). Registro: `PWSTEAM launcher_first app=… prefs=…`.
 
 Los juegos de las listas hoy:
 

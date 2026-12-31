@@ -177,6 +177,14 @@ std::string MergeIni(const std::string& base, const std::string& over);
 // A game listed in steam_known_games.h kKnownSettings: its settings file in the Wine user's Documents, when it is not
 // there (the game's default file, its preset, the listed lines). True when written. Install and Play call it.
 bool WriteKnownSettings(const std::string& root, std::uint32_t app, NoteFn note);
+// steam_known_games.h KnownLauncherFirst: whether the launcher wrote the game's settings file yet. A file that names
+// Wine's device without 3D doesn't count: the game would start its launcher again.
+struct KnownLauncherFirst;
+bool LauncherFirstDone(const KnownLauncherFirst& known);
+// A Steam game listed there: once its launcher wrote the file, its game becomes the chosen executable (as EXECUTABLE
+// would choose it), unless one is chosen already. That choice is taken back when the file is gone or not usable any
+// more. Play calls it before the launch plan is written.
+void ApplyLauncherFirst(const std::string& root, std::uint32_t app, NoteFn note);
 // #630: a game listed in steam_known_games.h kKnownGameFiles: the overlay settings and pad map files beside its EXE
 // that are not there yet (-1 none listed, 2 there already, 1 written, 0 failed in the note). How many were written.
 unsigned WriteKnownGameFiles(const std::string& root, std::uint32_t app, NoteFn note);

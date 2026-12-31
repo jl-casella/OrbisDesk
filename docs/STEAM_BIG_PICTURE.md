@@ -147,6 +147,11 @@ Steam AppID, each entry with the console run that showed it is needed. A choice 
   settings or no map of its own, so the user's always stay ([overlay menu](OVERLAY_MENU.md)). A game already installed gets
   them at its next Play. Log: `PWSTEAM known_files app=… overlay=… padmap=…` (-1 none listed, 0 failed, 1 written, 2 already
   there).
+- **Launcher first.** Play starts the game's launcher until it has written the game's settings file with a usable
+  graphics device, and then writes the game as the chosen executable. If that file goes missing or names Wine's device
+  without 3D, the launcher runs again. A choice of another program, a folder or launch options stays. One Steam game,
+  Fallout: New Vegas (22380), which also uses Online; GOG's Fallout 3 is in [STEAM_GOG](STEAM_GOG.md). Log:
+  `PWSTEAM launcher_first app=… prefs=…`.
 
 The games in the lists today:
 
