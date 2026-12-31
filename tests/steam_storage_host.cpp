@@ -177,6 +177,30 @@ int main(int argc,char**argv){
     pass("SteamStub game shortcut through the launcher, removed as its own");
   }
   {
+    // an Epic or GOG game's shortcuts (steam-open.exe --store <app>): removed as its own whatever its icon path's
+    // length. A 51-character icon path's count reads as "3" after the arguments, which once made Tyrian 2000's
+    // "not_ours". Another game's --store, longer or shorter, stays.
+    setup();
+    const std::string icon51="Z:\\orbisdesk\\gog-games\\1207658901\\DOSBOX\\DOSBox.exe";
+    assert(icon51.size()==51);
+    auto s=WriteStoreShortcuts(762064078,"Tyrian 2000","GOG",icon51);
+    assert(s.prefix&&!s.desktop.empty()&&!s.start.empty());
+    auto removed=RemoveStoreShortcuts(762064078,"Tyrian 2000","GOG");
+    assert(removed.desktop=="removed"&&removed.start=="removed");
+    const auto desktop=home+"/wine-prefix/drive_c/users/orbis/Desktop/Store Game.lnk";
+    put(desktop,ShortcutBytes(kLauncherImage,"Store Game",StoreArguments(123),kLauncherFolder,icon51));
+    assert(RemoveStoreShortcuts(12,"Store Game","GOG").desktop=="not_ours"&&fs::exists(desktop));
+    put(desktop,ShortcutBytes(kLauncherImage,"Store Game",StoreArguments(12),kLauncherFolder,icon51));
+    assert(RemoveStoreShortcuts(123,"Store Game","GOG").desktop=="not_ours"&&fs::exists(desktop));
+    assert(RemoveStoreShortcuts(12,"Store Game","GOG").desktop=="removed"&&!fs::exists(desktop));
+    // the same for a Steam game's launcher link: --play 7 is not --play 71
+    const auto play=home+"/wine-prefix/drive_c/users/orbis/Desktop/Play Game.lnk";
+    put(play,ShortcutBytes(kLauncherImage,"Play Game",LauncherArguments(71),kLauncherFolder));
+    assert(RemoveGameShortcuts(7,"Play Game").desktop=="not_ours"&&fs::exists(play));
+    assert(RemoveGameShortcuts(71,"Play Game").desktop=="removed");
+    pass("store shortcuts removed as their own whatever the icon path; another game's --store or --play stays");
+  }
+  {
     // a game without SteamStub whose launch mode is ColdClient: the launcher's shortcut too; back to Direct, the exe's
     setup();auto root=fixture(73);InstalledRecord r;assert(ReadInstallRecord(root,&r));
     InstallResult result;result.ok=true;result.launches=r.launches;result.checks=r.checks;
