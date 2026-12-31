@@ -353,7 +353,8 @@ static unsigned bits_of(const OrbisPadData *data)
                   (down & (ORBIS_PAD_BUTTON_L1 | ORBIS_PAD_BUTTON_L2) ? STEAM_UI_L1 : 0) |
                   (down & (ORBIS_PAD_BUTTON_R1 | ORBIS_PAD_BUTTON_R2) ? STEAM_UI_R1 : 0) |
                   (down & ORBIS_PAD_BUTTON_SQUARE ? STEAM_UI_SQUARE : 0) |
-                  (down & ORBIS_PAD_BUTTON_OPTIONS ? STEAM_UI_OPTIONS : 0);
+                  (down & ORBIS_PAD_BUTTON_OPTIONS ? STEAM_UI_OPTIONS : 0) |
+                  (down & ORBIS_PAD_BUTTON_TOUCH_PAD ? STEAM_UI_TOUCHPAD : 0);
   if (data->leftStick.y < 40) bits |= STEAM_UI_UP;
   if (data->leftStick.y > 215) bits |= STEAM_UI_DOWN;
   if (data->leftStick.x < 40) bits |= STEAM_UI_LEFT;
@@ -399,7 +400,7 @@ static void frame_published(const char *summary)
     }
     fputc('\n', stdout);
   }
-  printf("---- buttons: x o t s u d < > l r p ----\n");
+  printf("---- buttons: x o t s u d < > l r p c ----\n");
   fflush(stdout);
   pthread_mutex_unlock(&lock);
   const char *dir = getenv("STEAM_UI_SNAPSHOTS");
@@ -427,7 +428,8 @@ static void *run(void *unused)
     const char c = line[0];
     press(c == 'x' ? STEAM_UI_CROSS : c == 'o' ? STEAM_UI_CIRCLE : c == 't' ? STEAM_UI_TRIANGLE : c == 'u' ? STEAM_UI_UP :
           c == 'd' ? STEAM_UI_DOWN : c == 'l' ? STEAM_UI_L1 : c == 'r' ? STEAM_UI_R1 : c == 's' ? STEAM_UI_SQUARE :
-          c == 'p' ? STEAM_UI_OPTIONS : c == '<' || c == 'h' ? STEAM_UI_LEFT : c == '>' || c == 'k' ? STEAM_UI_RIGHT : 0);
+          c == 'p' ? STEAM_UI_OPTIONS : c == '<' || c == 'h' ? STEAM_UI_LEFT : c == '>' || c == 'k' ? STEAM_UI_RIGHT :
+          c == 'c' ? STEAM_UI_TOUCHPAD : 0);
   }
   return NULL;
 }

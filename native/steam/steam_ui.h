@@ -15,11 +15,12 @@
 extern "C" {
 #endif
 
-/* STEAM_UI_L1 is L1 or L2, STEAM_UI_R1 is R1 or R2 (the triggers' digital press). */
+/* STEAM_UI_L1 is L1 or L2, STEAM_UI_R1 is R1 or R2 (the triggers' digital press). STEAM_UI_TOUCHPAD is the
+ * touchpad's click (#629: the Library's search). */
 enum {
   STEAM_UI_CROSS = 1, STEAM_UI_CIRCLE = 2, STEAM_UI_TRIANGLE = 4, STEAM_UI_UP = 8, STEAM_UI_DOWN = 16,
   STEAM_UI_L1 = 32, STEAM_UI_R1 = 64, STEAM_UI_SQUARE = 128, STEAM_UI_OPTIONS = 256, STEAM_UI_LEFT = 512,
-  STEAM_UI_RIGHT = 1024
+  STEAM_UI_RIGHT = 1024, STEAM_UI_TOUCHPAD = 2048
 };
 
 /* A physical keyboard press received while a Big Picture text-entry screen is active. `character` is

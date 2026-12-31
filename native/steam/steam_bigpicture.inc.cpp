@@ -198,6 +198,7 @@ struct Shell {
   int home_shelf = 0, home_index[2] = {0, 0};
   int lib_view = kViewAll, lib_index = 0, sort = 0;
   int store_filter = -1;  // Library's store filter: -1 every store, else a GameStore
+  std::string lib_search;  // Library's search (#629): only games whose name holds it, any case; empty: all
   bool lib_views_focus = false;
   int dl_selected = 0;
   int st_drive = 0, st_game = 0;
@@ -610,6 +611,15 @@ std::vector<int> FilterStores(Shell& shell) {
   return stores;
 }
 const char* FilterName(int store) { return store < 0 ? "ALL" : kStoreRows[store].filter; }
+// the Library's search (#629): the name holds the text, in any case (ASCII); an empty search matches every game
+bool NameMatches(const std::string& name, const std::string& search) {
+  if (search.empty()) return true;
+  const auto lower = [](std::string text) {
+    for (auto& c : text) c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
+    return text;
+  };
+  return lower(name).find(lower(search)) != std::string::npos;
+}
 LibraryViews Views(Shell& shell) {
   LibraryViews views;
   views.names = {"All Games", "Installed"};
@@ -619,6 +629,7 @@ LibraryViews Views(Shell& shell) {
   for (const auto& game : shell.library.games) {
     const auto& info = Info(shell, game);
     const int store = StoreOf(game);
+    if (!NameMatches(game.name, shell.lib_search)) continue;
     stores[store].push_back(&game);
     if (shell.store_filter >= 0 && store != shell.store_filter) continue;
     views.games[kViewAll].push_back(&game);
@@ -1356,6 +1367,27 @@ bool WaitForGame(Shell& shell) {
   }
   steam_ui_unhide();
   return ended;
+}
+
+// The game Play started, after Steam was asked back over it (the overlay's STEAM BIG PICTURE, Start): ended since?
+// A game that crashed then stayed "RUNNING · RESUME GAME" on its page with the desktop in front (#625: Factorio,
+// Gladius, Terraria; play ended ... ended=0). Gone when its programs have closed, by the title's list of open
+// programs as WaitForGame counts them (Explorer's word without a list), and none of its EXEs runs. The page then
+// lets go of it as WaitForGame does when a game ends.
+bool RunningGameGone(Shell& shell, bool exe_running) {
+  if (!shell.running_app || exe_running) return false;
+  const int programs = OpenPrograms();
+  unsigned value = 0;
+  const int state = LaunchReply(shell.running_token, &value);
+  const bool gone = programs < 0 ? state == 2 : programs <= shell.running_baseline;
+  if (!gone) return false;
+  note("PWSTEAM play ended_later app=%u programs=%d baseline=%d reply=%d code=%u", shell.running_app, programs,
+       shell.running_baseline, state, value);
+  shell.running_app = 0;
+  ReleaseSteamHost();
+  if (shell.online_token) OnlineReply(shell.online_token, "ended");
+  shell.online_token = 0;
+  return true;
 }
 
 // What a start through Explorer came to: started, ended, how long it ran, and Explorer's last reply value (the
@@ -3207,7 +3239,9 @@ bp::GameView GameViewFor(Shell& shell, const Game& game, std::vector<Action>* ac
                 ", so they work again once the drive is back.";
     view.note_warn = true;
   } else if (info.installed) {
-    const bool running = (shell.running_app == game.app) || (readable && ExeRunning(record, root));
+    const bool exe_running = readable && ExeRunning(record, root);
+    if (shell.running_app == game.app) RunningGameGone(shell, exe_running);
+    const bool running = (shell.running_app == game.app) || exe_running;
     const bool stub = readable && HasSteamStub(record);
     const auto cold = readable ? ReadColdClient(root) : ColdClientState{};
     // Valve Steam (Online) runs Valve's own client, so SteamStub finds a Steam client there: Play takes the entry as
@@ -3793,8 +3827,10 @@ void DrawTab(Shell& shell) {
       view.index = shell.lib_index;
       view.sort = SortName(shell.sort);
       view.store = FilterName(shell.store_filter);
+      view.search = shell.lib_search;
       const std::string& shown = views.names[static_cast<std::size_t>(shell.lib_view)];
-      const std::string narrowed = shell.store_filter < 0 ? "" : std::string(" FROM ") + FilterName(shell.store_filter);
+      const std::string narrowed = (shell.store_filter < 0 ? "" : std::string(" FROM ") + FilterName(shell.store_filter)) +
+                                   (shell.lib_search.empty() ? "" : " NAMED \"" + Upper(shell.lib_search) + "\"");
       view.empty = shell.lib_view == kViewInstalled ? "NO GAME" + narrowed + " IS INSTALLED YET."
                    : shown == "Favorites"           ? "NO FAVORITES" + narrowed + " YET. SQUARE ON A GAME MAKES IT ONE."
                    : shown == kEpicView             ? "NO EPIC GAMES YET. SIGN IN UNDER ACCOUNTS \xe2\x80\xba EPIC GAMES."
@@ -4101,6 +4137,19 @@ ShellExit TabButton(Shell& shell, unsigned button) {
       const int games_n = static_cast<int>(list.size());
       const bool tile = AddTileShown(shell, views);
       const int n = games_n + (tile ? 1 : 0);  // the add tile is the last cell
+      if (button == STEAM_UI_TOUCHPAD) {
+        // the search (#629), on the on-screen keyboard, from the grid or the views; an empty one shows every game
+        // again. The touchpad, not Up from the top row: Up there is a move people make with the D-pad
+        bp::Cover cover;
+        cover.name = "Library";
+        std::string text = shell.lib_search;
+        if (Keyboard("SEARCH THE LIBRARY", cover, &text, 40, false, "LIBRARY")) {
+          shell.lib_search = text;
+          shell.lib_index = 0;
+          trace_note("PWSTEAM library search=%zu", text.size());
+        }
+        return kStay;
+      }
       if (shell.lib_views_focus) {
         if (button == STEAM_UI_UP && shell.lib_view > 0) --shell.lib_view, shell.lib_index = 0;
         else if (button == STEAM_UI_DOWN && shell.lib_view + 1 < static_cast<int>(views.names.size())) ++shell.lib_view, shell.lib_index = 0;
@@ -4517,7 +4566,7 @@ void BigPictureShell(Context& context, playden::StoredSession& session, Library&
   Welcome(shell);
   ShellExit exit = kStay;
   const unsigned all = STEAM_UI_CROSS | STEAM_UI_CIRCLE | STEAM_UI_TRIANGLE | STEAM_UI_SQUARE | STEAM_UI_UP | STEAM_UI_DOWN |
-                       STEAM_UI_LEFT | STEAM_UI_RIGHT | STEAM_UI_L1 | STEAM_UI_R1 | STEAM_UI_OPTIONS;
+                       STEAM_UI_LEFT | STEAM_UI_RIGHT | STEAM_UI_L1 | STEAM_UI_R1 | STEAM_UI_OPTIONS | STEAM_UI_TOUCHPAD;
   while (exit == kStay) {
     if (CollectDownload(installs, true)) Refresh(shell);
     StartNextQueuedInstall(shell);

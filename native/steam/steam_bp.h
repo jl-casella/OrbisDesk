@@ -127,6 +127,7 @@ struct LibraryView {
   int index = 0;             // the focused game
   std::string sort;
   std::string store;  // the store filter (ALL, STEAM, EPIC, LOCAL); empty: none shown
+  std::string search;  // the search (#629); empty: none
   std::string empty;
   bool add_tile = false;  // "Add a non-Steam game" after the games: index == games.size() focuses it
 };

@@ -3,6 +3,7 @@
 #include "steam_bp.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -353,7 +354,14 @@ void DrawLibrary(Painter& p, const LibraryView& view) {
   if (count) snprintf(range, sizeof(range), "GAMES %d\xe2\x80\x93%d OF %d", first + 1, std::min(first + 12, count), count);
   else snprintf(range, sizeof(range), "NO GAMES");
   p.Text(548, 300, 19, kDim, range);
-  p.TextRight(1776, 302, 17, kDim, (view.store.empty() ? "" : "STORE  " + view.store + "     ") + "SORT  " + view.sort);
+  std::string search;
+  if (!view.search.empty()) {
+    search = "SEARCH  \"";
+    for (const char c : view.search) search += static_cast<char>(toupper(static_cast<unsigned char>(c)));
+    search += "\"     ";
+  }
+  p.TextRight(1776, 302, 17, kDim,
+              search + (view.store.empty() ? "" : "STORE  " + view.store + "     ") + "SORT  " + view.sort);
   const int cells = count + (view.add_tile ? 1 : 0);
   if (!count && !view.add_tile) p.Wrap(548, 360, 1200, 22, 32, kDim, view.empty, 3);
   for (int i = first; i < cells && i < first + 12; ++i) {
@@ -386,12 +394,13 @@ void DrawLibrary(Painter& p, const LibraryView& view) {
     p.HintBar({{kCross, "", "ADD A GAME"}, {kNoButton, kLeftRight, "VIEWS"}, {kNoButton, "L1 / R1", "SECTIONS"},
                {kNoButton, "OPTIONS", "POWER"}});
   else if (view.views_focus)  // 05.84: Triangle asks Steam for the library again
-    p.HintBar({{kCross, "", "SHOW"}, {kSquare, "", "STORE"}, {kTriangle, "", "REFRESH LIBRARY"}, {kNoButton, kLeftRight, "VIEWS"},
+    p.HintBar({{kCross, "", "SHOW"}, {kSquare, "", "STORE"}, {kTriangle, "", "REFRESH LIBRARY"},
+               {kNoButton, "TOUCHPAD", "SEARCH"}, {kNoButton, kLeftRight, "VIEWS"},
                {kNoButton, "L1 / R1", "SECTIONS"}, {kNoButton, "OPTIONS", "POWER"}});
   else
     p.HintBar({{kCross, "", "DETAILS"}, {kSquare, "", "FAVORITE"}, {kTriangle, "", "SORT"},
-               {kNoButton, kLeftRight, "VIEWS"}, {kNoButton, "L1 / R1", "SECTIONS"},
-               {kNoButton, "OPTIONS", "POWER"}});
+               {kNoButton, "TOUCHPAD", "SEARCH"}, {kNoButton, kLeftRight, "VIEWS"},
+               {kNoButton, "L1 / R1", "SECTIONS"}, {kNoButton, "OPTIONS", "POWER"}});
 }
 
 void DrawGame(Painter& p, const GameView& view) {
