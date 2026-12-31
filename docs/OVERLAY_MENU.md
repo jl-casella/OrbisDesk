@@ -284,7 +284,7 @@ CONTROLS → KEY MAPPING gives each button and stick direction a keyboard key or
 **What it edits.** The pad's key profile for that program, `C:\orbis\padmaps\<exe>.ini`, which `native/hw_pad.c` already reads at the program's start (W181, W213). The screen writes `source = key` lines and keeps every other line as it is: comments, `stick = mouse`, `rstick = mouse` and the `rstick_speed` / `rstick_deadzone` values.
 
 - **Saving.** OPTIONS writes the file atomically. If the selected EXE owns the runtime's current input, the pad thread reloads it at its next read (`pw_hw_pad_profile_reload`); other profiles apply on their next start.
-- **A file with no key line left is removed.** The pad then works as with no profile.
+- **A file with no key line left stays.** The pad then works as with no profile, and a map kept with the game (`<stem>.padmap.ini`, below) is not copied again.
 - **A new file** starts with a comment that names the program and this screen.
 
 **Shared launchers (issue 386).** Many games run through one EXE: every GOG DOS game is `DOSBOX\DOSBox.exe`. For such a launcher, the map is kept per install, as `C:\orbis\padmaps\<exe>@<install>.ini`. The shared launchers are `DOSBox.exe`, `dosbox-x.exe` and `scummvm.exe` (built into `native/hw_install_key.h`), and any EXE started from a second game folder: the pad notes the first folder an EXE runs from in `C:\orbis\launchers.txt` (`<exe> <folder hash>`), and a second one adds `<exe> shared`. `C:\windows\` and a user's Temp folder (installers) don't count, and a USB drive's letter (D: to K:, the console's ports) is no part of the folder: the same disk in another port keeps its settings. The install's name:
@@ -299,6 +299,7 @@ CONTROLS → KEY MAPPING gives each button and stick direction a keyboard key or
 - KEY MAPPING opens the install's map, or the launcher's when it has none, and OPTIONS saves the install's own. A saved install map with no key lines stays as a file, so the launcher's map doesn't apply to that install.
 - The title names the install: a GOG game's own name (`goggame-<id>.info`), else the game's folder, e.g. `PROGRAM: DOSBox.exe (Duke Nukem 3D)`.
 - A game's own `<stem>.padmap.ini` is copied to the install's name, except for the first folder an EXE was seen in when `<exe>.ini` exists: that map is its own.
+- A game's own `<stem>.overlay.ini` (#630, [known games](STEAM_BIG_PICTURE.md)) gives the program its first overlay settings, saved in `overlay.ini` at its start while it has none. An install takes them over a copy of the launcher's settings, except the first folder an EXE was seen in when the launcher has settings: those are its own. Log: `PWOVERLAY defaults program=… file=… lines=… used=… saved=…`.
 - The Steam layout files (`C:\orbis\steam-layouts\`) follow the same rule: the install's `.app` and `.vdf`, else the launcher's.
 - Every other program keeps its EXE name.
 - **The overlay's own settings are per install too.** FPS LIMIT, frame generation, cursor, stretch, scaler, CONTROL, the stick and button swaps and RIGHT STICK MOUSE are kept as `<setting>.<exe>@<install>` in `C:\orbis\overlay.ini`. An install without them uses the launcher's (`<setting>.<exe>`). The first one saved for an install copies the launcher's, then changes that one.
@@ -375,7 +376,7 @@ Host tests: `tests/test_layout_link_host.py`, `tests/test_steam_layouts_host.py`
 
 L3+R3 closes everything from either place, and unsaved changes are dropped.
 
-**DEFAULT** loads the profile OrbisDesk ships for the program, from `C:\orbis\padmaps-default\<exe>.ini`. With none it loads no keys at all. It is pending until OPTIONS.
+**DEFAULT** loads the profile OrbisDesk ships for the program, from `C:\orbis\padmaps-default\<exe>.ini`. With none it loads the map kept with the game (`<stem>.padmap.ini` beside its EXE), while the program's folder is known, else no keys at all. It is pending until OPTIONS.
 
 **Updates keep the user's profiles.**
 

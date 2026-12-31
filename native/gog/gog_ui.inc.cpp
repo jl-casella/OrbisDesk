@@ -656,6 +656,28 @@ GogProgram GogLaunchProgram(const std::string& root, const og::InstallRecord& re
   return out;
 }
 
+// The record whose program Play starts. Only for a game listed in steam_known_games.h (Fallout 3) does GOG's launcher
+// give way to the game: the other games keep GOG's primary task (Diablo's launcher starts it, and chooses Hellfire).
+og::InstallRecord GogPlayRecord(const std::string& root, const og::InstallRecord& record) {
+  return orbisdesk::KnownGogLauncherFirst(record.product_id) ? og::WithInfoLaunch(root, record) : record;
+}
+// What Play starts now: GogLaunchProgram's, or the launcher of a listed game until it wrote the game's settings file,
+// also when the game itself was chosen with EXECUTABLE (it would start that launcher, without sound or 3D).
+GogProgram GogPlayProgram(const std::string& root, const og::InstallRecord& record, bool* launcher_first) {
+  *launcher_first = false;
+  GogProgram program = GogLaunchProgram(root, GogPlayRecord(root, record));
+  const auto* known = orbisdesk::KnownGogLauncherFirst(record.product_id);
+  if (!known || (program.chosen && orbisdesk::LowerAscii(program.exe) != orbisdesk::LowerAscii(known->game)) ||
+      orbisdesk::LauncherFirstDone(*known))
+    return program;
+  const std::string launcher = GogOnDisk(root, known->launcher);
+  if (launcher.empty()) return program;
+  *launcher_first = true;
+  program = GogProgram{};
+  program.exe = launcher;
+  return program;
+}
+
 // The GOG game PLAY runs now (0: none)
 std::atomic<std::uint32_t> gog_playing_app{0};
 
@@ -675,7 +697,9 @@ bool GogPlay(Shell& shell, const Game& game) {
     StorageMessage("PLAY\n" + game.name + "\nAN UPDATE IS BEING PUT IN PLACE. FINISH UPDATE ON THE GAME'S PAGE FIRST.");
     return false;
   }
-  const GogProgram program = GogLaunchProgram(root, *record);
+  bool launcher_first = false;
+  const GogProgram program = GogPlayProgram(root, *record, &launcher_first);
+  if (orbisdesk::KnownGogLauncherFirst(record->product_id)) note("PWGOG play launcher_first launcher=%d", launcher_first);
   if (program.exe.empty() || !orbisdesk::PathExists(root + "/" + program.exe)) {
     note("PWGOG play no_program record_exe=%d chosen_missing=%d", !record->launch_exe.empty(), program.chosen_missing);
     StorageMessage("PLAY\n" + game.name +
@@ -1032,7 +1056,8 @@ bp::GameView GogGameView(Shell& shell, const Game& game, bool asking_again, std:
     view.chip = info.drive_name.empty() ? "" : Upper(info.drive_name);
     view.facts.push_back({"SIZE", Size(record && record->install_bytes ? record->install_bytes : info.bytes)});
     view.facts.push_back({"LOCATION", orbisdesk::StorageWindowsPath(root, "")});
-    const GogProgram program = record ? GogLaunchProgram(root, *record) : GogProgram{};
+    bool launcher_first = false;
+    const GogProgram program = record ? GogPlayProgram(root, *record, &launcher_first) : GogProgram{};
     if (record) {
       view.facts.push_back({"STARTS", program.exe.empty() ? std::string("GOG names no program")
                                                           : program.exe + (program.chosen ? "  \xc2\xb7  CHOSEN" : "")});
@@ -1076,6 +1101,9 @@ bp::GameView GogGameView(Shell& shell, const Game& game, bool asking_again, std:
       } else if (program.exe.empty()) {
         view.note = "GOG names no program to start for this game. EXECUTABLE chooses one in the game's folder.";
         view.note_warn = true;
+      } else if (launcher_first) {
+        view.note = "Play starts " + Basename(program.exe) + " this time, to detect the hardware. Close it when it is "
+                    "done, not with its own Play, and press Play here again to start the game.";
       } else {
         view.note = "Play starts " + Basename(program.exe) + (program.chosen ? " (chosen with EXECUTABLE)" : "") +
                     ". The game takes the screen; this page comes back when it closes.";
@@ -1153,7 +1181,8 @@ void GogExecutableScreen(Shell& shell, const Game& game, const std::string& root
   auto windows = [&](const std::string& relative) {
     return relative.empty() || relative == "." ? orbisdesk::StorageWindowsPath(root, "") : orbisdesk::StorageWindowsPath(root, relative);
   };
-  const std::string task = GogRelative(record.launch_exe);
+  const auto play_record = GogPlayRecord(root, record);
+  const std::string task = GogRelative(play_record.launch_exe);
   const std::string gogs = task.empty() ? "GOG'S" : "GOG'S: " + Basename(task);
   trace_note("PWGOG launch_exe open chosen=%d", had);
   int selected = 0;
@@ -1209,7 +1238,7 @@ void GogExecutableScreen(Shell& shell, const Game& game, const std::string& root
       edited.folder.clear();
       // GOG's own program brings its arguments
       edited.arguments = orbisdesk::LowerAscii(relative) == orbisdesk::LowerAscii(GogOnDisk(root, task))
-                             ? record.launch_arguments
+                             ? play_record.launch_arguments
                              : std::string();
     } else if (button == STEAM_UI_CROSS && selected == 1) {
       if (!edited.set) {
