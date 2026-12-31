@@ -52,6 +52,8 @@ void pw_hw_cursor_moved(void){}
 int pw_hw_overlay_exit_title(int ask){return 0;}
 unsigned int pw_wine_vk_presents(void){return 0;}
 void pw_hw_pad_profile_reload(const char *exe){reloads++;}
+static int steam_opens;
+const char *pw_hw_steam_open(void){steam_opens++;return "opened";}
 static void reply_get(void){char b[128],c[128],second[8];pw_hw_overlay_render_poll(b,sizeof(b));assert(!strncmp(b,"get ",4));pw_hw_overlay_render_poll(second,sizeof(second));assert(!strcmp(second,"-"));snprintf(c,sizeof(c),"get 0 0 %s",b+4);pw_hw_overlay_render_result(c);}
 static void expect_file(const char *name,const char *needle){char b[32768];FILE *f=fopen(name,"r");assert(f);size_t n=fread(b,1,sizeof(b)-1,f);fclose(f);b[n]=0;assert(strstr(b,needle));}
 static void expect_live(void){assert(fps_limit==30 && !framegen_on && !stretch_on && cursor_mode==CURSOR_GAME && pad_type==TYPE_GENERIC);}
@@ -143,6 +145,14 @@ static void tests(void){
  assert(profile_store(IT_MOUSE,0));assert(pw_hw_overlay_input_options()==PW_PAD_SWAP_STICKS);
  assert(pw_hw_overlay_mouse_speed()==150);
  fail_rename=1;fps_choice=0;fps_choose();assert(fps_limit==60);fail_rename=0;
+ /* STEAM BIG PICTURE opens Steam over the game: not EXIT's answer, which closed the game it was opened over. */
+ for(int sec=0;sec<SECTIONS;sec++)for(int i=0;i<section_count(sec);i++){
+  int it=section_items[sec][i];if(it!=IT_STEAM && it!=IT_EXIT)continue;
+  int opens=steam_opens;view=VIEW_PANEL;focus=FOCUS_ITEMS;section=sec;item=i;
+  int exit=panel_input(ORBIS_PAD_BUTTON_CROSS,0);
+  assert(it==IT_STEAM?!exit && steam_opens==opens+1:exit && steam_opens==opens);
+ }
+ assert(steam_opens==1);
  /* Header/list navigation and internal filtering; list order remains fixed on guest exit. */
  cursor_slot("wfm.exe",1);cursor_slot("explorer.exe",1);focus=FOCUS_ITEMS;section=SEC_PERF;item=0;
  panel_input(0,NAV_UP);assert(focus==FOCUS_PROFILE);
