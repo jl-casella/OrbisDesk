@@ -1069,6 +1069,48 @@ std::string MergeIni(const std::string& base, const std::string& over) {
   return text;
 }
 
+bool LauncherFirstDone(const KnownLauncherFirst& known) {
+  std::string prefs;
+  if (!ReadSmall(std::string(kInstallPrefix) + "/drive_c/users/orbis/Documents/" + known.prefs, &prefs)) return false;
+  // the file a launcher without 3D wrote (one the game started itself, in the separate process): its device never
+  // matches the game's, which would start that launcher again on every start
+  std::size_t at = 0;
+  while (at < prefs.size()) {
+    auto end = prefs.find('\n', at);
+    if (end == std::string::npos) end = prefs.size();
+    const std::string line = Lower(prefs.substr(at, end - at));
+    at = end + 1;
+    if (line.rfind("sd3ddevice", 0) == 0 && line.find("directdraw emulation") != std::string::npos) return false;
+  }
+  return true;
+}
+
+void ApplyLauncherFirst(const std::string& root, std::uint32_t app, NoteFn note) {
+  const KnownLauncherFirst* known = KnownSteamLauncherFirst(app);
+  if (!known) return;
+  const auto current = ReadLaunchOverride(root);
+  const bool done = LauncherFirstDone(*known);
+  if (current.set) {
+    // the game alone, as this function writes it: back to Steam's entry, the launcher, while its file is not usable. Any
+    // other choice (another program, a folder, launch options) stays.
+    if (done || Lower(current.program) != Lower(known->game) || !current.folder.empty() || !current.arguments.empty() ||
+        GameFile(root, known->launcher).empty())
+      return;
+    const bool cleared = WriteLaunchOverride(root, LaunchOverride{});
+    note("PWSTEAM launcher_first app=%u prefs=0 cleared=%d", app, cleared);
+    return;
+  }
+  const std::string path = done ? GameFile(root, known->game) : std::string();
+  bool written = false;
+  if (path.size() > root.size() + 1 && path.compare(0, root.size() + 1, root + "/") == 0) {
+    LaunchOverride chosen;
+    chosen.set = true;
+    chosen.program = path.substr(root.size() + 1);
+    written = WriteLaunchOverride(root, chosen);
+  }
+  note("PWSTEAM launcher_first app=%u prefs=%d game=%d written=%d", app, done, !path.empty(), written);
+}
+
 bool WriteKnownSettings(const std::string& root, std::uint32_t app, NoteFn note) {
   const KnownSettings* known = KnownSettingsFor(app);
   if (!known) return false;
@@ -1082,6 +1124,34 @@ bool WriteKnownSettings(const std::string& root, std::uint32_t app, NoteFn note)
   const bool written = read_base && read_preset && MakeParents(target) &&
                        WriteSmall(target, MergeIni(MergeIni(base, preset), known->lines));
   note("PWSTEAM known_settings app=%u base=%d preset=%d written=%d", app, read_base, read_preset, written);
+  return written;
+}
+
+unsigned WriteKnownGameFiles(const std::string& root, std::uint32_t app, NoteFn note) {
+  unsigned written = 0;
+  for (const auto& known : kKnownGameFiles) {
+    if (known.app != app) continue;
+    const std::string program = GameFile(root, known.program);
+    if (program.empty()) {
+      note("PWSTEAM known_files app=%u program=missing", app);
+      continue;
+    }
+    // named as the overlay and the pad find them: the EXE's name up to its last dot (native/hw_winpath.h)
+    const auto slash = program.rfind('/');
+    std::string stem = program.substr(slash + 1);
+    if (const auto dot = stem.rfind('.'); dot != std::string::npos && dot) stem.resize(dot);
+    const std::string base = program.substr(0, slash + 1) + stem;
+    const auto write = [&](const char* text, const char* suffix) -> int {
+      if (!text) return -1;
+      const std::string path = base + suffix;
+      if (PathExists(path)) return 2;
+      const bool ok = WriteSmall(path, text);
+      written += ok;
+      return ok;
+    };
+    const int overlay = write(known.overlay, ".overlay.ini"), padmap = write(known.padmap, ".padmap.ini");
+    note("PWSTEAM known_files app=%u overlay=%d padmap=%d", app, overlay, padmap);
+  }
   return written;
 }
 
@@ -1118,6 +1188,7 @@ void NewInstallDefaults(const std::string& root, std::uint32_t app, const std::m
   // the settings file OrbisDesk knows works (its launcher's preset), then installscript.vdf's Copy Folders
   const std::string documents = std::string(kInstallPrefix) + "/drive_c/users/orbis/Documents";
   WriteKnownSettings(root, app, note);
+  WriteKnownGameFiles(root, app, note);  // #630
   if (!script.empty() || (files.count("installscript.vdf") &&
                           ReadSmall(root + "/" + files.at("installscript.vdf").file->path, &script))) {
     unsigned folders = 0, copied = 0, kept = 0, failed = 0;
@@ -1125,11 +1196,13 @@ void NewInstallDefaults(const std::string& root, std::uint32_t app, const std::m
     if (folders) note("PWSTEAM install installscript copy_folders=%u copied=%u kept=%u failed=%u", folders, copied, kept, failed);
   }
   // the program Play starts, when OrbisDesk knows a better one than Steam's entry
-  if (const char* program = KnownExecutableProgram(app); program && !ReadLaunchOverride(root).set) {
+  if (const KnownExecutable* known = KnownExecutableFor(app); known && !ReadLaunchOverride(root).set) {
+    const char* program = known->program;
     const bool present = files.count(Lower(program)) != 0;
     LaunchOverride chosen;
     chosen.set = true;
     chosen.program = present ? files.at(Lower(program)).file->path : program;
+    if (known->folder) chosen.folder = known->folder;
     const bool written = present && WriteLaunchOverride(root, chosen);
     note("PWSTEAM install known_executable app=%u present=%d written=%d", app, present, written);
   }
