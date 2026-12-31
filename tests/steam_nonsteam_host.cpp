@@ -167,6 +167,41 @@ int main(int argc, char** argv) {
   CHECK(UnixToWindows(roots.usb[1] + "/Games/NFS Most Wanted/speed.exe") == "E:\\Games\\NFS Most Wanted\\speed.exe");
   CHECK(UnixToWindows(c + "/Games") == "C:\\Games" && UnixToWindows(roots.z + "/orbisdesk") == "Z:\\orbisdesk");
   CHECK(WindowsFolder("C:\\Games\\X\\x.exe") == "C:\\Games\\X" && WindowsFolder("C:\\x.exe") == "C:\\");
+  {  // Storage: the folder a local game counts
+    bool shared = true;
+    CHECK(StorageFolder("Z:\\orbisdesk\\import\\SHINY\\MDK\\MDKD3D.EXE", "Z:\\orbisdesk\\import\\SHINY\\MDK", {}, &shared) ==
+          "Z:\\orbisdesk\\import\\SHINY\\MDK" && !shared);
+    // a collection: one folder, shared
+    CHECK(StorageFolder("Z:\\orbisdesk\\import\\DMC\\dmc1.exe", "", {"Z:\\orbisdesk\\import\\DMC\\dmc3.exe"}, &shared) ==
+          "Z:\\orbisdesk\\import\\DMC" && shared);
+    // the start folder when it holds the program, else the program's
+    CHECK(StorageFolder("E:\\Games\\HK\\bin\\hk.exe", "E:\\Games\\HK\\", {}) == "E:\\Games\\HK");
+    CHECK(StorageFolder("E:\\Games\\HK\\hk.exe", "E:\\Other", {}) == "E:\\Games\\HK");
+    CHECK(StorageFolder("D:\\GTAIV\\GTAIV.exe", "", {}) == "D:\\GTAIV");
+    // out of a programs-only folder to the game's
+    CHECK(StorageFolder("Z:\\orbisdesk\\import\\Far Cry\\Bin32\\FarCry.exe", "Z:\\orbisdesk\\import\\Far Cry\\Bin32", {}) ==
+          "Z:\\orbisdesk\\import\\Far Cry");
+    CHECK(StorageFolder("E:\\Games\\X\\Binaries\\Win64\\x.exe", "", {}) == "E:\\Games\\X");
+    // ...but not into a folder holding another game, a container or the import folder
+    CHECK(StorageFolder("E:\\Pack\\bin\\one.exe", "", {"E:\\Pack\\Two\\two.exe"}) == "E:\\Pack\\bin");
+    CHECK(StorageFolder("D:\\bin\\x.exe", "", {}) == "D:\\bin");
+    CHECK(StorageFolder("Z:\\orbisdesk\\import\\bin\\x.exe", "", {}) == "Z:\\orbisdesk\\import\\bin");
+    // a collection in a programs-only folder: still one folder, shared
+    CHECK(StorageFolder("E:\\Col\\bin\\a.exe", "", {"E:\\Col\\bin\\b.exe"}, &shared) == "E:\\Col" && shared);
+    // a folder holding another game's: not counted
+    CHECK(StorageFolder("E:\\Pack\\launcher.exe", "", {"E:\\Pack\\Two\\two.exe"}).empty());
+    // a game's own folder straight under C: counts
+    CHECK(StorageFolder("C:\\GTA\\gta.exe", "", {}) == "C:\\GTA");
+    // never counted: roots, folders straight under Z:, Program Files itself, Windows, OrbisDesk's own, a store's
+    CHECK(StorageFolder("E:\\game.exe", "", {}).empty());
+    CHECK(StorageFolder("Z:\\orbisdesk\\import\\x.exe", "", {}).empty());
+    CHECK(StorageFolder("Z:\\Games\\x.exe", "", {}).empty());
+    CHECK(StorageFolder("C:\\Program Files\\x.exe", "", {}).empty());
+    CHECK(StorageFolder("C:\\windows\\system32\\notepad.exe", "", {}).empty());
+    CHECK(StorageFolder("Z:\\orbisdesk\\steam-games\\220\\hl2.exe", "", {}).empty());
+    CHECK(StorageFolder("F:\\Steam Games\\220\\hl2.exe", "", {}).empty());
+    CHECK(StorageFolder("relative\\x.exe", "", {}).empty());
+  }
   CHECK(WindowsBasename("C:\\Games\\X\\x.exe") == "x.exe");
 
   // a shortcut on the desktop: its own name, target, folder and arguments

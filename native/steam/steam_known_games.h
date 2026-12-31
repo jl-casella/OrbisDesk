@@ -21,6 +21,10 @@ inline constexpr KnownLaunchMode kKnownLaunchModes[] = {
     // The Elder Scrolls V: Skyrim Special Edition. SkyrimSE.exe has SteamStub and asks Steam for Valve's signed
     // ownership ticket: ColdClient's steamclient was refused (exit 51, W303 run-0228/run-0244); Online ran (run-0248).
     {489830, "online"},
+    // Grand Theft Auto IV: Complete Edition. Rockstar's entitlement check needs Valve's client beside the game, and
+    // only Online starts the Rockstar helper (docs/ROCKSTAR_GAMES.md); under the emulator the game ran Rockstar's
+    // launcher installer instead (a user's 04.79 report).
+    {12210, "online"},
 };
 
 // The program Play starts when nobody chose one with EXECUTABLE, in place of Steam's first entry: written as the
