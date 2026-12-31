@@ -34,11 +34,6 @@ ROOT=pathlib.Path(__file__).resolve().parents[1];SDK=ROOT/'.deps/sdk/OpenOrbis/P
 # Keep the checkout and $HOME out of __FILE__ strings and debug info.
 PREFIX_MAP=['-ffile-prefix-map=%s=.'%ROOT,'-ffile-prefix-map=%s=vk-h0'%(pathlib.Path.home()/'vk-h0')]
 PLAYDEN=ROOT/'upstream/playden-ps5';REVISION='36ef88179bab5dbbb1bcc4119c7a85baba291e32'
-# Playden PS4's Valve-client host and installer: the commit is dependencies.lock.json's, the one restore-dependencies.py
-# checks out (one place to update it)
-PLAYDEN_PS4_LOCK='playden-ps4-steam-host'
-PLAYDEN_PS4_SPEC=json.loads((ROOT/'dependencies.lock.json').read_text())['repositories'][PLAYDEN_PS4_LOCK]
-PLAYDEN_PS4=ROOT/PLAYDEN_PS4_SPEC['path'];PLAYDEN_PS4_REVISION=PLAYDEN_PS4_SPEC['commit']
 VK=pathlib.Path.home()/'vk-h0'
 STB=(ROOT/'.deps/steam/downloads/stb/stb_image.h','594c2fe35d49488b4382dbfaec8f98366defca819d916ac95becf3e75f4200b3')
 # Big Picture's text (native/steam/steam_draw.c): the OpenOrbis SDK's stb_truetype, compiled static there
@@ -81,10 +76,6 @@ sha=lambda p:hashlib.sha256(p.read_bytes()).hexdigest()
 playden_revision=((PLAYDEN/'REVISION').read_text().strip() if (PLAYDEN/'REVISION').is_file() else
                   subprocess.run(['git','-C',str(PLAYDEN),'rev-parse','HEAD'],capture_output=True,text=True).stdout.strip())
 if playden_revision!=REVISION:raise SystemExit('upstream/playden-ps5 is not at '+REVISION)
-playden_ps4_revision=subprocess.run(['git','-C',str(PLAYDEN_PS4),'rev-parse','HEAD'],capture_output=True,text=True).stdout.strip()
-if playden_ps4_revision!=PLAYDEN_PS4_REVISION:
-    raise SystemExit('%s is not at %s (found %s): run python3 tools/restore-dependencies.py --fetch --only %s'
-                     %(PLAYDEN_PS4,PLAYDEN_PS4_REVISION,playden_ps4_revision or 'no checkout',PLAYDEN_PS4_LOCK))
 for path,expected in (STB,STBTT,STBIW,CACERT,*((QRDIR/n,h) for n,h in QRCODEGEN.items()),*((GBEDIR/n,h) for n,h in GBE.items())):
     if not path.is_file() or sha(path)!=expected:raise SystemExit('missing or changed: %s'%path)
 deps=ROOT/'build/steam-deps-ps4/prefix';curl_src=ROOT/'build/steam-deps-ps4/src/curl-8.22.0'
@@ -157,7 +148,7 @@ target=['--target=x86_64-pc-freebsd12-elf','-D__ORBIS__','-fPIC','-funwind-table
 # when the libc++ the hardware ELF links was built
 include=['-D_GNU_SOURCE','-D__PS4__','-D__OPENORBIS__','-D__BSD_VISIBLE','-D_BSD_SOURCE','-isysroot',SDK,
          '-isystem',VK/'sysroot/libc-overlay-wine',
-         '-isystem',SDK/'include','-I',src,'-I',PLAYDEN_PS4/'src','-I',PLAYDEN_PS4/'third_party/miniz',
+         '-isystem',SDK/'include','-I',src,'-I',PLAYDEN/'src','-I',PLAYDEN/'third_party/miniz',
          '-I',deps/'include','-I',work/'third_party','-I',work/'third_party/lzma-sdk','-I',QRDIR,
          '-I',ROOT/'native/steam','-I',ROOT/'native/epic','-I',ROOT/'native/gog']
 cc=['clang',*target,*include]
@@ -186,7 +177,7 @@ STAT_FIX=('-include',ROOT/'native/steam/orbis/orbis_stat_fix.h')
 # Publisher accounts use Playden's file-backed Storage API. Compile the pinned Steam host's real
 # implementation, rather than the standalone title's no-storage stub.
 compile(cxx,src/'platform/storage.cpp',strict=True,extra=STAT_FIX)
-compile(cxx,PLAYDEN_PS4/'src/platform/effective_uid.cpp',strict=True)
+compile(cxx,PLAYDEN/'src/platform/effective_uid.cpp',strict=True)
 # Publisher pack verification, safe staging, Social Club's installer reader and phone relay.
 for name in ('publisher_account','publisher_manifest','publisher_pack','publisher_pack_install',
              'publisher_runtime','publisher_stage','tzst_archive','phone_relay'):
@@ -206,19 +197,19 @@ compile(cc,ROOT/'native/steam/steam_draw.c',strict=True)
 for name in ('steam_session','steam_install','steam_storage','steam_shortcut','steam_emu','steam_bp','steam_covers','steam_nonsteam','steam_client'):
     compile(cxx,ROOT/'native/steam'/(name+'.cpp'),strict=True,
             extra=STAT_FIX+(('-Wframe-larger-than=32768',) if name=='steam_storage' else ()))
-for source in (PLAYDEN_PS4/'src/runtime/artifact_hash.cpp',PLAYDEN_PS4/'src/update/zip_extract.cpp',
-               PLAYDEN_PS4/'src/runtime/steam_client_install.cpp'):
+for source in (PLAYDEN/'src/runtime/artifact_hash.cpp',PLAYDEN/'src/update/zip_extract.cpp',
+               PLAYDEN/'src/runtime/steam_client_install.cpp'):
     # their stat, lstat and fstat read the PS4 kernel's struct stat (native/steam/orbis/orbis_stat_fix.h)
     compile(cxx,source,strict=True,extra=('-include',ROOT/'native/steam/orbis/orbis_stat_fix.h'))
-ps4_source=work/'playden-ps4-source'
+ps4_source=work/'playden-support-source'
 for relative in ('src/platform/managed_directory.cpp','src/update/file_ops.cpp'):
     staged=ps4_source/relative;staged.parent.mkdir(parents=True,exist_ok=True)
-    shutil.copyfile(PLAYDEN_PS4/relative,staged)
-for patch in sorted((ROOT/'native/steam/patches-playden-ps4-source').glob('*.patch')):
+    shutil.copyfile(PLAYDEN/relative,staged)
+for patch in sorted((ROOT/'native/steam/patches-playden-support').glob('*.patch')):
     run(['patch','--fuzz=0','-p1','-i',patch],cwd=ps4_source)
 for relative in ('src/platform/managed_directory.cpp','src/update/file_ops.cpp'):
     compile(cxx,ps4_source/relative,strict=True,extra=('-include',ROOT/'native/steam/orbis/orbis_stat_fix.h'))
-compile(cc,PLAYDEN_PS4/'third_party/miniz/miniz.c',strict=True)
+compile(cc,PLAYDEN/'third_party/miniz/miniz.c',strict=True)
 compile(cxx,ROOT/'native/steam/steam_valve_client.cpp',strict=True,
         extra=('-include',ROOT/'native/steam/orbis/orbis_stat_fix.h'))
 compile(cxx,ROOT/'native/steam/steam_valve_host.cpp',strict=True,extra=STAT_FIX)
@@ -356,12 +347,12 @@ shutil.copyfile(unpack/'gbe_fork-release-2026_09_27/LICENSE',steam/'gbe-LICENSE-
 # Windows helper: it loads Valve's unmodified steamclient DLLs and holds the authenticated session
 # beside a game. Valve's proprietary client files still arrive from Valve's CDN at runtime; only
 # this GPL-licensed host executable is included in the product.
-steam_host_src=PLAYDEN_PS4/'tools/steam-host'
+steam_host_src=PLAYDEN/'tools/steam-host'
 # The OrbisDesk adaptation (handoff paths under Z:\orbisdesk\steam, the stop handshake) is
-# native/steam/patches-playden-ps4, applied without fuzz like Playden PS5's patches.
+# native/steam/patches-playden-host, applied without fuzz like the source adaptations above.
 host_tree=work/'playden-ps4';host_work=host_tree/'tools/steam-host'
 shutil.copytree(steam_host_src,host_work)
-for patch in sorted((ROOT/'native/steam/patches-playden-ps4').glob('*.patch')):run(['patch','--fuzz=0','-p1','-i',patch],cwd=host_tree)
+for patch in sorted((ROOT/'native/steam/patches-playden-host').glob('*.patch')):run(['patch','--fuzz=0','-p1','-i',patch],cwd=host_tree)
 host_text=(host_work/'win/host.c').read_text()
 if 'C:\\\\playden\\\\' in host_text:
     raise SystemExit('Steam host still contains a Playden handoff path')
@@ -381,7 +372,7 @@ run(['lld-link-19','/nodefaultlib','/entry:Entry','/subsystem:windows','/brepro'
      '/out:'+str(host_exe),*host_objects,host_libs/'kernel32.lib',host_libs/'advapi32.lib'])
 (steam/'steam-host-SOURCE.txt').write_text(
     'Playden steam-host adapted for OrbisDesk, GPL-3.0-or-later.\n'
-    'Source: upstream Playden tools/steam-host at '+PLAYDEN_PS4_REVISION+'; OrbisDesk handoff files are under Z:\\orbisdesk\\steam.\n'
+    'Source: upstream Playden PS5 tools/steam-host at '+REVISION+'; OrbisDesk handoff files are under Z:\\orbisdesk\\steam.\n'
     'This helper loads Valve client DLLs downloaded from Valve at runtime. It does not include Valve binaries.\n')
 # The helper's icon. Wine's explorer (programs/explorer/desktop.c, add_launcher) leaves out a Desktop
 # link whose IconLocation and target have no icon, so the helper carries one: the Start menu glyph's blue
@@ -460,10 +451,10 @@ sources=[*sorted(str(p.relative_to(ROOT)) for p in (ROOT/'native/epic').rglob('*
 manifest={'build':BUILD,'object':str(out.relative_to(ROOT)),'object_sha256':sha(out),'exports':EXPORTS,
     'checked_against':str(wine.relative_to(ROOT)),'new_imports':new,'playden_revision':REVISION,
     'playden_publisher_revision':'d5acf7fa5f7746fcc0612892a172838c2bd65aee',
-    'playden_ps4_steam_host_revision':PLAYDEN_PS4_REVISION,
+    'playden_steam_host_revision':REVISION,
     'patches':{p.name:sha(p) for p in sorted((ROOT/'native/steam/patches').glob('*.patch'))},
-    'playden_ps4_patches':{p.name:sha(p) for p in sorted((ROOT/'native/steam/patches-playden-ps4').glob('*.patch'))},
-    'playden_ps4_source_patches':{p.name:sha(p) for p in sorted((ROOT/'native/steam/patches-playden-ps4-source').glob('*.patch'))},
+    'playden_host_patches':{p.name:sha(p) for p in sorted((ROOT/'native/steam/patches-playden-host').glob('*.patch'))},
+    'playden_support_patches':{p.name:sha(p) for p in sorted((ROOT/'native/steam/patches-playden-support').glob('*.patch'))},
     'gbe_fork':{'tag':GBE_TAG,**GBE},'steamstub_addon':addon_manifest,
     'qrcodegen':QRCODEGEN,'stb_truetype_sha256':STBTT[1],'stb_image_write_sha256':STBIW[1],'sources_sha256':{s:sha(ROOT/s) for s in sources},
     'prefix_files':{str(p.relative_to(work/'prefix')):sha(p) for p in sorted((work/'prefix').rglob('*')) if p.is_file()},

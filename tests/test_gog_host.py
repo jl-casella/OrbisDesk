@@ -31,8 +31,8 @@ with tempfile.TemporaryDirectory(prefix='orbisdesk-gog-',dir=sys.argv[1] if len(
              *[str(playden/'gog'/(n+'.cpp')) for n in protocol],
              str(playden/'installs/install_record.cpp'),str(playden/'stores/gog_update.cpp'),
              str(playden/'steam/backend/json.cpp'),str(playden/'steam/backend/http_client.cpp')]
-    miniz=r/'upstream/playden-ps4/third_party/miniz'
-    if not (miniz/'miniz.h').is_file():raise SystemExit('upstream/playden-ps4 (third_party/miniz) is missing: tools/restore-dependencies.py')
+    miniz=r/'upstream/playden-ps5/third_party/miniz'
+    if not (miniz/'miniz.h').is_file():raise SystemExit('upstream/playden-ps5 (third_party/miniz) is missing: tools/restore-dependencies.py')
     sanitize=['-g','-O1','-fsanitize=address,undefined','-fno-sanitize=vptr','-fno-omit-frame-pointer']
     subprocess.run(['clang',*sanitize,'-w','-c',str(miniz/'miniz.c'),'-o',str(work/'miniz.o')],check=True)
     vendored=[s for s in sources if s.startswith('/')]

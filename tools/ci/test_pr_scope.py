@@ -30,7 +30,7 @@ class PrScopeTests(unittest.TestCase):
 
     def test_steam_inputs(self):
         steam = lambda *paths: pr_scope.needs_steam(list(paths))[0]
-        for path in ('native/steam/steam_bigpicture.inc.cpp', 'native/steam/patches-playden-ps4/0001-x.patch',
+        for path in ('native/steam/steam_bigpicture.inc.cpp', 'native/steam/patches-playden-host/0001-x.patch',
                      'tests/test_steam_valve_host_host.py', 'tests/steam_keyboard_route_host.c',
                      'tests/steam_keyboard_host.c', 'native/hw_pad.c', 'tools/build-steam-hosted.py', 'dependencies.lock.json',
                      'tests/test_rockstar_review_fixes_host.py', 'tools/build-wow64-world-ps4.py'):

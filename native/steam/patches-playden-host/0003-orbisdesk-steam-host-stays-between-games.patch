@@ -112,7 +112,9 @@
          CALL0(g_user, kUserLogOff);
          Pump();
          Stopped();
-@@ -1040,12 +1108,17 @@
+--- a/tools/steam-host/win/host.c
++++ b/tools/steam-host/win/host.c
+@@ -1542,6 +1542,10 @@
        }
        const uint64_t now = GetTickCount64();
        Pump();
@@ -123,9 +125,10 @@
        if (g_join_due && now >= g_join_due) {
          g_join_due = 0;
          JoinLobby(g_launch.connect_lobby, 0, "Playden's Join");
-       }
-       if (now >= next_answer) {
+@@ -1551,6 +1555,7 @@
+         uint64_t inviter = 0, lobby = 0;
          CheckAnswer(now);
+         if (ShcLobbyCheckExpired(&g_lobby_check, now, &inviter, &lobby)) LobbyChecked(0, inviter, lobby);
 +        TakeNextGame();
          next_answer = now + 500;
        }

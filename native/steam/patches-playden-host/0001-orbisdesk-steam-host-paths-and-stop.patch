@@ -1,6 +1,6 @@
 --- a/tools/steam-host/win/host.c
 +++ b/tools/steam-host/win/host.c
-@@ -161,7 +161,7 @@
+@@ -172,7 +172,7 @@
  /* A step the title shows while it waits, when the notify file is there (debugging, Logging = Verbose). */
  static void Step(const char* text) {
    DWORD written = 0;
@@ -9,7 +9,7 @@
                              OPEN_EXISTING, 0, 0);
    if (file == INVALID_HANDLE) return;
    WriteFile(file, text, (DWORD)Length(text), &written, 0);
-@@ -176,7 +176,7 @@
+@@ -187,7 +187,7 @@
    HANDLE file;
    if (written) return;
    written = 1;
@@ -18,7 +18,7 @@
    if (file == INVALID_HANDLE) {
      LogValue("ready: cannot write the file, error=", GetLastError());
      return;
-@@ -184,7 +184,7 @@
+@@ -195,7 +195,7 @@
    WriteFile(file, status, (DWORD)Length(status), &count, 0);
    WriteFile(file, "\n", 1, &count, 0);
    CloseHandle(file);
@@ -27,16 +27,22 @@
    {
      Line line = {{0}, 0};
      Put(&line, "ready: ");
-@@ -207,7 +207,7 @@
- 
- /* ---- The session file -------------------------------------------------------------------------- */
+@@ -229,10 +229,10 @@
+   return ShcFileTimeToUnix(ticks);
+ }
  
 -#define kHandoffPath L"C:\\playden\\online-session.txt"
+-#define kNextPath L"C:\\playden\\online-session.next.txt"
+-#define kAlivePath L"C:\\playden\\online-session.next.alive"
+-#define kAliveTemporaryPath L"C:\\playden\\online-session.next.alive.tmp"
 +#define kHandoffPath L"Z:\\orbisdesk\\steam\\online-session.txt"
++#define kNextPath L"Z:\\orbisdesk\\steam\\online-session.next.txt"
++#define kAlivePath L"Z:\\orbisdesk\\steam\\online-session.next.alive"
++#define kAliveTemporaryPath L"Z:\\orbisdesk\\steam\\online-session.next.alive.tmp"
  
  static ShcSession g_session;
- 
-@@ -247,12 +247,12 @@
+ static int g_passing_on;     /* this host holds the session for the program its launcher starts */
+@@ -366,12 +366,12 @@
  static void TakeLaunchRequest(void) {
    static char text[4096];
    DWORD read = 0;
@@ -51,7 +57,7 @@
    const int taken = ShcParseLaunch(text, read, UnixNow(), &g_launch);
    memset(text, 0, sizeof text);
    if (!taken) {
-@@ -278,7 +278,7 @@
+@@ -397,7 +397,7 @@
    DWORD read = 0;
    HANDLE file;
    Line line = {{0}, 0};
@@ -60,7 +66,7 @@
    file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, 0, OPEN_EXISTING, 0, 0);
    if (file == INVALID_HANDLE) {
      Log("client: version unknown (no marker)");
-@@ -589,10 +589,10 @@
+@@ -743,10 +743,10 @@
  
  /* The title makes the messages file when it shows them, and the answer file once it can ask the player (L3 + R3). A
   * title without them gets nothing, and Game invites falls back as its row says. */
@@ -75,8 +81,8 @@
  
  static int TitleHas(const WCHAR* path) {
    HANDLE file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, 0, OPEN_EXISTING, 0, 0);
-@@ -876,6 +876,21 @@
-   SetEnvironmentVariableW(L"WINE_NTOSKRNL_HOSTED", 0);
+@@ -1306,6 +1306,21 @@
+   }
  }
  
 +static int StopRequested(void) {
@@ -97,7 +103,7 @@
  void WINAPI Entry(void) {
    static WCHAR client_path[600];
    CreateInterface create;
-@@ -886,15 +901,15 @@
+@@ -1316,15 +1331,15 @@
    const uint64_t started = GetTickCount64();
    g_started = started;
  
@@ -116,7 +122,7 @@
      PutNumber(&line, GetCurrentProcessId());
      Put(&line, " folder=");
      PutWide(&line, g_dir);
-@@ -947,13 +962,14 @@
+@@ -1377,13 +1392,14 @@
    /* A test switch for console runs that must not sign the account in: the client is loaded and set up, the game
     * starts, and the token is never used. */
    {
@@ -132,7 +138,7 @@
          Pump();
          SleepEx(50, 1);
        }
-@@ -1014,6 +1030,12 @@
+@@ -1449,6 +1465,12 @@
    {
      uint64_t next_answer = 0;
      for (;;) {

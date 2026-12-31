@@ -1,13 +1,5 @@
 --- a/tools/steam-host/win/host.c
 +++ b/tools/steam-host/win/host.c
-@@ -199,6 +199,7 @@
- /* A failure the game should not wait for: say so and leave cleanly. A crash here would end the game with it. */
- static void Fail(const char* reason) {
-   Line line = {{0}, 0};
-+  Log(reason);  /* OrbisDesk: why it leaves, also once the game may have started (Ready is then written already) */
-   Put(&line, "failed ");
-   Put(&line, reason);
-   line.text[line.n] = 0;
 @@ -895,8 +896,9 @@
  }
  
