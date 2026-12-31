@@ -2483,20 +2483,20 @@ static void steam_program(const char *base,int load);
 #ifndef STEAM_LAYOUT_DIR  /* a host test points it elsewhere */
 #define STEAM_LAYOUT_DIR "/data/wine-prefix/drive_c/orbis/steam-layouts"
 #endif
-/* lock held, before a starting program joins the running ones: the newest of them that is its launcher, with a Steam
- * app or layout, is noted (native/hw_layout_link.h), for KEY MAPPING and the Steam client's layout code. Then the
- * launchers in a process of their own, which are not in that list (08.01 run-0074: PrinceOfPersia.EXE is one) */
 /* #630: a game's overlay settings, <EXE name without .exe>.overlay.ini beside its EXE, written by a Steam install for a
- * game OrbisDesk knows needs them (native/steam/steam_known_games.h kKnownOverlay): overlay.ini's per-program lines
+ * game OrbisDesk knows needs them (native/steam/steam_known_games.h kKnownGameFiles): overlay.ini's per-program lines
  * without the program's name ("stretch=on", "fpslimit=60"). Read at the program's start while overlay.ini has nothing
- * for it; the settings are then saved there as the program's, and from then on the panel's choices are the user's. */
+ * for it; the settings are then saved there as the program's, and from then on the panel's choices are the user's.
+ * An install of a shared launcher (issue 386) gets them over the launcher's settings, as the panel's first choice for
+ * it does; the first folder an EXE was seen in keeps the launcher's, which were its own (as padmap_from_folder). */
 /* lock held */
 static void overlay_defaults_from_folder(const char *exe,const char *name)
 {
-    char folder[400],stem[96],path[520],line[120],full[200];
+    char folder[400],stem[96],path[520],line[120],full[200],shared[64];
     int lines=0,used=0;
     if(cursor_slot(name,0)>=0 || !hw_windows_program_folder(exe,folder,sizeof(folder),stem,sizeof(stem)) ||
        snprintf(path,sizeof(path),"%s/%s.overlay.ini",folder,stem)>=(int)sizeof(path)) return;
+    if(hw_install_shared_of(name,shared,sizeof(shared)) && cursor_slot(shared,0)>=0 && hw_install_first(exe)) return;
     FILE *file=fopen(path,"r");
     if(!file) return;
     while(fgets(line,sizeof(line),file)) {
@@ -2504,12 +2504,16 @@ static void overlay_defaults_from_folder(const char *exe,const char *name)
         line[strcspn(line,"\r\n")]=0;
         if(!line[0] || line[0]=='#' || line[0]==';' || !(eq=strchr(line,'=')) || eq==line) continue;
         *eq=0;lines++;
-        if(snprintf(full,sizeof(full),"%s.%s=%s",line,name,eq+1)<(int)sizeof(full) && config_program_line(full)) used++;
+        if(snprintf(full,sizeof(full),"%s.%s=%s",line,name,eq+1)>=(int)sizeof(full) || cursor_slot(name,2)<0) continue;
+        if(config_program_line(full)) used++;
     }
     fclose(file);
     int saved=cursor_slot(name,0)>=0 && write_config(lang);
     fprintf(stderr,"PWOVERLAY defaults program=%s file=%s.overlay.ini lines=%d used=%d saved=%d\n",name,stem,lines,used,saved);
 }
+/* lock held, before a starting program joins the running ones: the newest of them that is its launcher, with a Steam
+ * app or layout, is noted (native/hw_layout_link.h), for KEY MAPPING and the Steam client's layout code. Then the
+ * launchers in a process of their own, which are not in that list (08.01 run-0074: PrinceOfPersia.EXE is one) */
 extern int pw_hw_separate_launcher(int nth,char *path,size_t size) __attribute__((weak));  /* native/pop_loader_spawn.h */
 static void layout_link(const char *exe)
 {
@@ -3799,7 +3803,8 @@ static void map_open(void)
 }
 /* lock held: the pending mapping into the program's file, then hw_pad.c loads it again. Base's lines stay, except
  * "stick = mouse" once a left stick direction has a key and "rstick = mouse" once a right one has (the keys would
- * not go otherwise). A file left without a source line is removed: the pad works as without a profile. */
+ * not go otherwise). A file left without a source line stays: the pad works as without a profile, and the map kept
+ * with the game (native/hw_pad.c padmap_from_folder, #630) or the launcher's (issue 386) does not come back. */
 static int map_save(void)
 {
     char path[256],text[MAP_BASE+MAPS*48+256],line[256],value[16];
@@ -3807,8 +3812,6 @@ static int map_save(void)
     int lines=0,ok;
     if(map_base_full) {fprintf(stderr,"PWOVERLAY keymap not saved: %s.ini has more than 4 KiB of other lines\n",map_key_name);return 0;}
     snprintf(path,sizeof(path),PADMAP_DIR "/%s.ini",map_key_name);
-    char shared[HW_INSTALL_KEY_MAX];
-    const int install=hw_install_shared_of(map_key_name,shared,sizeof(shared));
     text[0]=0;
     if(!map_base[0])
         at+=(size_t)snprintf(text+at,sizeof(text)-at,"; OrbisDesk pad profile for %s, written by the L3+R3 overlay's KEY MAPPING\n"
@@ -3831,9 +3834,7 @@ static int map_save(void)
             at+=(size_t)snprintf(text+at,sizeof(text)-at,"%s = %s\n",map_sources[i].source,map_key[i]);
             lines++;
         }
-    /* issue 386: an install's map with no keys stays, so the launcher's does not apply to it */
-    if(!lines && !install) ok=!unlink(path) || errno==ENOENT;
-    else {
+    {
         FILE *file;
         mkdir(PADMAP_DIR,0777);
         char temporary[272];
@@ -3844,8 +3845,7 @@ static int map_save(void)
         if(ok && rename(temporary,path)) ok=0;
         if(!ok) unlink(temporary);
     }
-    fprintf(stderr,"PWOVERLAY keymap saved program=%s lines=%d %s ok=%d errno=%d\n",map_key_name,lines,
-            lines || install?"written":"removed",ok,ok?0:errno);
+    fprintf(stderr,"PWOVERLAY keymap saved program=%s lines=%d ok=%d errno=%d\n",map_key_name,lines,ok,ok?0:errno);
     if(!ok) return 0;
     const int rsmouse=map_rsmouse_pending;
     map_load();
@@ -3857,15 +3857,19 @@ static int map_save(void)
     if(program_count && !strcasecmp(map_program,cursor_program)) pw_hw_pad_profile_reload(map_key_name);  /* the pad thread applies it at its next read */
     return 1;
 }
-/* lock held: TRIANGLE: the profile OrbisDesk ships for the program, or none; pending until OPTIONS */
+/* lock held: TRIANGLE: the profile OrbisDesk ships for the program, else the one kept with the game
+ * (<name>.padmap.ini beside its EXE, #630), or none; pending until OPTIONS */
 static void map_default(void)
 {
-    char path[256];
+    char path[520],folder[400],stem[96];
     int full,found;
     char exe[64];
     hw_install_exe(map_program,exe,sizeof(exe));  /* issue 386: OrbisDesk ships maps by EXE */
     snprintf(path,sizeof(path),PADMAP_DEFAULT_DIR "/%s.ini",exe);
     found=map_read(path,map_key,map_base,&full);
+    if(!found && hw_windows_program_folder(map_exe(),folder,sizeof(folder),stem,sizeof(stem)) &&
+       snprintf(path,sizeof(path),"%s/%s.padmap.ini",folder,stem)<(int)sizeof(path))
+        found=map_read(path,map_key,map_base,&full);
     if(full) {map_base[0]=0;fprintf(stderr,"PWOVERLAY keymap: default %s too long, its other lines dropped\n",path);}
     set_toast(str(found?S_T_KM_DEFAULT:S_T_KM_NO_DEFAULT));
     fprintf(stderr,"PWOVERLAY keymap default program=%s file=%s\n",map_program,found?"yes":"none");

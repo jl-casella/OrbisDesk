@@ -207,6 +207,11 @@ void DrawDownloads(Painter& p, const DownloadsView& view);
 struct StorageGame {
   std::string name, size;
 };
+struct StorageSegment {  // a part of a drive's bar: one store's games, then the other files
+  std::string label;     // "STEAM GAMES 21.5 GB"
+  int permille = 0;      // of the drive's size
+  std::uint32_t color = kMuted;
+};
 struct StorageView {
   Frame frame;
   std::string subtitle;
@@ -214,8 +219,8 @@ struct StorageView {
   int drive = 0;
   bool games_focus = false;
   std::string name, chip, paths;
-  int steam_permille = 0, epic_permille = 0, gog_permille = 0, other_permille = 0;
-  std::string steam_label, epic_label, gog_label, other_label, free_label;
+  std::vector<StorageSegment> segments;  // each store's games, then OTHER FILES
+  std::string free_label;
   std::vector<StorageGame> games;
   int game = 0;
   std::string note;

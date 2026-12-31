@@ -81,7 +81,7 @@ WFM (MIT)
 pl_mpeg, compiled into pwmpeg1.ax (MIT)
   Dominic Szablewski - https://phoboslab.org
 FFmpeg 9.1 libavcodec and libavutil (avcodec-pw-63.dll, avutil-pw-61.dll, loaded by
-  wmadmod.dll) (LGPL-2.1-or-later, LGPL-2.1.txt)
+  wmadmod.dll and msmpeg2vdec.dll) (LGPL-2.1-or-later, LGPL-2.1.txt)
   Copyright the FFmpeg developers. Source: https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz
   and each release's third-party sources; build: tools/build-wmadmod-hw.py.
 mingw-w64 runtime, statically linked into PE files built with llvm-mingw

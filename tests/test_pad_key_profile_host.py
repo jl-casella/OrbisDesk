@@ -140,6 +140,12 @@ int main(void) {
  write_named("Game.exe","options = z\n");
  reset_profile();pw_hw_pad_profile("D:\\map2\\Game.exe");assert(profile_keys[0].vk=='B' && strchr(profile_name,'@'));
  reset_profile();pw_hw_pad_profile("D:\\map1\\Game.exe");assert(profile_keys[0].vk=='Z' && strchr(profile_name,'@'));
+ /* #630: a map saved without keys (hw_overlay.c map_save) is the user's: the game's own is not copied over it */
+ assert(!mkdir("PROFILE_DIR/map3",0777));unlink("PROFILE_DIR/launchers.txt");unlink("PROFILE_DIR/Game.exe.ini");
+ own=fopen("PROFILE_DIR/map3/Game.padmap.ini","w");assert(own);fputs("options = c\n",own);fclose(own);
+ reset_profile();pw_hw_pad_profile("D:\\map3\\Game.exe");assert(profile_active && profile_keys[0].vk=='C');
+ write_named("Game.exe","; no keys\n");
+ reset_profile();pw_hw_pad_profile("D:\\map3\\Game.exe");assert(!profile_active && !profile_count);
  snprintf(title_program,sizeof(title_program),"sample.exe");
  /* Steam layouts skip XInput games: <exe, lower case>.xinput, written once, the folder made when missing */
  struct stat st;

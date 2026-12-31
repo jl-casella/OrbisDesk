@@ -1,5 +1,5 @@
 From: plastikman <1246023+plastikman@users.noreply.github.com>
-Subject: [PATCH] mfreadwrite: synthesize missing decoded sample timestamps
+Subject: [PATCH] mfreadwrite, mf: synthesize missing decoded sample timestamps; 2D buffers for video
 
 Some transforms return decoded samples without carrying the input timestamp
 forward. The source reader queues those samples without a sample-time attribute,
@@ -10,6 +10,81 @@ the negotiated PCM sample rate and block alignment. A stream without timestamp
 history (after a seek) resumes at the seek position. A sample's own zero or
 negative duration is replaced by the computed one.
 
+Video frames also get a 2D buffer (MFCreateMediaBufferFromMediaType), as Windows' transforms give them,
+in the source reader and in the media session: Unity's WindowsVideoMedia and Unreal's WmfMedia ask each
+decoded frame for IMF2DBuffer2, and a flat aligned memory buffer answered E_NOINTERFACE (Hollow Knight's
+stag ride and Deep Rock Galactic's intro played black). The source reader also moves uncompressed YUV
+frames to one when they come straight from the source without a transform, as winedmo's I420. An RGB type
+without a stride keeps its bottom-up rows. Audio, and a video type without a known stride, keep the flat
+buffer; so does a 2D buffer smaller than the transform's cbSize.
+
+--- a/dlls/mf/session.c
++++ b/dlls/mf/session.c
+@@ -3484,6 +3484,54 @@
+     }
+ }
+ 
++/* OrbisDesk: a video frame gets a 2D buffer, as on Windows; a flat buffer has no IMF2DBuffer2 for the sink
++ * to ask. An RGB type without a stride is bottom-up (see mfreadwrite's source_reader_create_2d_buffer). */
++static HRESULT transform_create_2d_buffer(struct topo_node *transform, DWORD output, DWORD size,
++        IMFMediaBuffer **buffer)
++{
++    IMFMediaType *media_type;
++    GUID major, subtype;
++    UINT64 frame_size;
++    DWORD length = 0;
++    LONG stride;
++    HRESULT hr;
++
++    *buffer = NULL;
++    if (FAILED(hr = IMFTransform_GetOutputCurrentType(transform->object.transform,
++            transform_node_get_stream_id(transform, TRUE, output), &media_type)))
++        return hr;
++
++    if (SUCCEEDED(hr = IMFMediaType_GetMajorType(media_type, &major)) && !IsEqualGUID(&major, &MFMediaType_Video))
++        hr = MF_E_INVALIDMEDIATYPE;
++    if (SUCCEEDED(hr) && FAILED(IMFMediaType_GetUINT32(media_type, &MF_MT_DEFAULT_STRIDE, (UINT32 *)&stride))
++            && SUCCEEDED(hr = IMFMediaType_GetGUID(media_type, &MF_MT_SUBTYPE, &subtype))
++            && SUCCEEDED(hr = IMFMediaType_GetUINT64(media_type, &MF_MT_FRAME_SIZE, &frame_size))
++            && SUCCEEDED(hr = MFGetStrideForBitmapInfoHeader(subtype.Data1, frame_size >> 32, &stride))
++            && stride < 0)
++    {
++        IMFMediaType *bottom_up;
++
++        if (SUCCEEDED(hr = MFCreateMediaType(&bottom_up)))
++        {
++            if (SUCCEEDED(hr = IMFMediaType_CopyAllItems(media_type, (IMFAttributes *)bottom_up)))
++                hr = IMFMediaType_SetUINT32(bottom_up, &MF_MT_DEFAULT_STRIDE, stride);
++            IMFMediaType_Release(media_type);
++            media_type = bottom_up;
++        }
++    }
++    if (SUCCEEDED(hr))
++        hr = MFCreateMediaBufferFromMediaType(media_type, 0, 0, 0, buffer);
++    IMFMediaType_Release(media_type);
++
++    if (SUCCEEDED(hr) && (FAILED(hr = IMFMediaBuffer_GetMaxLength(*buffer, &length)) || length < size))
++    {
++        IMFMediaBuffer_Release(*buffer);
++        *buffer = NULL;
++        hr = MF_E_BUFFERTOOSMALL;
++    }
++    return hr;
++}
++
+ static HRESULT transform_get_external_output_sample(const struct media_session *session, struct topo_node *transform,
+         DWORD output, const MFT_OUTPUT_STREAM_INFO *stream_info, IMFSample **sample)
+ {
+@@ -3507,7 +3555,8 @@
+     {
+         buffer_size = max(stream_info->cbSize, transform->u.transform.outputs[output].min_buffer_size);
+ 
+-        hr = MFCreateAlignedMemoryBuffer(buffer_size, stream_info->cbAlignment, &buffer);
++        if (FAILED(hr = transform_create_2d_buffer(transform, output, buffer_size, &buffer)))
++            hr = MFCreateAlignedMemoryBuffer(buffer_size, stream_info->cbAlignment, &buffer);
+         if (SUCCEEDED(hr))
+             hr = MFCreateSample(sample);
+ 
 --- a/dlls/mfreadwrite/reader.c
 +++ b/dlls/mfreadwrite/reader.c
 @@ -98,6 +98,9 @@
@@ -131,7 +206,154 @@ negative duration is replaced by the computed one.
  
      return source_reader_queue_response(reader, stream, S_OK, flags, timestamp, sample);
  }
-@@ -1811,6 +1904,8 @@
+@@ -680,7 +773,114 @@
+     return source_reader_release(reader);
+ }
+ 
+-static HRESULT source_reader_allocate_stream_sample(MFT_OUTPUT_STREAM_INFO *info, IMFSample **out)
++/* OrbisDesk: a video frame gets a 2D buffer (IMF2DBuffer/IMF2DBuffer2), as Windows' decoders and video
++ * processor give it. Unity's WindowsVideoMedia and Unreal's WmfMedia ask every decoded frame for
++ * IMF2DBuffer2; a flat memory buffer answered E_NOINTERFACE and the clip played black (Hollow Knight's stag
++ * ride, Deep Rock Galactic's intro). Audio, and a video type without a known stride, keep the flat buffer.
++ * An RGB type without MF_MT_DEFAULT_STRIDE is bottom-up: the transform writes it that way in a flat buffer,
++ * and MFCreateMediaBufferFromMediaType() alone would make the 2D buffer top-down and flip the picture. */
++static HRESULT source_reader_create_2d_buffer(IMFMediaType *media_type, IMFMediaBuffer **buffer)
++{
++    IMFMediaType *bottom_up;
++    GUID major, subtype;
++    UINT64 frame_size;
++    LONG stride;
++    HRESULT hr;
++
++    *buffer = NULL;
++    if (FAILED(hr = IMFMediaType_GetMajorType(media_type, &major)))
++        return hr;
++    if (!IsEqualGUID(&major, &MFMediaType_Video))
++        return MF_E_INVALIDMEDIATYPE;
++    if (SUCCEEDED(IMFMediaType_GetUINT32(media_type, &MF_MT_DEFAULT_STRIDE, (UINT32 *)&stride)))
++        return MFCreateMediaBufferFromMediaType(media_type, 0, 0, 0, buffer);
++
++    if (FAILED(hr = IMFMediaType_GetGUID(media_type, &MF_MT_SUBTYPE, &subtype))
++            || FAILED(hr = IMFMediaType_GetUINT64(media_type, &MF_MT_FRAME_SIZE, &frame_size))
++            || FAILED(hr = MFGetStrideForBitmapInfoHeader(subtype.Data1, frame_size >> 32, &stride)))
++        return hr;
++    if (stride >= 0)
++        return MFCreateMediaBufferFromMediaType(media_type, 0, 0, 0, buffer);
++
++    if (FAILED(hr = MFCreateMediaType(&bottom_up)))
++        return hr;
++    if (SUCCEEDED(hr = IMFMediaType_CopyAllItems(media_type, (IMFAttributes *)bottom_up))
++            && SUCCEEDED(hr = IMFMediaType_SetUINT32(bottom_up, &MF_MT_DEFAULT_STRIDE, stride)))
++        hr = MFCreateMediaBufferFromMediaType(bottom_up, 0, 0, 0, buffer);
++    IMFMediaType_Release(bottom_up);
++    return hr;
++}
++
++static HRESULT source_reader_create_output_buffer(IMFTransform *transform, MFT_OUTPUT_STREAM_INFO *info,
++        IMFMediaBuffer **buffer)
++{
++    IMFMediaType *media_type;
++    DWORD length = 0;
++    HRESULT hr;
++
++    if (SUCCEEDED(IMFTransform_GetOutputCurrentType(transform, 0, &media_type)))
++    {
++        hr = source_reader_create_2d_buffer(media_type, buffer);
++        IMFMediaType_Release(media_type);
++        if (SUCCEEDED(hr))
++        {
++            if (SUCCEEDED(IMFMediaBuffer_GetMaxLength(*buffer, &length)) && length >= info->cbSize)
++                return hr;
++            IMFMediaBuffer_Release(*buffer);
++            *buffer = NULL;
++        }
++    }
++    return MFCreateAlignedMemoryBuffer(info->cbSize, info->cbAlignment, buffer);
++}
++
++/* The source's own uncompressed frames (winedmo decodes WMV and H.264 itself and gives I420), when no
++ * transform follows: move each one to a 2D buffer too. A sample which is not exactly one tightly packed
++ * frame of the current type is left as it is. */
++static void source_reader_convert_native_sample(struct media_stream *stream, IMFSample *sample)
++{
++    IMFMediaBuffer *src, *dst;
++    IMF2DBuffer *buffer_2d;
++    DWORD count, length, contiguous;
++    GUID subtype;
++    BYTE *data;
++    HRESULT hr;
++
++    if (FAILED(IMFMediaType_GetGUID(stream->current, &MF_MT_SUBTYPE, &subtype))
++            || (!IsEqualGUID(&subtype, &MFVideoFormat_I420) && !IsEqualGUID(&subtype, &MFVideoFormat_IYUV)
++            && !IsEqualGUID(&subtype, &MFVideoFormat_NV12) && !IsEqualGUID(&subtype, &MFVideoFormat_YUY2)
++            && !IsEqualGUID(&subtype, &MFVideoFormat_UYVY)))
++        return;
++    if (FAILED(IMFSample_GetBufferCount(sample, &count)) || count != 1
++            || FAILED(IMFSample_GetBufferByIndex(sample, 0, &src)))
++        return;
++
++    if (SUCCEEDED(IMFMediaBuffer_QueryInterface(src, &IID_IMF2DBuffer, (void **)&buffer_2d)))
++        IMF2DBuffer_Release(buffer_2d);
++    else if (SUCCEEDED(source_reader_create_2d_buffer(stream->current, &dst)))
++    {
++        if (SUCCEEDED(IMFMediaBuffer_QueryInterface(dst, &IID_IMF2DBuffer, (void **)&buffer_2d)))
++        {
++            hr = E_FAIL;
++            if (SUCCEEDED(IMF2DBuffer_GetContiguousLength(buffer_2d, &contiguous))
++                    && SUCCEEDED(IMFMediaBuffer_Lock(src, &data, NULL, &length)))
++            {
++                if (length == contiguous)
++                    hr = IMF2DBuffer_ContiguousCopyFrom(buffer_2d, data, length);
++                IMFMediaBuffer_Unlock(src);
++            }
++            IMF2DBuffer_Release(buffer_2d);
++            if (SUCCEEDED(hr) && SUCCEEDED(IMFMediaBuffer_SetCurrentLength(dst, contiguous))
++                    && SUCCEEDED(IMFSample_RemoveAllBuffers(sample))
++                    && FAILED(IMFSample_AddBuffer(sample, dst)))
++                IMFSample_AddBuffer(sample, src);
++        }
++        IMFMediaBuffer_Release(dst);
++    }
++    IMFMediaBuffer_Release(src);
++}
++
++static HRESULT source_reader_allocate_stream_sample(IMFTransform *transform, MFT_OUTPUT_STREAM_INFO *info,
++        IMFSample **out)
+ {
+     IMFMediaBuffer *buffer;
+     IMFSample *sample;
+@@ -689,7 +889,7 @@
+     *out = NULL;
+     if (FAILED(hr = MFCreateSample(&sample)))
+         return hr;
+-    if (SUCCEEDED(hr = MFCreateAlignedMemoryBuffer(info->cbSize, info->cbAlignment, &buffer)))
++    if (SUCCEEDED(hr = source_reader_create_output_buffer(transform, info, &buffer)))
+     {
+         if (SUCCEEDED(hr = IMFSample_AddBuffer(sample, buffer)))
+         {
+@@ -901,7 +1101,7 @@
+         IMFMediaType *media_type;
+ 
+         if (!(stream_info.dwFlags & (MFT_OUTPUT_STREAM_PROVIDES_SAMPLES | MFT_OUTPUT_STREAM_CAN_PROVIDE_SAMPLES))
+-                && FAILED(hr = source_reader_allocate_stream_sample(&stream_info, &out_buffer.pSample)))
++                && FAILED(hr = source_reader_allocate_stream_sample(entry->transform, &stream_info, &out_buffer.pSample)))
+             break;
+ 
+         if (SUCCEEDED(hr = IMFTransform_ProcessOutput(entry->transform, 0, 1, &out_buffer, &status)))
+@@ -1010,7 +1210,12 @@
+     HRESULT hr;
+ 
+     if (!(ptr = list_head(&stream->transforms)))
++    {
++        /* with a device manager the reader copies the frame to the allocator's own sample */
++        if (!stream->allocator)
++            source_reader_convert_native_sample(stream, sample);
+         return source_reader_queue_sample(reader, stream, 0, sample);
++    }
+     entry = LIST_ENTRY(ptr, struct transform_entry, entry);
+ 
+     /* It's assumed that decoder has 1 input and 1 output, both id's are 0. */
+@@ -1811,6 +2016,8 @@
          for (i = 0; i < reader->stream_count; ++i)
          {
              reader->streams[i].last_sample_ts = 0;
@@ -140,7 +362,7 @@ negative duration is replaced by the computed one.
          }
      }
  
-@@ -2417,9 +2512,16 @@
+@@ -2417,9 +2624,16 @@
  
      if (SUCCEEDED(hr))
      {

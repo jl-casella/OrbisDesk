@@ -2,6 +2,7 @@
 // Exercise the production storage, install-record and shortcut implementations.
 #include "steam_storage.h"
 #include "steam_shortcut.h"
+#include "steam_known_games.h"
 #include <cassert>
 #include <filesystem>
 #include <fstream>
@@ -252,6 +253,27 @@ int main(int argc,char**argv){
     pass("known arguments: added to Steam's entry once, not to a chosen executable or an unlisted game");
   }
   {
+    // the 04.79 library test's games (steam_known_games.h): a two-word argument is added and found as one
+    setup();auto root=fixture(257510);InstalledRecord r;assert(ReadInstallRecord(root,&r));
+    auto entry=ChooseLaunchEntry(r.launches,r.checks,root,r.language);
+    assert(entry.ok&&entry.arguments=="-test 42 +gfx_strAPI Direct3D11");
+    auto has=r.launches;has.at(0).arguments="+gfx_strAPI Direct3D11";
+    entry=ChooseLaunchEntry(has,r.checks,root,r.language);
+    assert(entry.ok&&entry.arguments=="+gfx_strAPI Direct3D11");
+    assert(std::string(KnownLaunchModeName(320))=="online"&&std::string(KnownLaunchModeName(6300))=="online"&&
+           std::string(KnownLaunchModeName(6310))=="online"&&!KnownLaunchModeName(257510));
+    assert(std::string(KnownExecutableProgram(320))=="hl2mp_win64.exe"&&!KnownExecutableProgram(6310));
+    assert(!KnownExecutableFor(320)->folder);  // the program's own folder
+    const KnownExecutable* gladius=KnownExecutableFor(489630);  // a program in a subfolder, started in the game's
+    assert(gladius&&std::string(gladius->folder)=="."&&std::string(KnownLaunchModeName(489630))=="online");
+    LaunchOverride known;known.set=true;known.program=gladius->program;known.folder=gladius->folder;
+    assert(WriteLaunchOverride(root,known));
+    const LaunchOverride back=ReadLaunchOverride(root);
+    assert(back.set&&back.program=="Binaries/Windows-x86_64/Gladius.exe"&&back.folder==".");
+    assert(WriteLaunchOverride(root,LaunchOverride{}));
+    pass("known games: Talos's renderer argument, HL2DM's and Gladius's executables, Online for five games");
+  }
+  {
     // installscript.vdf's Registry as a seed: Skyrim SE's own script (HKLM to the 32-bit view, %INSTALLDIR%)
     const std::string skyrim=
       "\"InstallScript\"\n{\n\t\"Registry\"\n\t{\n\t\t\"HKEY_LOCAL_MACHINE\\\\SOFTWARE\\\\Bethesda Softworks\\\\Skyrim Special Edition\\\\\"\n"
@@ -307,7 +329,26 @@ int main(int argc,char**argv){
     assert(get(root+"/Game.overlay.ini")=="stretch=on\n"&&!fs::exists(root+"/Game.padmap.ini"));
     put(root+"/Game.overlay.ini","mine");
     assert(!WriteKnownGameFiles(root,6310,note)&&get(root+"/Game.overlay.ini")=="mine");
-    pass("known game files: overlay settings beside the EXE, only when missing");
+    // a pad map only, below the game's folder
+    const std::string buckshot=home+"/known-files/2835570",program=buckshot+"/Buckshot Roulette_windows/Buckshot Roulette";
+    put(program+".exe","MZ");
+    assert(WriteKnownGameFiles(buckshot,2835570,note)==1&&!fs::exists(program+".overlay.ini"));
+    assert(get(program+".padmap.ini")=="cross = mouse_left\nr2 = mouse_left\ntouchpad = mouse_left\n");
+    assert(!WriteKnownGameFiles(buckshot,2835570,note));
+    pass("known game files: overlay settings and pad map beside the EXE, only when missing");
+  }
+  {
+    // a local game's folder under Storage: a link is one file, never followed; stopped or gone midway is not ok
+    const std::string root=home+"/measured";
+    put(root+"/a.bin",std::string(1000,'a'));put(root+"/sub/deep/b.bin",std::string(234,'b'));put(home+"/outside.bin",std::string(5000,'c'));
+    fs::create_symlink(home+"/outside.bin",root+"/link.bin");fs::create_directory_symlink(root,root+"/sub/loop");
+    const auto all=MeasureGameFolder(root);
+    assert(all.ok&&all.files==4&&all.folders==2&&all.bytes==1234);
+    assert(!MeasureGameFolder(home+"/absent").ok);
+    unsigned asked=0;
+    assert(!MeasureGameFolder(root,[&]{return ++asked==2;}).ok&&asked==2);
+    assert(!MeasureGameFolder(root,[&]{fs::remove_all(root);return false;}).ok);  // its drive unplugged
+    pass("local game folder measured: links, stop, folder gone midway");
   }
   StorageTestHook({});fs::current_path("/");fs::remove_all(home);std::cout<<"Storage cases passed: "<<cases<<std::endl;
 }

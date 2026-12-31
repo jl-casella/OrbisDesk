@@ -201,4 +201,13 @@ struct UninstallResult {
 // `progress` is called every few hundred files with the files removed so far (may be null).
 UninstallResult RemoveGameFolder(const std::string& root, NoteFn note, void (*progress)(std::uint64_t files));
 
+// The files, folders and bytes under `root` (a link is counted as one file, never followed). `ok`: all of it was
+// walked. Not ok, with the totals so far: `root` doesn't open, is gone at the end (its drive was unplugged midway), or
+// `stop`, asked before each entry, returned true.
+struct FolderTotals {
+  bool ok = false;
+  std::uint64_t files = 0, folders = 0, bytes = 0;
+};
+FolderTotals MeasureGameFolder(const std::string& root, const std::function<bool()>& stop = {});
+
 }  // namespace orbisdesk
