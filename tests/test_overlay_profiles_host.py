@@ -30,6 +30,17 @@ static int fail_rename;
 #include <errno.h>
 static int test_rename(const char *a,const char *b){if(fail_rename){errno=EACCES;return -1;}return rename(a,b);}
 #define rename test_rename
+#include <sys/stat.h>
+#include "hw_winpath.h"
+#define HW_INSTALL_SHARED_FILE "launchers.txt"
+/* D:\one\x.exe is one/x.exe here; any other path has no folder */
+static int test_folder(const char *exe,char *folder,size_t size,char *stem,size_t stem_size){
+ const char *slash=strrchr(exe,'\\');
+ if(strncmp(exe,"D:\\",3) || slash<=exe+3) return 0;
+ snprintf(folder,size,"%.*s",(int)(slash-exe-3),exe+3);snprintf(stem,stem_size,"%s",slash+1);
+ *strrchr(stem,'.')=0;return 1;
+}
+#define hw_windows_program_folder test_folder
 #include "OVERLAY_SOURCE"
 void pw_cpu_profile_set_active(const struct pw_cpu_profile *p){(void)p;}
 static int key_events,reloads;
@@ -170,6 +181,37 @@ static void tests(void){
  pw_hw_overlay_program("C:\\Games\\gta3.exe",0);assert(!stretch_on && strcmp(cursor_program,"gta3.exe"));
  puts("PASS: real overlay profile isolation, failure rollback, offline renderer RPC, crash history, architecture, internal filtering, navigation, local OSK and keymap isolation");
 }
+static void write_text(const char *name,const char *contents){FILE *f=fopen(name,"w");assert(f);fputs(contents,f);fclose(f);}
+static void fresh(const char *config){program_count=0;memset(programs,0,sizeof(programs));memset(cursor_saved,0,sizeof(cursor_saved));cursor_saved_count=0;write_text(CONFIG_FILE,config);read_config();}
+/* #630: <name>.overlay.ini beside the EXE */
+static void folder_defaults(void){
+ const char *tlj="D:\\tlj\\game.exe",*syberia="D:\\syberia\\game.exe";char key[HW_INSTALL_KEY_MAX],line[200];
+ mkdir("tlj",0777);mkdir("syberia",0777);write_text("tlj/game.overlay.ini","; c\r\nstretch=on\r\nnonsense=1\r\n");
+ /* a program without settings takes them, saved as its own; without the file nothing is saved */
+ unlink(HW_INSTALL_SHARED_FILE);fresh("lang=en\n");
+ pw_hw_overlay_program(tlj,1);assert(stretch_on && fps_limit==30);expect_file(CONFIG_FILE,"stretch.game.exe=on");pw_hw_overlay_program(tlj,0);
+ fresh("lang=en\n");pw_hw_overlay_program(syberia,1);assert(!stretch_on && cursor_slot("game.exe",0)<0);pw_hw_overlay_program(syberia,0);
+ /* the user's own stay, here with STRETCH off */
+ fresh("lang=en\nfpslimit.game.exe=60\n");pw_hw_overlay_program(tlj,1);assert(!stretch_on && fps_limit==60);pw_hw_overlay_program(tlj,0);
+ /* a shared EXE, the launcher's settings another game's: the install copies them, then the file's lines */
+ assert(!hw_install_note(syberia) && hw_install_note(tlj));
+ fresh("lang=en\ncursor.game.exe=hidden\nfpslimit.game.exe=60\n");
+ pw_hw_overlay_program(tlj,1);assert(stretch_on && fps_limit==60 && cursor_mode==CURSOR_HIDDEN);
+ assert(hw_install_key(tlj,key,sizeof(key)));snprintf(line,sizeof(line),"stretch.%s=on",key);expect_file(CONFIG_FILE,line);
+ snprintf(line,sizeof(line),"fpslimit.%s=60",key);expect_file(CONFIG_FILE,line);pw_hw_overlay_program(tlj,0);
+ pw_hw_overlay_program(syberia,1);assert(!stretch_on && fps_limit==60 && cursor_mode==CURSOR_HIDDEN);pw_hw_overlay_program(syberia,0);
+ /* the first folder the EXE was seen in: the launcher's settings are its own */
+ unlink(HW_INSTALL_SHARED_FILE);assert(!hw_install_note(tlj) && hw_install_note(syberia));
+ fresh("lang=en\nfpslimit.game.exe=60\n");pw_hw_overlay_program(tlj,1);assert(!stretch_on && fps_limit==60 && cursor_slot(key,0)<0);
+ /* KEY MAPPING: DEFAULT offers the map kept with the game, and a map saved without keys stays as a file */
+ unlink(HW_INSTALL_SHARED_FILE);fresh("lang=en\n");write_text("tlj/game.padmap.ini","cross = space\n");
+ write_text("padmaps/game.exe.ini","cross = space\n");pw_hw_overlay_program_path(tlj);pw_hw_overlay_program(tlj,1);desktop_front=0;view=VIEW_PANEL;profile_editor_begin();
+ map_open();assert(!strcmp(map_key[MAP_CROSS],"space"));map_key[MAP_CROSS][0]=0;assert(map_save());
+ struct stat st;assert(!stat("padmaps/game.exe.ini",&st));map_load();assert(!map_any(0,MAPS-1));
+ map_default();assert(!strcmp(map_key[MAP_CROSS],"space") && map_dirty());
+ view=VIEW_PANEL;pw_hw_overlay_program(tlj,0);
+ puts("PASS: overlay settings and pad map kept with a game: taken once, over a shared launcher's, never over the user's");
+}
 static void ppm(const char *path,const struct surface *s){FILE *f=fopen(path,"wb");assert(f);fprintf(f,"P6\n%d %d\n255\n",s->width,s->height);for(int y=0;y<s->height;y++)for(int x=0;x<s->width;x++){uint32_t c=s->pixels[y*s->pitch+x];unsigned char rgb[]={c>>16,c>>8,c};fwrite(rgb,1,3,f);}fclose(f);}
 static void previews(void){
  enum {W=1280,H=720};uint32_t *pixels=calloc(W*H,sizeof(*pixels));assert(pixels);struct surface s={pixels,W,W,H};
@@ -188,7 +230,7 @@ static void previews(void){
  }
  free(pixels);
 }
-int main(int argc,char **argv){unlink(CONFIG_FILE);unlink(TYPE_FILE);tests();if(argc>1)previews();return 0;}
+int main(int argc,char **argv){unlink(CONFIG_FILE);unlink(TYPE_FILE);tests();folder_defaults();if(argc>1)previews();return 0;}
 '''.replace('OVERLAY_SOURCE',str(source))
 def run(d):
     inc=d/'include/orbis';inc.mkdir(parents=True,exist_ok=True)
