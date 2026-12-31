@@ -2,6 +2,7 @@
 // Exercise the production storage, install-record and shortcut implementations.
 #include "steam_storage.h"
 #include "steam_shortcut.h"
+#include "steam_known_games.h"
 #include <cassert>
 #include <filesystem>
 #include <fstream>
@@ -250,6 +251,27 @@ int main(int argc,char**argv){
     entry=ChooseLaunchEntry(o.launches,o.checks,other,o.language);
     assert(entry.ok&&entry.arguments=="-test 42");
     pass("known arguments: added to Steam's entry once, not to a chosen executable or an unlisted game");
+  }
+  {
+    // the 04.79 library test's games (steam_known_games.h): a two-word argument is added and found as one
+    setup();auto root=fixture(257510);InstalledRecord r;assert(ReadInstallRecord(root,&r));
+    auto entry=ChooseLaunchEntry(r.launches,r.checks,root,r.language);
+    assert(entry.ok&&entry.arguments=="-test 42 +gfx_strAPI Direct3D11");
+    auto has=r.launches;has.at(0).arguments="+gfx_strAPI Direct3D11";
+    entry=ChooseLaunchEntry(has,r.checks,root,r.language);
+    assert(entry.ok&&entry.arguments=="+gfx_strAPI Direct3D11");
+    assert(std::string(KnownLaunchModeName(320))=="online"&&std::string(KnownLaunchModeName(6300))=="online"&&
+           std::string(KnownLaunchModeName(6310))=="online"&&!KnownLaunchModeName(257510));
+    assert(std::string(KnownExecutableProgram(320))=="hl2mp_win64.exe"&&!KnownExecutableProgram(6310));
+    assert(!KnownExecutableFor(320)->folder);  // the program's own folder
+    const KnownExecutable* gladius=KnownExecutableFor(489630);  // a program in a subfolder, started in the game's
+    assert(gladius&&std::string(gladius->folder)=="."&&std::string(KnownLaunchModeName(489630))=="online");
+    LaunchOverride known;known.set=true;known.program=gladius->program;known.folder=gladius->folder;
+    assert(WriteLaunchOverride(root,known));
+    const LaunchOverride back=ReadLaunchOverride(root);
+    assert(back.set&&back.program=="Binaries/Windows-x86_64/Gladius.exe"&&back.folder==".");
+    assert(WriteLaunchOverride(root,LaunchOverride{}));
+    pass("known games: Talos's renderer argument, HL2DM's and Gladius's executables, Online for five games");
   }
   {
     // installscript.vdf's Registry as a seed: Skyrim SE's own script (HKLM to the 32-bit view, %INSTALLDIR%)

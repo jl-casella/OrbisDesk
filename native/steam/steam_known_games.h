@@ -21,6 +21,18 @@ inline constexpr KnownLaunchMode kKnownLaunchModes[] = {
     // The Elder Scrolls V: Skyrim Special Edition. SkyrimSE.exe has SteamStub and asks Steam for Valve's signed
     // ownership ticket: ColdClient's steamclient was refused (exit 51, W303 run-0228/run-0244); Online ran (run-0248).
     {489830, "online"},
+    // Dreamfall: The Longest Journey. A Steam2-era game: without Valve's client it stops at "Unable to load Steam.dll";
+    // Online ran it (04.79, #477).
+    {6300, "online"},
+    // The Longest Journey. game.exe (32-bit, no steam_api.dll) has Steam's DRM wrapper, which looks for a running
+    // client: the emulator and Direct stopped at "Failed to find Steam" (04.79, run-1167); Online ran it (#599).
+    {6310, "online"},
+    // Half-Life 2: Deathmatch, a multiplayer-only game. Online listed servers and the game played (04.79, run-1164,
+    // #595); under the emulator Half-Life Deathmatch: Source, the same engine, listed none (#592).
+    {320, "online"},
+    // Warhammer 40,000: Gladius. Gladius.exe exited at once with code 53 under the emulator (04.79, run-1189);
+    // Online reached the menu and a game (#612).
+    {489630, "online"},
     // Grand Theft Auto IV: Complete Edition. Rockstar's entitlement check needs Valve's client beside the game, and
     // only Online starts the Rockstar helper (docs/ROCKSTAR_GAMES.md); under the emulator the game ran Rockstar's
     // launcher installer instead (a user's 04.79 report).
@@ -33,12 +45,21 @@ inline constexpr KnownLaunchMode kKnownLaunchModes[] = {
 struct KnownExecutable {
   std::uint32_t app;
   const char* program;
+  const char* folder = nullptr;  // game-relative working folder ("." the game's own); null: the program's folder
 };
 inline constexpr KnownExecutable kKnownExecutables[] = {
     // Skyrim SE: Steam's entry is SkyrimSELauncher.exe, which has no relocations, so it runs alone (base_taken64):
     // the title restarts and Online's Valve client host goes with it (SkyrimSE.exe then exited 53, run-0246). The
     // launcher writes SkyrimPrefs.ini from its quality presets (Low.ini...), which the game reads.
     {489830, "SkyrimSE.exe"},
+    // Half-Life 2: Deathmatch. Since Source's 2024 update Steam's entry hl2mp.exe is a 32-bit stub that starts
+    // hl2mp_win64.exe, which a 32-bit guest can't (not_a_guest, exit 1; 04.79, run-1163); hl2mp_win64.exe ran
+    // (run-1164, #595).
+    {320, "hl2mp_win64.exe"},
+    // Warhammer 40,000: Gladius - Relics of War. Steam's entry Launcher.exe (32-bit .NET) can't start the 64-bit
+    // game ("Invalid target location", not_a_guest; 04.79, run-1180). Gladius.exe started from the game's own folder,
+    // where the launcher starts it, and played in Online (run-1189 and after, #612).
+    {489630, "Binaries/Windows-x86_64/Gladius.exe", "."},
 };
 
 // A settings file written in the Wine user's Documents when it is not there, at install and before each Play (the
@@ -73,6 +94,10 @@ inline constexpr KnownArguments kKnownArguments[] = {
     // supported"), so the menu showed no text or buttons (06.64, run 0436). bms.exe's -oldgameui starts Source's own
     // menu, drawn by the engine, which showed (run 0437).
     {362890, "-oldgameui"},
+    // The Talos Principle (Bin/x64/Talos.exe). Its default Vulkan renderer crashed in RADV building its first pipeline
+    // (vkCreateGraphicsPipelines, exception 0xc0000005; 04.79, run-1171); Direct3D 11, through DXVK, reached the
+    // menus (run-1173, #601).
+    {257510, "+gfx_strAPI Direct3D11"},
 };
 
 inline const char* KnownArgumentsFor(std::uint32_t app) {
@@ -93,10 +118,15 @@ inline const char* KnownLaunchModeName(std::uint32_t app) {
   return nullptr;
 }
 
-inline const char* KnownExecutableProgram(std::uint32_t app) {
+inline const KnownExecutable* KnownExecutableFor(std::uint32_t app) {
   for (const auto& known : kKnownExecutables)
-    if (known.app == app) return known.program;
+    if (known.app == app) return &known;
   return nullptr;
+}
+
+inline const char* KnownExecutableProgram(std::uint32_t app) {
+  const KnownExecutable* known = KnownExecutableFor(app);
+  return known ? known->program : nullptr;
 }
 
 }  // namespace orbisdesk

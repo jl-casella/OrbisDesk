@@ -124,7 +124,7 @@ The choice is written to `.orbisdesk-launch-exe.txt` in the game's folder, game-
 
 ### Known games
 
-Some games need a default their Steam data does not say. `native/steam/steam_known_games.h` keeps three short lists, by
+Some games need a default their Steam data does not say. `native/steam/steam_known_games.h` keeps four short lists, by
 Steam AppID, each entry with the console run that showed it is needed. A choice the user made always wins over them.
 
 - **Launch mode.** The game's recommended mode and the one it starts in while nobody chose one with Triangle, whatever the
@@ -139,11 +139,24 @@ Steam AppID, each entry with the console run that showed it is needed. A choice 
   listed lines, each key replacing the one before it. That is what the game's own launcher writes; a game started without
   its launcher writes its own defaults instead (Skyrim SE: 1920x1080, windowed, 06.10). A file already there is never
   changed. Log: `PWSTEAM known_settings app=… base=… preset=… written=…`.
+- **Arguments.** Added to Steam's launch entry when nobody chose an executable with EXECUTABLE (whose own arguments
+  replace Steam's), and only when the entry doesn't already have them.
 
-Today the lists have one game, The Elder Scrolls V: Skyrim Special Edition (489830): Online (ColdClient's steamclient
-cannot give the game Valve's signed ticket, exit 51), `SkyrimSE.exe` (Steam's entry, `SkyrimSELauncher.exe`, has no
-relocations and restarts the title alone, taking Online's client host with it), and `Skyrim/SkyrimPrefs.ini` with
-`Low.ini` at 1280x720, borderless full screen, as `My Games/Skyrim Special Edition/SkyrimPrefs.ini`.
+The games in the lists today:
+
+- The Elder Scrolls V: Skyrim Special Edition (489830): Online (ColdClient's steamclient cannot give the game Valve's
+  signed ticket, exit 51), `SkyrimSE.exe` (Steam's entry, `SkyrimSELauncher.exe`, has no relocations and restarts the
+  title alone, taking Online's client host with it), and `Skyrim/SkyrimPrefs.ini` with `Low.ini` at 1280x720,
+  borderless full screen, as `My Games/Skyrim Special Edition/SkyrimPrefs.ini`.
+- Black Mesa (362890): `-oldgameui`, Source's own menu (its Qt menu needs a shared texture DXVK can't make here).
+- Half-Life 2: Deathmatch (320): Online (it lists servers) and `hl2mp_win64.exe` (since Source's 2024 update Steam's
+  `hl2mp.exe` is a 32-bit stub that starts the 64-bit game, which a 32-bit guest can't).
+- Warhammer 40,000: Gladius - Relics of War (489630): Online (the emulator: exit 53) and
+  `Binaries/Windows-x86_64/Gladius.exe` started in the game's own folder (`folder=.`; Steam's 32-bit .NET `Launcher.exe`
+  can't start the 64-bit game: "Invalid target location"). An executable entry can name a working folder this way.
+- Dreamfall: The Longest Journey (6300): Online (without Valve's client: "Unable to load Steam.dll").
+- The Longest Journey (6310): Online (`game.exe` has Steam's DRM wrapper: "Failed to find Steam" otherwise).
+- The Talos Principle (257510): `+gfx_strAPI Direct3D11` (its default Vulkan renderer crashes in RADV).
 
 A new install also reads the game's own files for what Steam does at install:
 
