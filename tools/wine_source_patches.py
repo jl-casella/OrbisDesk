@@ -18,11 +18,14 @@ PATCHES=(ROOT/'patches/wine/0005-quartz-mp3-without-gstreamer.patch',
          ROOT/'patches/wine/0008-mfreadwrite-synthesize-missing-sample-time.patch',
          ROOT/'patches/wine/0009-user32-skip-pointer-frame-messages.patch',
          ROOT/'patches/wine/0010-quartz-honor-extension-source-filter.patch',
-         ROOT/'patches/wine/0011-mfreadwrite-cancel-synchronous-read-on-flush.patch')
+         ROOT/'patches/wine/0011-mfreadwrite-cancel-synchronous-read-on-flush.patch',
+         ROOT/'patches/wine/0012-mfsrcsnk-offer-iyuv-next-to-i420.patch')
 PATCH_SHA256={ROOT/'patches/wine/0010-quartz-honor-extension-source-filter.patch':
               '5017ef3067c89fafde7c80adbcae3a56a949c045658b1b746215eb0d2c677a55',
               ROOT/'patches/wine/0011-mfreadwrite-cancel-synchronous-read-on-flush.patch':
-              'c79a5299118b064040e1065bc16f5d01b607bf4e46f321123c211982a44f188c'}
+              '8041200df7779b9708f159913c370b3b31e293450d6395114f64ca443fb5d1e0',
+              ROOT/'patches/wine/0012-mfsrcsnk-offer-iyuv-next-to-i420.patch':
+              'f8c0b4788548aa55b3c2514cbb91604213e2bea732c7b4cbae5107b888becd98'}
 
 def _git(*args,check=False):
     return subprocess.run(['git','-C',str(SOURCE),*args],stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True,check=check)

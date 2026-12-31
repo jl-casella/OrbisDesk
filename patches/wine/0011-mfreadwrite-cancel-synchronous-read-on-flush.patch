@@ -1,3 +1,14 @@
+From: plastikman <1246023+plastikman@users.noreply.github.com>
+Subject: [PATCH] mfreadwrite: cancel a synchronous read on flush
+
+IMFSourceReader_Flush() from another thread left a synchronous ReadSample() asleep for ever: the flush
+dropped its request without waking it. Wake it and return MF_E_NOTACCEPTING.
+
+A read cancelled that way also left its request marked as sent. A seek makes the source forget its
+requests, so the next read after SetCurrentPosition() waited for a sample nobody was going to send. Clear
+the mark, and an old end-of-stream state, when a synchronous reader seeks, and drop the samples that were
+queued before the source reports the seek.
+
 --- a/dlls/mfreadwrite/reader.c
 +++ b/dlls/mfreadwrite/reader.c
 @@ -86,6 +86,7 @@
@@ -8,7 +19,17 @@
      IMFMediaStream *stream;
      IMFMediaType *current;
      struct list transforms;
-@@ -1587,6 +1588,8 @@
+@@ -1207,6 +1208,9 @@
+                     break;
+                 case MEStreamSeeked:
+                 case MEStreamStarted:
++                    /* what came before this event is from the old position */
++                    if (event_type == MEStreamSeeked && !reader->async_callback)
++                        source_reader_release_responses(reader, stream);
+                     stream->state = STREAM_STATE_READY;
+ 
+                     if ((ptr = list_head(&stream->transforms)))
+@@ -1587,6 +1591,8 @@
      }
  
      stream->requests = 0;
@@ -17,7 +38,23 @@
  }
  
  static HRESULT source_reader_flush(struct source_reader *reader, unsigned int index)
-@@ -2584,6 +2587,8 @@
+@@ -2537,6 +2543,15 @@
+         }
+         else
+         {
++            /* The source drops its pending requests when it seeks: one left by a flushed read must not
++             * keep the next read from making its own. */
++            for (i = 0; i < reader->stream_count; ++i)
++            {
++                reader->streams[i].flags &= ~STREAM_FLAG_SAMPLE_REQUESTED;
++                if (reader->streams[i].state == STREAM_STATE_EOS)
++                    reader->streams[i].state = STREAM_STATE_READY;
++            }
++
+             if (SUCCEEDED(IMFMediaSource_Start(reader->source, reader->descriptor, format, position)))
+             {
+                 reader->flags |= SOURCE_READER_SEEKING;
+@@ -2584,6 +2599,8 @@
              if (!source_reader_get_read_result(reader, stream, flags, &hr, actual_index, stream_flags,
                     timestamp, sample))
              {
@@ -26,7 +63,7 @@
                  while (!source_reader_got_response_for_stream(reader, stream) && stream->state != STREAM_STATE_EOS)
                  {
                      stream->requests++;
-@@ -2596,6 +2601,13 @@
+@@ -2596,6 +2613,13 @@
                          break;
                      }
                      SleepConditionVariableCS(&reader->sample_event, &reader->cs, INFINITE);

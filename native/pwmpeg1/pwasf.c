@@ -6,6 +6,10 @@
  * OrbisDesk has no GStreamer, but its Media Foundation SourceReader is backed
  * by the FFmpeg winedmo demuxer and WMV MFT.  This source filter exposes that
  * existing path to DirectShow programs which call IGraphBuilder::RenderFile.
+ *
+ * Both pins read from one SourceReader: winedmo decodes every stream of the file it
+ * opens, so a reader per pin decoded the video twice.  Each pin delivers on its own
+ * thread.  A run, and a seek while paused or running, starts at the pins' position.
  */
 #define COBJMACROS
 #include "dshow.h"
@@ -18,6 +22,25 @@
 
 WINE_DEFAULT_DEBUG_CHANNEL(quartz);
 
+/* As pwavi.c: the open and stream lines follow the trace switch (PW_TRACE=0|1); unset counts as on.
+ * Failures always log. */
+static BOOL pwasf_traced(void)
+{
+    static LONG traced = -1;
+
+    if (traced < 0)
+    {
+        WCHAR value[4];
+
+        traced = !(GetEnvironmentVariableW(L"PW_TRACE", value, ARRAY_SIZE(value)) == 1 && value[0] == '0');
+    }
+    return traced;
+}
+
+/* How far the audio thread may read ahead of the video thread. The shared source keeps the frames it passes
+ * on the way, so without a limit an unpaced audio branch would leave the whole decoded film in memory. */
+#define AUDIO_LEAD 10000000
+
 struct pw_asf_filter;
 
 struct pw_asf_pin
@@ -26,7 +49,7 @@ struct pw_asf_pin
     struct pw_asf_filter *filter;
     BOOL video;
     DWORD stream_index;
-    IMFSourceReader *reader;
+    BOOL available;
     AM_MEDIA_TYPE media_type;
     HANDLE thread;
     SourceSeeking seek;
@@ -42,6 +65,13 @@ struct pw_asf_filter
     unsigned int pin_count;
     BOOL mf_started;
     volatile LONG stopping;
+
+    IMFSourceReader *reader;
+    BOOL reader_used;                   /* it is no longer at the start of the file */
+    REFERENCE_TIME start, stop;         /* the segment being delivered; stop is MAXLONGLONG without a limit */
+    CRITICAL_SECTION progress_cs;
+    CONDITION_VARIABLE progress_cv;
+    LONGLONG video_time;                /* of the last frame read; MAXLONGLONG when no video thread reads */
 };
 
 const GUID CLSID_PWAsfReader = {0x187463a0, 0x5bb7, 0x11d3, {0xac,0xbe,0x00,0x80,0xc7,0x5e,0x24,0x6e}};
@@ -66,7 +96,7 @@ static HRESULT make_video_type(IMFMediaType *mf, AM_MEDIA_TYPE *out)
     HRESULT hr;
 
     if (FAILED(hr = IMFMediaType_GetUINT64(mf, &MF_MT_FRAME_SIZE, &packed)))
-        return FAILED(hr) ? hr : MF_E_INVALIDMEDIATYPE;
+        return hr;
     width = packed >> 32;
     height = packed;
     if (!width || !height) return MF_E_INVALIDMEDIATYPE;
@@ -93,7 +123,9 @@ static HRESULT make_video_type(IMFMediaType *mf, AM_MEDIA_TYPE *out)
     format->bmiHeader.biPlanes = 1;
     format->bmiHeader.biBitCount = bits;
     format->bmiHeader.biCompression = fourcc;
-    format->bmiHeader.biSizeImage = bits == 12 ? width * height * 3 / 2 : width * height * 4;
+    /* winedmo rounds the chroma planes of an odd size up */
+    format->bmiHeader.biSizeImage = bits == 12 ? width * height + 2 * ((width + 1) / 2) * ((height + 1) / 2)
+            : width * height * 4;
 
     memset(out, 0, sizeof(*out));
     out->majortype = MEDIATYPE_Video;
@@ -136,44 +168,29 @@ static HRESULT make_audio_type(IMFMediaType *mf, AM_MEDIA_TYPE *out)
     return S_OK;
 }
 
-static HRESULT open_pin(struct pw_asf_pin *pin, const WCHAR *path)
+static HRESULT open_pin(struct pw_asf_pin *pin, LONGLONG duration)
 {
-    IMFMediaType *type = NULL;
-    GUID output_subtype;
-    PROPVARIANT duration;
+    IMFSourceReader *reader = pin->filter->reader;
+    IMFMediaType *type;
     HRESULT hr;
 
     pin->stream_index = pin->video ? MF_SOURCE_READER_FIRST_VIDEO_STREAM : MF_SOURCE_READER_FIRST_AUDIO_STREAM;
-    if (FAILED(hr = MFCreateSourceReaderFromURL(path, NULL, &pin->reader))) goto failed;
-    IMFSourceReader_SetStreamSelection(pin->reader, MF_SOURCE_READER_ALL_STREAMS, FALSE);
-    if (FAILED(hr = IMFSourceReader_SetStreamSelection(pin->reader, pin->stream_index, TRUE))) goto failed;
+    if (FAILED(hr = IMFSourceReader_SetStreamSelection(reader, pin->stream_index, TRUE))) return hr;
 
-    if (FAILED(hr = MFCreateMediaType(&type))) goto failed;
+    if (FAILED(hr = MFCreateMediaType(&type))) return hr;
     IMFMediaType_SetGUID(type, &MF_MT_MAJOR_TYPE, pin->video ? &MFMediaType_Video : &MFMediaType_Audio);
-    output_subtype = pin->video ? MFVideoFormat_IYUV : MFAudioFormat_PCM;
-    IMFMediaType_SetGUID(type, &MF_MT_SUBTYPE, &output_subtype);
-    hr = IMFSourceReader_SetCurrentMediaType(pin->reader, pin->stream_index, NULL, type);
+    IMFMediaType_SetGUID(type, &MF_MT_SUBTYPE, pin->video ? &MFVideoFormat_IYUV : &MFAudioFormat_PCM);
+    hr = IMFSourceReader_SetCurrentMediaType(reader, pin->stream_index, NULL, type);
     IMFMediaType_Release(type);
-    type = NULL;
-    if (FAILED(hr)) goto failed;
-    if (FAILED(hr = IMFSourceReader_GetCurrentMediaType(pin->reader, pin->stream_index, &type))) goto failed;
+    if (FAILED(hr)) return hr;
+    if (FAILED(hr = IMFSourceReader_GetCurrentMediaType(reader, pin->stream_index, &type))) return hr;
     hr = pin->video ? make_video_type(type, &pin->media_type) : make_audio_type(type, &pin->media_type);
     IMFMediaType_Release(type);
-    if (FAILED(hr)) goto failed;
-    PropVariantInit(&duration);
-    if (SUCCEEDED(IMFSourceReader_GetPresentationAttribute(pin->reader,
-            MF_SOURCE_READER_MEDIASOURCE, &MF_PD_DURATION, &duration)) &&
-            duration.vt == VT_UI8 && duration.uhVal.QuadPart <= MAXLONGLONG)
-        pin->seek.llDuration = pin->seek.llStop = duration.uhVal.QuadPart;
-    PropVariantClear(&duration);
-    TRACE("PWASF %s duration %lld (100 ns units)\n", pin->video ? "video" : "audio", (long long)pin->seek.llDuration);
-    return S_OK;
+    if (FAILED(hr)) return hr;
 
-failed:
-    if (type) IMFMediaType_Release(type);
-    if (pin->reader) IMFSourceReader_Release(pin->reader);
-    pin->reader = NULL;
-    return hr;
+    pin->seek.llDuration = pin->seek.llStop = duration;
+    pin->available = TRUE;
+    return S_OK;
 }
 
 static inline struct pw_asf_pin *impl_from_IMediaSeeking(IMediaSeeking *iface)
@@ -196,10 +213,65 @@ static ULONG WINAPI seeking_Release(IMediaSeeking *iface)
     return IPin_Release(&impl_from_IMediaSeeking(iface)->source.pin.IPin_iface);
 }
 
-/* Expose duration and stop position like the AVI splitter. Workers start at the beginning. */
+static HRESULT start_streams(struct pw_asf_filter *filter);
+static void stop_streams(struct pw_asf_filter *filter);
+
+/* seeking_SetPositions does the work once both positions are known */
 static HRESULT WINAPI seeking_change(IMediaSeeking *iface)
 {
     return S_OK;
+}
+
+/* Only the normal rate is played. SourceSeekingImpl_SetRate has stored the new one, and holds the lock. */
+static HRESULT WINAPI seeking_change_rate(IMediaSeeking *iface)
+{
+    impl_from_IMediaSeeking(iface)->seek.dRate = 1.0;
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI seeking_SetPositions(IMediaSeeking *iface, LONGLONG *current, DWORD current_flags,
+        LONGLONG *stop, DWORD stop_flags)
+{
+    struct pw_asf_pin *pin = impl_from_IMediaSeeking(iface);
+    struct pw_asf_filter *filter = pin->filter;
+    struct pw_asf_pin *pins[] = {&filter->video, &filter->audio};
+    BOOL moved = (current_flags | stop_flags) & AM_SEEKING_PositioningBitsMask, restart;
+    LONGLONG new_current, new_stop;
+    HRESULT hr = S_OK;
+    unsigned int i;
+
+    EnterCriticalSection(&filter->filter.filter_cs);
+
+    if ((restart = moved && filter->filter.state != State_Stopped))
+    {
+        BOOL flushed[ARRAY_SIZE(pins)];
+
+        InterlockedExchange(&filter->stopping, 1);
+        for (i = 0; i < ARRAY_SIZE(pins); ++i)
+        {
+            /* lets a thread that waits in a renderer go */
+            if ((flushed[i] = !!pins[i]->thread)) IPin_BeginFlush(pins[i]->source.pin.peer);
+        }
+        stop_streams(filter);
+        for (i = 0; i < ARRAY_SIZE(pins); ++i)
+            if (flushed[i]) IPin_EndFlush(pins[i]->source.pin.peer);
+    }
+
+    SourceSeekingImpl_SetPositions(iface, current, current_flags, stop, stop_flags);
+    /* one file, one position: the graph sets both pins, a program may set only one */
+    SourceSeekingImpl_GetPositions(iface, &new_current, &new_stop);
+    for (i = 0; i < ARRAY_SIZE(pins); ++i)
+    {
+        EnterCriticalSection(&pins[i]->seek.cs);
+        pins[i]->seek.llCurrent = new_current;
+        pins[i]->seek.llStop = new_stop;
+        LeaveCriticalSection(&pins[i]->seek.cs);
+    }
+
+    if (restart) hr = start_streams(filter);
+
+    LeaveCriticalSection(&filter->filter.filter_cs);
+    return hr;
 }
 
 static const IMediaSeekingVtbl seeking_vtbl =
@@ -218,7 +290,7 @@ static const IMediaSeekingVtbl seeking_vtbl =
     SourceSeekingImpl_GetStopPosition,
     SourceSeekingImpl_GetCurrentPosition,
     SourceSeekingImpl_ConvertTimeFormat,
-    SourceSeekingImpl_SetPositions,
+    seeking_SetPositions,
     SourceSeekingImpl_GetPositions,
     SourceSeekingImpl_GetAvailable,
     SourceSeekingImpl_SetRate,
@@ -246,7 +318,7 @@ static HRESULT source_query_accept(struct strmbase_pin *iface, const AM_MEDIA_TY
 static HRESULT source_get_media_type(struct strmbase_pin *iface, unsigned int index, AM_MEDIA_TYPE *mt)
 {
     struct pw_asf_pin *pin = impl_from_pin(CONTAINING_RECORD(iface, struct strmbase_source, pin));
-    if (index || !pin->reader) return VFW_S_NO_MORE_ITEMS;
+    if (index || !pin->available) return VFW_S_NO_MORE_ITEMS;
     return CopyMediaType(mt, &pin->media_type);
 }
 
@@ -273,68 +345,218 @@ static const struct strmbase_source_ops source_ops = {
     .pfnDecideBufferSize = decide_buffer_size,
 };
 
+static REFERENCE_TIME audio_time(const struct pw_asf_pin *pin, LONGLONG bytes)
+{
+    return bytes * 10000000 / ((WAVEFORMATEX *)pin->media_type.pbFormat)->nAvgBytesPerSec;
+}
+
+/* One decoded sample, times relative to the segment. Decoded audio larger than the allocator's buffers goes
+ * out in several samples. */
+static HRESULT deliver(struct pw_asf_pin *pin, const BYTE *data, DWORD length, REFERENCE_TIME start,
+        REFERENCE_TIME stop, BOOL discontinuity)
+{
+    DWORD offset = 0;
+    HRESULT hr;
+
+    do
+    {
+        REFERENCE_TIME part_start = start, part_stop = stop;
+        DWORD size = length - offset, capacity;
+        IMediaSample *sample;
+        BYTE *dst;
+
+        if (FAILED(hr = IMemAllocator_GetBuffer(pin->source.pAllocator, &sample, NULL, NULL, 0))) return hr;
+        capacity = IMediaSample_GetSize(sample);
+        if (!pin->video) capacity -= capacity % ((WAVEFORMATEX *)pin->media_type.pbFormat)->nBlockAlign;
+        if (size > capacity && (pin->video || !capacity))
+        {
+            ERR("PWASF %s sample %lu exceeds allocator buffer %ld\n", pin->video ? "video" : "audio", length,
+                IMediaSample_GetSize(sample));
+            IMediaSample_Release(sample);
+            return VFW_E_BUFFER_OVERFLOW;
+        }
+        if (!pin->video)
+        {
+            size = min(size, capacity);
+            part_start = start + audio_time(pin, offset);
+            if (offset + size < length) part_stop = start + audio_time(pin, offset + size);
+        }
+        IMediaSample_GetPointer(sample, &dst);
+        memcpy(dst, data + offset, size);
+        IMediaSample_SetActualDataLength(sample, size);
+        IMediaSample_SetTime(sample, &part_start, &part_stop);
+        IMediaSample_SetSyncPoint(sample, TRUE);
+        IMediaSample_SetDiscontinuity(sample, discontinuity && !offset);
+        hr = IMemInputPin_Receive(pin->source.pMemInputPin, sample);
+        IMediaSample_Release(sample);
+        offset += size;
+    } while (hr == S_OK && offset < length);
+    return hr;
+}
+
+static void set_video_time(struct pw_asf_filter *filter, LONGLONG time)
+{
+    EnterCriticalSection(&filter->progress_cs);
+    filter->video_time = time;
+    LeaveCriticalSection(&filter->progress_cs);
+    WakeAllConditionVariable(&filter->progress_cv);
+}
+
+static void wait_for_video(struct pw_asf_filter *filter, LONGLONG time)
+{
+    EnterCriticalSection(&filter->progress_cs);
+    while (!filter->stopping && filter->video_time < time - AUDIO_LEAD)
+    {
+        /* the limit is only about memory: never hold the sound for a video branch which stays blocked */
+        if (!SleepConditionVariableCS(&filter->progress_cv, &filter->progress_cs, 1000)) break;
+    }
+    LeaveCriticalSection(&filter->progress_cs);
+}
+
 static DWORD WINAPI read_thread(void *arg)
 {
     struct pw_asf_pin *pin = arg;
     struct pw_asf_filter *filter = pin->filter;
-    HRESULT hr = S_OK;
+    BOOL downstream = FALSE;
     unsigned int delivered = 0;
-    IPin_NewSegment(pin->source.pin.peer, 0, pin->seek.llStop ? pin->seek.llStop : MAXLONGLONG, 1.0);
+    HRESULT hr = S_OK;
+
+    IPin_NewSegment(pin->source.pin.peer, filter->start, filter->stop, 1.0);
 
     while (!filter->stopping)
     {
-        DWORD actual_stream = pin->stream_index, flags = 0;
+        DWORD actual_stream = pin->stream_index, flags = 0, length = 0;
         LONGLONG time = 0, duration = 0;
+        IMFMediaBuffer *mf_buffer;
         IMFSample *mf_sample = NULL;
-        IMFMediaBuffer *mf_buffer = NULL;
-        BYTE *src, *dst;
-        DWORD length = 0;
-        IMediaSample *sample;
-        REFERENCE_TIME start, stop;
+        BYTE *src;
 
-        hr = IMFSourceReader_ReadSample(pin->reader, pin->stream_index, 0, &actual_stream, &flags, &time, &mf_sample);
-        if (FAILED(hr) || (flags & MF_SOURCE_READERF_ENDOFSTREAM)) break;
+        hr = IMFSourceReader_ReadSample(filter->reader, pin->stream_index, 0, &actual_stream, &flags, &time, &mf_sample);
+        if (SUCCEEDED(hr) && (flags & MF_SOURCE_READERF_ERROR)) hr = E_FAIL;
+        if (FAILED(hr) || (flags & MF_SOURCE_READERF_ENDOFSTREAM))
+        {
+            if (mf_sample) IMFSample_Release(mf_sample);
+            break;
+        }
         if (!mf_sample) continue;
-        if (FAILED(hr = IMFSample_ConvertToContiguousBuffer(mf_sample, &mf_buffer))) { IMFSample_Release(mf_sample); break; }
-        if (FAILED(hr = IMFMediaBuffer_Lock(mf_buffer, &src, NULL, &length)))
+        if (time >= filter->stop)
         {
-            IMFMediaBuffer_Release(mf_buffer); IMFSample_Release(mf_sample); break;
+            IMFSample_Release(mf_sample);
+            break;
         }
-        if (FAILED(hr = IMemAllocator_GetBuffer(pin->source.pAllocator, &sample, NULL, NULL, 0)))
+
+        if (FAILED(hr = IMFSample_ConvertToContiguousBuffer(mf_sample, &mf_buffer)))
         {
-            IMFMediaBuffer_Unlock(mf_buffer); IMFMediaBuffer_Release(mf_buffer); IMFSample_Release(mf_sample); break;
+            IMFSample_Release(mf_sample);
+            break;
         }
-        if (length > IMediaSample_GetSize(sample))
+        if (SUCCEEDED(hr = IMFMediaBuffer_Lock(mf_buffer, &src, NULL, &length)))
         {
-            ERR("PWASF %s sample %lu exceeds allocator buffer %ld\n", pin->video ? "video" : "audio", length,
-                IMediaSample_GetSize(sample));
-            hr = E_FAIL;
-        }
-        else
-        {
-            IMediaSample_GetPointer(sample, &dst);
-            memcpy(dst, src, length);
-            IMediaSample_SetActualDataLength(sample, length);
-            start = time;
-            if (FAILED(IMFSample_GetSampleDuration(mf_sample, &duration)))
+            if (FAILED(IMFSample_GetSampleDuration(mf_sample, &duration)) || duration <= 0)
                 duration = pin->video ? ((VIDEOINFOHEADER *)pin->media_type.pbFormat)->AvgTimePerFrame :
-                    (REFERENCE_TIME)((LONGLONG)length * 10000000 / ((WAVEFORMATEX *)pin->media_type.pbFormat)->nAvgBytesPerSec);
-            stop = start + duration;
-            IMediaSample_SetTime(sample, &start, &stop);
-            IMediaSample_SetSyncPoint(sample, TRUE);
-            IMediaSample_SetDiscontinuity(sample, !delivered);
-            hr = IMemInputPin_Receive(pin->source.pMemInputPin, sample);
+                        audio_time(pin, length);
+            if (pin->video) set_video_time(filter, time);
+            else wait_for_video(filter, time);
+
+            /* a seek lands on the key frame before the position: what ends before it is not shown */
+            if (length && (!filter->start || time + duration > filter->start))
+            {
+                hr = deliver(pin, src, length, time - filter->start, time - filter->start + duration, !delivered);
+                downstream = hr != S_OK && hr != VFW_E_BUFFER_OVERFLOW;
+                if (hr == S_OK) delivered++;
+            }
+            IMFMediaBuffer_Unlock(mf_buffer);
         }
-        IMediaSample_Release(sample);
-        IMFMediaBuffer_Unlock(mf_buffer);
         IMFMediaBuffer_Release(mf_buffer);
         IMFSample_Release(mf_sample);
         if (hr != S_OK) break;
-        delivered++;
     }
-    if (!filter->stopping && hr == S_OK) IPin_EndOfStream(pin->source.pin.peer);
-    ERR("PWASF %s stream ended samples=%u hr=%#lx\n", pin->video ? "video" : "audio", delivered, hr);
+
+    if (pin->video) set_video_time(filter, MAXLONGLONG);
+    if (!filter->stopping)
+    {
+        /* A stream that cannot be read further ends here: without EndOfStream the program would wait for ever.
+         * Not when the peer itself refused the sample. */
+        if (!downstream) IPin_EndOfStream(pin->source.pin.peer);
+        if (FAILED(hr)) ERR("PWASF %s stream failed samples=%u hr=%#lx\n", pin->video ? "video" : "audio", delivered, hr);
+        else if (pwasf_traced()) ERR("PWASF %s stream ended samples=%u hr=%#lx\n", pin->video ? "video" : "audio", delivered, hr);
+    }
     return 0;
+}
+
+static void stop_streams(struct pw_asf_filter *filter)
+{
+    struct pw_asf_pin *pins[] = {&filter->video, &filter->audio};
+    unsigned int i;
+
+    InterlockedExchange(&filter->stopping, 1);
+    EnterCriticalSection(&filter->progress_cs);
+    LeaveCriticalSection(&filter->progress_cs);
+    WakeAllConditionVariable(&filter->progress_cv);
+    for (i = 0; i < ARRAY_SIZE(pins); ++i)
+        if (pins[i]->thread) IMemAllocator_Decommit(pins[i]->source.pAllocator);
+    for (i = 0; i < ARRAY_SIZE(pins); ++i)
+    {
+        if (!pins[i]->thread) continue;
+        /* cancels a read in progress; one that starts after this returns by itself */
+        IMFSourceReader_Flush(filter->reader, pins[i]->stream_index);
+        WaitForSingleObject(pins[i]->thread, INFINITE);
+        CloseHandle(pins[i]->thread);
+        pins[i]->thread = NULL;
+    }
+}
+
+static HRESULT start_streams(struct pw_asf_filter *filter)
+{
+    struct pw_asf_pin *pins[] = {&filter->video, &filter->audio}, *first = NULL;
+    unsigned int i;
+    HRESULT hr;
+
+    /* a stream without a connection would only fill the source's queue */
+    IMFSourceReader_SetStreamSelection(filter->reader, MF_SOURCE_READER_ALL_STREAMS, FALSE);
+    for (i = 0; i < ARRAY_SIZE(pins); ++i)
+    {
+        if (!pins[i]->available || !pins[i]->source.pin.peer) continue;
+        IMFSourceReader_SetStreamSelection(filter->reader, pins[i]->stream_index, TRUE);
+        if (!first) first = pins[i];
+    }
+    if (!first) return S_OK;
+
+    filter->start = max(first->seek.llCurrent, 0);
+    filter->stop = first->seek.llDuration && first->seek.llStop < first->seek.llDuration ? first->seek.llStop : MAXLONGLONG;
+    if (filter->reader_used || filter->start)
+    {
+        PROPVARIANT position;
+
+        PropVariantInit(&position);
+        position.vt = VT_I8;
+        position.hVal.QuadPart = filter->start;
+        IMFSourceReader_Flush(filter->reader, MF_SOURCE_READER_ALL_STREAMS);
+        if (FAILED(hr = IMFSourceReader_SetCurrentPosition(filter->reader, &GUID_NULL, &position)))
+        {
+            ERR("PWASF seek to %s failed hr=%#lx\n", wine_dbgstr_longlong(filter->start), hr);
+            return hr;
+        }
+    }
+    filter->reader_used = TRUE;
+    filter->video_time = filter->video.available && filter->video.source.pin.peer ? filter->start : MAXLONGLONG;
+    filter->stopping = 0;
+
+    for (i = 0; i < ARRAY_SIZE(pins); ++i)
+    {
+        struct pw_asf_pin *pin = pins[i];
+
+        if (!pin->available || !pin->source.pin.peer) continue;
+        if (SUCCEEDED(hr = IMemAllocator_Commit(pin->source.pAllocator))
+                && !(pin->thread = CreateThread(NULL, 0, read_thread, pin, 0, NULL)))
+            hr = HRESULT_FROM_WIN32(GetLastError());
+        if (FAILED(hr))
+        {
+            stop_streams(filter);
+            return hr;
+        }
+    }
+    return S_OK;
 }
 
 static struct strmbase_pin *get_pin(struct strmbase_filter *iface, unsigned int index)
@@ -356,35 +578,13 @@ static HRESULT query_interface(struct strmbase_filter *iface, REFIID iid, void *
 static HRESULT init_stream(struct strmbase_filter *iface)
 {
     struct pw_asf_filter *filter = impl_from_filter(iface);
-    struct pw_asf_pin *pins[] = {&filter->video, &filter->audio};
-    unsigned int i;
-    filter->stopping = 0;
-    for (i = 0; i < ARRAY_SIZE(pins); ++i)
-    {
-        struct pw_asf_pin *pin = pins[i];
-        if (!pin->reader || !pin->source.pin.peer) continue;
-        if (FAILED(IMemAllocator_Commit(pin->source.pAllocator))) return E_FAIL;
-        if (!(pin->thread = CreateThread(NULL, 0, read_thread, pin, 0, NULL))) return HRESULT_FROM_WIN32(GetLastError());
-    }
-    return S_OK;
+
+    return filter->reader ? start_streams(filter) : S_OK;
 }
 
 static HRESULT cleanup_stream(struct strmbase_filter *iface)
 {
-    struct pw_asf_filter *filter = impl_from_filter(iface);
-    struct pw_asf_pin *pins[] = {&filter->video, &filter->audio};
-    unsigned int i;
-    InterlockedExchange(&filter->stopping, 1);
-    for (i = 0; i < ARRAY_SIZE(pins); ++i)
-    {
-        struct pw_asf_pin *pin = pins[i];
-        if (!pin->thread) continue;
-        IMFSourceReader_Flush(pin->reader, pin->stream_index);
-        WaitForSingleObject(pin->thread, INFINITE);
-        CloseHandle(pin->thread);
-        pin->thread = NULL;
-        IMemAllocator_Decommit(pin->source.pAllocator);
-    }
+    stop_streams(impl_from_filter(iface));
     return S_OK;
 }
 
@@ -397,11 +597,12 @@ static void destroy_filter(struct strmbase_filter *iface)
     {
         struct pw_asf_pin *pin = pins[i];
         if (pin->source.pin.peer) { IPin_Disconnect(pin->source.pin.peer); IPin_Disconnect(&pin->source.pin.IPin_iface); }
-        if (pin->reader) IMFSourceReader_Release(pin->reader);
         FreeMediaType(&pin->media_type);
         strmbase_seeking_cleanup(&pin->seek);
         strmbase_source_cleanup(&pin->source);
     }
+    if (filter->reader) IMFSourceReader_Release(filter->reader);
+    DeleteCriticalSection(&filter->progress_cs);
     free(filter->file_name);
     if (filter->mf_started) MFShutdown();
     strmbase_filter_cleanup(&filter->filter);
@@ -429,22 +630,46 @@ static ULONG WINAPI file_release(IFileSourceFilter *iface)
 static HRESULT WINAPI file_load(IFileSourceFilter *iface, LPCOLESTR path, const AM_MEDIA_TYPE *mt)
 {
     struct pw_asf_filter *filter = impl_from_file_source(iface);
-    HRESULT video_hr, audio_hr;
+    HRESULT hr, video_hr, audio_hr;
+    LONGLONG duration = 0;
+    PROPVARIANT value;
+
     if (!path) return E_POINTER;
     if (filter->file_name) return E_FAIL;
-    filter->file_name = wcsdup(path);
-    if (!filter->file_name) return E_OUTOFMEMORY;
-    if (FAILED(video_hr = MFStartup(MF_VERSION, MFSTARTUP_FULL))) return video_hr;
+    if (!(filter->file_name = wcsdup(path))) return E_OUTOFMEMORY;
+    if (FAILED(hr = MFStartup(MF_VERSION, MFSTARTUP_FULL))) goto failed;
     filter->mf_started = TRUE;
-    video_hr = open_pin(&filter->video, path);
-    audio_hr = open_pin(&filter->audio, path);
-    filter->pin_count = 0;
+    if (FAILED(hr = MFCreateSourceReaderFromURL(path, NULL, &filter->reader))) goto failed;
+    IMFSourceReader_SetStreamSelection(filter->reader, MF_SOURCE_READER_ALL_STREAMS, FALSE);
+    PropVariantInit(&value);
+    if (SUCCEEDED(IMFSourceReader_GetPresentationAttribute(filter->reader, MF_SOURCE_READER_MEDIASOURCE,
+            &MF_PD_DURATION, &value)) && value.vt == VT_UI8 && value.uhVal.QuadPart <= MAXLONGLONG)
+        duration = value.uhVal.QuadPart;
+    PropVariantClear(&value);
+
+    video_hr = open_pin(&filter->video, duration);
+    audio_hr = open_pin(&filter->audio, duration);
     if (SUCCEEDED(video_hr)) filter->pin_order[filter->pin_count++] = &filter->video;
     if (SUCCEEDED(audio_hr)) filter->pin_order[filter->pin_count++] = &filter->audio;
-    if (!filter->pin_count) return video_hr;
+    if (!filter->pin_count)
+    {
+        hr = video_hr;
+        goto failed;
+    }
     BaseFilterImpl_IncrementPinVersion(&filter->filter);
-    ERR("PWASF opened %s video_hr=%#lx audio_hr=%#lx pins=%u\n", debugstr_w(path), video_hr, audio_hr, filter->pin_count);
+    if (pwasf_traced()) ERR("PWASF opened %s video_hr=%#lx audio_hr=%#lx pins=%u duration=%s\n", debugstr_w(path),
+            video_hr, audio_hr, filter->pin_count, wine_dbgstr_longlong(duration));
     return S_OK;
+
+failed:
+    ERR("PWASF cannot open %s hr=%#lx\n", debugstr_w(path), hr);
+    if (filter->reader) IMFSourceReader_Release(filter->reader);
+    filter->reader = NULL;
+    free(filter->file_name);
+    filter->file_name = NULL;
+    if (filter->mf_started) MFShutdown();
+    filter->mf_started = FALSE;
+    return hr;
 }
 static HRESULT WINAPI file_get_cur(IFileSourceFilter *iface, LPOLESTR *path, AM_MEDIA_TYPE *mt)
 {
@@ -465,8 +690,10 @@ HRESULT pwasf_create(IUnknown *outer, IUnknown **out)
     strmbase_filter_init(&filter->filter, outer, &CLSID_PWAsfReader, &filter_ops);
     strmbase_source_init(&filter->video.source, &filter->filter, L"Raw Video", &source_ops);
     strmbase_source_init(&filter->audio.source, &filter->filter, L"Raw Audio", &source_ops);
-    strmbase_seeking_init(&filter->video.seek, &seeking_vtbl, seeking_change, seeking_change, seeking_change);
-    strmbase_seeking_init(&filter->audio.seek, &seeking_vtbl, seeking_change, seeking_change, seeking_change);
+    strmbase_seeking_init(&filter->video.seek, &seeking_vtbl, seeking_change, seeking_change, seeking_change_rate);
+    strmbase_seeking_init(&filter->audio.seek, &seeking_vtbl, seeking_change, seeking_change, seeking_change_rate);
+    InitializeCriticalSection(&filter->progress_cs);
+    InitializeConditionVariable(&filter->progress_cv);
     filter->video.filter = filter->audio.filter = filter;
     filter->video.video = TRUE;
     filter->file_source.lpVtbl = &file_source_vtbl;

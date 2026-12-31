@@ -96,21 +96,17 @@ def sha(path):return hashlib.sha256(pathlib.Path(path).read_bytes()).hexdigest()
 commit=subprocess.check_output(['git','-C',str(SOURCE),'rev-parse','HEAD'],text=True).strip()
 if commit!=json.loads((ROOT/'sources.lock.json').read_text())['sources']['wine']['commit']:
     raise SystemExit('Wine source is not the pinned revision')
-# DMC HD Collection, Hollow Knight and BlazBlue: keep these PS4-only software decoder changes in
-# Unixlib source overrides so the cached host Wine block stays valid. Apply patches to fresh pinned copies.
-_winedmo_patches=[ROOT/'patches/wine-ps4/0001-wmv-h264-decode-in-winedmo.patch',
-                  ROOT/'patches/wine-ps4/0002-wmv-planar-iyuv-subtype.patch']
+# DMC HD Collection and Hollow Knight: keep these PS4-only software decoders in the Unixlib source
+# override so the cached host Wine block stays valid. Apply the combined patch to a fresh pinned copy.
+_winedmo_patch=ROOT/'patches/wine-ps4/0001-wmv-h264-decode-in-winedmo.patch'
 _winedmo_overlay=work/'winedmo-overlay'
 if _winedmo_overlay.exists():shutil.rmtree(_winedmo_overlay)
-_winedmo_sources={unit:_winedmo_overlay/(unit+'.c') for unit in ('dlls/winedmo/unix_demuxer','dlls/winedmo/unix_media_type')}
-for unit,source in _winedmo_sources.items():
-    source.parent.mkdir(parents=True,exist_ok=True)
-    shutil.copyfile(SOURCE/(unit+'.c'),source)
-for patch in _winedmo_patches:
-    subprocess.run(['git','apply','--check',str(patch)],cwd=_winedmo_overlay,check=True)
-    subprocess.run(['git','apply',str(patch)],cwd=_winedmo_overlay,check=True)
-LIBS['winedmo'][1]=('dlls/winedmo/unix_demuxer',str(_winedmo_sources['dlls/winedmo/unix_demuxer'].relative_to(ROOT)))
-LIBS['winedmo'][2]=('dlls/winedmo/unix_media_type',str(_winedmo_sources['dlls/winedmo/unix_media_type'].relative_to(ROOT)))
+_winedmo_source=_winedmo_overlay/'dlls/winedmo/unix_demuxer.c'
+_winedmo_source.parent.mkdir(parents=True)
+shutil.copyfile(SOURCE/'dlls/winedmo/unix_demuxer.c',_winedmo_source)
+subprocess.run(['git','apply','--check',str(_winedmo_patch)],cwd=_winedmo_overlay,check=True)
+subprocess.run(['git','apply',str(_winedmo_patch)],cwd=_winedmo_overlay,check=True)
+LIBS['winedmo'][1]=('dlls/winedmo/unix_demuxer',str(_winedmo_source.relative_to(ROOT)))
 makefile=(UNIX/'Makefile').read_text().splitlines()
 def recipe(target):
     index=next((i for i,line in enumerate(makefile) if line.startswith(target+': ') and i+1<len(makefile)
@@ -123,8 +119,7 @@ def recipe(target):
         index+=1
     return ' '.join(parts).replace('$(CC)',str(UNIX/'orbis-cc')).replace('$(CFLAGS)','-g -O2 '+PREFIX_MAP)
 report={'schema_version':1,'wine_commit':commit,'results':[],'libraries':{}}
-report['winedmo_ps4_patch_sha256']=sha(_winedmo_patches[0])
-report['winedmo_ps4_media_type_patch_sha256']=sha(_winedmo_patches[1])
+report['winedmo_ps4_patch_sha256']=sha(_winedmo_patch)
 for lib,units in LIBS.items():
     objects=[]
     for unit in units:

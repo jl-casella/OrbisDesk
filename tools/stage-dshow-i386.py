@@ -408,8 +408,9 @@ instance('CLSID_LegacyAmFilterCategory',PWAVI,'PW AVI Splitter',MERIT_NORMAL+1,
           (REG_PINFLAG_B_OUTPUT,[(V,GUID_NULL)])])
 # W304: override Wine's GStreamer-backed WM ASF Reader with the Media Foundation SourceReader path.
 register_class(PWASF,'WM ASF Reader','pwmpeg1.ax')
+# The 32-bit view only: pwmpeg1.ax is i386, and the 64-bit class is still the prefix's own qasf.dll.
 for extension in ('.wmv','.asf'):
-    emit_views(['HKCR','Media Type','Extensions',extension],'Source Filter',('sz',guid_text(PWASF)))
+    emit(['Software','Classes','Wow6432Node','Media Type','Extensions',extension],'Source Filter',('sz',guid_text(PWASF)))
 text='';count=0
 for key,name in order:
     if name is not None:continue
