@@ -244,8 +244,9 @@ ShortcutResult WriteGameShortcuts(std::uint32_t app, const std::string& name, co
           while((n=read(old,block,sizeof(block)))>0&&content.size()<(1u<<20))content.append(block,static_cast<std::size_t>(n));
           close(old);if(n<0){shortcut.failed=true;return false;}
           const auto before=StorageWindowsPath(previous_root,"")+"\\",after=StorageWindowsPath(root,"")+"\\";
-          // the launcher's names no folder of the game in ANSI: its --play <app> (UTF-16) says it is this game's
-          std::string play;PutString(play,LauncherArguments(app));play.erase(0,2);
+          // the launcher's names no folder of the game in ANSI: its --play <app> (UTF-16) says it is this game's;
+          // with its count, as in RemoveStoreShortcuts: --play 7 is not --play 71
+          std::string play;PutString(play,LauncherArguments(app));
           const bool launcher_ours=shortcut.launcher&&content.find(play)!=std::string::npos;
           if(content.find(before)==std::string::npos&&content.find(after)==std::string::npos&&!launcher_ours)return false;
         }else if(errno!=ENOENT){shortcut.failed=true;return false;}

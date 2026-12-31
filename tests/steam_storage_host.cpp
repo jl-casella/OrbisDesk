@@ -175,7 +175,13 @@ int main(int argc,char**argv){
     auto removed=RemoveGameShortcuts(71,"Stub Game");assert(removed.desktop=="removed"&&removed.start=="removed");
     put(desktop,ShortcutBytes(kLauncherImage,"Stub Game",LauncherArguments(72),kLauncherFolder));
     removed=RemoveGameShortcuts(71,"Stub Game");assert(removed.desktop=="not_ours"&&fs::exists(desktop));
-    pass("SteamStub game shortcut through the launcher, removed as its own");
+    // a move to another drive (previous_root) rewrites this game's own link only: --play 71 is not --play 719
+    const auto before=StorageGameRoot(volume(2),71);
+    const auto theirs=ShortcutBytes(kLauncherImage,"Stub Game",LauncherArguments(719),kLauncherFolder);
+    put(desktop,theirs);WriteGameShortcuts(71,"Stub Game",result,root,r.language,before);assert(get(desktop)==theirs);
+    put(desktop,ShortcutBytes(kLauncherImage,"Stub Game",LauncherArguments(71),kLauncherFolder));
+    assert(!WriteGameShortcuts(71,"Stub Game",result,root,r.language,before).desktop.empty()&&get(desktop)==bytes);
+    pass("SteamStub game shortcut through the launcher, moved and removed as its own");
   }
   {
     // an Epic or GOG game's shortcuts (steam-open.exe --store <app>): removed as its own whatever its icon path's
