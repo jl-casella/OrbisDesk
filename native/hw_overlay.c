@@ -63,6 +63,7 @@
 #include "pw_trace.h"  /* alpha 2: navigation and timing lines, traces only */
 #include "hw_winpath.h"
 #include "hw_install_key.h"  /* issue 386: one key map and Steam app per install for shared launchers */
+#include "hw_layout_link.h"  /* a launcher's Steam app and layout for the game it starts */
 #include "steam/steam_input_padmap.h"  /* issue 278 */
 #include <time.h>
 #include <unistd.h>
@@ -76,6 +77,7 @@
 #include "hw_share.h"  /* SHARE SETTINGS: the snippet, the form URL and the text file */
 #include "pw_dll_preset_table.h"  /* DLL OVERRIDES: the presets winecfg offers */
 #include "../platform/ps4/pw_cpu_profiles.h"  /* per-game CPUID identity profiles */
+#include "../platform/ps4/pw_quiet_mutex.h"
 
 extern void pw_hw_pad_key(uint32_t vk,int down);     /* native/hw_pad.c */
 extern void pw_hw_cursor_moved(void);                /* the sink shows the last frame again */
@@ -160,7 +162,8 @@ enum {S_ENTRY_EXIT,S_ENTRY_STATS,S_ENTRY_KEYBOARD,S_ENTRY_MOUSE,S_ENTRY_CONTROL,
       S_PROFILE_SESSION,S_PROFILE_EMPTY,S_PROFILE_READING,S_PROFILE_NAME_HINT,
       S_SWAPSTICKS,S_SWAPBUTTONS,S_HELP_SWAPSTICKS,S_HELP_SWAPBUTTONS,S_RENDER_RETRY,S_RENDER_RETRY_FOOT,S_ITEM_STEAM,S_HELP_STEAM,
       S_ITEM_SHARE,S_HELP_SHARE,S_SHARE_READING,S_SHARE_HELP,S_SHARE_FOOT,S_SHARE_SAVED,S_SHARE_NOT_SAVED,S_SHARE_NO_ANSWER,
-      S_SHARE_TOO_LONG,S_SHARE_NOT_READ,S_SHARE_MODE,S_SHARE_BITS,S_SHARE_DLLS,S_SHARE_VERSION,S_SHARE_NA,S_SHARE_SCOPE,
+      S_SHARE_TOO_LONG,S_SHARE_NOT_READ,S_SHARE_MODE,S_SHARE_BITS,S_SHARE_DLLS,S_SHARE_VERSION,S_SHARE_NA,S_SHARE_SCOPE,S_SHARE_GAME,S_SHARE_SOURCE,S_SHARE_STATUS,S_SHARE_CONSOLE,
+      S_SHARE_LAYOUT,S_SHARE_NOT_CHOSEN,S_SHARE_WORKS,S_SHARE_PLAYABLE,S_SHARE_MENUS,S_SHARE_NO_START,
       S_ITEM_EXEC,S_HELP_EXEC,S_EXEC_AUTO,S_EXEC_GUEST,S_EXEC_SEPARATE,S_EXEC_EXCLUSIVE,S_EXEC_TRANSLATOR,
       S_EXEC_SHORT_AUTO,S_EXEC_SHORT_GUEST,S_EXEC_SHORT_SEPARATE,S_EXEC_SHORT_EXCLUSIVE,S_EXEC_SHORT_TRANSLATOR,
       S_ITEM_PRESET,S_HELP_PRESET,S_PRESET_WINE,S_PRESET_D3D11,S_PRESET_D3D12,S_PRESET_DDRAW,S_PRESET_DINPUT,
@@ -251,17 +254,20 @@ static const char *const strings[LANGS][STRINGS]={
                        "C:\\ORBIS\\COMPAT.",
         [S_SHARE_SCOPE]="PERFIL ELEGIDO: SOLO LECTURA",
         [S_SHARE_READING]="LEYENDO EL REGISTRO...",
-        [S_SHARE_HELP]="ESCANEA EL CÓDIGO CON EL TELÉFONO: ABRE EL FORMULARIO DE REPORTE CON ESTOS AJUSTES. FALTAN EL NOMBRE "
-                       "DEL JUEGO, EL RESULTADO, Y EL MODELO Y FIRMWARE DE LA CONSOLA.",
-        [S_SHARE_FOOT]="X: LEER DE NUEVO     O: VOLVER",
+        [S_SHARE_HELP]="ESCANEA EL CÓDIGO CON EL TELÉFONO: ABRE EL FORMULARIO DE REPORTE YA COMPLETO. ELIGE ANTES EL "
+                       "RESULTADO; AÑADE EL NOMBRE DEL JUEGO SI FALTA.",
+        [S_SHARE_FOOT]="IZQ./DER.: RESULTADO     X: LEER DE NUEVO     O: VOLVER",
         [S_SHARE_SAVED]="GUARDADO EN",[S_SHARE_NOT_SAVED]="NO SE PUDO GUARDAR EL ARCHIVO",
         [S_SHARE_NO_ANSWER]="SIN RESPUESTA DEL REGISTRO: FALTAN EL MODO Y LAS DLL",
         [S_SHARE_TOO_LONG]="DEMASIADO LARGO PARA UN QR: USA EL ARCHIVO",[S_SHARE_NOT_READ]="SIN LEER",
         [S_SHARE_MODE]="MODO DE EJECUCIÓN",[S_SHARE_BITS]="ARQUITECTURA",[S_SHARE_DLLS]="DLL OVERRIDES",
+        [S_SHARE_GAME]="JUEGO",[S_SHARE_SOURCE]="ORIGEN",[S_SHARE_STATUS]="RESULTADO",[S_SHARE_CONSOLE]="CONSOLA",
+        [S_SHARE_LAYOUT]="APP DEL LAYOUT DE STEAM",[S_SHARE_NOT_CHOSEN]="SIN ELEGIR",[S_SHARE_WORKS]="FUNCIONA",
+        [S_SHARE_PLAYABLE]="JUGABLE CON PROBLEMAS",[S_SHARE_MENUS]="SOLO MENÚS",[S_SHARE_NO_START]="NO ARRANCA",
         [S_SHARE_VERSION]="VERSIÓN",[S_SHARE_NA]="NO APLICA (64 BITS)",
         [S_RENDER_RETRY]="SIN RESPUESTA; X: REINTENTAR",
         [S_RENDER_RETRY_FOOT]="X: REINTENTAR     O: VOLVER",
-        [S_ITEM_STEAM]="STEAM BIG PICTURE",
+        [S_ITEM_STEAM]="BIG PICTURE",
         [S_HELP_STEAM]="ABRE EL CLIENTE DE STEAM SOBRE LO QUE ESTÁ EN PANTALLA. EL JUEGO SIGUE ABIERTO DEBAJO.",
         [S_SWAPSTICKS]="INTERCAMBIAR STICKS",[S_SWAPBUTTONS]="INVERTIR A/B Y X/Y",
         [S_HELP_SWAPSTICKS]="INTERCAMBIA LOS STICKS IZQUIERDO Y DERECHO, INCLUIDOS L3/R3, PARA ESTE EXE. EL MOUSE Y LAS "
@@ -466,17 +472,20 @@ static const char *const strings[LANGS][STRINGS]={
                        "C:\\ORBIS\\COMPAT.",
         [S_SHARE_SCOPE]="SELECTED PROFILE: READ ONLY",
         [S_SHARE_READING]="READING THE REGISTRY...",
-        [S_SHARE_HELP]="SCAN THE CODE WITH A PHONE: IT OPENS THE REPORT FORM WITH THESE SETTINGS. ADD THE GAME'S NAME, THE "
-                       "RESULT, AND THE CONSOLE MODEL AND FIRMWARE.",
-        [S_SHARE_FOOT]="X: READ AGAIN     O: BACK",
+        [S_SHARE_HELP]="SCAN THE CODE WITH A PHONE: IT OPENS THE REPORT FORM WITH EVERYTHING FILLED IN. CHOOSE THE RESULT "
+                       "FIRST; ADD THE GAME'S NAME IF IT IS MISSING.",
+        [S_SHARE_FOOT]="LEFT/RIGHT: RESULT     X: READ AGAIN     O: BACK",
         [S_SHARE_SAVED]="SAVED IN",[S_SHARE_NOT_SAVED]="THE FILE COULD NOT BE SAVED",
         [S_SHARE_NO_ANSWER]="NO REGISTRY ANSWER: MODE AND DLLS MISSING",
         [S_SHARE_TOO_LONG]="TOO LONG FOR A QR CODE: USE THE FILE",[S_SHARE_NOT_READ]="NOT READ",
         [S_SHARE_MODE]="EXECUTION MODE",[S_SHARE_BITS]="ARCHITECTURE",[S_SHARE_DLLS]="DLL OVERRIDES",
+        [S_SHARE_GAME]="GAME",[S_SHARE_SOURCE]="SOURCE",[S_SHARE_STATUS]="RESULT",[S_SHARE_CONSOLE]="CONSOLE",
+        [S_SHARE_LAYOUT]="STEAM LAYOUT APP",[S_SHARE_NOT_CHOSEN]="NOT CHOSEN",[S_SHARE_WORKS]="WORKS",
+        [S_SHARE_PLAYABLE]="PLAYABLE WITH ISSUES",[S_SHARE_MENUS]="MENUS ONLY",[S_SHARE_NO_START]="DOESN'T START",
         [S_SHARE_VERSION]="VERSION",[S_SHARE_NA]="N/A (64-BIT)",
         [S_RENDER_RETRY]="NO RESPONSE; X: RETRY",
         [S_RENDER_RETRY_FOOT]="X: RETRY     O: BACK",
-        [S_ITEM_STEAM]="STEAM BIG PICTURE",
+        [S_ITEM_STEAM]="BIG PICTURE",
         [S_HELP_STEAM]="OPENS THE STEAM CLIENT OVER WHAT IS ON SCREEN. THE GAME STAYS OPEN UNDERNEATH.",
         [S_SWAPSTICKS]="SWAP STICKS",[S_SWAPBUTTONS]="SWAP A/B AND X/Y",
         [S_HELP_SWAPSTICKS]="SWAPS THE LEFT AND RIGHT STICKS, INCLUDING L3/R3, FOR THIS EXE. PROFILE MOUSE AND KEY "
@@ -745,19 +754,22 @@ static const char *const strings[LANGS][STRINGS]={
         [S_HELP_SWAPBUTTONS]="TROCA A COM B E X COM Y: XIS/BOLINHA E QUADRADO/TRIÂNGULO. VALE PARA O JOGO E SEU "
                              "MAPA DE TECLAS; OS BOTÕES DO MENU NÃO MUDAM.",
         [S_RENDER_RETRY]="SEM RESPOSTA; X: REPETIR",[S_RENDER_RETRY_FOOT]="X: REPETIR     O: VOLTAR",
-        [S_ITEM_STEAM]="STEAM BIG PICTURE",
+        [S_ITEM_STEAM]="BIG PICTURE",
         [S_HELP_STEAM]="ABRE O CLIENTE STEAM SOBRE O QUE ESTÁ NA TELA. O JOGO CONTINUA ABERTO POR BAIXO.",
         [S_ITEM_SHARE]="ENVIAR AJUSTES",
         [S_HELP_SHARE]="UM QR COM OS AJUSTES DO EXE ESCOLHIDO PARA RELATAR A COMPATIBILIDADE. SALVO EM "
                        "C:\\ORBIS\\COMPAT.",
         [S_SHARE_READING]="LENDO O REGISTRO...",
-        [S_SHARE_HELP]="ESCANEIE O CÓDIGO COM O CELULAR: ABRE O FORMULÁRIO DE RELATO COM ESTES AJUSTES. FALTAM O "
-                       "NOME DO JOGO, O RESULTADO, E O MODELO E FIRMWARE DO CONSOLE.",
-        [S_SHARE_FOOT]="X: LER DE NOVO     O: VOLTAR",[S_SHARE_SAVED]="SALVO EM",
+        [S_SHARE_HELP]="ESCANEIE O CÓDIGO COM O CELULAR: ABRE O FORMULÁRIO DE RELATO JÁ PREENCHIDO. ESCOLHA ANTES O "
+                       "RESULTADO; ADICIONE O NOME DO JOGO SE FALTAR.",
+        [S_SHARE_FOOT]="ESQ./DIR.: RESULTADO     X: LER DE NOVO     O: VOLTAR",[S_SHARE_SAVED]="SALVO EM",
         [S_SHARE_NOT_SAVED]="FALHA AO SALVAR O ARQUIVO",
         [S_SHARE_NO_ANSWER]="SEM RESPOSTA DO REGISTRO: FALTAM O MODO E AS DLL",
         [S_SHARE_TOO_LONG]="LONGO DEMAIS PARA UM QR: USE O ARQUIVO",[S_SHARE_NOT_READ]="NÃO LIDO",
         [S_SHARE_MODE]="MODO DE EXECUÇÃO",[S_SHARE_BITS]="ARQUITETURA",[S_SHARE_DLLS]="DLL OVERRIDES",
+        [S_SHARE_GAME]="JOGO",[S_SHARE_SOURCE]="ORIGEM",[S_SHARE_STATUS]="RESULTADO",[S_SHARE_CONSOLE]="CONSOLE",
+        [S_SHARE_LAYOUT]="APP DO LAYOUT STEAM",[S_SHARE_NOT_CHOSEN]="NÃO ESCOLHIDO",[S_SHARE_WORKS]="FUNCIONA",
+        [S_SHARE_PLAYABLE]="JOGÁVEL COM PROBLEMAS",[S_SHARE_MENUS]="SÓ MENUS",[S_SHARE_NO_START]="NÃO INICIA",
         [S_SHARE_VERSION]="VERSÃO",[S_SHARE_NA]="N/A (64 BITS)",[S_SHARE_SCOPE]="PERFIL ESCOLHIDO: SÓ LEITURA",
         [S_ITEM_EXEC]="MODO DE EXECUÇÃO",
         [S_HELP_EXEC]="COMO ESTE EXE RODA, COMO NO WINECFG: AUTOMÁTICO, DENTRO DO DESKTOP, EM PROCESSOS SEPARADOS "
@@ -960,19 +972,22 @@ static const char *const strings[LANGS][STRINGS]={
         [S_HELP_SWAPBUTTONS]="INVERSE A ET B, X ET Y: CROIX/ROND ET CARRÉ/TRIANGLE. S'APPLIQUE AU JEU ET À SON "
                              "MAPPAGE; LES BOUTONS DU MENU NE CHANGENT PAS.",
         [S_RENDER_RETRY]="PAS DE RÉPONSE; X: RÉESSAYER",[S_RENDER_RETRY_FOOT]="X: RÉESSAYER     O: RETOUR",
-        [S_ITEM_STEAM]="STEAM BIG PICTURE",
+        [S_ITEM_STEAM]="BIG PICTURE",
         [S_HELP_STEAM]="OUVRE LE CLIENT STEAM PAR-DESSUS L'ÉCRAN ACTUEL. LE JEU RESTE OUVERT EN DESSOUS.",
         [S_ITEM_SHARE]="PARTAGER RÉGLAGES",
         [S_HELP_SHARE]="UN QR DES RÉGLAGES DE L'EXE CHOISI POUR SIGNALER SA COMPATIBILITÉ. ENREGISTRÉ DANS "
                        "C:\\ORBIS\\COMPAT.",
         [S_SHARE_READING]="LECTURE DU REGISTRE...",
-        [S_SHARE_HELP]="SCANNEZ LE CODE AVEC UN TÉLÉPHONE: IL OUVRE LE FORMULAIRE DE RAPPORT AVEC CES RÉGLAGES. "
-                       "AJOUTEZ LE NOM DU JEU, LE RÉSULTAT, LE MODÈLE ET LE FIRMWARE DE LA CONSOLE.",
-        [S_SHARE_FOOT]="X: RELIRE     O: RETOUR",[S_SHARE_SAVED]="FICHIER:",
+        [S_SHARE_HELP]="SCANNEZ LE CODE AVEC UN TÉLÉPHONE: IL OUVRE LE FORMULAIRE DE RAPPORT DÉJÀ REMPLI. CHOISISSEZ "
+                       "D'ABORD LE RÉSULTAT; AJOUTEZ LE NOM DU JEU S'IL MANQUE.",
+        [S_SHARE_FOOT]="GAUCHE/DROITE: RÉSULTAT     X: RELIRE     O: RETOUR",[S_SHARE_SAVED]="FICHIER:",
         [S_SHARE_NOT_SAVED]="FICHIER NON ENREGISTRÉ",
         [S_SHARE_NO_ANSWER]="PAS DE RÉPONSE DU REGISTRE: MODE ET DLL MANQUANTS",
         [S_SHARE_TOO_LONG]="TROP LONG POUR UN QR: UTILISEZ LE FICHIER",[S_SHARE_NOT_READ]="NON LU",
         [S_SHARE_MODE]="MODE D'EXÉCUTION",[S_SHARE_BITS]="ARCHITECTURE",[S_SHARE_DLLS]="DLL OVERRIDES",
+        [S_SHARE_GAME]="JEU",[S_SHARE_SOURCE]="PROVENANCE",[S_SHARE_STATUS]="RÉSULTAT",[S_SHARE_CONSOLE]="CONSOLE",
+        [S_SHARE_LAYOUT]="APP DU LAYOUT STEAM",[S_SHARE_NOT_CHOSEN]="NON CHOISI",[S_SHARE_WORKS]="FONCTIONNE",
+        [S_SHARE_PLAYABLE]="JOUABLE AVEC DES PROBLÈMES",[S_SHARE_MENUS]="MENUS SEULEMENT",[S_SHARE_NO_START]="NE DÉMARRE PAS",
         [S_SHARE_VERSION]="VERSION",[S_SHARE_NA]="N/A (64 BITS)",[S_SHARE_SCOPE]="PROFIL CHOISI: LECTURE SEULE",
         [S_ITEM_EXEC]="MODE D'EXÉCUTION",
         [S_HELP_EXEC]="COMMENT CET EXE S'EXÉCUTE, COMME DANS WINECFG: AUTOMATIQUE, DANS LE BUREAU, EN PROCESSUS "
@@ -1174,19 +1189,22 @@ static const char *const strings[LANGS][STRINGS]={
         [S_HELP_SWAPBUTTONS]="TAUSCHT A MIT B UND X MIT Y: KREUZ/KREIS UND QUADRAT/DREIECK. GILT FÜR DAS SPIEL UND "
                              "SEINE TASTENBELEGUNG; DIE MENÜTASTEN BLEIBEN GLEICH.",
         [S_RENDER_RETRY]="KEINE ANTWORT; X: NOCHMAL",[S_RENDER_RETRY_FOOT]="X: NOCHMAL     O: ZURÜCK",
-        [S_ITEM_STEAM]="STEAM BIG PICTURE",
+        [S_ITEM_STEAM]="BIG PICTURE",
         [S_HELP_STEAM]="ÖFFNET DEN STEAM-CLIENT ÜBER DEM BILDSCHIRMINHALT. DAS SPIEL BLEIBT DARUNTER OFFEN.",
         [S_ITEM_SHARE]="KONFIG. TEILEN",
         [S_HELP_SHARE]="QR-CODE DER EINSTELLUNGEN DER GEWÄHLTEN EXE ZUM MELDEN IHRER KOMPATIBILITÄT. DATEI: "
                        "C:\\ORBIS\\COMPAT.",
         [S_SHARE_READING]="LESE REGISTRY...",
-        [S_SHARE_HELP]="DEN CODE MIT DEM HANDY SCANNEN: ER ÖFFNET DAS BERICHTSFORMULAR MIT DIESEN EINSTELLUNGEN. "
-                       "SPIELNAME, ERGEBNIS SOWIE KONSOLENMODELL UND FIRMWARE ERGÄNZEN.",
-        [S_SHARE_FOOT]="X: NEU LESEN     O: ZURÜCK",[S_SHARE_SAVED]="ABGELEGT IN",
+        [S_SHARE_HELP]="DEN CODE MIT DEM HANDY SCANNEN: ER ÖFFNET DAS AUSGEFÜLLTE BERICHTSFORMULAR. ZUERST DAS ERGEBNIS "
+                       "WÄHLEN; EINEN FEHLENDEN SPIELNAMEN ERGÄNZEN.",
+        [S_SHARE_FOOT]="LINKS/RECHTS: ERGEBNIS     X: NEU LESEN     O: ZURÜCK",[S_SHARE_SAVED]="ABGELEGT IN",
         [S_SHARE_NOT_SAVED]="DATEI NICHT GESPEICHERT",
         [S_SHARE_NO_ANSWER]="KEINE ANTWORT DER REGISTRY: MODUS UND DLLS FEHLEN",
         [S_SHARE_TOO_LONG]="ZU LANG FÜR EINEN QR-CODE: DATEI NUTZEN",[S_SHARE_NOT_READ]="FEHLT",
         [S_SHARE_MODE]="AUSFÜHRUNGSMODUS",[S_SHARE_BITS]="ARCHITEKTUR",[S_SHARE_DLLS]="DLL OVERRIDES",
+        [S_SHARE_GAME]="SPIEL",[S_SHARE_SOURCE]="HERKUNFT",[S_SHARE_STATUS]="ERGEBNIS",[S_SHARE_CONSOLE]="KONSOLE",
+        [S_SHARE_LAYOUT]="STEAM-LAYOUT-APP",[S_SHARE_NOT_CHOSEN]="NICHT GEWÄHLT",[S_SHARE_WORKS]="LÄUFT",
+        [S_SHARE_PLAYABLE]="SPIELBAR MIT PROBLEMEN",[S_SHARE_MENUS]="NUR MENÜS",[S_SHARE_NO_START]="STARTET NICHT",
         [S_SHARE_VERSION]="VERSION",[S_SHARE_NA]="ENTFÄLLT (64 BIT)",[S_SHARE_SCOPE]="GEWÄHLTES PROFIL: NUR LESEN",
         [S_ITEM_EXEC]="AUSFÜHRUNGSMODUS",
         [S_HELP_EXEC]="WIE DIESE EXE LÄUFT, WIE IN WINECFG: AUTOMATISCH, IM DESKTOP, IN GETRENNTEN PROZESSEN "
@@ -1390,19 +1408,22 @@ static const char *const strings[LANGS][STRINGS]={
         [S_HELP_SWAPBUTTONS]="SCAMBIA A CON B E X CON Y: CROCE/CERCHIO E QUADRATO/TRIANGOLO. VALE PER IL GIOCO E "
                              "LA SUA MAPPATURA; I PULSANTI DEL MENU NON CAMBIANO.",
         [S_RENDER_RETRY]="NESSUNA RISPOSTA; X: RIPROVA",[S_RENDER_RETRY_FOOT]="X: RIPROVA     O: TORNA",
-        [S_ITEM_STEAM]="STEAM BIG PICTURE",
+        [S_ITEM_STEAM]="BIG PICTURE",
         [S_HELP_STEAM]="APRE IL CLIENT DI STEAM SOPRA CIÒ CHE È SULLO SCHERMO. IL GIOCO RESTA APERTO SOTTO.",
         [S_ITEM_SHARE]="CONDIVIDI CONFIG.",
         [S_HELP_SHARE]="QR CON LE IMPOSTAZIONI DELL'EXE SCELTO PER SEGNALARE LA COMPATIBILITÀ. SALVATO IN "
                        "C:\\ORBIS\\COMPAT.",
         [S_SHARE_READING]="LETTURA DEL REGISTRO...",
-        [S_SHARE_HELP]="INQUADRA IL CODICE CON IL TELEFONO: APRE IL MODULO DI SEGNALAZIONE CON QUESTE "
-                       "IMPOSTAZIONI. AGGIUNGI IL NOME DEL GIOCO, L'ESITO, MODELLO E FIRMWARE DELLA CONSOLE.",
-        [S_SHARE_FOOT]="X: RILEGGI     O: TORNA",[S_SHARE_SAVED]="SALVATO IN",
+        [S_SHARE_HELP]="INQUADRA IL CODICE CON IL TELEFONO: APRE IL MODULO DI SEGNALAZIONE GIÀ COMPILATO. SCEGLI PRIMA "
+                       "L'ESITO; AGGIUNGI IL NOME DEL GIOCO SE MANCA.",
+        [S_SHARE_FOOT]="SINISTRA/DESTRA: ESITO     X: RILEGGI     O: TORNA",[S_SHARE_SAVED]="SALVATO IN",
         [S_SHARE_NOT_SAVED]="IMPOSSIBILE SALVARE IL FILE",
         [S_SHARE_NO_ANSWER]="REGISTRO SENZA RISPOSTA: MANCANO MODO E DLL",
         [S_SHARE_TOO_LONG]="TROPPO LUNGO PER UN QR: USA IL FILE",[S_SHARE_NOT_READ]="NON LETTO",
         [S_SHARE_MODE]="MODO ESECUZIONE",[S_SHARE_BITS]="ARCHITETTURA",[S_SHARE_DLLS]="DLL OVERRIDES",
+        [S_SHARE_GAME]="GIOCO",[S_SHARE_SOURCE]="PROVENIENZA",[S_SHARE_STATUS]="ESITO",[S_SHARE_CONSOLE]="CONSOLE",
+        [S_SHARE_LAYOUT]="APP LAYOUT STEAM",[S_SHARE_NOT_CHOSEN]="NON SCELTO",[S_SHARE_WORKS]="FUNZIONA",
+        [S_SHARE_PLAYABLE]="GIOCABILE CON PROBLEMI",[S_SHARE_MENUS]="SOLO MENU",[S_SHARE_NO_START]="NON PARTE",
         [S_SHARE_VERSION]="VERSIONE",[S_SHARE_NA]="N/A (64 BIT)",[S_SHARE_SCOPE]="PROFILO SCELTO: SOLO LETTURA",
         [S_ITEM_EXEC]="MODO ESECUZIONE",
         [S_HELP_EXEC]="COME GIRA QUESTO EXE, COME IN WINECFG: AUTOMATICO, DENTRO IL DESKTOP, IN PROCESSI SEPARATI "
@@ -1538,17 +1559,20 @@ static const char *const strings[LANGS][STRINGS]={
                        "C:\\ORBIS\\COMPAT İÇİNE KAYDEDİLİR.",
         [S_SHARE_SCOPE]="SEÇİLİ PROFİL: SALT OKUNUR",
         [S_SHARE_READING]="KAYIT DEFTERİ OKUNUYOR...",
-        [S_SHARE_HELP]="KODU TELEFONLA OKUTUN: RAPOR FORMU BU AYARLARLA AÇILIR. OYUN ADINI, SONUCU, KONSOL MODELİNİ VE "
-                       "YAZILIM SÜRÜMÜNÜ EKLEYİN.",
-        [S_SHARE_FOOT]="X: TEKRAR OKU     O: GERİ",
+        [S_SHARE_HELP]="KODU TELEFONLA OKUTUN: RAPOR FORMU DOLDURULMUŞ OLARAK AÇILIR. ÖNCE SONUCU SEÇİN; OYUN ADI EKSİKSE "
+                       "EKLEYİN.",
+        [S_SHARE_FOOT]="SOL/SAĞ: SONUÇ     X: TEKRAR OKU     O: GERİ",
         [S_SHARE_SAVED]="KAYDEDİLDİ:",[S_SHARE_NOT_SAVED]="DOSYA KAYDEDİLEMEDİ",
         [S_SHARE_NO_ANSWER]="KAYIT DEFTERİ YANIT YOK: MOD VE DLL EKSİK",
         [S_SHARE_TOO_LONG]="QR KOD İÇİN ÇOK UZUN: DOSYAYI KULLANIN",[S_SHARE_NOT_READ]="OKUNMADI",
         [S_SHARE_MODE]="ÇALIŞMA MODU",[S_SHARE_BITS]="MİMARİ",[S_SHARE_DLLS]="DLL OVERRIDES",
+        [S_SHARE_GAME]="OYUN",[S_SHARE_SOURCE]="KAYNAK",[S_SHARE_STATUS]="SONUÇ",[S_SHARE_CONSOLE]="KONSOL",
+        [S_SHARE_LAYOUT]="STEAM DÜZEN UYGULAMASI",[S_SHARE_NOT_CHOSEN]="SEÇİLMEDİ",[S_SHARE_WORKS]="ÇALIŞIYOR",
+        [S_SHARE_PLAYABLE]="SORUNLARLA OYNANABİLİR",[S_SHARE_MENUS]="YALNIZCA MENÜLER",[S_SHARE_NO_START]="BAŞLAMIYOR",
         [S_SHARE_VERSION]="SÜRÜM",[S_SHARE_NA]="YOK (64-BİT)",
         [S_RENDER_RETRY]="YANIT YOK; X: TEKRAR DENE",
         [S_RENDER_RETRY_FOOT]="X: TEKRAR DENE     O: GERİ",
-        [S_ITEM_STEAM]="STEAM BIG PICTURE",
+        [S_ITEM_STEAM]="BIG PICTURE",
         [S_HELP_STEAM]="EKRANDAKİNİN ÜZERİNDE STEAM İSTEMCİSİNİ AÇAR. OYUN ALTTA AÇIK KALIR.",
         [S_SWAPSTICKS]="STICKLERİ DEĞİŞTİR",[S_SWAPBUTTONS]="A/B VE X/Y DEĞİŞTİR",
         [S_HELP_SWAPSTICKS]="BU EXE İÇİN SOL VE SAĞ STICKLERİ (L3/R3 DAHİL) DEĞİŞTİRİR. PROFİL FARE VE TUŞ ATAMALARI "
@@ -1722,7 +1746,7 @@ static int section_count(int sec)
     return n;
 }
 
-static pthread_mutex_t lock=PTHREAD_MUTEX_INITIALIZER;
+static struct pw_quiet_mutex lock=PW_QUIET_MUTEX_INIT;
 static pthread_once_t once=PTHREAD_ONCE_INIT;
 /* 04.31: section and item are the rail's and the section's selection; focus says which of the two the pad moves */
 static int view,section,item,focus,stats_on,pad_type,type_choice,title_alone;
@@ -1798,12 +1822,12 @@ int pw_hw_steam_exe_running(const char *name);
 int pw_hw_steam_exe_running(const char *name)
 {
     int running=0;
-    pthread_mutex_lock(&lock);
+    pw_quiet_lock(&lock);
     for(int i=0;i<program_count;i++) {
         char exe[64];hw_install_exe(programs[i],exe,sizeof(exe));
         if(name && (!strcasecmp(name,programs[i]) || !strcasecmp(name,exe))) {running=1;break;}
     }
-    pthread_mutex_unlock(&lock);
+    pw_quiet_unlock(&lock);
     return running;
 }
 /* Steam Big Picture returns over the desktop once no program it started is still open (a launcher may end
@@ -1812,9 +1836,9 @@ int pw_hw_open_programs(void);
 extern int pw_hw_separate_open(void) __attribute__((weak));  /* native/pop_loader_spawn.h (06.71) */
 int pw_hw_open_programs(void)
 {
-    pthread_mutex_lock(&lock);
+    pw_quiet_lock(&lock);
     int count=program_count;
-    pthread_mutex_unlock(&lock);
+    pw_quiet_unlock(&lock);
     /* a program in a separate process (GOG Diablo's launcher): starting, or with a window */
     if(pw_hw_separate_open && pw_hw_separate_open()) count++;
     return count;
@@ -1889,14 +1913,14 @@ void pw_wine_pad_program_bits(const char *exe,int bits)
     int i;
     for(const char *at=exe;at && *at;at++) if(*at=='\\' || *at=='/') base=at+1;
     if(!base || !base[0]) return;
-    pthread_mutex_lock(&lock);
+    pw_quiet_lock(&lock);
     for(i=0;i<PROGRAM_BITS && strcasecmp(program_bits[i].name,base);i++) ;
     if(i==PROGRAM_BITS) {
         i=program_bits_next;program_bits_next=(program_bits_next+1)%PROGRAM_BITS;
         snprintf(program_bits[i].name,sizeof(program_bits[i].name),"%s",base);
     }
     program_bits[i].bits=bits;
-    pthread_mutex_unlock(&lock);
+    pw_quiet_unlock(&lock);
     if(pw_trace_on()) fprintf(stderr,"PWOVERLAY program %s bits=%d\n",base,bits);
 }
 /* lock held: 1 when RENDERER's program is a 64-bit one */
@@ -2190,18 +2214,18 @@ static void set_toast(const char *text)
 void pw_hw_overlay_mangohud(int loaded);
 void pw_hw_overlay_mangohud(int loaded)
 {
-    pthread_mutex_lock(&lock);
+    pw_quiet_lock(&lock);
     mangohud_loaded=loaded!=0;
-    pthread_mutex_unlock(&lock);
+    pw_quiet_unlock(&lock);
     if(pw_trace_on()) fprintf(stderr,"PWOVERLAY mangohud in_front=%d\n",loaded!=0);
 }
 /* W261: kernelbase's closer, when it changes (through native/hw_pad.c) */
 void pw_hw_overlay_desktop(int in_front);
 void pw_hw_overlay_desktop(int in_front)
 {
-    pthread_mutex_lock(&lock);
+    pw_quiet_lock(&lock);
     desktop_front=in_front!=0;
-    pthread_mutex_unlock(&lock);
+    pw_quiet_unlock(&lock);
     if(pw_trace_on()) fprintf(stderr,"PWOVERLAY desktop in_front=%d\n",in_front!=0);
 }
 /* W239: kernelbase's closer, every 150 ms (through native/hw_pad.c): 1 when Salir was chosen */
@@ -2209,10 +2233,10 @@ int pw_hw_overlay_exit_poll(void);
 int pw_hw_overlay_exit_poll(void)
 {
     int take;
-    pthread_mutex_lock(&lock);
+    pw_quiet_lock(&lock);
     take=exit_pending==1;
     if(take) {exit_pending=2;exit_deadline_us=sceKernelGetProcessTime()+EXIT_RESULT_US;}
-    pthread_mutex_unlock(&lock);
+    pw_quiet_unlock(&lock);
     if(take && pw_trace_on()) fprintf(stderr,"PWOVERLAY exit taken by the closer\n");
     return take;
 }
@@ -2226,9 +2250,9 @@ void pw_hw_overlay_exit_result(const char *result)
     int toast_text=S_T_UNKNOWN;
     for(unsigned i=0;i<sizeof(toasts)/sizeof(toasts[0]);i++) if(!strcmp(result,toasts[i].result)) toast_text=toasts[i].toast;
     fprintf(stderr,"PWOVERLAY exit result %s\n",result);
-    pthread_mutex_lock(&lock);
+    pw_quiet_lock(&lock);
     exit_pending=0;set_toast(str(toast_text));
-    pthread_mutex_unlock(&lock);
+    pw_quiet_unlock(&lock);
     pw_hw_cursor_moved();
 }
 /* W261: the program the cursor mode is for: kernelbase's guest launch (load 1) and exit (load 0) through
@@ -2381,9 +2405,9 @@ void pw_hw_overlay_window_shown(void *hwnd,const char *class_name);
 void pw_hw_overlay_window_shown(void *hwnd,const char *class_name)
 {
     int ended;
-    pthread_mutex_lock(&lock);
+    pw_quiet_lock(&lock);
     ended=busy_end("window",hwnd,class_name);
-    pthread_mutex_unlock(&lock);
+    pw_quiet_unlock(&lock);
     if(ended) pw_hw_cursor_moved();
 }
 /* the sink, on each frame: the ring's frame (0 to BUSY_FRAMES-1) while a program starts, -1 otherwise */
@@ -2447,6 +2471,23 @@ static int program_background(const char *base)
     return 0;
 }
 static void steam_program(const char *base,int load);
+#ifndef STEAM_LAYOUT_DIR  /* a host test points it elsewhere */
+#define STEAM_LAYOUT_DIR "/data/wine-prefix/drive_c/orbis/steam-layouts"
+#endif
+/* lock held, before a starting program joins the running ones: the newest of them that is its launcher, with a Steam
+ * app or layout, is noted (native/hw_layout_link.h), for KEY MAPPING and the Steam client's layout code. Then the
+ * launchers in a process of their own, which are not in that list (08.01 run-0074: PrinceOfPersia.EXE is one) */
+extern int pw_hw_separate_launcher(int nth,char *path,size_t size) __attribute__((weak));  /* native/pop_loader_spawn.h */
+static void layout_link(const char *exe)
+{
+    char from[HW_INSTALL_KEY_MAX],separate[512];
+    int written=0,found=0;
+    for(int i=program_count-1;i>=0 && !found;i--)
+        found=hw_layout_link_note(STEAM_LAYOUT_DIR,exe,program_launch_paths[i],from,sizeof(from),&written);
+    for(int n=0;!found && pw_hw_separate_launcher && pw_hw_separate_launcher(n,separate,sizeof(separate));n++)
+        found=hw_layout_link_note(STEAM_LAYOUT_DIR,exe,separate,from,sizeof(from),&written);
+    if(written) fprintf(stderr,"PWOVERLAY steam layout program=%s uses its launcher's: %s\n",hw_install_base(exe),from);
+}
 void pw_hw_overlay_program(const char *exe,int load);
 void pw_hw_overlay_program_identity(const char *exe,int load,char *identity,size_t size);
 void pw_hw_overlay_program(const char *exe,int load)
@@ -2469,7 +2510,7 @@ void pw_hw_overlay_program_identity(const char *exe,int load,char *identity,size
     /* issue 386: an install of a shared launcher (named by its path) is its own program: <exe>@<install> */
     char name[HW_INSTALL_KEY_MAX];
     hw_install_key(exe,name,sizeof(name));
-    pthread_mutex_lock(&lock);
+    pw_quiet_lock(&lock);
     /* Discovery can change hw_install_key while an earlier instance is still live.
      * Match its path first; never recompute its identity on exit. */
     int live=-1;
@@ -2492,6 +2533,7 @@ void pw_hw_overlay_program_identity(const char *exe,int load,char *identity,size
     if(!load && !program_count) clear_cpu_profile=1;
     if(load) {
         int bits=0;
+        layout_link(exe);
         for(int i=0;i<PROGRAM_BITS;i++) if(!strcasecmp(program_bits[i].name,base)) bits=program_bits[i].bits;
         if(pw_profiles_note(&profile_history,name,bits,0) && !write_config(lang))
             fprintf(stderr,"PWOVERLAY profile history save failed errno=%d\n",errno);
@@ -2508,7 +2550,7 @@ void pw_hw_overlay_program_identity(const char *exe,int load,char *identity,size
     changed=cursor_apply(load?"start":"exit");
     changed|=busy_program_event(base,load);  /* W293 */
     want=pad_type;  /* 04.32: the type pad_apply just wrote (or kept) for this program */
-    pthread_mutex_unlock(&lock);
+    pw_quiet_unlock(&lock);
     /* A profile belongs to the live title session. Keep it across that title's child EXEs, then clear it when the
      * last foreground guest exits so a later game with Auto cannot inherit the prior game's identity. */
     if(clear_cpu_profile) {extern void pw_cpu_profile_set_active(const struct pw_cpu_profile *);
@@ -2554,9 +2596,9 @@ int pw_hw_overlay_framegen_saved(void)
 {
     int wanted=0;
     pthread_once(&once,init);
-    pthread_mutex_lock(&lock);
+    pw_quiet_lock(&lock);
     for(int i=0;i<cursor_saved_count;i++) if(cursor_saved[i].fg) {wanted=1;break;}
-    pthread_mutex_unlock(&lock);
+    pw_quiet_unlock(&lock);
     return wanted;
 }
 unsigned pw_hw_overlay_program_serial(void);
@@ -2578,14 +2620,14 @@ void pw_hw_overlay_render_poll(char *reply,size_t size);
 void pw_hw_overlay_render_poll(char *reply,size_t size)
 {
     pthread_once(&once,init);
-    pthread_mutex_lock(&lock);
+    pw_quiet_lock(&lock);
     if(render_request==RENDER_NONE || render_taken) snprintf(reply,size,"-");
     else {
         if(render_request==RENDER_GET) snprintf(reply,size,"get %s",render_program);
         else snprintf(reply,size,"set %d %s",render_request_choice,render_program);
         render_taken=1;render_deadline_us=sceKernelGetProcessTime()+RENDER_ANSWER_US;
     }
-    pthread_mutex_unlock(&lock);
+    pw_quiet_unlock(&lock);
 }
 /* W287: what the closer read, or wrote and read back: "get|set <choice, - for another value> <status> <exe>" */
 void pw_hw_overlay_render_result(const char *result);
@@ -2598,11 +2640,11 @@ void pw_hw_overlay_render_result(const char *result)
         fprintf(stderr,"PWOVERLAY render result unreadable: %s\n",result);return;
     }
     if(choice_text[0]>='0' && choice_text[0]<'0'+RENDERS && !choice_text[1]) choice=choice_text[0]-'0';
-    pthread_mutex_lock(&lock);
+    pw_quiet_lock(&lock);
     if(!render_taken || strcasecmp(exe,render_program) || strcmp(what,render_request==RENDER_SET?"set":"get")) {
         fprintf(stderr,"PWOVERLAY render %s for %s ignored: not the request waiting (%s)\n",what,exe,
                 render_program[0]?render_program:"-");
-        pthread_mutex_unlock(&lock);return;
+        pw_quiet_unlock(&lock);return;
     }
     if(!strcmp(what,"set")) toast_text=!status && choice==render_request_choice?S_T_RENDER_SAVED:S_T_RENDER_FAILED;
     if(!status) render_saved=choice;
@@ -2611,7 +2653,7 @@ void pw_hw_overlay_render_result(const char *result)
     render_request=RENDER_NONE;render_taken=0;
     if(toast_text>=0) set_toast(str(toast_text));
     fprintf(stderr,"PWOVERLAY render %s program=%s choice=%s status=%ld\n",what,exe,choice>=0?render_words[choice]:"other",status);
-    pthread_mutex_unlock(&lock);
+    pw_quiet_unlock(&lock);
     pw_hw_cursor_moved();
 }
 /* lock held: X on GRAFICOS asks the closer to write the chosen value for the last program opened */
@@ -2681,14 +2723,14 @@ void pw_hw_overlay_program_path(const char *path)
     char key[HW_INSTALL_KEY_MAX];
     hw_install_key(path,key,sizeof(key));  /* issue 386: an install of a shared launcher by its key */
     if(strlen(key)>=sizeof(program_paths[0].name)) return;
-    pthread_mutex_lock(&lock);
+    pw_quiet_lock(&lock);
     for(i=0;i<PROGRAM_PATHS && strcasecmp(program_paths[i].name,key);i++) ;
     if(i==PROGRAM_PATHS) {
         i=program_paths_next;program_paths_next=(program_paths_next+1)%PROGRAM_PATHS;
         snprintf(program_paths[i].name,sizeof(program_paths[i].name),"%s",key);
     }
     snprintf(program_paths[i].path,sizeof(program_paths[i].path),"%s",path);
-    pthread_mutex_unlock(&lock);
+    pw_quiet_unlock(&lock);
 }
 /* lock held: the full path this session saw the program start from, "-" for none */
 static const char *program_path(const char *name)
@@ -2768,7 +2810,7 @@ void pw_hw_overlay_wine_poll(char *reply,size_t size);
 void pw_hw_overlay_wine_poll(char *reply,size_t size)
 {
     pthread_once(&once,init);
-    pthread_mutex_lock(&lock);
+    pw_quiet_lock(&lock);
     if(wine_request==WINE_NONE || wine_taken) snprintf(reply,size,"-");
     else {
         /* issue 386: the path of the install being edited, when it is one of render_program's */
@@ -2781,7 +2823,7 @@ void pw_hw_overlay_wine_poll(char *reply,size_t size)
         else snprintf(reply,size,"save %s\t%s\t%s",render_program,path,dll_save_list);
         wine_taken=1;wine_deadline_us=sceKernelGetProcessTime()+RENDER_ANSWER_US;
     }
-    pthread_mutex_unlock(&lock);
+    pw_quiet_unlock(&lock);
 }
 /* lock held: the rows of an answer, "name=order;..." with an empty order for none */
 static void dll_rows_read(const char *rows)
@@ -2820,12 +2862,12 @@ void pw_hw_overlay_wine_result(const char *result)
             if(third) snprintf(suggest,sizeof(suggest),"%s",third+1);
         }
     }
-    pthread_mutex_lock(&lock);
+    pw_quiet_lock(&lock);
     static const char *const kinds[]={"-","get","mode","save"};
     if(!wine_taken || strcasecmp(exe,render_program) || strcmp(what,kinds[wine_request])) {
         fprintf(stderr,"PWOVERLAY wine %s for %s ignored: not the request waiting (%s)\n",what,exe,
                 render_program[0]?render_program:"-");
-        pthread_mutex_unlock(&lock);return;
+        pw_quiet_unlock(&lock);return;
     }
     before=wine_mode;
     if(strcmp(preset,"-")) {  /* the worker read the program back, whether or not the write went */
@@ -2858,7 +2900,7 @@ void pw_hw_overlay_wine_result(const char *result)
     if(toast_text>=0) set_toast(str(toast_text));
     fprintf(stderr,"PWOVERLAY wine %s program=%s status=%ld mode=%s preset=%s offered=%d rows=%d kept=%d\n",what,exe,status,
             wine_mode>=0?exec_words[wine_mode]:"-",preset,wine_preset_count,dll_count,dll_kept);
-    pthread_mutex_unlock(&lock);
+    pw_quiet_unlock(&lock);
     pw_hw_cursor_moved();
 }
 /* lock held: X on DXVK VERSION. 3.1.1 only applies when the game is its own process, so choosing it also asks the
@@ -3377,7 +3419,7 @@ static void sample_stats(void)
     size_t direct_free=0;off_t found=0,total;
     struct hud_values v={.sampled=1,.gpu_m=-1,.cpu_m=-1,.ram_mib=-1};
     struct hud_conf conf;
-    pthread_mutex_lock(&lock);load_conf=!hud_conf.loaded;pthread_mutex_unlock(&lock);
+    pw_quiet_lock(&lock);load_conf=!hud_conf.loaded;pw_quiet_unlock(&lock);
     if(!load_conf) {
         /* a save in MangoJuice shows without turning Estadisticas off and on (MangoHud's own watcher needs folder
          * notifications, which this wineserver lacks) */
@@ -3403,10 +3445,10 @@ static void sample_stats(void)
     /* FPS: the Vulkan program's presents when it presents, otherwise the output's frames */
     if(vk_fresh && vk_tenths) {v.vk=1;v.fps_tenths=vk_tenths;v.frame_us=(unsigned)(10000000ull/vk_tenths);}
     else if(frames_fresh && frames_tenths) {v.fps_tenths=frames_tenths;v.frame_us=avg_us;}
-    pthread_mutex_lock(&lock);
+    pw_quiet_lock(&lock);
     hud_now=v;
     if(load_conf) hud_conf=conf;
-    pthread_mutex_unlock(&lock);
+    pw_quiet_unlock(&lock);
 }
 
 /* ---- on-screen keyboard: a US layout, as the USB keyboard's (hw_pad.c hid_to_vk) ---- */
@@ -3799,9 +3841,6 @@ static void map_default(void)
  * nothing a pad map can hold changes nothing. A game that reads the pad as XInput itself (native/hw_pad.c marks it
  * <exe>.xinput there) gets no community layout and Steam isn't asked: steam_input.vdf beside its EXE, which someone
  * put there, is still read. */
-#ifndef STEAM_LAYOUT_DIR  /* a host test points it elsewhere */
-#define STEAM_LAYOUT_DIR "/data/wine-prefix/drive_c/orbis/steam-layouts"
-#endif
 static void steam_fetch_start(void);
 /* lock held: R1. `ask`: with no layout file, ask Steam for one (steam_fetch_start), which loads it here when it comes */
 static void map_steam(int ask)
@@ -3824,26 +3863,28 @@ static void map_steam(int ask)
     }
     /* steam_input.vdf beside the EXE first; else the community layout the Steam client saved at Play
      * (steam_layouts.inc.cpp): STEAM_LAYOUT_DIR/<exe name, lower case>.vdf */
-    /* issue 386: an install's layout (<exe>@<install>.vdf) before the EXE's */
-    for(int pass=0;pass<3 && !found;pass++) {
+    /* issue 386: an install's layout (<exe>@<install>.vdf) before the EXE's; last, for a program with no app or layout
+     * of its own, its launcher's (native/hw_layout_link.h) */
+    for(int pass=0;pass<4 && !found;pass++) {
         if(!pass) {
             if(!hw_windows_program_folder(program_path(map_program),folder,sizeof(folder),stem,sizeof(stem)) ||
                snprintf(path,sizeof(path),"%s/steam_input.vdf",folder)>=(int)sizeof(path)) continue;
         } else {
             char lower[HW_INSTALL_KEY_MAX];
-            char exe[64],key[HW_INSTALL_KEY_MAX];
+            char exe[64],key[HW_INSTALL_KEY_MAX],from[HW_INSTALL_KEY_MAX];
             hw_install_exe(map_program,exe,sizeof(exe));
             program_layout_key(map_program,key,sizeof(key));
-            const char *name=pass==1?key:exe;
+            const char *name=pass==1?key:pass==2?exe:from;
             size_t i=0;
             if(pass==2 && !strcasecmp(key,exe)) continue;
+            if(pass==3 && !hw_layout_from(STEAM_LAYOUT_DIR,key,from,sizeof(from))) continue;
             for(;name[i] && i<sizeof(lower)-1;i++) lower[i]=(char)tolower((unsigned char)name[i]);
             lower[i]=0;
             if(xinput || !lower[0] || snprintf(path,sizeof(path),"%s/%s.vdf",STEAM_LAYOUT_DIR,lower)>=(int)sizeof(path)) continue;
         }
         FILE *file=fopen(path,"rb");
         if(file) {
-            source=pass?"steam-layouts":"steam_input.vdf";
+            source=pass==3?"launcher":pass?"steam-layouts":"steam_input.vdf";
             char *data=malloc(SIP_MAX_BYTES+1);
             size_t got=data?fread(data,1,SIP_MAX_BYTES+1,file):0;
             fclose(file);
@@ -3895,11 +3936,11 @@ static void *steam_fetch_thread(void *argument)
     char message[32];
     (void)argument;
     const int result=pw_steam_layout_fetch(steam_fetch_exe,message,sizeof(message));
-    pthread_mutex_lock(&lock);
+    pw_quiet_lock(&lock);
     steam_fetch_result=result;
     snprintf(steam_fetch_message,sizeof(steam_fetch_message),"%s",message);
     steam_fetch_state=2;
-    pthread_mutex_unlock(&lock);
+    pw_quiet_unlock(&lock);
     return NULL;
 }
 /* lock held */
@@ -3984,7 +4025,10 @@ static void map_app_input(uint32_t pressed,uint32_t nav)
 enum {SHARE_IDLE,SHARE_WAITING,SHARE_READY};
 static char share_exe[64];  /* issue 386: share_program's EXE (an install's launcher), as Wine and the report know it */
 static char share_program[HW_INSTALL_KEY_MAX],share_mode[16],share_dlls_raw[PW_SHARE_DLL_TEXT],share_snippet[2048],share_url[4096],share_path[256];
-static int share_state,share_taken,share_answered,share_render=-1,share_saved,share_qr_ok,share_qr_of_url;
+static int share_state,share_taken,share_answered,share_render=-1,share_saved,share_qr_ok,share_qr_of_url,share_url_dlls;
+static int share_status=-1;  /* the result chosen on the screen (pw_share_status_word), -1 none; per program */
+static char share_status_program[HW_INSTALL_KEY_MAX];
+extern unsigned pw_hw_firmware(void) __attribute__((weak));  /* native/wine_hardware.c: sceKernelGetSystemSwVersion */
 static uint64_t share_deadline_us;
 static struct pw_share share;
 static struct hw_qr share_qr;
@@ -4018,13 +4062,45 @@ static int share_write(const char *text,size_t length)
  * mode, for SHARE SETTINGS while it runs. app 0 clears them (the game ended, or a non-Steam game). */
 static unsigned long share_steam_app;
 static char share_steam_mode[16];
+/* Any game Big Picture started, Steam's or not: its program, name, source ("Steam", "Epic"; NULL: by its folder) and
+ * (a Steam game's chosen) executable inside its folder, for SHARE SETTINGS while it runs; image NULL clears them */
+static char share_game_image[400],share_game_name[81],share_game_launch[121];
+static const char *share_game_source;
+void pw_hw_share_game(const char *image,const char *name,const char *source,int chosen);
+void pw_hw_share_game(const char *image,const char *name,const char *source,int chosen)
+{
+    pw_quiet_lock(&lock);
+    share_game_image[0]=share_game_name[0]=share_game_launch[0]=0;share_game_source=NULL;
+    if(image && image[0]) {
+        snprintf(share_game_image,sizeof(share_game_image),"%s",image);
+        pw_share_line(name,share_game_name,sizeof(share_game_name));
+        static const char *const known[]={"Steam","GOG","Epic"};
+        for(unsigned i=0;source && i<sizeof(known)/sizeof(known[0]);i++) if(!strcmp(source,known[i])) share_game_source=known[i];
+        if(!share_game_source) share_game_source=pw_share_source(image);
+        if(share_game_source && !strcmp(share_game_source,"Steam") && chosen)
+            pw_share_launch_exe(image,share_game_launch,sizeof(share_game_launch));
+    }
+    pw_quiet_unlock(&lock);
+    if(pw_trace_on()) fprintf(stderr,"PWOVERLAY share game exe=%s source=%s chosen=%d\n",image && image[0]?hw_install_base(image):"-",
+                              share_game_source?share_game_source:"-",chosen);
+}
+/* lock held: whether `program` is the game Big Picture started. A shared launcher's name carries its install
+ * ("DOSBox.exe@gog-1207658730", issue 386), so the install has to be that game's too */
+static int share_game_is(const char *program)
+{
+    char exe[64],key[HW_INSTALL_KEY_MAX];
+    if(!share_game_image[0]) return 0;
+    if(!hw_install_shared_of(program,exe,sizeof(exe))) return !strcasecmp(hw_install_base(share_game_image),program);
+    hw_install_key(share_game_image,key,sizeof(key));
+    return !strcasecmp(key,program);
+}
 void pw_hw_share_steam(unsigned long app,const char *mode);
 void pw_hw_share_steam(unsigned long app,const char *mode)
 {
-    pthread_mutex_lock(&lock);
+    pw_quiet_lock(&lock);
     share_steam_app=app;
     snprintf(share_steam_mode,sizeof(share_steam_mode),"%s",app && mode?mode:"");
-    pthread_mutex_unlock(&lock);
+    pw_quiet_unlock(&lock);
 }
 /* 05.84: STEAM's LAUNCH MODE. Big Picture (LaunchAndWait) gives the game's modes when it starts it: the one in
  * effect, the recommended one and those it cannot use (bit per mode, steam_bigpicture.inc.cpp kModeNames' order).
@@ -4066,7 +4142,7 @@ static struct {unsigned long app;int live,now,rec,next;unsigned off;} steam_tab;
 void pw_hw_steam_modes(unsigned long app,int current,int recommended,unsigned unavailable);
 void pw_hw_steam_modes(unsigned long app,int current,int recommended,unsigned unavailable)
 {
-    pthread_mutex_lock(&lock);
+    pw_quiet_lock(&lock);
     int known=app && current>=0 && current<STEAM_MODES;
     if(!known || app!=steam_app) steam_found_exe[0]=0;  /* 05.86: kept as the running game's program */
     steam_app=known?app:0;
@@ -4076,7 +4152,7 @@ void pw_hw_steam_modes(unsigned long app,int current,int recommended,unsigned un
     steam_mode_off=known?unavailable:0;
     steam_mode_next=-1;
     steam_mode_choice=known?current:0;
-    pthread_mutex_unlock(&lock);
+    pw_quiet_unlock(&lock);
     if(pw_trace_on()) fprintf(stderr,"PWOVERLAY steam modes app=%lu now=%d recommended=%d unavailable=%#x\n",app,current,
                               recommended,unavailable);
 }
@@ -4084,10 +4160,10 @@ void pw_hw_steam_modes(unsigned long app,int current,int recommended,unsigned un
 int pw_hw_steam_mode_take(unsigned long app);
 int pw_hw_steam_mode_take(unsigned long app)
 {
-    pthread_mutex_lock(&lock);
+    pw_quiet_lock(&lock);
     int next=app && app==steam_app?steam_mode_next:-1;
     if(next>=0) steam_mode_next=-1;
-    pthread_mutex_unlock(&lock);
+    pw_quiet_unlock(&lock);
     if(next>=0) fprintf(stderr,"PWOVERLAY steam mode taken app=%lu mode=%d\n",app,next);
     return next;
 }
@@ -4193,9 +4269,9 @@ static void *steam_apply_later(void *arg)
     unsigned long app=(unsigned long)(uintptr_t)arg;
     /* a launcher may close before its game opens: the game found again in the meantime keeps its files busy */
     sleep(3);
-    pthread_mutex_lock(&lock);
+    pw_quiet_lock(&lock);
     int again=steam_app==app;
-    pthread_mutex_unlock(&lock);
+    pw_quiet_unlock(&lock);
     int rc=again || !pw_hw_steam_apply_pending?0:pw_hw_steam_apply_pending(app);
     fprintf(stderr,"PWOVERLAY steam pending app=%lu applied=%d running=%d\n",app,rc,again);
     return NULL;
@@ -4239,13 +4315,13 @@ static void steam_program(const char *base,int load)
 {
     if(!load) {
         unsigned long app=0;
-        pthread_mutex_lock(&lock);
+        pw_quiet_lock(&lock);
         if(steam_found && !strcasecmp(base,steam_found_exe)) {
             if(steam_mode_next>=0) app=steam_app;
             steam_found=0;steam_app=0;steam_mode_now=steam_mode_rec=steam_mode_next=-1;steam_mode_off=0;
             steam_found_exe[0]=0;
         }
-        pthread_mutex_unlock(&lock);
+        pw_quiet_unlock(&lock);
         if(app) steam_apply_spawn(app);
         return;
     }
@@ -4254,11 +4330,11 @@ static void steam_program(const char *base,int load)
     unsigned long app=steam_find(base,&current,&recommended,&unavailable);
     if(!app) return;
     int pending=steam_pending_read(app);
-    pthread_mutex_lock(&lock);
+    pw_quiet_lock(&lock);
     if(steam_app && !steam_found) {
         /* Big Picture's game: 05.86 its program, for the EXE PROFILE that shows it */
         if(app==steam_app) snprintf(steam_found_exe,sizeof(steam_found_exe),"%s",base);
-        pthread_mutex_unlock(&lock);
+        pw_quiet_unlock(&lock);
         return;
     }
     if(!steam_app || steam_found) {
@@ -4270,7 +4346,7 @@ static void steam_program(const char *base,int load)
         steam_mode_next=pending==current?-1:pending;
         steam_mode_choice=steam_mode_shown();
     }
-    pthread_mutex_unlock(&lock);
+    pw_quiet_unlock(&lock);
     fprintf(stderr,"PWOVERLAY steam found app=%lu now=%d recommended=%d unavailable=%#x pending=%d\n",app,current,
             recommended,unavailable,pending);
 }
@@ -4310,18 +4386,43 @@ static void share_finish(void)
     if(keys) fclose(keys);
     if(pw_hw_app_version) snprintf(share.version,sizeof(share.version),"%s",pw_hw_app_version());
     if(pw_hw_app_release) snprintf(share.release,sizeof(share.release),"%s",pw_hw_app_release());
-    share.steam_app=share_steam_app;
-    snprintf(share.steam_mode,sizeof(share.steam_mode),"%s",share_steam_mode);
+    /* Big Picture's game when it is this program; another program's report gets no Steam app id of it */
+    const int started=share_game_is(share_program);
+    if(started || !share_game_image[0]) {
+        share.steam_app=share_steam_app;
+        snprintf(share.steam_mode,sizeof(share.steam_mode),"%s",share_steam_mode);
+    }
+    if(started) {
+        snprintf(share.game,sizeof(share.game),"%s",share_game_name);
+        share.source=share_game_source;
+        snprintf(share.launch_exe,sizeof(share.launch_exe),"%s",share_game_launch);
+    }
+    else share.source=pw_share_source(program_path(share_program));
+    share.status=pw_share_status_word(share_status);
+    share.model=pw_neo_pro==1?"PS4 Pro":pw_neo_pro==0?"PS4":NULL;
+    if(pw_hw_firmware) pw_share_firmware(pw_hw_firmware(),share.firmware,sizeof(share.firmware));
+    if(pw_steam_layout_app) {
+        const char *path=program_path(share_program);
+        share.layout_app=pw_steam_layout_app(strcmp(path,"-")?path:share_program,0);
+    }
     pw_share_snippet(&share,share_snippet,sizeof(share_snippet));
-    pw_share_url(&share,share_snippet,share_url,sizeof(share_url));
-    /* the form URL; when it does not fit version 20, the snippet alone, which a phone can still paste */
+    /* the form URL; when it does not fit version 20, without the DLL list (in the file), then the snippet alone,
+     * which a phone can still paste */
+    share_url_dlls=1;
+    pw_share_url(&share,1,share_url,sizeof(share_url));
     share_qr_of_url=share_url[0] && hw_qr_encode((const unsigned char *)share_url,strlen(share_url),0,&share_qr);
+    if(!share_qr_of_url && share.dlls[0]) {
+        share_url_dlls=0;
+        pw_share_url(&share,0,share_url,sizeof(share_url));
+        share_qr_of_url=share_url[0] && hw_qr_encode((const unsigned char *)share_url,strlen(share_url),0,&share_qr);
+    }
     share_qr_ok=share_qr_of_url || hw_qr_encode((const unsigned char *)share_snippet,strlen(share_snippet),0,&share_qr);
     size_t length=pw_share_text(&share,share_snippet,share_url,text,sizeof(text));
     share_saved=length && share_write(text,length);
     share_state=SHARE_READY;
-    fprintf(stderr,"PWOVERLAY share exe=%s registry=%d mode=%s dlls=%d render=%s url=%zu qr=%d saved=%d errno=%d\n",
-            share_program,share_answered,share.mode[0]?share.mode:"-",share.dlls_read,share.render?share.render:"-",
+    fprintf(stderr,"PWOVERLAY share exe=%s registry=%d mode=%s dlls=%d render=%s source=%s status=%d game=%d layout=%u "
+            "url=%zu qr=%d saved=%d errno=%d\n",share_program,share_answered,share.mode[0]?share.mode:"-",share.dlls_read,
+            share.render?share.render:"-",share.source?share.source:"-",share_status,share.game[0]!=0,share.layout_app,
             strlen(share_url),share_qr_ok?share_qr.version:0,share_saved,share_saved?0:errno);
 }
 /* lock held: X on SHARE SETTINGS, and X again on its screen */
@@ -4329,6 +4430,9 @@ static void share_open(void)
 {
     if(!pw_profile_allowed(edit_program)) {set_toast(str(S_PROFILE_EMPTY));return;}
     snprintf(share_program,sizeof(share_program),"%s",edit_program);
+    if(strcasecmp(share_status_program,share_program)) {
+        share_status=-1;snprintf(share_status_program,sizeof(share_status_program),"%s",share_program);
+    }
     hw_install_exe(share_program,share_exe,sizeof(share_exe));
     share_state=SHARE_WAITING;share_taken=share_answered=0;share_render=-1;share_mode[0]=share_dlls_raw[0]=0;
     share_deadline_us=sceKernelGetProcessTime()+RENDER_ANSWER_US;
@@ -4340,13 +4444,13 @@ void pw_hw_overlay_share_poll(char *reply,size_t size);
 void pw_hw_overlay_share_poll(char *reply,size_t size)
 {
     pthread_once(&once,init);
-    pthread_mutex_lock(&lock);
+    pw_quiet_lock(&lock);
     if(share_state!=SHARE_WAITING || share_taken) snprintf(reply,size,"-");
     else {
         snprintf(reply,size,"get %s",share_exe);
         share_taken=1;share_deadline_us=sceKernelGetProcessTime()+RENDER_ANSWER_US;
     }
-    pthread_mutex_unlock(&lock);
+    pw_quiet_unlock(&lock);
 }
 /* its answer: "<status> <mode, - for none> <renderer choice, -> <exe>\t<name:order|...>" */
 void pw_hw_overlay_share_result(const char *result);
@@ -4359,10 +4463,10 @@ void pw_hw_overlay_share_result(const char *result)
     if(sscanf(result,"%ld %15s %3s %63[^\t\n]",&status,mode,render,exe)!=4) {
         fprintf(stderr,"PWOVERLAY share result unreadable\n");return;
     }
-    pthread_mutex_lock(&lock);
+    pw_quiet_lock(&lock);
     if(share_state!=SHARE_WAITING || !share_taken || strcasecmp(exe,share_exe)) {
         fprintf(stderr,"PWOVERLAY share result for %s ignored: not the request waiting\n",exe);
-        pthread_mutex_unlock(&lock);return;
+        pw_quiet_unlock(&lock);return;
     }
     share_answered=!status;
     share_mode[0]=0;
@@ -4371,7 +4475,7 @@ void pw_hw_overlay_share_result(const char *result)
     snprintf(share_dlls_raw,sizeof(share_dlls_raw),"%s",tab?tab+1:"");
     if(status) fprintf(stderr,"PWOVERLAY share registry status=%ld exe=%s\n",status,exe);
     share_finish();
-    pthread_mutex_unlock(&lock);
+    pw_quiet_unlock(&lock);
     pw_hw_cursor_moved();
 }
 static int share_expire(uint64_t now)
@@ -4381,11 +4485,16 @@ static int share_expire(uint64_t now)
     share_answered=0;share_finish();
     return 1;
 }
-/* lock held: O goes back to SYSTEM, X reads everything again */
-static void share_input(uint32_t pressed)
+/* lock held: O goes back to SYSTEM, X reads everything again, left and right choose the result (none first) */
+static void share_input(uint32_t pressed,uint32_t nav)
 {
     if(pressed&ORBIS_PAD_BUTTON_CIRCLE) {view=VIEW_PANEL;return;}
-    if((pressed&ORBIS_PAD_BUTTON_CROSS) && share_state==SHARE_READY) share_open();
+    if((pressed&ORBIS_PAD_BUTTON_CROSS) && share_state==SHARE_READY) {share_open();return;}
+    if(share_state!=SHARE_READY || !(nav&(NAV_LEFT|NAV_RIGHT))) return;
+    int was=share_status;
+    if((nav&NAV_LEFT) && share_status>-1) share_status--;
+    if((nav&NAV_RIGHT) && share_status<3) share_status++;
+    if(share_status!=was) share_finish();
 }
 static uint32_t directions(const OrbisPadData *data)
 {
@@ -4654,7 +4763,7 @@ int pw_hw_overlay_pad(const OrbisPadData *data)
         unsigned vk_tenths,frames_tenths,avg_us,max_us;int frames_fresh;
         pw_hw_sink_stats(&vk_tenths,&presenting,&frames_tenths,&avg_us,&max_us,&frames_fresh);
     }
-    pthread_mutex_lock(&lock);
+    pw_quiet_lock(&lock);
     steam_fetch_take();  /* issue 278: R1's answer from Steam */
     if(presenting>=0 && presenting!=vk_presenting) {vk_presenting=presenting;changed=1;}
     if(hud_release_us) {  /* 04.26: up at the first present past HUD_HOLD_US, or at HUD_WAIT_US without one */
@@ -4692,7 +4801,7 @@ int pw_hw_overlay_pad(const OrbisPadData *data)
     else if((view==VIEW_KEYBOARD || view==VIEW_PROFILE_NAME || view==VIEW_DLL_NAME) && (pressed || nav)) {keyboard_input(pressed,nav);changed=1;}
     else if(view==VIEW_MAPPER && (pressed || nav)) {mapper_input(pressed,nav);changed=1;}  /* 04.36 */
     else if(view==VIEW_PROFILES && (pressed || nav)) {profile_picker_input(pressed,nav);changed=1;}
-    else if(view==VIEW_SHARE && pressed) {share_input(pressed);changed=1;}
+    else if(view==VIEW_SHARE && (pressed || nav)) {share_input(pressed,nav);changed=1;}
     else if(view==VIEW_DLLS && (pressed || nav)) {dlls_input(pressed,nav);changed=1;}
     else if(view==VIEW_DLL_ADD && (pressed || nav)) {dll_add_input(pressed,nav);changed=1;}
     else if(view==VIEW_DLL_PRESET && (pressed || nav)) {dll_pick_input(pressed,nav);changed=1;}
@@ -4712,28 +4821,28 @@ int pw_hw_overlay_pad(const OrbisPadData *data)
      * when MangoJuice saves it, every few seconds while MangoHud draws on a program that has it on */
     int want_conf=!want_stats && framegen_on && mangohud_loaded && now>=hud_conf_next_us,conf_loaded=hud_conf.loaded;
     if(want_conf) hud_conf_next_us=now+HUD_CONF_US;
-    pthread_mutex_unlock(&lock);
+    pw_quiet_unlock(&lock);
     if(want_stats) {sample_stats();changed=1;}
     if(want_conf) {
         char path[256];
         if(!conf_loaded || hud_newest_conf(path,sizeof(path))!=hud_conf_mtime) {
             struct hud_conf conf;
             hud_read_conf(&conf);
-            pthread_mutex_lock(&lock);hud_conf=conf;pthread_mutex_unlock(&lock);
+            pw_quiet_lock(&lock);hud_conf=conf;pw_quiet_unlock(&lock);
         }
     }
     if(exit_chosen) {
         if(title_alone) {
-            pthread_mutex_lock(&lock);set_toast(str(S_T_BACK_DESKTOP));pthread_mutex_unlock(&lock);
+            pw_quiet_lock(&lock);set_toast(str(S_T_BACK_DESKTOP));pw_quiet_unlock(&lock);
             pw_hw_cursor_moved();
             fprintf(stderr,"PWOVERLAY exit title\n");
             pw_hw_overlay_exit_title(1);  /* returns only if the system did not close the title */
-            pthread_mutex_lock(&lock);set_toast(str(S_T_BACK_FAILED));pthread_mutex_unlock(&lock);
+            pw_quiet_lock(&lock);set_toast(str(S_T_BACK_FAILED));pw_quiet_unlock(&lock);
         } else {
             /* W239: kernelbase's closer takes it (pw_hw_overlay_exit_poll) and answers with the result */
-            pthread_mutex_lock(&lock);
+            pw_quiet_lock(&lock);
             exit_pending=1;exit_deadline_us=now+EXIT_TAKE_US;set_toast(str(S_T_SEARCHING));
-            pthread_mutex_unlock(&lock);
+            pw_quiet_unlock(&lock);
             fprintf(stderr,"PWOVERLAY exit requested\n");
         }
         changed=1;
@@ -5297,9 +5406,9 @@ int pw_hw_overlay_hud_rect(unsigned width,unsigned height,int *rect)
 {
     struct hud_conf c;
     int x0,y0,pw,ph,loaded;
-    pthread_mutex_lock(&lock);
+    pw_quiet_lock(&lock);
     loaded=mangohud_loaded;c=hud_conf;
-    pthread_mutex_unlock(&lock);
+    pw_quiet_unlock(&lock);
     if(!loaded) return 0;
     if(!c.loaded) c=(struct hud_conf){.loaded=1,.gpu=1,.cpu=1,.fps=1,.frametime=1,.frame_timing=1,.font_size=24,.alpha_pct=50};
     if(!hud_box(&c,(int)width,(int)height,&x0,&y0,&pw,&ph)) return 0;
@@ -5581,11 +5690,24 @@ static void draw_mapper(const struct surface *s)
     text(s,40,s->height-28,str(map_app_editing?S_KM_APP_FOOT:map_picking?S_KM_PICK_FOOT:dirty?S_KM_FOOT_DIRTY:S_KM_FOOT),
          C_TEXT,2);
 }
+/* a value cut to `room` pixels with "...", at a UTF-8 character's start */
+static const char *share_fit(const char *in,char *out,size_t size,int room)
+{
+    snprintf(out,size,"%s",in);
+    if(text_width(out,2)<=room) return out;
+    for(size_t n=strlen(out);n>0;n--) {
+        if(((unsigned char)out[n]&0xc0)==0x80) continue;
+        snprintf(out+n,size-n,"...");
+        if(text_width(out,2)<=room) return out;
+    }
+    return out;
+}
 /* SHARE SETTINGS' screen: the QR code on white at the left, the values at the right, the band at the bottom */
 static void draw_share(const struct surface *s)
 {
     enum {TOP=72,FOOT=624,ROW=24};
-    char line[160],value[sizeof(share.dlls)];
+    static const int status_strings[]={S_SHARE_WORKS,S_SHARE_PLAYABLE,S_SHARE_MENUS,S_SHARE_NO_START};
+    char line[160],value[sizeof(share.dlls)],game[sizeof(share.game)+4],console[32],layout[16];
     int right=s->width-40,x=40,y=TOP+8;
     fill(s,0,0,s->width,s->height,C_PANEL);
     text(s,40,18,str(S_ITEM_SHARE),C_TEXT,3);
@@ -5603,15 +5725,29 @@ static void draw_share(const struct surface *s)
                 if(share_qr.dark[my*share_qr.size+mx]) fill(s,40+(mx+4)*px,qy+(my+4)*px,px,px,C_BLACK);
             x=40+side+40;
         }
-        if(!share_qr_ok || !share_qr_of_url) {text(s,x,y,str(S_SHARE_TOO_LONG),C_OFF,2);y+=ROW;}
+        if(!share_qr_ok || !share_qr_of_url || !share_url_dlls) {text(s,x,y,str(S_SHARE_TOO_LONG),C_OFF,2);y+=ROW;}
         if(!share_answered) y=wrapped(s,x,y,(right-x)/12,str(S_SHARE_NO_ANSWER),C_OFF,2,FOOT-8);
+        /* RESULT, the one choice here: highlighted, with the arrows' hint until one is chosen */
+        {
+            const char *chosen=share_status>=0 && share_status<4?str(status_strings[share_status]):str(S_SHARE_NOT_CHOSEN);
+            snprintf(line,sizeof(line),"< %s >",chosen);
+            fill(s,x-6,y-3,right-x+12,ROW-2,C_ITEM);
+            text(s,x,y,str(S_SHARE_STATUS),C_TEXT,2);
+            text(s,right-text_width(line,2),y,line,share_status<0?C_OFF:C_EDGE,2);
+            y+=ROW+4;
+        }
+        snprintf(console,sizeof(console),"%s %s",share.model?share.model:"?",share.firmware[0]?share.firmware:"?");
+        if(share.layout_app) snprintf(layout,sizeof(layout),"%u",share.layout_app);
+        else snprintf(layout,sizeof(layout),"none");
+        share_fit(share.game[0]?share.game:"?",game,sizeof(game),right-x-text_width(str(S_SHARE_GAME),2)-24);
         const char *rows[][2]={
+            {str(S_SHARE_GAME),game},{str(S_SHARE_SOURCE),share.source?share.source:"?"},{str(S_SHARE_CONSOLE),console},
             {str(S_SHARE_VERSION),share.version[0]?share.version:"?"},
             {str(S_SHARE_BITS),share.bits==32?"32":share.bits==64?"64":"?"},
             {str(S_SHARE_MODE),share.mode[0]?share.mode:str(S_SHARE_NOT_READ)},
             {str(S_ENTRY_RENDER),share.render?share.render:share.bits==64?str(S_SHARE_NA):str(S_SHARE_NOT_READ)},
             {str(S_ENTRY_FPS),share.fps},{str(S_ENTRY_FRAMEGEN),str(share.fg?S_ON:S_OFF)},
-            {str(S_ENTRY_STRETCH),str(share.stretch?S_ON:S_OFF)},{str(S_ENTRY_CONTROL),share.pad},
+            {str(S_ENTRY_STRETCH),str(share.stretch?S_ON:S_OFF)},{str(S_ENTRY_CONTROL),share.pad},{str(S_SHARE_LAYOUT),layout},
             {str(S_ENTRY_CURSOR),share.cursor},{str(S_SWAPSTICKS),str(share.swapsticks?S_ON:S_OFF)},
             {str(S_SWAPBUTTONS),str(share.swapbuttons?S_ON:S_OFF)},{str(S_ENTRY_MOUSE),str(share.rsmouse?S_ON:S_OFF)},
             {str(S_ITEM_KEYMAP),share.keys}};
@@ -5793,7 +5929,7 @@ void pw_hw_overlay_draw(uint32_t *pixels,unsigned pitch,unsigned width,unsigned 
 {
     struct surface s={pixels,pitch,(int)width,(int)height};
     char message[48];
-    pthread_mutex_lock(&lock);
+    pw_quiet_lock(&lock);
     desktop_w=width;desktop_h=height;  /* RESOLUCION's CURRENT label */
     int shown_view=view,stats=stats_on,toast_on=toast_until_us!=0;
     if(toast_on) snprintf(message,sizeof(message),"%s",toast);
@@ -5817,7 +5953,7 @@ void pw_hw_overlay_draw(uint32_t *pixels,unsigned pitch,unsigned width,unsigned 
     if(shown_view==VIEW_DLL_PRESET) draw_dll_pick(&s);  /* issue 216 */
     if(shown_view==VIEW_DLL_ADD) draw_dll_add(&s);  /* 05.83 */
     if(shown_view==VIEW_DLL_NAME) draw_keyboard(&s);
-    pthread_mutex_unlock(&lock);
+    pw_quiet_unlock(&lock);
     if(toast_on) {  /* W240: at the bottom, away from the readout's and MangoHud's corner */
         int w=text_width(message,3)+40,x=((int)width-w)/2,y=(int)height-24-46;
         fill(&s,x,y,w,46,C_EDGE);fill(&s,x+2,y+2,w-4,42,C_PANEL);

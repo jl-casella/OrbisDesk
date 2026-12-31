@@ -8,7 +8,7 @@ The Epic protocol files come from Playden PS5 (`native/epic/playden/`, see its `
 
 ## Sign-in and library
 
-- **Settings › Epic Games account** signs in with Epic's device code. A QR code and a short code are shown. Enter the code at epicgames.com/activate on a phone or in the console's browser. The screen moves on once Epic confirms. Circle cancels while the code is shown.
+- **Accounts › Epic Games** signs in with Epic's device code. A QR code and a short code are shown. Enter the code at epicgames.com/activate on a phone or in the console's browser. The screen moves on once Epic confirms. Circle cancels while the code is shown.
 - The account's games show under **Library › Epic Games**, with Epic's covers and an EPIC chip. Triangle on that view asks Epic again. Unreal marketplace items, mods, DLC and add-ons are not listed.
 - The sign-in is kept: on the next start the saved list shows at once while Epic is asked again. **Sign out** is on the same Settings row. It deletes the saved sign-in and the list from the console.
 - Storage: `/data/orbisdesk/epic`. The refresh token is sealed with AES-GCM, as the Steam session is (`epic_session.cpp`, `steam_session.cpp` `SealedSave`). The game list is `library.txt` and the covers are in `art/`.

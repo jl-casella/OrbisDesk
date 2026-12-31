@@ -21,13 +21,14 @@ code=r'''
 #include <pthread.h>
 #include <limits.h>
 #include "pw_present_pixels.h"
+#include "pw_quiet_mutex.h"
 #define PW_SINK_GPU 1
 static int pw_trace_on(void){return 1;}
 enum {FG_OFF,FG_TIMING,FG_SHADOW,FG_DISPLAY,FT_SOURCES=2,FT_BUCKETS=6,FT_NOMINAL_PERIOD_US=16667};
 static int fg_mode=FG_DISPLAY,fg_generator_off,fg_restart_wanted=1,ft_logging;
 static struct {int cap;} fl_auto={2};static struct {int gave_up;} fgd;
 static unsigned ft_generated,ft_generated_failed,ft_present_seq,ft_period_us;
-static pthread_mutex_t fgd_lock=PTHREAD_MUTEX_INITIALIZER,ft_lock=PTHREAD_MUTEX_INITIALIZER;
+static struct pw_quiet_mutex fgd_lock=PW_QUIET_MUTEX_INIT,ft_lock=PW_QUIET_MUTEX_INIT;
 static struct {const void *swapchain,*pixels;unsigned width,height;int span;uint64_t seq;} fgd_note;
 struct ft_source {const void *swapchain;unsigned width,height;int format;uint64_t last_us,sum_us,sumsq_us,min_us,max_us;unsigned n,bucket[FT_BUCKETS],presents;};
 static struct ft_source ft_sources[FT_SOURCES];

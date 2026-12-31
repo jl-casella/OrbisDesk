@@ -33,6 +33,10 @@ inline constexpr KnownLaunchMode kKnownLaunchModes[] = {
     // Warhammer 40,000: Gladius. Gladius.exe exited at once with code 53 under the emulator (04.79, run-1189);
     // Online reached the menu and a game (#612).
     {489630, "online"},
+    // Grand Theft Auto IV: Complete Edition. Rockstar's entitlement check needs Valve's client beside the game, and
+    // only Online starts the Rockstar helper (docs/ROCKSTAR_GAMES.md); under the emulator the game ran Rockstar's
+    // launcher installer instead (a user's 04.79 report).
+    {12210, "online"},
 };
 
 // The program Play starts when nobody chose one with EXECUTABLE, in place of Steam's first entry: written as the

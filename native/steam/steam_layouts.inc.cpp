@@ -11,7 +11,8 @@
 // C:\orbis\steam-layouts\<exe name, lower case>.vdf; a layout made of gamepad bindings only gives none. A game with
 // no such layout gets <exe>.none and is asked again after kLayoutRetryDays. Issue 386: a shared launcher's (DOSBox.exe)
 // files are its install's, <exe>@<install> (native/hw_install_key.h); an install without its own app or layout reads
-// the launcher's, and KEY MAPPING's STEAM APP can clear the one it shows.
+// the launcher's, and KEY MAPPING's STEAM APP can clear the one it shows. A game its launcher starts (POP.exe from
+// PrinceOfPersia.EXE) has the launcher's app and layout until it has its own: <exe>.from (native/hw_layout_link.h).
 // A game that reads the pad as XInput itself (native/hw_pad.c marks its EXE <exe>.xinput there after half a
 // minute of game mode) is never asked for one: a layout's keys and mouse would only take its own controller
 // support away (Titan Quest, 06.57).
@@ -51,6 +52,12 @@ std::string LayoutName(const std::string& exe_windows) {
 std::string LayoutShared(const std::string& name) {
   char shared[HW_INSTALL_KEY_MAX];
   return hw_install_shared_of(name.c_str(), shared, sizeof(shared)) ? std::string(shared) : std::string();
+}
+
+// The launcher whose app and layout the program uses, having none of its own (native/hw_layout_link.h); "" for none
+std::string LayoutFrom(const std::string& name) {
+  char from[HW_INSTALL_KEY_MAX];
+  return hw_layout_from(kLayoutDir, name.c_str(), from, sizeof(from)) ? std::string(from) : std::string();
 }
 
 // Printable ASCII only, for a log line (titles are written by Steam users)
@@ -180,13 +187,14 @@ bool GuardedNetworkStart(int* signal_caught);
 
 // <exe>.app beside the layout: "<app id> <play|search|user>", the app its layout was asked for. "user": KEY MAPPING's
 // STEAM APP (L1), which Play then asks for instead of the game's own or the one its name found. Issue 386: an install
-// without one reads its launcher's.
+// without one reads its launcher's; last, a game its launcher started reads that launcher's own.
 std::uint32_t LayoutApp(const std::string& name, std::string* source) {
   std::string text;
   int error = 0;
   if (!ReadAll(LayoutPath(name, ".app"), &text, &error)) {
-    const std::string shared = LayoutShared(name);
-    return shared.empty() ? 0 : LayoutApp(shared, source);
+    std::string other = LayoutFrom(name);
+    if (other.empty()) other = LayoutShared(name);
+    if (other.empty() || !ReadAll(LayoutPath(other, ".app"), &text, &error)) return 0;
   }
   char kind[16] = "";
   unsigned long app = 0;
@@ -316,6 +324,22 @@ void FetchSteamLayout(Shell& shell, std::uint32_t app, const std::string& exe_wi
   note("PWSTEAM layout end app=%u exe=%s saved=%d ms=%lld", app, name.c_str(), saved, LayoutMs(started));
 }
 
+// STEAM APP confirmed for a game its launcher started: the launcher's layout, when it is that same app's, copied as the
+// game's own; Steam isn't asked again.
+bool LayoutFromLauncher(const std::string& name) {
+  char from[HW_INSTALL_KEY_MAX];
+  std::string text;
+  int error = 0;
+  if (!orbisdesk::PathExists(LayoutPath(name, ".app")) || hw_layout_link(kLayoutDir, name.c_str(), from, sizeof(from)) <= 0 ||
+      !orbisdesk::PathExists(LayoutPath(from, ".app")) || LayoutApp(from, nullptr) != LayoutApp(name, nullptr) ||
+      !ReadAll(LayoutPath(from, ".vdf"), &text, &error)) return false;
+  const std::string path = LayoutPath(name, ".vdf"), temporary = path + ".tmp";
+  const bool saved = WriteText(temporary, text, 0644) && rename(temporary.c_str(), path.c_str()) == 0;
+  if (!saved) unlink(temporary.c_str());
+  note("PWSTEAM layout overlay exe=%s app=%u launcher=%s saved=%d", name.c_str(), LayoutApp(name, nullptr), from, saved);
+  return saved;
+}
+
 // KEY MAPPING (native/hw_overlay.c), on its own thread, with Big Picture closed or open: the program's layout asked
 // for at once, from the Desktop too. Its own CM client, set up as Run() sets the client's, signed in with the
 // saved session (never a sign-in page: without one it says so). The app: KEY MAPPING's STEAM APP, else the one
@@ -335,6 +359,7 @@ int OverlayLayoutFetch(const std::string& exe_windows, char* message, std::size_
     return say(0, "xinput");
   }
   if (orbisdesk::PathExists(LayoutPath(name, ".vdf"))) return say(1, "saved");
+  if (LayoutFromLauncher(name)) return say(1, "saved");
   const auto started = std::chrono::steady_clock::now();
   std::string ca;
   int error = 0;
@@ -342,6 +367,7 @@ int OverlayLayoutFetch(const std::string& exe_windows, char* message, std::size_
   int net_signal = 0;
   if (!GuardedNetworkStart(&net_signal)) return say(-1, "no-network");
   std::string source;
+  const bool inherited = !LayoutFrom(name).empty();
   std::uint32_t app = LayoutApp(name, &source);
   if (!app) {
     // the program's folder, as the cover search takes a game without a typed name
@@ -381,6 +407,8 @@ int OverlayLayoutFetch(const std::string& exe_windows, char* message, std::size_
   }
   steam::ZeroizeSecret(session.refresh_token);
   steam::ZeroizeSecret(session.access_token);
+  // its own layout now, so the launcher's app is no longer read for it: kept as its own
+  if (saved && inherited && !orbisdesk::PathExists(LayoutPath(name, ".app"))) SaveLayoutApp(name, app, "play");
   if (saved) unlink(LayoutPath(name, ".none").c_str());
   note("PWSTEAM layout overlay exe=%s app=%u source=%s saved=%d found=%d ms=%lld", name.c_str(), app, source.c_str(), saved,
        found, LayoutMs(started));
@@ -390,13 +418,19 @@ int OverlayLayoutFetch(const std::string& exe_windows, char* message, std::size_
 
 // KEY MAPPING's STEAM APP: the program's app (0: none known); with `set` nonzero, that app as the user's, its saved
 // layout and missing mark dropped so the next fetch asks for it. Issue 386: `set` kLayoutAppClear removes the app
-// shown, with its layout and mark: the install's own, else its launcher's. The Steam client wrote these files (0644,
+// shown, with its layout and mark: the install's own, else its launcher's. An app that comes from the launcher that
+// starts the game is only no longer used for the game ("-" in its .from): the launcher keeps its files. The Steam client wrote these files (0644,
 // which the console's FTP server cannot remove); Play then asks for the game's own app, or the one its name finds.
 std::uint32_t OverlayLayoutApp(const std::string& exe_windows, std::uint32_t set) {
   const std::string name = LayoutName(exe_windows);
   if (name.empty()) return 0;
   if (set == kLayoutAppClear) {
     const std::lock_guard<std::mutex> one(layout_fetch_lock);
+    if (const std::string from = LayoutFrom(name); !from.empty()) {
+      const bool dropped = WriteText(LayoutPath(name, ".from"), "-\n", 0644);
+      note("PWSTEAM layout app cleared exe=%s launcher=%s dropped=%d", name.c_str(), from.c_str(), dropped);
+      return LayoutApp(name, nullptr);
+    }
     const std::string shared = LayoutShared(name);
     const std::string owner = orbisdesk::PathExists(LayoutPath(name, ".app")) || shared.empty() ? name : shared;
     const std::uint32_t before = LayoutApp(owner, nullptr);

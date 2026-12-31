@@ -1,4 +1,4 @@
-# Steam Big Picture
+# Big Picture
 
 [English](STEAM_BIG_PICTURE.md) | [Español](STEAM_BIG_PICTURE-es.md)
 
@@ -8,14 +8,25 @@ Big Picture is a controller UI for OrbisDesk's own [Steam client](STEAM_HOSTED.m
 
 ## Two ways in
 
-- **Open Steam Client** (Start menu and Desktop link) opens the client over the running desktop, as before, now with the new look. Circle on a tab, or Back to the desktop in the power menu, returns to the desktop.
-- **Steam Big Picture** (new Start menu entry, under Open Steam Client) asks for confirmation and restarts OrbisDesk into Big Picture: Explorer runs with a desktop named `bigpicture` instead of `shell`, so there is no taskbar, Start menu or Desktop icons, and the client opens itself on the first frame.
+- **Big Picture app** (Start menu and Desktop link; "Open Steam Client" until 2026-12-29) opens the client over the running desktop, as before, now with the new look. Circle on a tab, or Back to the desktop in the power menu, returns to the desktop.
+- **Switch to Big Picture** (Start menu, under Big Picture app; "Steam Big Picture" until 2026-12-29) asks for confirmation and restarts OrbisDesk into Big Picture: Explorer runs with a desktop named `bigpicture` instead of `shell`, so there is no taskbar, Start menu or Desktop icons, and the client opens itself on the first frame.
 
 Settings → **Start OrbisDesk in** chooses which one a normal start uses. Existing installs keep starting in the desktop.
 
+## Without an account
+
+Big Picture opens with no account signed in: the user's own games ([non-Steam games](#screens), Library › Local) need none, and Epic Games and GOG work without Steam. In an empty library, All Games also shows the tile that adds a game.
+
+- **First start:** with no account signed in to any store, a welcome lists Steam, Epic Games, GOG and Rockstar Games with a sign-in each, and a button to open without signing in. It returns after each sign-in, so several stores can be added. It shows once: closing it, or finding an account, writes `/data/orbisdesk/steam/welcome-done`. A client opened for a game's shortcut or tile doesn't show it.
+- **Signing in to Steam** happens under Accounts (or in the welcome): the notice, once per console, then the QR code or the password. Its games join the library when Steam answers.
+- **Signing out of Steam** keeps Big Picture open. Its games leave the library until the next sign-in; installed games stay on the drives with their shortcuts. It waits for a running download and for a game that uses Steam Online.
+- **Steam can't be reached:** the saved session stays, the user can go on without Steam, and Accounts shows TRY AGAIN.
+- **Queued Steam games** wait while there is no Steam list; Epic and GOG games behind them go on.
+- A Steam game's shortcut or tile that needs the client (Online, Steam Cloud) still asks for a Steam sign-in; an Epic or GOG one doesn't.
+
 ## Screens
 
-The tab bar holds Home, Library, Downloads, Storage and Settings, the download in progress with its percentage, the clock and a power button. L1/R1 switch tabs; OPTIONS opens the power menu.
+The tab bar holds Home, Library, Downloads, Storage, Accounts and Settings, the clock and a power button. The Downloads tab carries the download in progress: its percentage, a bar and how many wait behind it (`+2`), or a pause mark when none runs and one is paused or queued. An available OrbisDesk update shows beside the clock. L1/R1 switch tabs; OPTIONS opens the power menu.
 
 | Screen | What it shows | Buttons |
 | --- | --- | --- |
@@ -25,8 +36,9 @@ The tab bar holds Home, Library, Downloads, Storage and Settings, the download i
 | Install location | The drives with free space and space after the install | X installs there, square makes it the default |
 | Move | Destination, confirmation, the five stages with progress, the result | Circle stops a move; the original stays |
 | Downloads | The download in progress, queued games, paused installs, what ended this session | Square pauses or removes, Cross starts a queued game when nothing downloads |
-| Storage | Each drive's use (Steam games, Epic games, GOG games, other files, free) and its games | Square makes the drive the default, triangle measures again |
-| Settings | Startup mode, install location, Steam language, exit or restart, account | Left/right change a value |
+| Storage | Each drive's use (Steam games, Epic games, GOG games, local games, other files, free) and its games | Square makes the drive the default, triangle measures again |
+| Accounts | Steam, Epic Games, GOG and Rockstar Games: the account, its games and whether it is signed in, has to sign in again or is not signed in | Cross opens the account: sign in, or refresh and sign out. Signing out of Steam keeps Big Picture open |
+| Settings | Startup mode, install location, Steam language, exit or restart | Left/right change a value |
 | Power | Exit to desktop (or Back to the desktop), Close OrbisDesk, Cancel | A game still running asks before it is closed, with Return to the game preselected |
 
 The pages the client already had (sign-in with its QR code, the install plan, SteamStub warnings, language lists, uninstall, errors) keep their text and are drawn as dialogs in the same style; their footer becomes the hint bar.
@@ -164,12 +176,12 @@ Verify does not change them.
 | File | Written by | Read by |
 | --- | --- | --- |
 | `/data/orbisdesk/startup.ini` (`mode=desktop` or `mode=bigpicture`) | Settings | `native/wine_hardware.c` before Wine starts; missing means desktop |
-| `/data/orbisdesk/next-mode` | Exit to desktop, Start's Steam Big Picture, Settings' restart row | The next start, once (then deleted) |
+| `/data/orbisdesk/next-mode` | Exit to desktop, Start's Switch to Big Picture, Settings' switch row | The next start, once (then deleted) |
 | `/data/orbisdesk/bigpicture-failed` | A Big Picture start | Removed once the client is past its start (Big Picture open, the sign-in, or a failure page of its own); still present at the next start, that start falls back to the desktop. Until 2026-11-25 the client's first frame removed it, so an abort in the client's network start looped every Big Picture start |
 
 Switching restarts the title with `sceSystemServiceLoadExec`, as Reset as Root does (`pw_hw_restart_mode`); every start is still ROOT when GoldHEN is there. A failed relaunch shows its reason and leaves the current session running. Close OrbisDesk ends the title as Wine's exit does (`pw_hw_close_title`).
 
-A Big Picture start's Explorer has no taskbar, Start or icons. Up to 06.83 a client that ended there (signed out, sign-in cancelled, library not loaded) left that empty screen. Since 06.84 the client restarts the title into the desktop once when it ends in a Big Picture start (`PWSTEAM bigpicture restart to=desktop after=client_end`); `startup.ini` keeps Big Picture for the next start. A start that is Big Picture because of `startup.ini` and finds no saved session doesn't show the sign-in: it goes to the desktop (`PWSTEAM signin skipped reason=bigpicture_startup`, `pw_hw_bigpicture_boot` 2). Start's Steam Big Picture (`next-mode`) still opens the sign-in.
+A Big Picture start's Explorer has no taskbar, Start or icons. Up to 06.83 a client that ended there (signed out, sign-in cancelled, library not loaded) left that empty screen. Since 06.84 the client restarts the title into the desktop once when it ends in a Big Picture start (`PWSTEAM bigpicture restart to=desktop after=client_end`); `startup.ini` keeps Big Picture for the next start. Until 2026-12-29 a start that was Big Picture because of `startup.ini` and found no saved session went to the desktop, and Start's entry opened the sign-in; now both open Big Picture with or without a session.
 
 ## Covers
 
@@ -199,14 +211,14 @@ Since 2026-11-25 a Windows game already on the console (installed by its own ins
 - **Details.** A browsed game shows its name, program, start folder, launch options and cover before it is added. The name comes from the exe's version resource (else the shortcut's or the folder's). Name, start folder and launch options are typed on an on-screen keyboard drawn by Big Picture (four rows of characters, Shift, Space, Delete, Done; square deletes, triangle types a space, OPTIONS finishes).
 - **Cover.** By default the best match for the name in Steam's public store search (no account, no key: `IStoreQueryService/SearchSuggestions` on api.steampowered.com, else the store's own `storesearch`). The name is searched without trademark signs, bracketed parts and edition words, then without its subtitle, then as the program's folder (first, when the name is one word like an exe's); since hardware 2026-11-25, where "speed2" found no cover. A name the user typed (on the details or Edit screen) is searched as typed, with the same trimming but never the folder, and from then on every cover search for that game uses it; the list keeps that as an eighth column, `named` (lists written before it read as not named); confirming the name on the Edit screen, changed or not, sets it. Since hardware 2026-11-26, where "Need for Speed Underground 2" (not sold on Steam) got three other games' DLC covers, a store result counts only when the store's type for it is a game (`type` 0 in `IStoreBrowseService/GetItems`, which the art comes from anyway) and its name is the game's: the same words, edition words (Deluxe, GOTY, Complete...) and years aside, with the same sequel number (II..X read as 2..10), or the game's title without its subtitle and nothing more. English Wikipedia's article image is the other source, by the open MediaWiki API with no key and a User-Agent that names OrbisDesk and nothing about the user. PCGamingWiki, the first choice, answers automated clients with a Cloudflare challenge, so it is not used. Since 2026-11-29 Wikipedia is always asked on the cover screen, not only when the store had nothing, and it is looked up the way its titles work: for each term (the store's, plus " - " written as ": ", words run together split, "VirtuaFighter3" as "Virtua Fighter 3", and a few short names spelled out, "GTAIV" as "Grand Theft Auto IV"), first the article itself (`titles=<term>|<term> (video game)` with `redirects`, so "GTA San Andreas" reaches Grand Theft Auto: San Andreas and "Portal" reaches Portal (video game)), then the search (`generator=search`, ten results). An article counts when it is not a disambiguation page, its short description is a single video game (not a franchise, series, list, person or company) and it is the asked title or a redirect from it, or its title passes the same name check as the store's. The image is the 600-pixel thumbnail, a JPEG or PNG even when the original is an SVG. Before, a single search request per term, a stricter title check and the original image left many games without one: on 2026-11-29 the live test below found 35 of 44 real titles with the old code and 43 with the new one, none lost (only a bare "Doom", which several games share, finds nothing). A **cover image in the game's folder** comes first: a `.jpg`, `.jpeg` or `.png` whose name contains "cover" in any case (`cover.jpg`, `GameCover.png`), in the program's folder (or the one above its `bin`/`Win64`) and up to two folders below; an exact `cover.*` first. The cover screen lists, in order: up to two such images (IN THE GAME'S FOLDER), up to two store matches (FROM STEAM'S STORE, OTHER MATCH · STEAM), Wikipedia's (FROM WIKIPEDIA), a SEARCH WIKIPEDIA tile that always stays and looks again by a name typed on the keyboard (it replaces the Wikipedia tile with what it finds), an image chosen on the console and the plain tile. A game added without choosing gets the image in its folder, else the store's best match, else Wikipedia's. SteamGridDB with the user's own key is not done. It is drawn as Steam games' covers are (the library cover, else the header letterboxed). An image chosen on the console is cropped to the tile. Covers are kept in `art/<id>.cov` like Steam games'.
 - **Library.** Each game gets an id with the top bit set (from its program path), so it never collides with a Steam app id in covers, favorites or last played. Imported games are installed by definition: they are in All Games, Installed and the "Local" view (not in the Steam view), Favorites when marked, and the view of the drive their program is on; Home shows them with the installed games. Their covers carry a small LOCAL chip (NON-STEAM before the Epic Games Store came). When the program's USB drive is unplugged the game shows DRIVE OFFLINE.
-- **Game page.** Play, Change cover, Edit (step 2 again; a Steam game's EXECUTABLE button edits its exe the same way, see Choosing the executable), and Remove from library on OPTIONS (as a Steam game's Uninstall, not a button in the row; not while the game runs), which leaves the game's files and shortcuts where they are. Install, Verify, Language, Move and the Steam API emulator are not shown. Play writes the same request to Explorer as a Steam game's Play: the program, its launch options and its start folder.
+- **Game page.** Play, Change cover, Edit (step 2 again; a Steam game's EXECUTABLE button edits its exe the same way, see Choosing the executable), and Remove from library on OPTIONS (as a Steam game's Uninstall, not a button in the row; not while the game runs), which leaves the game's files and shortcuts where they are. Under Storage a local game counts on the drive its program is on (C: and Z: are the console's own), with the size of its own folder (the program's, or where it starts when that holds it; a folder that only holds programs, such as Bin32 or Binaries\Win64, counts the folder above it), measured in the background each time Storage opens and on triangle; measuring stops on leaving Storage or starting a game. Games whose programs sit in one folder (a collection such as Devil May Cry HD Collection's dmc1.exe, dmc2.exe and dmc3.exe) count that folder once and show its size on each of them as SHARED. A drive's root, a folder straight under Z:, C:'s own folders (Windows, Program Files, ProgramData, Users), a store's folder and a folder holding another game's are never counted (`orbisdesk::StorageFolder`); a game's own folder straight under C:, such as C:\GTA, is. A game whose folder isn't counted, or couldn't be read to the end (its drive was unplugged), shows NOT MEASURED. Install, Verify, Language, Move and the Steam API emulator are not shown. Play writes the same request to Explorer as a Steam game's Play: the program, its launch options and its start folder.
 - **Not built.** Creating Desktop and Start shortcuts for a game that has none (the review's option) is left for later.
 
 The log has counts and outcomes only: `PWSTEAM nonsteam found shortcuts=… folders=… looked=… ms=…` (looked: folders the search read), `nonsteam added count=… store_covers=… wikipedia=… local=… saved=…`, `nonsteam cover_search named=… terms=… tried=… suggest=… search=… items=… results=… not_games=… other_names=… apps=…` (HTTP statuses and counts), `nonsteam wiki_search named=… typed=… terms=… tried=… requests=… status=… articles=… images=… image_status=… covers=…`, `nonsteam local_covers files=… decoded=…`, `nonsteam cover provider=local|steam|wikipedia|none found=…`, `nonsteam cover_lookup local=… store=… wikipedia=…`, `nonsteam edited program_changed=… cover=…`, `nonsteam cover kind=… provider=local|file|steam|wikipedia`, `nonsteam removed=1`. Since 2026-11-29 the search, cover and Wikipedia lines are written without traces too (the 05.02 console run had none of them).
 
 ## Saved choices
 
-In `/data/orbisdesk/steam/`: `favorites.txt` (app ids), `played.txt` (app id and last Play time), `install-location.txt` (the default drive's id; empty means ask every time), `queued-installs.txt` (Big Picture install queue, in order), `queued-install-options.txt` (each queued game's drive, language and choices) and `art/`. The Steam language stays in `steam-language.txt`. Logs never hold game names or the account name; the account name is only drawn on the Settings tab.
+In `/data/orbisdesk/steam/`: `favorites.txt` (app ids), `played.txt` (app id and last Play time), `install-location.txt` (the default drive's id; empty means ask every time), `queued-installs.txt` (Big Picture install queue, in order), `queued-install-options.txt` (each queued game's drive, language and choices) and `art/`. The Steam language stays in `steam-language.txt`. Logs never hold game names or the account name; the account name is only drawn on the Accounts tab and its Steam page.
 
 ## Rendering
 
@@ -216,7 +228,7 @@ In `/data/orbisdesk/steam/`: `favorites.txt` (app ids), `played.txt` (app id and
 
 - `native/wine_hardware.c`: startup mode, `next-mode` and the fallback marker; `pw_hw_bigpicture_boot`, `pw_hw_bigpicture_ready`, `pw_hw_restart_mode`, `pw_hw_close_title`.
 - `native/hw_pad.c`: the `<bigpicture>` request from Explorer.
-- `native/hw_overlay.c`: `pw_hw_open_programs` and the SYSTEM section's Steam Big Picture entry (Spanish and English).
+- `native/hw_overlay.c`: `pw_hw_open_programs` and the STEAM section's Big Picture entry (Spanish and English).
 - `tools/build-explorer-hw.py`: the Start menu entry with its confirmation and glyph, and no Desktop icons on a desktop that is not `shell`.
 - `tools/build-steam-hosted.py` and `tools/build-steam-s4.py`: the new sources, the stb_truetype pin; the hosted object's new weak imports are listed in `NEW_IMPORTS`. Its exports are unchanged.
 
@@ -224,6 +236,7 @@ In `/data/orbisdesk/steam/`: `favorites.txt` (app ids), `played.txt` (app id and
 
 ```sh
 python3 tests/test_steam_bigpicture_host.py --out /tmp/bigpicture-shots
+python3 tests/test_steam_accounts_host.py
 python3 tests/test_steam_storage_ui_host.py
 python3 tests/test_steam_storage_host.py
 python3 tests/test_steam_library_cache_host.py
@@ -234,7 +247,7 @@ python3 tests/test_steam_wikipedia_live.py --report /tmp/wiki.json
 
 `test_steam_nonsteam_host.py` also builds a tree like `E:\PC\00 Demo\VirtuaFighter3\`, an Unreal game's `Binaries\Win64`, redistributable folders, a link back up the tree and a game already listed, and checks the cover images found in a game's folder. `test_steam_storage_host.py` checks the chosen executable: Play's entry, the shortcut, SteamStub, a vanished exe, `..` refused and Steam's entry again. `test_steam_wikipedia_live.py` builds `tests/steam_wikipedia_driver.cpp` against both versions of `steam_nonsteam.cpp`, makes the requests Big Picture makes for about 45 real titles (with ":", roman numerals, ambiguous names, short names and folder names), downloads each first cover and checks it is a JPEG or PNG; it prints a before/after table and fails if the new code finds fewer than all but three, or loses one the old code found. With a worktree made on Windows, pass `--before-dir` with the two old files (WSL's git can't read the worktree).
 
-The first draws every screen at 1280×720 and 1920×1080 with Tahoma and at 1280×720 with the bitmap fallback, checks each frame's text, and decodes, saves and reads back a cover. The second drives the real install location picker and move flow with simulated buttons and real files.
+The first draws every screen at 1280×720 and 1920×1080 with Tahoma and at 1280×720 with the bitmap fallback, checks each frame's text, and decodes, saves and reads back a cover. `test_steam_accounts_host.py` runs the client's own welcome, Steam sign-in, sign-out and install queue code against stand-ins. `test_steam_storage_ui_host.py` drives the real install location picker and move flow with simulated buttons and real files.
 
 ### GTA IV publisher handoff cleanup
 

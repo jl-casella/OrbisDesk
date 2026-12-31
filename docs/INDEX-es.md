@@ -30,7 +30,7 @@ Regenerar ambos idiomas: `python3 tools/build-doc-index.py`.
 ## Cliente Steam nativo, juegos y atribuciones
 
 - [GAMES-es.md](GAMES-es.md) — W114: juegos en Start → Programs → Games
-- [STEAM_BIG_PICTURE-es.md](STEAM_BIG_PICTURE-es.md) — Steam Big Picture
+- [STEAM_BIG_PICTURE-es.md](STEAM_BIG_PICTURE-es.md) — Big Picture
 - [STEAM_EPIC_GAMES-es.md](STEAM_EPIC_GAMES-es.md) — La Epic Games Store en Big Picture
 - [STEAM_GOG-es.md](STEAM_GOG-es.md) — GOG en Big Picture
 - [STEAM_HOSTED-es.md](STEAM_HOSTED-es.md) — El cliente de Steam dentro de OrbisDesk
@@ -235,6 +235,7 @@ Regenerar ambos idiomas: `python3 tools/build-doc-index.py`.
 - [FPS_LIMIT-es.md](FPS_LIMIT-es.md) — Límite de FPS (por programa)
 - [FRAME_GENERATION-es.md](FRAME_GENERATION-es.md) — Generación de fotogramas (experimental)
 - [GUEST_COMPATIBILITY-es.md](GUEST_COMPATIBILITY-es.md) — Compatibilidad al iniciar guests: candidata 04.59
+- [H264_DECODER-es.md](H264_DECODER-es.md) — Transform decodificador de H.264: msmpeg2vdec.dll con FFmpeg
 - [HOLLOW_KNIGHT_MEDIA-AND-CLOUD-2026-12-12-es.md](HOLLOW_KNIGHT_MEDIA-AND-CLOUD-2026-12-12-es.md) — Hollow Knight: vídeo y guardados en la nube — 2026-12-12
 - [HOME_TILES-es.md](HOME_TILES-es.md) — Íconos de juegos en la pantalla de inicio de la PS4
 - [INPROC_SYNC-es.md](INPROC_SYNC-es.md) — Sincronización dentro del proceso (eventos, semáforos y mutex sin el wineserver)

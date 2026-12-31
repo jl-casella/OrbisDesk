@@ -55,6 +55,7 @@
 #include <mbedtls/x509_crt.h>
 #include <mbedtls/sha256.h>
 
+#include "../hw_layout_link.h"  // a launcher's app and layout for the game it starts
 #include "../hw_install_key.h"  // issue 386: steam_layouts.inc.cpp names an install of a shared launcher
 #include "steam/backend/app_info.h"
 #include "steam/backend/auth_client.h"
@@ -328,8 +329,8 @@ constexpr char kNoticePage[] =
     "YOU SIGN IN WITH A QR CODE AND THE STEAM APP ON YOUR PHONE. OR WITH YOUR ACCOUNT NAME AND PASSWORD: "
     "THE PASSWORD GOES TO STEAM ENCRYPTED AND IS NEVER SAVED.\n"
     "THE SESSION IS KEPT ENCRYPTED ON THIS CONSOLE. ANYONE WHO COPIES THE FOLDER /DATA/ORBISDESK/STEAM "
-    "CAN USE IT. TRIANGLE IN THE LIBRARY SIGNS OUT AND DELETES IT."
-    PAGE_FOOTER "X: ACCEPT     O: EXIT";
+    "CAN USE IT. SIGNING OUT UNDER ACCOUNTS DELETES IT."
+    PAGE_FOOTER "X: ACCEPT     O: BACK";
 constexpr char kQrPage[] =
     "SIGN IN TO STEAM\n"
     "ON YOUR PHONE OPEN THE STEAM APP: STEAM GUARD - SCAN A QR CODE.\n"
@@ -340,9 +341,9 @@ constexpr char kQrPage[] =
 
 enum Outcome { kPass = 0, kFail = 1, kDeclined = 3 };
 
-// Shows `text` with "X: RETRY  O: EXIT"; true for X.
-bool AskRetry(const std::string& text) {
-  steam_ui_show((text + PAGE_FOOTER "X: RETRY     O: EXIT").c_str(), nullptr);
+// Shows `text` with "X: RETRY  O: <other>"; true for X.
+bool AskRetry(const std::string& text, const char* other) {
+  steam_ui_show((text + PAGE_FOOTER "X: RETRY     O: " + other).c_str(), nullptr);
   return steam_ui_wait(STEAM_UI_CROSS | STEAM_UI_CIRCLE) == STEAM_UI_CROSS;
 }
 
@@ -382,8 +383,10 @@ steam::AuthResult Renew(steam::CmClient& cm, const playden::StoredSession& sessi
   return {steam::AuthError::kNone, std::move(renewed)};
 }
 
-// A saved session, restored (and saved again when a token changed). None: sign in by QR.
-std::optional<playden::StoredSession> Restore(Context& context, const orbisdesk::SessionFile& file) {
+// A saved session, restored (and saved again when a token changed). None: Steam is signed out, or (`kept`) it could
+// not be asked and the user went on without it: the saved session stays for another try.
+std::optional<playden::StoredSession> Restore(Context& context, const orbisdesk::SessionFile& file, bool* kept) {
+  *kept = false;
   playden::StoredSession saved;
   const auto loaded = file.Load(&saved);
   note("PWSTEAM session load=%s", orbisdesk::SessionFileErrorName(loaded));
@@ -420,9 +423,11 @@ std::optional<playden::StoredSession> Restore(Context& context, const orbisdesk:
       steam::ZeroizeSecret(saved.access_token);
       return std::nullopt;
     }
-    // network, refusal or protocol: the saved session stays; the user retries or leaves
-    if (!AskRetry(std::string("COULD NOT RESTORE THE SESSION\nERROR: ") + AuthErrorName(restored.error) +
-                  "\nTHE SAVED SESSION IS STILL ON THE CONSOLE.")) {
+    // network, refusal or protocol: the saved session stays; the user retries or goes on without Steam
+    if (!AskRetry(std::string("COULD NOT RESTORE THE STEAM SESSION\nERROR: ") + AuthErrorName(restored.error) +
+                  "\nTHE SAVED SESSION IS STILL ON THE CONSOLE. WITHOUT STEAM, YOUR OTHER GAMES STILL OPEN.",
+                  "CONTINUE WITHOUT STEAM")) {
+      *kept = true;
       steam::ZeroizeSecret(saved.refresh_token);
       steam::ZeroizeSecret(saved.access_token);
       return std::nullopt;
@@ -562,6 +567,21 @@ std::optional<playden::StoredSession> PasswordSignIn(Context& context, std::stri
   return std::nullopt;
 }
 
+// The notice before the first Steam sign-in, once per console. False when the user declines it.
+bool AcceptNotice(const Context& context) {
+  const std::string accepted = context.data + "/notice-accepted";
+  if (orbisdesk::PathExists(accepted)) {
+    note("PWSTEAM notice already_accepted=1");
+    return true;
+  }
+  steam_ui_show(kNoticePage, nullptr);
+  const unsigned answer = steam_ui_wait(STEAM_UI_CROSS | STEAM_UI_CIRCLE);
+  note("PWSTEAM notice answer=%s", answer == STEAM_UI_CROSS ? "accepted" : "declined");
+  if (answer != STEAM_UI_CROSS) return false;
+  note("PWSTEAM notice saved=%d", WriteText(accepted, std::to_string(time(nullptr)) + "\n", 0600));
+  return true;
+}
+
 // A sign-in by QR code, or (SQUARE) by account name and password. None when the user cancels or gives up.
 std::optional<playden::StoredSession> SignIn(Context& context) {
   std::string account;  // the password sign-in's, kept for another try
@@ -603,7 +623,7 @@ std::optional<playden::StoredSession> SignIn(Context& context) {
     const std::string why = result.error == steam::AuthError::kExpired
                                 ? "THE CODE EXPIRED BEFORE THE SIGN-IN WAS CONFIRMED."
                                 : std::string("STEAM DID NOT COMPLETE THE SIGN-IN.\nERROR: ") + AuthErrorName(result.error);
-    if (!AskRetry("SIGN IN TO STEAM\n" + why)) return std::nullopt;
+    if (!AskRetry("SIGN IN TO STEAM\n" + why, "BACK")) return std::nullopt;
   }
 }
 
@@ -1436,20 +1456,6 @@ void InstallGame(Context& context, const playden::StoredSession& session, const 
   steam_ui_wait(STEAM_UI_CIRCLE);
 }
 
-// TRIANGLE asks before signing out, the way OPTIONS asks before uninstalling: a stray press used to
-// drop the saved session at once. Only X goes on; O keeps the session.
-bool ConfirmSignOut() {
-  note("PWSTEAM sign_out page");
-  steam_ui_show("SIGN OUT\n" WARN_LINE "THIS DELETES THE SAVED STEAM SESSION FROM THIS CONSOLE. TO USE THE CLIENT AGAIN "
-                "YOU HAVE TO SIGN IN AGAIN WITH THE STEAM APP.\n"
-                "INSTALLED GAMES AND THEIR SHORTCUTS STAY."
-                PAGE_FOOTER "X: SIGN OUT     O: STAY SIGNED IN",
-                nullptr);
-  const bool confirmed = steam_ui_wait(STEAM_UI_CROSS | STEAM_UI_CIRCLE) == STEAM_UI_CROSS;
-  note("PWSTEAM sign_out %s", confirmed ? "confirmed" : "canceled");
-  return confirmed;
-}
-
 // The removal's progress page (RemoveGameFolder calls it every few hundred files).
 std::string uninstall_name;
 void UninstallProgress(std::uint64_t files) {
@@ -1524,7 +1530,7 @@ bool UninstallGame(const Game& game, const orbisdesk::InstalledRecord& record) {
 // vanish back to the desktop without a word.
 int StartFailed(const std::string& why) {
   steam_ui_started();  // a page of its own: the start ended, it didn't crash
-  steam_ui_show(("STEAM COULD NOT START\n" + why + PAGE_FOOTER "O: EXIT").c_str(), nullptr);
+  steam_ui_show(("BIG PICTURE COULD NOT START\n" + why + PAGE_FOOTER "O: EXIT").c_str(), nullptr);
   steam_ui_wait(STEAM_UI_CIRCLE);
   // a Big Picture start has no desktop behind the client: the desktop's start instead
   if (BigPictureBoot() && pw_hw_restart_mode) {
@@ -1643,7 +1649,7 @@ int Run() {
   if (net_signal) {
     note("PWSTEAM net start_failed signal=%d step=%s value=%d", net_signal, net_step, net_step_value);
     return StartFailed("THE CONSOLE NETWORK FAILED WHILE STARTING (SIGNAL " + std::to_string(net_signal) + " AT " +
-                       Upper(net_step) + "). STEAM STAYS CLOSED; ORBISDESK KEEPS RUNNING.");
+                       Upper(net_step) + "). BIG PICTURE STAYS CLOSED; ORBISDESK KEEPS RUNNING.");
   }
   note("PWSTEAM net init=%d", net);
   if (!net) return StartFailed("THE CONSOLE NETWORK COULD NOT BE USED.");
@@ -1656,18 +1662,6 @@ int Run() {
     const int access_errno = access_rc ? errno : 0;
     note("PWSTEAM fs probe path=%s access=%d errno=%d open=%d", context.data.c_str(), access_rc, access_errno,
          orbisdesk::PathExists(context.data));
-  }
-
-  // 3: the notice, once per console
-  const std::string accepted = context.data + "/notice-accepted";
-  if (!orbisdesk::PathExists(accepted)) {
-    steam_ui_show(kNoticePage, nullptr);
-    const unsigned answer = steam_ui_wait(STEAM_UI_CROSS | STEAM_UI_CIRCLE);
-    note("PWSTEAM notice answer=%s", answer == STEAM_UI_CROSS ? "accepted" : "declined");
-    if (answer != STEAM_UI_CROSS) return kDeclined;
-    note("PWSTEAM notice saved=%d", WriteText(accepted, std::to_string(time(nullptr)) + "\n", 0600));
-  } else {
-    note("PWSTEAM notice already_accepted=1");
   }
 
   std::string seed;
@@ -1707,87 +1701,60 @@ int Run() {
     note("PWSTEAM auth signed_in persistence=%lld lifetime_s=%llu", persistence, static_cast<unsigned long long>(lifetime));
   });
 
-  // 4-5: a saved session, else a sign-in
-  const orbisdesk::SessionFile file(context.data);
-  auto session = Restore(context, file);
-  if (!session && online_opened_client) {
-    // opened for an Online game's shortcut, tile or steam://run: no QR sign-in in its place, a page that says why
+  // 3: a saved Steam session, or none: Big Picture opens either way (Epic, GOG and the user's own games need no
+  // Steam), and Steam signs in under Accounts. An empty refresh token says Steam is signed out.
+  playden::StoredSession session;
+  bool kept = false;  // a saved session Steam couldn't be asked about: still on the console
+  if (auto restored = Restore(context, orbisdesk::SessionFile(context.data), &kept)) session = std::move(*restored);
+  const bool signed_in = !session.refresh_token.empty();
+  if (!signed_in && online_opened_client && !StoreRequestPending()) {
+    // opened for a Steam game's shortcut, tile or steam://run: no sign-in in its place, a page that says why
     note("PWSTEAM online request signed_in=0");
     steam_ui_started();
-    steam_ui_show("STEAM ONLINE\nSTEAM IS NOT SIGNED IN ON THIS CONSOLE. OPEN STEAM IN ORBISDESK, SIGN IN, THEN START "
+    steam_ui_show("STEAM ONLINE\nSTEAM IS NOT SIGNED IN ON THIS CONSOLE. OPEN BIG PICTURE, SIGN IN UNDER ACCOUNTS, THEN START "
                   "THE GAME AGAIN." PAGE_FOOTER "O: BACK",
                   nullptr);
     steam_ui_wait(STEAM_UI_CIRCLE);
     FailOnlineRequest("");
     return kDeclined;
   }
-  if (!session) {
-    // no saved session (never signed in, signed out, or Steam revoked it): no library of a past one
-    DeleteLibraryCache(LIBRARY_CACHE);
-    if (BigPictureStartup()) {
-      // OrbisDesk opened into Big Picture with nobody signed in: the desktop instead of a sign-in nobody asked
-      // for (ClientRun restarts into it); Start's "Steam Big Picture" opens the sign-in from there
-      note("PWSTEAM signin skipped reason=bigpicture_startup");
-      return kDeclined;
-    }
-    session = SignIn(context);
-    if (!session) {
-      note("PWSTEAM signin none");
-      return kDeclined;
-    }
-    Secret(session->account_name);
-    Secret(session->refresh_token);
-    Secret(session->access_token);
-    note("PWSTEAM session save=%s", orbisdesk::SessionFileErrorName(file.Save(*session)));
-  }
-  note("PWSTEAM signed_in=1");
+  // never signed in, signed out, or Steam revoked it: no library of a past one
+  if (!signed_in && !kept) DeleteLibraryCache(LIBRARY_CACHE);
+  note("PWSTEAM signed_in=%d kept=%d", signed_in, kept);
 
-  // 6: the library, 7: the list and installs
+  // 4: the library, 5: the list and installs
   // the last load's list at once when this account has one, Steam asked again behind it
   Library library;
-  if (auto cached = ReadLibraryCache(LIBRARY_CACHE, session->steam_id)) {
+  if (!signed_in) {
+    library.error = steam::LibraryError::kNone;
+  } else if (auto cached = ReadLibraryCache(LIBRARY_CACHE, session.steam_id)) {
     library = BuildLibrary(*cached, false);
     trace_note("PWSTEAM library cache hit owned=%zu windows=%zu", library.owned, library.games.size());
-    StartLibraryRefresh(context, *session);
+    StartLibraryRefresh(context, session);
   } else {
-    trace_note("PWSTEAM library cache none account=%d", session->steam_id != 0);
+    trace_note("PWSTEAM library cache none account=%d", session.steam_id != 0);
     steam_ui_show("SIGNED IN\nLOADING THE LIBRARY...", nullptr);
     LibraryCache raw;
     bool complete = false;
     const std::atomic<bool> no_cancel{false};
-    library = LoadLibrary(context, *session, no_cancel, &raw, &complete);
+    library = LoadLibrary(context, session, no_cancel, &raw, &complete);
     if (complete) {
-      const bool wrote = WriteLibraryCache(LIBRARY_CACHE, raw, session->steam_id);
+      const bool wrote = WriteLibraryCache(LIBRARY_CACHE, raw, session.steam_id);
       if (!wrote || pw_trace_on()) note("PWSTEAM library cache write=%d", wrote);
     }
   }
   Installs installs;
-  bool sign_out = false;
-  if (library.error == steam::LibraryError::kNone) {
+  // without Steam's list the plans stay as they were (they also hold which games use Steam Cloud)
+  if (signed_in && library.error == steam::LibraryError::kNone)
     RefreshAllLaunchPlans(library);  // steam://run and the SteamStub shortcuts start what Play would
-    sign_out = BigPictureShell(context, *session, library, &installs);
-    // before the session and the library go: the background load must not outlive them
-    JoinLibraryRefresh(true);
-    library_refresh.reset();
-  } else {
-    steam_ui_started();
-    steam_ui_show((std::string("COULD NOT LOAD THE LIBRARY\nERROR: ") + LibraryErrorName(library.error) +
-                   PAGE_FOOTER "O: EXIT     TRIANGLE: SIGN OUT ON THIS CONSOLE").c_str(),
-                  nullptr);
-    sign_out = steam_ui_wait(STEAM_UI_CIRCLE | STEAM_UI_TRIANGLE) == STEAM_UI_TRIANGLE && ConfirmSignOut();
-  }
+  BigPictureShell(context, session, library, &installs, kept);
+  // before the session and the library go: the background load must not outlive them
+  JoinLibraryRefresh(true);
+  library_refresh.reset();
   note("PWSTEAM installs ok=%d failed=%d paused=%d", installs.ok, installs.failed, installs.paused);
-  if (sign_out) {
-    StopSteamHostNow("sign_out");  // the host is signed in with this account: it goes with the session
-    file.Clear();
-    DeleteLibraryCache(LIBRARY_CACHE);
-    note("PWSTEAM signed_out=1");
-    steam_ui_show("SIGNED OUT\nTHE SAVED SESSION WAS DELETED FROM THIS CONSOLE.", nullptr);
-    sleep(2);
-  }
-  steam::ZeroizeSecret(session->refresh_token);
-  steam::ZeroizeSecret(session->access_token);
-  return library.error == steam::LibraryError::kNone && !installs.failed ? kPass : kFail;
+  steam::ZeroizeSecret(session.refresh_token);
+  steam::ZeroizeSecret(session.access_token);
+  return installs.failed ? kFail : kPass;
 }
 
 // One run of the client, from the log's first line to its last; the screen is closed at the end.
@@ -1806,8 +1773,8 @@ int ClientRun() {
   const int rc = Run();
   note("PWSTEAM client " CLIENT_VERSION " result=%s", rc == kPass ? "pass" : rc == kDeclined ? "declined" : "fail");
 #ifdef STEAM_UI_HOSTED
-  // A Big Picture start's Explorer has no taskbar, Start or icons: a client that ends there (signed out, the
-  // sign-in cancelled, the library not loaded) would leave an empty screen. The title restarts into the
+  // A Big Picture start's Explorer has no taskbar, Start or icons: a client that ends there (it could not start)
+  // would leave an empty screen. The title restarts into the
   // desktop once instead; startup.ini keeps Big Picture for the next start.
   if (BigPictureBoot() && pw_hw_restart_mode) {
     if (DownloadRunning()) {
@@ -1832,7 +1799,7 @@ int ClientRun() {
 }  // namespace
 
 #ifdef STEAM_UI_HOSTED
-// OrbisDesk's side (native/hw_pad.c's "<steam-open>" request, from the Start menu's "Open Steam Client"
+// OrbisDesk's side (native/hw_pad.c's "<steam-open>" request, from the Start menu's "Big Picture app"
 // or the Desktop link): the client on a thread of its own, the desktop back when it ends. Its answer
 // goes back to the request: "opened", "busy" (already open) or "error <what>".
 namespace {
@@ -1846,7 +1813,7 @@ void* ClientThread(void*) {
   online_opened_client = false;
   if (online_pending.token) {
     note("PWSTEAM online request app=%u dropped=1", online_pending.app);
-    OnlineReply(online_pending.token, "failed Steam closed before the game could start.");
+    OnlineReply(online_pending.token, "failed Big Picture closed before the game could start.");
     online_pending = {};
   }
   // one taken and not answered (the client ended during its game): a tile's steam-open must not wait for ever

@@ -321,37 +321,40 @@ revise('ntdll','loader','''static void free_modref( WINE_MODREF *wm )
 revise('ucrtbase','data','#include "msvcrt.h"\n','#include "msvcrt.h"\n#include <winternl.h>\n','TEB access.','dlls/msvcrt/data.c')
 GUEST_ARGS_C='''/* PS4 hardware build (W057): the arguments of a guest program (kernelbase ps4_guest),
  * whose threads carry it in TEB.UserReserved */
-static struct { void *guest; int argc; wchar_t **wargv; char **argv; } guest_args[32];
+struct guest_args { struct guest_args *next; void *guest; int argc; wchar_t **wargv; char **argv; };
+static struct guest_args *guest_args_list;
 static RTL_SRWLOCK guest_args_lock = RTL_SRWLOCK_INIT;
 
-static int guest_slot(void)
+/* the calling thread's; NULL on a thread of no guest. A program keeps pointers into its entry, so an entry never moves
+ * or goes: a table of 32 gave the 33rd program of a session the process's own arguments, explorer's */
+static struct guest_args *guest_args(void)
 {
     void *guest = *(void **)NtCurrentTeb()->UserReserved;
-    int i, slot = -1, count = sizeof(guest_args) / sizeof(guest_args[0]);
+    struct guest_args *args;
 
-    if (!guest) return -1;
+    if (!guest) return NULL;
     RtlAcquireSRWLockExclusive( &guest_args_lock );
-    for (i = 0; i < count && slot < 0; i++)
-        if (guest_args[i].guest == guest) slot = i;
-    for (i = 0; i < count && slot < 0; i++)
-        if (!guest_args[i].guest)
-        {
-            guest_args[i].wargv = cmdline_to_argv( GetCommandLineW(), &guest_args[i].argc );
-            guest_args[i].argv = build_argv( guest_args[i].wargv );
-            guest_args[i].guest = guest;
-            slot = i;
-        }
+    for (args = guest_args_list; args; args = args->next)
+        if (args->guest == guest) break;
+    if (!args && (args = HeapAlloc( GetProcessHeap(), 0, sizeof(*args) )))
+    {
+        args->wargv = cmdline_to_argv( GetCommandLineW(), &args->argc );
+        args->argv = build_argv( args->wargv );
+        args->guest = guest;
+        args->next = guest_args_list;
+        guest_args_list = args;
+    }
     RtlReleaseSRWLockExclusive( &guest_args_lock );
-    return slot;
+    return args;
 }
 
-int* CDECL __p___argc(void) { int slot = guest_slot(); return slot < 0 ? &MSVCRT___argc : &guest_args[slot].argc; }'''
+int* CDECL __p___argc(void) { struct guest_args *args = guest_args(); return args ? &args->argc : &MSVCRT___argc; }'''
 revise('ucrtbase','data','''int* CDECL __p___argc(void) { return &MSVCRT___argc; }''',GUEST_ARGS_C,"A guest's argc.",'dlls/msvcrt/data.c')
 revise('ucrtbase','data','''char*** CDECL __p___argv(void) { return &MSVCRT___argv; }''',
-       '''char*** CDECL __p___argv(void) { int slot = guest_slot(); return slot < 0 ? &MSVCRT___argv : &guest_args[slot].argv; }''',
+       '''char*** CDECL __p___argv(void) { struct guest_args *args = guest_args(); return args ? &args->argv : &MSVCRT___argv; }''',
        "A guest's argv.",'dlls/msvcrt/data.c')
 revise('ucrtbase','data','''wchar_t*** CDECL __p___wargv(void) { return &MSVCRT___wargv; }''',
-       '''wchar_t*** CDECL __p___wargv(void) { int slot = guest_slot(); return slot < 0 ? &MSVCRT___wargv : &guest_args[slot].wargv; }''',
+       '''wchar_t*** CDECL __p___wargv(void) { struct guest_args *args = guest_args(); return args ? &args->wargv : &MSVCRT___wargv; }''',
        "A guest's wargv.",'dlls/msvcrt/data.c')
 # PoP D.4 (run-0061: separate_game.exe, a mingw program a separate process started in the title, had argc 1 although
 # Explorer passed its argument): msvcrt.dll's __getmainargs and __wgetmainargs answered with the process's own
@@ -360,19 +363,27 @@ revise('ucrtbase','data','''wchar_t*** CDECL __p___wargv(void) { return &MSVCRT_
 revise('msvcrt','data','#include "msvcrt.h"\n','#include "msvcrt.h"\n#include <winternl.h>\n','TEB access.')
 revise('msvcrt','data','''int* CDECL __p___argc(void) { return &MSVCRT___argc; }''',GUEST_ARGS_C,"A guest's argc (msvcrt).")
 revise('msvcrt','data','''char*** CDECL __p___argv(void) { return &MSVCRT___argv; }''',
-       '''char*** CDECL __p___argv(void) { int slot = guest_slot(); return slot < 0 ? &MSVCRT___argv : &guest_args[slot].argv; }''',
+       '''char*** CDECL __p___argv(void) { struct guest_args *args = guest_args(); return args ? &args->argv : &MSVCRT___argv; }''',
        "A guest's argv (msvcrt).")
 revise('msvcrt','data','''wchar_t*** CDECL __p___wargv(void) { return &MSVCRT___wargv; }''',
-       '''wchar_t*** CDECL __p___wargv(void) { int slot = guest_slot(); return slot < 0 ? &MSVCRT___wargv : &guest_args[slot].wargv; }''',
+       '''wchar_t*** CDECL __p___wargv(void) { struct guest_args *args = guest_args(); return args ? &args->wargv : &MSVCRT___wargv; }''',
        "A guest's wargv (msvcrt).")
 for _kind in ('wargv', 'argv'):
     revise('msvcrt','data','''    *argc = MSVCRT___argc;
     *%s = MSVCRT___%s;''' % (_kind, _kind),'''    *argc = MSVCRT___argc;
     *%s = MSVCRT___%s;
     {
-        int slot = guest_slot();  /* PoP D.4: a guest's own arguments */
-        if (slot >= 0) { *argc = guest_args[slot].argc; *%s = guest_args[slot].%s; }
-    }''' % (_kind, _kind, _kind, _kind),"__%sgetmainargs answers with a guest's arguments (PoP D.4)." % ('w' if _kind == 'wargv' else ''))
+        struct guest_args *args = guest_args();  /* PoP D.4: a guest's own arguments */
+        if (args)
+        {
+            *argc = args->argc; *%s = args->%s;
+            /* run-1048 (Beneath a Steel Sky, GOG: ScummVM 2.0, mingw): the program reads the exported variables
+             * __argc and __argv, not the __p_ functions, after its startup code called __getmainargs; they held
+             * the process's arguments, so ScummVM never saw -c "..\\beneath.ini" beneath and opened its empty
+             * launcher. They take the arguments of the guest whose startup asked last */
+            MSVCRT___argc = args->argc; MSVCRT___%s = args->%s;
+        }
+    }''' % (_kind, _kind, _kind, _kind, _kind, _kind),"__%sgetmainargs answers with a guest's arguments (PoP D.4), also in __argc and __%s." % ('w' if _kind == 'wargv' else '', _kind))
 
 # kernelbase: the guest's own answers.
 revise('kernelbase','loader','#include "kernelbase.h"','#include "kernelbase.h"\n#include "ps4_guest.h"','Guest state.')
@@ -1239,20 +1250,34 @@ static BOOL ps4_guest_launch( const WCHAR *app_name, const WCHAR *cmd_line, DWOR
      * builtins and the program's folder do not count */
     {
         static WCHAR dir[MAX_PATH], system[MAX_PATH], candidate[MAX_PATH], clash[64], loaded[MAX_PATH], windows[MAX_PATH];
-        UINT windows_len = GetWindowsDirectoryW( windows, MAX_PATH );
-        const WCHAR *slash = wcsrchr( app_name, 0x5c );
-        UINT dir_len = slash ? slash - app_name + 1 : 0, system_len = GetSystemDirectoryW( system, MAX_PATH );
+        static WCHAR image[MAX_PATH], full[MAX_PATH];
+        UINT windows_len = GetWindowsDirectoryW( windows, MAX_PATH ), image_len = 0;
+        DWORD full_len = GetFullPathNameW( app_name, MAX_PATH, full, NULL );
+        const WCHAR *slash, *from, *start = full_len && full_len < MAX_PATH ? full : app_name;
+        UINT dir_len, system_len = GetSystemDirectoryW( system, MAX_PATH );
         LIST_ENTRY *list = &NtCurrentTeb()->Peb->LdrData->InLoadOrderModuleList, *entry;
         ULONG_PTR magic;
+
+        /* run-1041 and run-1044 (Assassin's Creed, Steam 15100): AssassinsCreed_Game.exe starts
+         * "...\\15100\\\\AssassinsCreed_Dx10.exe" or ".\\AssassinsCreed_Dx10.exe". Either made the program's folder
+         * differ from the one the launcher loaded Steam.dll from, so the launcher's own Steam.dll counted as another
+         * copy and the game was refused. The folder is taken from the full path (a relative one is resolved against
+         * the current folder, as CreateProcess does), with repeated backslashes collapsed (not the first two, which a
+         * UNC or \\??\\ path keeps) */
+        for (from = start; *from && image_len < MAX_PATH - 1; from++)
+            if (!(*from == 0x5c && from - start >= 2 && from[-1] == 0x5c)) image[image_len++] = *from;
+        image[image_len] = 0;
+        slash = wcsrchr( image, 0x5c );
+        dir_len = slash ? slash - image + 1 : 0;
 
         clash[0] = 0;
         /* W217 (W216 refused wfm and conhost: system32 has an explorer.exe, and explorer is loaded from
          * C:\\windows): a program under the Windows directory is not checked, and only DLLs count */
-        if (windows_len && windows_len < MAX_PATH && !wcsnicmp( app_name, windows, windows_len ) &&
-            app_name[windows_len] == 0x5c) dir_len = 0;
+        if (windows_len && windows_len < MAX_PATH && !wcsnicmp( image, windows, windows_len ) &&
+            image[windows_len] == 0x5c) dir_len = 0;
         if (dir_len && dir_len < MAX_PATH - 64 && system_len && system_len < MAX_PATH && !LdrLockLoaderLock( 0, NULL, &magic ))
         {
-            memcpy( dir, app_name, dir_len * sizeof(WCHAR) );
+            memcpy( dir, image, dir_len * sizeof(WCHAR) );
             dir[dir_len] = 0;
             for (entry = list->Flink; entry != list && !clash[0]; entry = entry->Flink)
             {
@@ -1309,6 +1334,28 @@ static BOOL ps4_guest_launch( const WCHAR *app_name, const WCHAR *cmd_line, DWOR
         if (guest_actctx == INVALID_HANDLE_VALUE || ps4_pw_traced())
             ERR( "PWWOW guest32 manifest app=%s active=%d error=%lu\\n", debugstr_w(app_name),
                  guest_actctx != INVALID_HANDLE_VALUE, guest_actctx != INVALID_HANDLE_VALUE ? 0 : GetLastError() );
+    }
+#endif
+#ifdef _WIN64
+    /* 07.95 (DELTARUNE, 04.79 run-1075: its chapter select starts DELTARUNE.exe again, in chapterN_windows):
+     * an EXE that is already loaded is not loaded twice; LoadLibrary hands back the running copy (same base, same
+     * globals), and the new instance ran on the old one's state ("unexpected size" reading data.win). Windows
+     * gives it a new process. An EXE without relocations cannot have a second copy here either: it is refused as
+     * base taken (error 487), so CreateProcess relaunches OrbisDesk with it alone, with its command line and
+     * folder, as for any program whose fixed base is in use (base_taken64). */
+    {
+        HMODULE running = GetModuleHandleW( app_name );
+        IMAGE_NT_HEADERS *running_nt = running ? RtlImageNtHeader( running ) : NULL;
+
+        if (running_nt && !(running_nt->FileHeader.Characteristics & IMAGE_FILE_DLL) &&
+            ((running_nt->FileHeader.Characteristics & IMAGE_FILE_RELOCS_STRIPPED) ||
+             !running_nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_BASERELOC].Size))
+        {
+            ERR( "PWGUEST self_relaunch app=%s running=%p: already loaded, no relocations\\n", debugstr_w(app_name), running );
+            if (allocated) FreeConsole();
+            SetLastError( ERROR_INVALID_ADDRESS );
+            return FALSE;
+        }
     }
 #endif
     ps4_guest_loading = guest;  /* W274 */

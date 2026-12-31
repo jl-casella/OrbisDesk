@@ -204,18 +204,25 @@ como números, así que un reporte de una build de desarrollo cuenta como más n
 
 ## Exportar la configuración: COMPARTIR AJUSTES
 
-**Estado, 2026-12-05: implementado y probado solo en el host; no está en un paquete ni se probó en una consola.**
+**Estado, 2026-12-05: implementado y probado solo en el host; no está en un paquete ni se probó en una consola.
+2026-12-17: el reporte completo (el formulario de la consola), también probado solo en el host.**
 
-L3+R3 → SISTEMA → **COMPARTIR AJUSTES** muestra los ajustes del perfil de EXE elegido como un código QR de este
-formulario, y escribe el mismo texto en `C:\orbis\compat\<exe>.txt`. Se escanea con el teléfono: el formulario se
-abre con el EXE, la versión y el release de OrbisDesk, y el campo **OrbisDesk settings snippet** ya completos. El
-jugador todavía elige el nombre del juego, el resultado, el modelo y el firmware de la consola. La pantalla está en
-[el menú del overlay](OVERLAY_MENU-es.md#compartir-ajustes).
+L3+R3 → SISTEMA → **COMPARTIR AJUSTES** muestra los ajustes del perfil de EXE elegido como un código QR del formulario
+de la consola, y escribe el mismo texto en `C:\orbis\compat\<exe>.txt`. El jugador elige el resultado en la pantalla
+(izquierda y derecha) y escanea el código con el teléfono: el formulario se abre con todos los campos que la consola
+conoce ya completos. Solo falta marcar la casilla de privacidad, y el nombre del juego cuando OrbisDesk no lo
+conoce. La pantalla está en [el menú del overlay](OVERLAY_MENU-es.md#compartir-ajustes).
 
-- **Qué contiene:** el nombre del EXE (se omite cuando el formulario lo rechazaría), la arquitectura que conoce el
-  overlay, el modo de ejecución, los DLL overrides, el renderizado (programas de 32 bits), el límite de FPS, la
-  generación de cuadros, estirar, el control, el cursor, los intercambios de sticks y botones, el mouse en el stick
-  derecho, si existe un archivo de mapeo de teclas (`custom` o `none`), y la versión y el release.
+- **Qué contiene:** el resultado elegido en la pantalla. El nombre y el origen del juego cuando lo inició Big Picture;
+  si no, el origen sale de la carpeta desde la que arrancó el programa: la biblioteca de Steam es `Steam`,
+  `/data/orbisdesk/gog-games` es `GOG`, `/data/orbisdesk/epic-games` (o `Epic Games` en un USB) es `Epic`, cualquier otra `Other`; Big Picture nombra él mismo un juego de Epic. El app id y el modo de inicio
+  de un juego de Steam, y el ejecutable dentro de su carpeta cuando el usuario eligió uno. El modelo de consola
+  (`PS4 Pro` en una Pro, si no `PS4`; una Slim no se distingue) y el firmware. El nombre del EXE (se omite cuando el
+  formulario lo rechazaría), la arquitectura que conoce el overlay, el modo de ejecución, los DLL overrides, el
+  renderizado (programas de 32 bits), el límite de FPS, la generación de cuadros, estirar, el control, el app id de
+  Steam del layout del control, el cursor, los intercambios de sticks y botones, el mouse en el stick derecho, si
+  existe un archivo de mapeo de teclas (`custom` o `none`), y la versión y el release. El campo del snippet lleva
+  solo `odc1`, que marca el reporte como exportado.
 - **De dónde salen los valores del registro:** el worker de registro de Explorer, el mismo que usa RENDERIZADO, lee el
   modo de ejecución como lo lee winecfg (un perfil por ruta bajo `HKCU\Software\OrbisDesk\Execution` cuya ruta
   termina en el nombre del EXE, después `AppDefaults\<exe>\OrbisExecutionMode`, después `OrbisRunsAlone`) y los
@@ -224,10 +231,11 @@ jugador todavía elige el nombre del juego, el resultado, el modelo y el firmwar
   el modo y los DLL overrides no se leyeron.
 - **Qué nunca contiene:** rutas, valores de registry seed, nombres de cuenta, tokens, direcciones IP ni IDs de consola.
 - **El código QR:** el codificador propio de OrbisDesk ([hw_qr.h](../native/hw_qr.h)), modo byte, nivel M (L cuando
-  M no alcanza), hasta la versión 20. Un link típico del formulario tiene unos 210 caracteres, versión 15. Un link
-  demasiado largo para la versión 20 pasa a un QR de la línea de configuración sola; el archivo siempre tiene las dos.
-- **Juegos de Steam:** el modo de lanzamiento de Steam está en la carpeta del juego, que el overlay no lee; se elige
-  en el formulario.
+  M no alcanza), hasta la versión 20 (858 bytes en nivel L). Un reporte completo tiene entre 350 y 600 bytes. Un link
+  que no entra deja afuera los DLL overrides (`DEMASIADO LARGO PARA UN QR: USA EL ARCHIVO`) y, si tampoco alcanza,
+  pasa a un QR de la línea de configuración sola; el archivo siempre tiene el link completo y la línea.
+- **Juegos de Steam:** el app id y el modo de inicio se conocen mientras corre un juego que inició Big Picture; un
+  juego iniciado de otra forma los deja para el formulario.
 
 ## Activarlo (maintainer, una vez)
 

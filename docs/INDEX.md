@@ -30,7 +30,7 @@ Regenerate both languages: `python3 tools/build-doc-index.py`.
 ## Native Steam client, games and attribution
 
 - [GAMES.md](GAMES.md) — W114: games in Start → Programs → Games
-- [STEAM_BIG_PICTURE.md](STEAM_BIG_PICTURE.md) — Steam Big Picture
+- [STEAM_BIG_PICTURE.md](STEAM_BIG_PICTURE.md) — Big Picture
 - [STEAM_EPIC_GAMES.md](STEAM_EPIC_GAMES.md) — The Epic Games Store in Big Picture
 - [STEAM_GOG.md](STEAM_GOG.md) — GOG in Big Picture
 - [STEAM_HOSTED.md](STEAM_HOSTED.md) — The Steam client inside OrbisDesk
@@ -235,6 +235,7 @@ Regenerate both languages: `python3 tools/build-doc-index.py`.
 - [FPS_LIMIT.md](FPS_LIMIT.md) — FPS limit (per program)
 - [FRAME_GENERATION.md](FRAME_GENERATION.md) — Frame generation (experimental)
 - [GUEST_COMPATIBILITY.md](GUEST_COMPATIBILITY.md) — Guest launch compatibility: 04.59 candidate
+- [H264_DECODER.md](H264_DECODER.md) — H.264 decoder transform: msmpeg2vdec.dll with FFmpeg
 - [HOLLOW_KNIGHT_MEDIA-AND-CLOUD-2026-12-12.md](HOLLOW_KNIGHT_MEDIA-AND-CLOUD-2026-12-12.md) — Hollow Knight media and Cloud saves — 2026-12-12
 - [HOME_TILES.md](HOME_TILES.md) — PS4 Home-screen tiles for games
 - [INPROC_SYNC.md](INPROC_SYNC.md) — In-process synchronization (events, semaphores, mutexes without the wineserver)

@@ -457,7 +457,7 @@ shutil.copyfile(ROOT/'out/wowprospero-ps4/x86_64-windows/wowprospero.dll',prefix
 # wowprospero.dll as fallback (tools/build-wow64native-ps4.py); this wow64.dll replaces the one above.
 native_cpu=json.loads((ROOT/'out/wow64native-ps4/manifest.json').read_text())
 if native_cpu['builder_sha256']!=sha(ROOT/'tools/build-wow64native-ps4.py'):raise SystemExit('wow64native differs from its builder')
-if native_cpu['qpc_source_sha256']!=sha(ROOT/'platform/ps4/pw_wow64_qpc.inc.c'):
+if (native_cpu['qpc_source_sha256'],native_cpu.get('qpc_clock_sha256'))!=(sha(ROOT/'platform/ps4/pw_wow64_qpc.inc.c'),sha(ROOT/'platform/ps4/pw_qpc64.inc.c')):
     raise SystemExit('WoW64 fast crossings source changed after staging the CPU provider')
 for name,digest in native_cpu['sync_perf_sources'].items():
     if sha(ROOT/name)!=digest:raise SystemExit('WoW64 PE sync source changed: '+name)
@@ -618,12 +618,14 @@ for arch,windows in (('i386-windows','syswow64'),('x86_64-windows','system32')):
 # wmadmod.dll decoding WMA, xWMA and XMA2 with FFmpeg's libavcodec (tools/build-wmadmod-hw.py). Wine's own
 # wmadmod.dll stays left out (it only forwards to winegstreamer). wmadmod.dll goes where wmvcore.dll goes; its
 # FFmpeg DLLs (avcodec-pw-63.dll, avutil-pw-61.dll, named apart from any game's own) to system32/syswow64.
+# msmpeg2vdec.dll, from the same build, is the H.264 decoder MFT with FFmpeg (World's End Club decodes its videos with
+# CLSID_MSH264DecoderMFT itself); it replaces the W261 copies above, which forward to winegstreamer too.
 wmadmod_hw=json.loads((ROOT/'out/wmadmod-hw/manifest.json').read_text())
 if wmadmod_hw['builder_sha256']!=sha(ROOT/'tools/build-wmadmod-hw.py'):raise SystemExit('wmadmod differs from its builder')
 for arch,windows in (('i386-windows','syswow64'),('x86_64-windows','system32')):
     for name,e in wmadmod_hw['modules'][arch].items():
         targets=[prefix/'drive_c/windows'/windows/name]
-        if name=='wmadmod.dll':targets.append(data/'wine/lib/wine'/arch/name)
+        if name in ('wmadmod.dll','msmpeg2vdec.dll'):targets.append(data/'wine/lib/wine'/arch/name)
         for target in targets:copy_verified(ROOT/'out/wmadmod-hw'/e['path'],target,e['sha256'])
 # W015: the PE64 GUI closure, fixtures and fonts, staged as run-linux-wine.py --wine-gui does.
 gui=json.loads((ROOT/'out/wine-gui/manifest.json').read_text())
@@ -1186,6 +1188,27 @@ for view in ('Software\\\\Classes','Software\\\\Classes\\\\Wow6432Node'):
                   VIDEO_DECODER_CATEGORY_GUID+'\\\\'+WMV_MFT_GUID)
     # The registry merge only copies sections containing values; MFTEnumEx only enumerates this key's subkeys.
     add_reg_block(category_key,('@="OrbisDesk WMV Video Decoder MFT"',))
+# The H.264 decoder MFT (msmpeg2vdec.dll above). The sealed prefix has Wine's own registration, which names the same
+# DLL, class and types, so nothing is added there; a prefix without it gets the same keys. The category key gets a
+# value in both cases, for the registry merge (above).
+H264_MFT_CLSID='{62CE7E72-4C71-4D20-B15D-452831A87D9D}';H264_MFT_GUID=H264_MFT_CLSID[1:-1].lower()
+H264_MFT_NAME='@="Microsoft H264 Video Decoder MFT"'
+# MFVideoFormat_H264_ES is not a FOURCC subtype: {3F40F4F0-5622-4FF8-B6D8-A17A584BEE5E}
+h264_input_types=type_blob(('H264',))+','+','.join('%02x'%byte for byte in video_guid+
+                                                   bytes.fromhex('f0f4403f2256f84fb6d8a17a584bee5e'))
+for view in ('Software\\\\Classes','Software\\\\Classes\\\\Wow6432Node'):
+    transforms=view+'\\\\MediaFoundation\\\\Transforms\\\\'
+    for key,values in ((view+'\\\\CLSID\\\\'+H264_MFT_CLSID,('@="CMSH264DecoderMFT"',)),
+                       (view+'\\\\CLSID\\\\'+H264_MFT_CLSID+'\\\\InprocServer32',
+                        ('@="C:\\\\windows\\\\system32\\\\msmpeg2vdec.dll"','"ThreadingModel"="Both"')),
+                       (transforms+H264_MFT_GUID,
+                        (H264_MFT_NAME,'"InputTypes"=hex:'+h264_input_types,
+                         '"OutputTypes"=hex:'+type_blob(('NV12','YV12','IYUV','I420','YUY2')),'"MFTFlags"=dword:00000001'))):
+        if '['+key+']' not in system_text:add_reg_block(key,values)
+    category_key=transforms+'Categories\\\\'+VIDEO_DECODER_CATEGORY_GUID+'\\\\'+H264_MFT_GUID
+    empty=re.compile(r'(\n\['+re.escape(category_key)+r'\][^\n]*(?:\n#time=[^\n]*)?)(?=\n\n|\n\[|\n?\Z)')
+    system_text,count=empty.subn(lambda match:match.group(1)+'\n'+H264_MFT_NAME,system_text)
+    if not count:add_reg_block(category_key,(H264_MFT_NAME,))
 # W138: DirectMusic's classes for 32-bit programs (the i386 DLLs staged above), taken from the
 # pinned Wine source's .idl files: SuperMarioKart.exe plays its MIDI music through
 # CLSID_DirectMusicPerformance, which was not registered (W137).
@@ -1746,6 +1769,8 @@ print(json.dumps({'library_copies_removed':len(library_copies_removed),
 # file a build stops shipping stays. W168's shortcut in the common Desktop showed File Manager
 # twice next to W169's one in the user's Desktop. upload-hardware.py deletes these paths.
 obsolete_files=['wine-prefix/drive_c/users/Public/Desktop/File Manager.lnk',
+    # its Desktop link is "Big Picture app" now (tools/build-steam-hosted.py)
+    'wine-prefix/drive_c/users/orbis/Desktop/Open Steam Client.lnk',
     # Keep the developer benchmark available by path, without a product Start-menu entry.
     'wine-prefix/drive_c/ProgramData/Microsoft/Windows/Start Menu/Graphics Tools/Performance benchmark.lnk',
     # MangoJuice replaces the "MangoHud Config" shortcut, which opened MangoHud.conf in Notepad (W090-W303)
@@ -1964,7 +1989,7 @@ for source in ('native/hw_perf_experiments.h','native/hw_cs_experiments.h','nati
                'platform/ps4/pw_perf_experiments.inc.c','tools/vk-h0/patch-mesa-perf-experiments.py',
                'tools/vk-h0/patch-mesa-raster-8rb.py','platform/ps4/pw_qpc64.inc.c'):
     manifest['source_hashes'][source]=sha(ROOT/source)
-manifest['performance_experiments']={'schema':1,'default_flags':31,'default_trace':0,
+manifest['performance_experiments']={'schema':1,'default_flags':63,'default_trace':0,
     'compiled_source_rev':experiment_source_rev,'compiled_code_hash':experiment_code_hash,
     'control_file':'/data/orbisdesk/perf-experiments.txt',
     'flags':['submit_batch','copy_coalesce','stream_updates','upload_onion','wait_spin','raster_8rb'],
@@ -1996,7 +2021,7 @@ manifest['overlay_profiles']['renderer_timeout']='all GET/SET requests bounded t
 for source in ('platform/ps4/pw_overlay_registry_guest.inc.c','platform/ps4/pw_dll_presets.h','platform/ps4/pw_dll_preset_table.h',
                'tools/build-explorer-hw.py'):
     manifest['source_hashes'][source]=sha(ROOT/source)
-for source in ('platform/ps4/pw_present_trace.h','platform/ps4/pw_present_trace.inc.c'):
+for source in ('platform/ps4/pw_present_trace.h','platform/ps4/pw_present_trace.inc.c','platform/ps4/pw_quiet_mutex.h'):
     manifest['source_hashes'][source]=sha(ROOT/source)
 manifest['performance_diagnostics']['presentation_stages']='per-thread outside callback, frame metadata lock/work, preparation (including FG), limiter and tail; wall time includes waits; blit is non-additive'
 manifest['source_hashes']['platform/ps4/pw_trace.h']=sha(ROOT/'platform/ps4/pw_trace.h')

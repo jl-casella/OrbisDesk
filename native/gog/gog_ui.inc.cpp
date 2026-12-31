@@ -3,7 +3,7 @@
 // steam_client.cpp's anonymous namespace, after the Epic screens, whose shape it follows
 // (native/epic/epic_ui.inc.cpp).
 //
-// Settings > GOG account signs in from a phone: the TV shows a QR code for a page the console serves on the local
+// Accounts > GOG signs in from a phone: the TV shows a QR code for a page the console serves on the local
 // network (native/gog/gog_signin.h), which leads to GOG's login and sends back the address GOG ends at. The account's
 // games then join the library under Library > GOG, with their GOG covers. A game's page installs it into its own GOG
 // Games folder on the chosen drive (native/gog/gog_install.h), as a download under Downloads; once installed, the page
@@ -169,28 +169,43 @@ std::string GogSubtitle() {
   return text;
 }
 
-// Settings' GOG account row: its value, and its explanation
-std::string GogSettingValue() {
-  if (!gog_account) return "NOT AVAILABLE";
+// The Accounts tab's row for GOG, and its explanation
+bp::AccountRow GogAccountRow() {
+  bp::AccountRow row;
+  row.mark = "G", row.store = "GOG";
+  if (!gog_account) {
+    row.state = bp::AccountRow::kBusy, row.status = "NOT AVAILABLE";
+    return row;
+  }
   const auto view = gog_account->View();
   switch (view.state) {
-    case og::AccountState::kStarting: return "CHECKING...";
-    case og::AccountState::kSignedOut: return "SIGN IN";
+    case og::AccountState::kStarting: row.state = bp::AccountRow::kBusy, row.status = "CHECKING..."; break;
+    case og::AccountState::kSignedOut:
+      row.status = "SIGN IN";
+      row.who = view.message.empty() ? "Not signed in" : view.message;
+      break;
     case og::AccountState::kWaiting:
-    case og::AccountState::kExchanging: return "SIGNING IN...";
-    case og::AccountState::kSignedIn: return view.username.empty() ? "SIGNED IN" : view.username;
+    case og::AccountState::kExchanging:
+      row.state = bp::AccountRow::kBusy, row.status = "SIGNING IN...";
+      break;
+    case og::AccountState::kSignedIn:
+      row.state = bp::AccountRow::kSignedIn, row.status = "SIGNED IN";
+      row.who = (view.username.empty() ? "" : view.username + " \xc2\xb7 ") +
+                (view.loading ? std::string("Asking GOG for your games...")
+                              : std::to_string(view.games.size()) + (view.games.size() == 1 ? " game" : " games"));
+      break;
   }
-  return "";
+  return row;
 }
 
-void GogSettingText(bp::SettingsView* view) {
+void GogAccountText(bp::AccountsView* view) {
   view->lead = "Your GOG library, next to your Steam games.";
   view->detail = "Sign in on your phone: scan the code, sign in to GOG there and send back the address GOG shows. "
                  "Your GOG games show under Library \xe2\x80\xba GOG. Install one from its page, then play it from there.";
   view->saved = "The sign-in is kept encrypted on the console in /data/orbisdesk/gog.";
 }
 
-// Settings > GOG account: sign in from the phone, or refresh and sign out
+// Accounts > GOG: sign in from the phone, or refresh and sign out
 void GogAccountScreen(Shell& shell) {
   if (!gog_account) return;
   int focus = 0;
@@ -1120,7 +1135,7 @@ bp::GameView GogGameView(Shell& shell, const Game& game, bool asking_again, std:
                 ". Free some space, or choose another drive under Settings.";
     view.note_warn = true;
   } else if (have && details.status == og::GameDetails::Status::kSignedOut) {
-    view.note = "Sign in under Settings \xe2\x80\xba GOG account to install this game.";
+    view.note = "Sign in under Accounts \xe2\x80\xba GOG to install this game.";
     view.note_warn = true;
   } else {
     view.note = "Install downloads the game's Windows version from GOG into its own GOG Games folder on the drive" +
@@ -1319,8 +1334,8 @@ void GogGameScreen(Shell& shell, const Game& game) {
 
 bool GogAvailable() { return false; }
 bool GogListShown() { return false; }
-std::string GogSettingValue() { return ""; }
-void GogSettingText(bp::SettingsView*) {}
+bp::AccountRow GogAccountRow() { return {}; }
+void GogAccountText(bp::AccountsView*) {}
 void StartGog(Shell&) {}
 void MergeGog(Library*) {}
 void TakeGog(Shell&) {}

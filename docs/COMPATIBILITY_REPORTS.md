@@ -194,17 +194,24 @@ a development build counts as newer than every lower public release.
 
 ## Exporting settings: SHARE SETTINGS
 
-**Status, 2026-12-05: implemented, tested on the host only; not built into a package and not tried on a console.**
+**Status, 2026-12-05: implemented, tested on the host only; not built into a package and not tried on a console.
+2026-12-17: the whole report (the console form), also host-tested only.**
 
-L3+R3 → SYSTEM → **SHARE SETTINGS** shows the selected EXE profile's settings as a QR code of this form, and writes
-the same text to `C:\orbis\compat\<exe>.txt`. Scan it with a phone: the form opens with the EXE, the OrbisDesk
-version and release, and the **OrbisDesk settings snippet** filled in. The player still chooses the game's name, the
-result, the console model and firmware. See [the overlay menu](OVERLAY_MENU.md#share-settings) for the screen.
+L3+R3 → SYSTEM → **SHARE SETTINGS** shows the selected EXE profile's settings as a QR code of the console form, and
+writes the same text to `C:\orbis\compat\<exe>.txt`. The player chooses the result on the screen (left and right),
+then scans the code with a phone: the form opens with every field the console knows filled in. Only the privacy box
+is left to tick, plus the game's name when OrbisDesk does not know it. See [the overlay menu](OVERLAY_MENU.md#share-settings)
+for the screen.
 
-- **What it contains:** the EXE name (left out when the form would refuse it), the architecture the overlay knows,
-  the execution mode, the DLL overrides, the renderer (32-bit programs), FPS limit, frame generation, stretch,
-  controller, cursor, the stick and button swaps, right stick mouse, whether a key mapping file exists
-  (`custom` or `none`), and the version and release.
+- **What it contains:** the result chosen on the screen. The game's name and source when Big Picture started it, and
+  otherwise the source from the folder the program started from: Steam's library is `Steam`,
+  `/data/orbisdesk/gog-games` is `GOG`, `/data/orbisdesk/epic-games` (or `Epic Games` on a USB drive) is `Epic`, anything else `Other`; Big Picture names an Epic game itself. A Steam game's app id and launch
+  mode, and the executable inside its folder when the user chose one. The console model (`PS4 Pro` on a Pro, else
+  `PS4`; a Slim is not told apart) and firmware. The EXE name (left out when the form would refuse it), the
+  architecture the overlay knows, the execution mode, the DLL overrides, the renderer (32-bit programs), FPS limit,
+  frame generation, stretch, controller, the controller layout's Steam app id, cursor, the stick and button swaps,
+  right stick mouse, whether a key mapping file exists (`custom` or `none`), and the version and release. The snippet
+  field holds only `odc1`, which marks the report as exported.
 - **Where the registry values come from:** Explorer's registry worker, the one RENDERER uses, reads the execution mode
   as winecfg does (a per-path profile under `HKCU\Software\OrbisDesk\Execution` whose path ends in the EXE name, then
   `AppDefaults\<exe>\OrbisExecutionMode`, then `OrbisRunsAlone`) and the values of `AppDefaults\<exe>\DllOverrides`.
@@ -213,10 +220,11 @@ result, the console model and firmware. See [the overlay menu](OVERLAY_MENU.md#s
   and DLL overrides were not read.
 - **What it never contains:** paths, registry seed values, account names, tokens, IP addresses or console ids.
 - **The QR code:** OrbisDesk's own encoder ([hw_qr.h](../native/hw_qr.h)), byte mode, level M (L when M does not
-  fit), up to version 20. A typical form link is about 210 characters, version 15. A link too long for version 20
-  falls back to a QR code of the snippet alone; the file always has both.
-- **Steam titles:** the Steam launch mode lives in the game's folder, which the overlay does not read; choose it in
-  the form.
+  fit), up to version 20 (858 bytes at level L). A full report is about 350 to 600 bytes. A link that does not fit
+  leaves out the DLL overrides (`TOO LONG FOR A QR CODE: USE THE FILE`), then falls back to a QR code of the snippet
+  alone; the file always has the whole link and the snippet.
+- **Steam titles:** the app id and launch mode are known while a game Big Picture started runs; a game started
+  otherwise leaves them to the form.
 
 ## Enabling it (maintainer, once)
 

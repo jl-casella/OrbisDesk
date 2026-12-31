@@ -8,35 +8,45 @@ Wine's wmadmod.dll only forwards to winegstreamer, and the PS4 runtime has no GS
 (05.38 run-0097: "Failed to load module wmadmod.dll" 177 times). WMA in DirectShow (the DMO) and Media
 Foundation (the MFT) goes through it too.
 
+The same build makes msmpeg2vdec.dll, whose H.264 decoder MFT (CLSID_MSH264DecoderMFT) has the same problem: Wine's
+creates winegstreamer's. It shares the FFmpeg DLLs (docs/H264_DECODER.md).
+
   python3 tools/build-wmadmod-hw.py [--fetch]
 
 Inputs:
   - FFmpeg 9.1 (tools/ffmpeg.lock.json, checked by sha256; --fetch downloads it to .deps/downloads/ffmpeg-9.1),
-    configured LGPL-only with the wmav1, wmav2, wmapro, wmalossless, xma2, wmv1, wmv2, wmv3 and vc1 decoders, no assembly and no
-    external libraries, built as DLLs with the "-pw" build suffix (avcodec-pw-63.dll, avutil-pw-61.dll) so that a
+    configured LGPL-only with the wmav1, wmav2, wmapro, wmalossless, xma2, wmv1, wmv2, wmv3, vc1 and h264 decoders and the
+    h264 parser, no assembly and no external libraries, built as DLLs with the "-pw" build suffix (avcodec-pw-63.dll, avutil-pw-61.dll) so that a
     game's own FFmpeg DLLs are never taken for these, or these for them.
   - native/wmadmod/pw_wma_ffmpeg.c and native/wmadmod/wma_decoder.c for WMA DMOs/MFTs; native/wmadmod/pw_wmv_ffmpeg.c
     and native/wmadmod/wmv_decoder.c for the WMV Media Foundation transform, using FFmpeg and Wine headers.
   - Wine's dlls/wmadmod/wmadmod.c from the pinned source (checked by sha256) with its class factory calling
     pw_create_wma_decoder; wmadmod_r.res and the import libraries come from the host tree, linked with the
     recipe of its Makefile (make -n dlls/wmadmod/all) less winegstreamer and plus avcodec/avutil.
-Output: out/wmadmod-hw/{i386-windows,x86_64-windows}/{wmadmod.dll,avcodec-pw-63.dll,avutil-pw-61.dll} and
-manifest.json. tools/build-wine-hardware.py stages wmadmod.dll in system32/syswow64 and the builtin folders,
-and the FFmpeg DLLs in system32/syswow64. It seeds the WMV MFT and COM registration into both prefix registry views.
+  - native/msmpeg2vdec (the H.264 MFT) and Wine's dlls/msmpeg2vdec/msmpeg2vdec.c, unchanged, linked in the same way.
+Output: out/wmadmod-hw/{i386-windows,x86_64-windows}/{wmadmod.dll,msmpeg2vdec.dll,avcodec-pw-63.dll,avutil-pw-61.dll}
+and manifest.json. tools/build-wine-hardware.py stages wmadmod.dll and msmpeg2vdec.dll in system32/syswow64 and the
+builtin folders, and the FFmpeg DLLs in system32/syswow64. It seeds the WMV and H.264 MFT and COM registrations into
+both prefix registry views.
 """
 import argparse,hashlib,json,os,pathlib,shutil,subprocess,tarfile,time,urllib.request
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 SOURCE=ROOT/'.deps/wine/source';BUILD=ROOT/'.deps/wine/runtime/build'
-NATIVE=ROOT/'native/wmadmod'
+NATIVE=ROOT/'native/wmadmod';NATIVE_H264=ROOT/'native/msmpeg2vdec'
 work=ROOT/'build/wmadmod-hw';out=ROOT/'out/wmadmod-hw'
 ARCHES={'i386-windows':('i686-w64-mingw32','x86'),'x86_64-windows':('x86_64-w64-mingw32','x86_64')}
 # Keep the checkout and $HOME out of __FILE__ strings and debug info.
 PREFIX_MAP=['-ffile-prefix-map=%s=.'%ROOT,'-ffile-prefix-map=%s=vk-h0'%(pathlib.Path.home()/'vk-h0')]
-DECODERS='wmav1,wmav2,wmapro,wmalossless,xma2,wmv1,wmv2,wmv3,vc1'
+DECODERS='wmav1,wmav2,wmapro,wmalossless,xma2,wmv1,wmv2,wmv3,vc1,h264'
+PARSERS='h264'
 PINNED={'dlls/wmadmod/wmadmod.c':'49a6bb9187959cb89575815b4cbaa233bd2786b076273a98a16e738d788af338',
         'dlls/wmadmod/wmadmod.spec':'e3ec5d7dbf43c2a0370d4a991bdd8992d2fa0e7e6832ea821022dd420cca2dca',
         # the file native/wmadmod/wma_decoder.c is derived from
-        'dlls/winegstreamer/wma_decoder.c':'3e949645a01666aa1dfa0dc7fe8835a36c68b24009f3bf622b771da7a152e9ef'}
+        'dlls/winegstreamer/wma_decoder.c':'3e949645a01666aa1dfa0dc7fe8835a36c68b24009f3bf622b771da7a152e9ef',
+        'dlls/msmpeg2vdec/msmpeg2vdec.c':'90acaceff542dead514112450d1eb3aca06f0fe969de924a8a160da5fc08bc0f',
+        'dlls/msmpeg2vdec/msmpeg2vdec.spec':'9f395b716eb500487f475b890460ac1dfb1b39e206b3e9c5ad757201887ecd22',
+        # the media types, attributes and stream info of native/msmpeg2vdec/h264_decoder.c
+        'dlls/winegstreamer/video_decoder.c':'6ba0a961ec8f32f96df09ed730c8bcf8e770ff0e1c61ca2dab1c11c6f160c7eb'}
 def sha(path):return hashlib.sha256(pathlib.Path(path).read_bytes()).hexdigest()
 def run(command,cwd,log):
     with log.open('a') as stream:
@@ -189,6 +199,8 @@ def main():
              '--disable-programs','--disable-doc','--disable-everything','--disable-avdevice','--disable-avformat',
              '--disable-swscale','--disable-swresample','--disable-avfilter','--disable-network',
              '--disable-autodetect','--disable-debug','--disable-x86asm','--enable-decoder='+DECODERS,
+             # frame threads for H.264; the WMA and WMV decoders keep one thread
+             '--enable-parser='+PARSERS,'--enable-w32threads',
              '--extra-cflags=-ffile-prefix-map=%s=ffmpeg-%s'%(os.path.relpath(ffmpeg_source,ffbuild),lock['version']),
              '--extra-ldflags=-static-libgcc -Wl,--no-insert-timestamp'],ffbuild,log)
         if '#define FFMPEG_LICENSE "LGPL version 2.1 or later"' not in (ffbuild/'config.h').read_text(errors='replace'):
@@ -224,17 +236,37 @@ def main():
              '-Wl,--disable-stdcall-fixup','-Wl,--build-id'],BUILD,log)
         entries={'wmadmod.dll':{'path':arch+'/wmadmod.dll','sha256':sha(dll),
                                 'host_original_sha256':sha(BUILD/'dlls/wmadmod'/arch/'wmadmod.dll')}}
+        # msmpeg2vdec.dll: Wine's registration and class object with the H.264 MFT of native/msmpeg2vdec
+        h264_objects=[]
+        for path in (NATIVE_H264/'pw_h264_ffmpeg.c',NATIVE_H264/'h264_decoder.c',SOURCE/'dlls/msmpeg2vdec/msmpeg2vdec.c'):
+            obj=objdir/path.name.replace('.c','.o');h264_objects.append(obj)
+            includes=['-I'+str(NATIVE_H264),'-I'+str(ffbuild),'-I'+str(ffmpeg_source)]
+            if path.name=='pw_h264_ffmpeg.c':
+                run([triple+'-gcc','-c','-o',obj,path,*includes,'-Wall','-Wextra','-O2','-g',*PREFIX_MAP],BUILD,log)
+            else:
+                # Wine's module reaches ../wmvdecod/video_decoder.h through PARENTSRC
+                own=['-Idlls/msmpeg2vdec','-I'+src+'/dlls/msmpeg2vdec','-I'+src+'/dlls/wmvdecod'] if path.name=='msmpeg2vdec.c' else includes
+                run([triple+'-gcc','-c','-o',obj,path,*own,*wine_flags,*arch_flags[arch],*tail],BUILD,log)
+        h264_resource=BUILD/'dlls/msmpeg2vdec'/arch/'msmpeg2vdec_r.res'
+        if not h264_resource.is_file():raise SystemExit('missing input: '+str(h264_resource))
+        h264_dll=target/'msmpeg2vdec.dll'
+        run(['tools/winegcc/winegcc','-o',h264_dll,'--wine-objdir','.','--cc-cmd='+triple+'-gcc','-b',triple,
+             '-Wl,--wine-builtin','-shared',src+'/dlls/msmpeg2vdec/msmpeg2vdec.spec',*h264_objects,h264_resource,
+             *libs,*implibs,*crt,'-Wl,--disable-stdcall-fixup','-Wl,--build-id'],BUILD,log)
+        entries['msmpeg2vdec.dll']={'path':arch+'/msmpeg2vdec.dll','sha256':sha(h264_dll),
+                                    'host_original_sha256':sha(BUILD/'dlls/msmpeg2vdec'/arch/'msmpeg2vdec.dll')}
         for path in ffdlls.values():
             # the static libgcc pieces bring DWARF sections; FFmpeg's own code is built without -g (--disable-debug)
             run([triple+'-strip','--strip-debug','-o',target/path.name,path],ffbuild,log)
             entries[path.name]={'path':arch+'/'+path.name,'sha256':sha(target/path.name)}
         modules[arch]=entries
     manifest={'schema_version':1,'wine_commit':commit,'builder_sha256':sha(pathlib.Path(__file__)),
-              'ffmpeg':{**lock,'decoders':DECODERS.split(','),'build_suffix':'-pw'},
-              'sources':PINNED,'native':{p.name:sha(p) for p in sorted(NATIVE.iterdir())},
+              'ffmpeg':{**lock,'decoders':DECODERS.split(','),'parsers':PARSERS.split(','),'build_suffix':'-pw'},
+              'sources':PINNED,'native':{p.name:sha(p) for folder in (NATIVE,NATIVE_H264) for p in sorted(folder.iterdir())},
               'overlays':{'wmadmod.c':sha(wmadmod_c)},
               'source_change':'WMA and WMV1/2/3/VC-1 decoder MFTs and the WMA DMO decode with libavcodec '
-                              '(native/wmadmod) instead of winegstreamer; XMA2 input is accepted too',
+                              '(native/wmadmod) instead of winegstreamer; XMA2 input is accepted too; '
+                              'the H.264 decoder MFT of msmpeg2vdec.dll does so too (native/msmpeg2vdec)',
               'modules':modules}
     (out/'manifest.json').write_text(json.dumps(manifest,indent=2)+'\n');print(json.dumps(modules,indent=2))
 

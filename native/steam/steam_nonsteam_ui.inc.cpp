@@ -894,17 +894,11 @@ bp::GameView NonSteamView(Shell& shell, const Game& game, std::vector<NonSteamAc
   return view;
 }
 
-// True when the game left the library (the page must close).
-// A game with a PS4 Home tile takes it along: the tile would otherwise outlive the only page that can remove it. The
-// tile goes first; if it cannot (the installer refused), the game stays in the library and the message says why.
-bool RemoveNonSteam(Shell& shell, const Game& game) {
-  const bool tile = HomeTileMade(game.app);
-  if (!Confirm("REMOVE FROM LIBRARY", game.name,
-               std::string("The game leaves Big Picture. Its files and its Desktop and Start shortcuts stay where they are.") +
-                   (tile ? " Its PS4 Home tile is removed too." : ""),
-               "REMOVE", "CANCEL", true, 1))
-    return false;
-  if (tile && !HomeTileRemove(game, false)) return false;
+// Takes the game out of the library. A game with a PS4 Home tile takes it along: the tile would otherwise outlive the
+// only page that can remove it. The tile goes first; if it cannot (the installer refused), the game stays in the
+// library and the message says why. True when the game left.
+bool DropNonSteam(Shell& shell, const Game& game) {
+  if (HomeTileMade(game.app) && !HomeTileRemove(game, false)) return false;
   auto games = orbisdesk::LoadNonSteamGames(NONSTEAM_FILE);
   games.erase(std::remove_if(games.begin(), games.end(), [&](const orbisdesk::NonSteamGame& g) { return g.id == game.app; }),
               games.end());
@@ -920,6 +914,18 @@ bool RemoveNonSteam(Shell& shell, const Game& game) {
   note("PWSTEAM nonsteam removed=1 app=%u name=%s program=%s", (unsigned)game.app, game.name.c_str(),
        game.ns.program.c_str());
   return true;
+}
+
+// OPTIONS on a local game's page: it leaves the library, its files kept (whoever copied them onto the console deletes
+// them the same way). True when the game left the library (the page must close).
+bool RemoveNonSteam(Shell& shell, const Game& game) {
+  const bool tile = HomeTileMade(game.app);
+  if (!Confirm("REMOVE FROM LIBRARY", game.name,
+               std::string("The game leaves Big Picture. Its files and its Desktop and Start shortcuts stay where they are.") +
+                   (tile ? " Its PS4 Home tile is removed too." : ""),
+               "REMOVE", "CANCEL", true, 1))
+    return false;
+  return DropNonSteam(shell, game);
 }
 
 // Edit: true when the game left the page (its program changed, so it is another entry now).
@@ -1171,4 +1177,108 @@ void SteamExecutableScreen(Shell& shell, const Game& game, const orbisdesk::Inst
       if (Keyboard("LAUNCH OPTIONS", view.cover, &options, 240)) edited.arguments = options;
     }
   }
+}
+
+// ---- local games under Storage ----
+// A local game counts on the drive its program is on, with the size of its own folder (orbisdesk::StorageFolder: the
+// program's, or where it starts when that holds it). Games whose programs share one folder (a collection: dmc1.exe,
+// dmc2.exe, dmc3.exe side by side) count it once, each of them SHARED. Never a drive's root, Windows, a store's folder
+// or one holding another game's. Measured on a thread of its own, one folder at a time, while Storage shows; measured
+// again each time Storage opens and on its Triangle.
+
+bool LocalGameOn(const GameInfo& info, const orbisdesk::GameStorage& drive) {
+  if (info.letter == "C:" || info.letter == "Z:") return !drive.external;
+  const std::string windows = orbisdesk::StorageWindowsPath(drive.library, "");
+  return drive.external && windows.size() >= 2 && Upper(windows.substr(0, 2)) == info.letter;
+}
+
+std::string LocalFolderKey(std::string s) {
+  for (auto& ch : s) ch = ch == '/' ? '\\' : static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+  while (s.size() > 3 && s.back() == '\\') s.pop_back();
+  return s;
+}
+
+std::string LocalGameFolder(Shell& shell, const Game& game, bool* shared = nullptr) {
+  std::vector<std::string> others;
+  for (const auto& other : shell.library.games)
+    if (other.non_steam && other.app != game.app) others.push_back(other.ns.program);
+  return orbisdesk::StorageFolder(game.ns.program, game.ns.folder, others, shared);
+}
+
+// What Storage shows for a local game: MEASURING, its bytes, or NOT MEASURED (neither)
+struct LocalSize {
+  bool measuring = false, ok = false;
+  std::uint64_t bytes = 0;
+};
+
+struct LocalSizes {
+  std::mutex mutex;
+  std::map<std::string, LocalSize> known;  // folder (LocalFolderKey): being measured, or its result
+  std::vector<std::string> waiting;        // folders to measure
+  std::atomic<unsigned> round{0};          // ForgetLocalGameSizes starts another: a measure of an earlier one stops
+  bool worker = false;
+};
+LocalSizes* local_sizes = new LocalSizes;  // never freed: its thread may outlive Big Picture
+
+// Forgets every size and stops measuring: on a change of tab, Storage's Triangle, a program's start (its loading has
+// the disk to itself) and Big Picture's end. Storage asks again for what it shows.
+void ForgetLocalGameSizes() {
+  std::lock_guard<std::mutex> lock(local_sizes->mutex);
+  ++local_sizes->round;
+  local_sizes->known.clear();
+  local_sizes->waiting.clear();
+}
+
+void* LocalSizeWorker(void*) {
+  for (;;) {
+    std::string next;
+    unsigned round = 0;
+    {
+      std::lock_guard<std::mutex> take(local_sizes->mutex);
+      if (local_sizes->waiting.empty()) {
+        local_sizes->worker = false;
+        return nullptr;
+      }
+      next = local_sizes->waiting.front();
+      local_sizes->waiting.erase(local_sizes->waiting.begin());
+      round = local_sizes->round;
+    }
+    const std::string root = orbisdesk::WindowsToUnix(next);
+    const auto totals = root.empty() ? orbisdesk::FolderTotals{}
+                                     : orbisdesk::MeasureGameFolder(root, [round] { return local_sizes->round != round; });
+    {
+      std::lock_guard<std::mutex> done(local_sizes->mutex);
+      if (local_sizes->round != round) continue;  // forgotten meanwhile: not this round's size
+      local_sizes->known[LocalFolderKey(next)] = {false, totals.ok, totals.bytes};
+    }
+    note("PWSTEAM nonsteam measured folder=%s ok=%d files=%llu", next.c_str(), totals.ok,
+         static_cast<unsigned long long>(totals.files));
+    steam_ui_poke();
+  }
+}
+
+// The size of a local game's folder (LocalGameFolder's, "" when it has none), measured from now on when it isn't known
+LocalSize LocalFolderSize(const std::string& folder) {
+  if (folder.empty()) return {};
+  const std::string key = LocalFolderKey(folder);
+  std::lock_guard<std::mutex> lock(local_sizes->mutex);
+  const auto found = local_sizes->known.find(key);
+  if (found != local_sizes->known.end()) return found->second;
+  if (!local_sizes->worker) {
+    // a pthread, as the release check's: a std::thread that can't be created ends the whole title
+    pthread_t thread{};
+    pthread_attr_t attributes;
+    pthread_attr_init(&attributes);
+    pthread_attr_setstacksize(&attributes, 2 << 20);
+    pthread_attr_setdetachstate(&attributes, PTHREAD_CREATE_DETACHED);
+    const int rc = pthread_create(&thread, &attributes, LocalSizeWorker, nullptr);
+    pthread_attr_destroy(&attributes);
+    if (rc) {
+      note("PWSTEAM nonsteam measure thread=0 rc=%d", rc);
+      return local_sizes->known[key] = {};
+    }
+    local_sizes->worker = true;  // it waits for the lock held here, then finds the folder below
+  }
+  local_sizes->waiting.push_back(folder);
+  return local_sizes->known[key] = {true, false, 0};
 }

@@ -264,12 +264,12 @@ revise('startmenu.c','''    mii.fMask = MIIM_STRING|MIIM_ID;
     mii.dwTypeData = label;
     mii.hbmpItem = HBMMENU_CALLBACK;
     mii.wID = MENU_ID_EXIT;''','Exit item glyph.')
-# The Steam client inside the title: "Open Steam Client" right above "Exit desktop". It starts
+# The Steam client inside the title: "Big Picture app" right above "Exit desktop". It starts
 # C:\\orbis\\steam-open.exe (native/steam/orbis_steam_open.c, tools/build-steam-hosted.py), the same
 # request the Desktop link makes; the client then takes the screen and the pad until it exits.
 revise('startmenu.c','#define MENU_ID_EXIT 2\n','#define MENU_ID_EXIT 2\n#define MENU_ID_STEAM 3\n','Steam item id.')
 revise('startmenu.c','''    LoadStringW(NULL, IDS_EXIT_LABEL, label, ARRAY_SIZE(label));''','''    mii.fMask = MIIM_STRING|MIIM_ID|MIIM_BITMAP;
-    mii.dwTypeData = (WCHAR *)L"Open Steam Client";
+    mii.dwTypeData = (WCHAR *)L"Big Picture app";
     mii.hbmpItem = HBMMENU_CALLBACK;
     mii.wID = MENU_ID_STEAM;
     InsertMenuItemW(root_menu.menuhandle, -1, TRUE, &mii);
@@ -1349,7 +1349,7 @@ revise('desktop.c','''            if (panel) place_desktop_icons( panel );''',''
             }''','Start the Desktop folder poll with the launcher window (W290).')
 
 # W292 (user): the desktop launchers go in columns, top to bottom, and a new column starts at the
-# right when the height above the taskbar is full; "File Manager" first, "Open Steam Client" second,
+# right when the height above the taskbar is full; "File Manager" first, "Big Picture app" second,
 # the rest alphabetically (case-insensitive). The order is kept after every reload (2 s poll,
 # rename, delete); a deleted one simply isn't there. One PWDESK order line per placement.
 revise('desktop.c','''static RECT get_icon_rect( unsigned int index )
@@ -1390,11 +1390,11 @@ static void place_desktop_icons( HWND panel )
     SetWindowPos( panel, HWND_BOTTOM, 0, 0, columns * launcher_size, rows * launcher_size,
                   SWP_NOACTIVATE | SWP_SHOWWINDOW );
     InvalidateRect( panel, NULL, TRUE );
-}''','''/* W292: "File Manager" first, "Open Steam Client" second, then alphabetical (case-insensitive) */
+}''','''/* W292: "File Manager" first, "Big Picture app" second, then alphabetical (case-insensitive) */
 static int orbis_launcher_rank( const struct launcher *launcher )
 {
     if (!wcsicmp( launcher->title, L"File Manager" )) return 0;
-    if (!wcsicmp( launcher->title, L"Open Steam Client" )) return 1;
+    if (!wcsicmp( launcher->title, L"Big Picture app" )) return 1;
     return 2;
 }
 
@@ -1628,7 +1628,7 @@ revise('desktop.c','''        SystemParametersInfoW( SPI_SETDESKWALLPAPER, 0, NU
         ClipCursor( NULL );''','The chosen wallpaper survives an upload (W292).')
 
 # W292 (user): "Reset as Root" (in NORMAL) or "Reset as Sandbox" (in ROOT) in Start, always between
-# "Open Steam Client" and "Exit desktop": the title relaunches straight into the other mode, without the
+# "Big Picture app" and "Exit desktop": the title relaunches straight into the other mode, without the
 # NORMAL/ROOT screen (native/wine_hardware.c pw_hw_reset_mode, asked through native/hw_pad.c like
 # steam-open.exe).
 revise('startmenu.c','#define MENU_ID_STEAM 3\n','''#define MENU_ID_STEAM 3
@@ -2684,20 +2684,20 @@ revise('systray.c','''            if (!hung.hwnd) hung_since = hung_dumps = 0;''
             }
             if (!hung.hwnd) hung_since = hung_dumps = 0;''','Broadcast USB drive arrival and removal (phase 10 hot plug).')
 
-# Steam Big Picture (docs/STEAM_BIG_PICTURE.md): "Steam Big Picture" under "Open Steam Client". After a
+# Big Picture (docs/STEAM_BIG_PICTURE.md): "Switch to Big Picture" under "Big Picture app". After a
 # confirmation it asks the native side for "<bigpicture>" (native/hw_pad.c), which relaunches the title into
 # Big Picture and answers only when that failed. Big Picture's desktop is not named "shell": no taskbar or
 # Start, and no Desktop icons either (the launchers' window is made only for the shell's desktop).
-revise('startmenu.c','#define MENU_ID_ROOT 4\n','#define MENU_ID_ROOT 4\n#define MENU_ID_BIGPICTURE 6\n','Steam Big Picture item id.')
+revise('startmenu.c','#define MENU_ID_ROOT 4\n','#define MENU_ID_ROOT 4\n#define MENU_ID_BIGPICTURE 6\n','Big Picture item id.')
 revise('startmenu.c','static void orbis_reset_mode( HWND hwnd )\n','''static void orbis_bigpicture( HWND hwnd )
 {
     char reply[260] = "";
     WCHAR text[400], detail[260];
     LONG user, machine;
 
-    if (MessageBoxW( hwnd, L"The desktop closes and OrbisDesk restarts into Steam Big Picture.\\n\\n"
+    if (MessageBoxW( hwnd, L"The desktop closes and OrbisDesk restarts into Big Picture.\\n\\n"
                      L"Open programs will close; save your work first.",
-                     L"Steam Big Picture", MB_OKCANCEL | MB_ICONINFORMATION | MB_TOPMOST ) != IDOK)
+                     L"Big Picture", MB_OKCANCEL | MB_ICONINFORMATION | MB_TOPMOST ) != IDOK)
         return;
     user = RegFlushKey( HKEY_CURRENT_USER );
     machine = RegFlushKey( HKEY_LOCAL_MACHINE );
@@ -2707,30 +2707,30 @@ revise('startmenu.c','static void orbis_reset_mode( HWND hwnd )\n','''static voi
     /* the request back unchanged: the installed OrbisDesk predates Big Picture (its runtime was uploaded, its
      * package not installed: 04.69's first console run) */
     if (!lstrcmpA( reply, "<bigpicture>" ))
-        lstrcpynA( reply, "The installed OrbisDesk package is older than its runtime and has no Steam Big Picture. "
+        lstrcpynA( reply, "The installed OrbisDesk package is older than its runtime and has no Big Picture. "
                    "Install the OrbisDesk package that came with this update, then try again.", sizeof(reply) );
     if (!MultiByteToWideChar( CP_UTF8, 0, reply, -1, detail, ARRAY_SIZE(detail) )) detail[0] = 0;
-    lstrcpynW( text, L"OrbisDesk could not restart into Steam Big Picture.\\n\\n", ARRAY_SIZE(text) );
+    lstrcpynW( text, L"OrbisDesk could not restart into Big Picture.\\n\\n", ARRAY_SIZE(text) );
     lstrcatW( text, detail );
-    MessageBoxW( hwnd, text, L"Steam Big Picture", MB_OK | MB_ICONERROR | MB_TOPMOST );
+    MessageBoxW( hwnd, text, L"Big Picture", MB_OK | MB_ICONERROR | MB_TOPMOST );
 }
 
 static void orbis_reset_mode( HWND hwnd )
-''','Steam Big Picture item: confirmation and relaunch request.')
+''','Big Picture item: confirmation and relaunch request.')
 revise('startmenu.c','''    mii.wID = MENU_ID_STEAM;
     InsertMenuItemW(root_menu.menuhandle, -1, TRUE, &mii);
 ''','''    mii.wID = MENU_ID_STEAM;
     InsertMenuItemW(root_menu.menuhandle, -1, TRUE, &mii);
 
     mii.fMask = MIIM_STRING|MIIM_ID|MIIM_BITMAP;
-    mii.dwTypeData = (WCHAR *)L"Steam Big Picture";
+    mii.dwTypeData = (WCHAR *)L"Switch to Big Picture";
     mii.hbmpItem = HBMMENU_CALLBACK;
     mii.wID = MENU_ID_BIGPICTURE;
     InsertMenuItemW(root_menu.menuhandle, -1, TRUE, &mii);
-''','Steam Big Picture item under Open Steam Client.')
+''','Big Picture item under Big Picture app.')
 revise('startmenu.c','''            else if (mii.wID == MENU_ID_ROOT)  /* W292 */''','''            else if (mii.wID == MENU_ID_BIGPICTURE)
                 orbis_bigpicture(hwnd);
-            else if (mii.wID == MENU_ID_ROOT)  /* W292 */''','Steam Big Picture item command.')
+            else if (mii.wID == MENU_ID_ROOT)  /* W292 */''','Big Picture item command.')
 revise('startmenu.c','''    else if (dis->itemID == MENU_ID_STEAM)
     {
         /* a blue disc with a white hub */''','''    else if (dis->itemID == MENU_ID_BIGPICTURE)
@@ -2756,12 +2756,12 @@ revise('startmenu.c','''    else if (dis->itemID == MENU_ID_STEAM)
     }
     else if (dis->itemID == MENU_ID_STEAM)
     {
-        /* a blue disc with a white hub */''','Steam Big Picture item glyph.')
+        /* a blue disc with a white hub */''','Big Picture item glyph.')
 revise('desktop.c','''        if (!using_root && enable_launchers)
         {
-            HWND panel = create_desktop_icons();''','''        if (!using_root && enable_launchers && enable_shell)  /* Steam Big Picture's desktop: no icons */
+            HWND panel = create_desktop_icons();''','''        if (!using_root && enable_launchers && enable_shell)  /* Big Picture's desktop: no icons */
         {
-            HWND panel = create_desktop_icons();''','Desktop icons only on the shell desktop (Steam Big Picture).')
+            HWND panel = create_desktop_icons();''','Desktop icons only on the shell desktop (Big Picture).')
 
 # The pinned build's own commands for the explorer objects and link, from make -n.
 registry_worker=ROOT/'platform/ps4/pw_overlay_registry_guest.inc.c'

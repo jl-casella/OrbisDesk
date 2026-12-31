@@ -319,5 +319,18 @@ int main(int argc,char**argv){
     fs::current_path(cwd);
     pass("known settings file: default, preset and lines merged, only when missing");
   }
+  {
+    // a local game's folder under Storage: a link is one file, never followed; stopped or gone midway is not ok
+    const std::string root=home+"/measured";
+    put(root+"/a.bin",std::string(1000,'a'));put(root+"/sub/deep/b.bin",std::string(234,'b'));put(home+"/outside.bin",std::string(5000,'c'));
+    fs::create_symlink(home+"/outside.bin",root+"/link.bin");fs::create_directory_symlink(root,root+"/sub/loop");
+    const auto all=MeasureGameFolder(root);
+    assert(all.ok&&all.files==4&&all.folders==2&&all.bytes==1234);
+    assert(!MeasureGameFolder(home+"/absent").ok);
+    unsigned asked=0;
+    assert(!MeasureGameFolder(root,[&]{return ++asked==2;}).ok&&asked==2);
+    assert(!MeasureGameFolder(root,[&]{fs::remove_all(root);return false;}).ok);  // its drive unplugged
+    pass("local game folder measured: links, stop, folder gone midway");
+  }
   StorageTestHook({});fs::current_path("/");fs::remove_all(home);std::cout<<"Storage cases passed: "<<cases<<std::endl;
 }

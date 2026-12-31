@@ -8,7 +8,7 @@ The GOG protocol, installer and phone page come from Playden PS5 (`native/gog/pl
 
 ## Signing in from the phone
 
-- GOG signs in only in a web browser. **Settings › GOG account** opens a small page that the console serves on the local network (ports 7031-7039) and shows its address as a QR code. The phone has to be on the same network. A console with no network address says so and the page does not open.
+- GOG signs in only in a web browser. **Accounts › GOG** opens a small page that the console serves on the local network (ports 7031-7039) and shows its address as a QR code. The phone has to be on the same network. A console with no network address says so and the page does not open.
 - The page links to GOG's login. After signing in there, copy the address of the page GOG opens next (it starts with `embed.gog.com` and can look empty), paste it into the console's page and send it. The console takes the one-time code from that address and trades it for a session. The screen moves on by itself. Circle cancels.
 - The address in the QR code carries a one-time token that works for 10 minutes and for one code. A refused code gives the page a new token, and the QR code follows it. When the token runs out, the console says so and the sign-in has to be started again. The page server runs only while that screen is open.
 - The password never reaches the console. What is kept in `/data/orbisdesk/gog` is `session.bin` (the user ID, username and refresh token, sealed with AES-GCM as the Steam session is, `gog_session.cpp`, `steam_session.cpp` `SealedSave`) and the game list, `library.txt`. Each token refresh gives a new refresh token, which is saved at once. An expired sign-in asks to sign in again.
@@ -18,7 +18,7 @@ The GOG protocol, installer and phone page come from Playden PS5 (`native/gog/pl
 ## Library › GOG and the store filter
 
 - The account's games show under **Library › GOG**, with GOG's covers and a GOG chip. The GOG view appears while signed in, or while GOG games are listed. Hidden products, DLC and other non-game products are not listed.
-- On the next start the saved list shows at once while GOG is asked again. Each game's details are kept for 7 days, then asked again with their ETag. The first read shows games as they arrive; a later read keeps the saved list until it ends. Triangle on the GOG view, or REFRESH in Settings, reads the list again.
+- On the next start the saved list shows at once while GOG is asked again. Each game's details are kept for 7 days, then asked again with their ETag. The first read shows games as they arrive; a later read keeps the saved list until it ends. Triangle on the GOG view, or REFRESH in Accounts, reads the list again.
 - Covers are downloaded on a thread into Big Picture's cover folder (`/data/orbisdesk/steam/art/<app>.cov`). A cover GOG doesn't have is marked and not asked again; a network failure is asked again next time.
 - The store filter (Square on the Library column) cycles ALL, STEAM, EPIC, GOG, LOCAL. GOG is in it while the GOG view is. The Storage screen counts GOG GAMES as its own part of each drive.
 - A GOG game's app ID is in `0x20000000`-`0x3fffffff` (FNV-1a of the product ID, `GogAppId`): above Steam's, below Epic's and the local games'.
