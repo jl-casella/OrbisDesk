@@ -120,6 +120,15 @@ Once MangoHud read MangoJuice's file, the overlay's show/hide stopped working in
 
 Hardware, app version 04.08 (run-0158): d3d9test32 ran as a 32-bit guest with MangoHud loaded (`loaded32=1`). The overlay sent `Shift+F12 held 250 ms` twice, and the user saw the HUD hide and come back. The GPU row disappearing after unticking it was seen on vkcube with 04.06. The other combinations were not checked on 04.08: the toggle on a 64-bit program, the GPU row on a 32-bit program, and Estadisticas reading the file.
 
+### Off in release builds
+
+MangoHud's HUD is a testing tool. A package built for the release (main) update channel leaves MangoHud's layer out of every program, and the overlay's STATS shows OrbisDesk's own readout. A dev package still loads it. To change this on a console, put one word in `/data/orbisdesk/mangohud.txt`:
+
+- `on`: load MangoHud in a release package too;
+- `off`: leave it out in a dev package too.
+
+Anything else, or no file, keeps the build's default. The file is read each time OrbisDesk starts. The run log says which applied: `PWHUD mangohud=on build=dev` or `PWHUD mangohud=off build=release`. MangoHud's exclusion list (below) still applies when MangoHud is on.
+
 ### Programs that never show MangoHud (04.26)
 
 The user decided on 2026-11-18 that MangoHud is never shown for `seamonkey.exe`. `mdkd3d.exe` (MDK) is on the list too: in run-0147 it presented frames, then faulted at `0x782f9352`, inside the 32-bit `libMangoHud.dll` loaded at `0x782f0000`. Every other program keeps MangoHud, with MangoJuice's settings and the overlay's show/hide. A program that runs alone (a relaunch, as MDK does in the translator mode) is the title's main program rather than a guest; kernelbase then checks the list against the main image, so its Vulkan loader gets the same answer. Not yet confirmed on a console.

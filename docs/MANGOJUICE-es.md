@@ -120,6 +120,15 @@ En cuanto MangoHud leyó el archivo de MangoJuice, mostrar y ocultar desde el ov
 
 Hardware, versión de la app 04.08 (run-0158): d3d9test32 se ejecutó como invitado de 32 bits con MangoHud cargado (`loaded32=1`). El overlay envió dos veces `Shift+F12 held 250 ms`, y el usuario vio cómo el HUD se ocultaba y volvía. La desaparición de la fila de GPU al desmarcarla se vio en vkcube con la 04.06. Las demás combinaciones no se comprobaron en la 04.08: la alternancia en un programa de 64 bits, la fila de GPU en un programa de 32 bits y que Estadisticas lea el archivo.
 
+### Apagado en las versiones de lanzamiento
+
+El HUD de MangoHud es una herramienta de pruebas. Un paquete compilado para el canal de actualizaciones de lanzamiento (main) deja la capa de MangoHud fuera de todos los programas, y ESTADÍSTICAS del overlay muestra la lectura propia de OrbisDesk. Un paquete dev la sigue cargando. Para cambiarlo en una consola, escribe una palabra en `/data/orbisdesk/mangohud.txt`:
+
+- `on`: cargar MangoHud también en un paquete de lanzamiento;
+- `off`: dejarlo fuera también en un paquete dev.
+
+Cualquier otra cosa, o ningún archivo, mantiene lo que trae la compilación. El archivo se lee cada vez que arranca OrbisDesk. El registro de la ejecución dice cuál se aplicó: `PWHUD mangohud=on build=dev` o `PWHUD mangohud=off build=release`. La lista de exclusión de MangoHud (abajo) se sigue aplicando cuando MangoHud está encendido.
+
 ### Programas que nunca muestran MangoHud (04.26)
 
 El usuario decidió el 2026-11-18 que MangoHud no se muestra nunca para `seamonkey.exe`. `mdkd3d.exe` (MDK) también está en la lista: en run-0147 presentó fotogramas y luego falló en `0x782f9352`, dentro del `libMangoHud.dll` de 32 bits cargado en `0x782f0000`. Todos los demás programas conservan MangoHud, con los ajustes de MangoJuice y el mostrar y ocultar del overlay. Un programa que corre solo (un reinicio, como MDK en el modo con traductor) es el programa principal del título y no un invitado; kernelbase compara entonces la lista con la imagen principal, así su cargador de Vulkan recibe la misma respuesta. Todavía no está confirmado en una consola.
