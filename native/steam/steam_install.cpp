@@ -667,16 +667,43 @@ bool PlanInstall(const steam::AppInfo& app, const std::vector<steam::AppInfo>& d
   selection.language = language.empty() ? "english" : language;
   steam::SelectionResult selected;
   // licenses the CM didn't read are unknown (every depot passes that check), not an empty grant
-  const std::optional<std::set<std::uint32_t>> owned_depots =
+  std::optional<std::set<std::uint32_t>> owned_depots =
       licenses.ok() ? std::optional<std::set<std::uint32_t>>(licenses.owned_depots) : std::nullopt;
-  const bool any = steam::SelectDepots(app, dlc_apps, owned, owned_depots, selection, &selected);
-  std::map<std::string, int> reasons;
-  for (const auto& rejected : selected.rejected) ++reasons[rejected.reason];
-  std::string reason_text;
-  for (const auto& [reason, count] : reasons) reason_text += " " + reason + "=" + std::to_string(count);
-  note("PWSTEAM plan depots=%zu dlc_apps=%zu rejected=%zu%s language=%s asked=%s carried=%zu", selected.depots.size(),
-       dlc_apps.size(), selected.rejected.size(), reason_text.c_str(), selected.effective_language.c_str(),
-       selection.language.c_str(), selected.languages.size());
+  bool any = steam::SelectDepots(app, dlc_apps, owned, owned_depots, selection, &selected);
+  const auto log_plan = [&] {
+    std::map<std::string, int> reasons;
+    for (const auto& rejected : selected.rejected) ++reasons[rejected.reason];
+    std::string reason_text;
+    for (const auto& [reason, count] : reasons) reason_text += " " + reason + "=" + std::to_string(count);
+    note("PWSTEAM plan depots=%zu dlc_apps=%zu rejected=%zu%s language=%s asked=%s carried=%zu", selected.depots.size(),
+         dlc_apps.size(), selected.rejected.size(), reason_text.c_str(), selected.effective_language.c_str(),
+         selection.language.c_str(), selected.languages.size());
+  };
+  log_plan();
+  // Dreamfall Chapters, Rez Infinite (family-shared, #626): the package the account holds was made before the
+  // game's Windows depots were, and its depot list leaves them out, so nothing of the game itself is left.
+  // Steam decides access when it hands out the depot key: the game's own depots the license list leaves out
+  // are tried, and the key request refuses them (STEAM DID NOT GIVE THE GAME KEYS) when the account really
+  // has no access. Only when nothing installable is left: a game the list covers keeps its choice of depots.
+  if (!any && owned_depots) {
+    std::vector<std::uint32_t> unlisted;
+    for (const auto& rejected : selected.rejected) {
+      if (rejected.reason != "licence") continue;
+      for (const auto& depot : app.depots)
+        if (depot.id == rejected.id && !depot.dlc_app_id && !depot.is_dlc && !depot.depot_from_app &&
+            !depot.shared_install)
+          unlisted.push_back(depot.id);
+    }
+    if (!unlisted.empty()) {
+      std::string ids;
+      for (const auto id : unlisted) ids += (ids.empty() ? "" : ",") + std::to_string(id);
+      note("PWSTEAM plan licence_fallback app=%u depots=%s", app.app_id, ids.c_str());
+      owned_depots->insert(unlisted.begin(), unlisted.end());
+      selected = {};
+      any = steam::SelectDepots(app, dlc_apps, owned, owned_depots, selection, &selected);
+      log_plan();
+    }
+  }
   plan->languages = selected.languages;
   // each adopted shared depot: kept, or the gate that dropped it (depot ids only)
   for (const auto id : adopted) {
@@ -1294,11 +1321,17 @@ InstallResult RunInstall(const std::string& ca, steam::CmClient& cm, const playd
   if (!InitializeRegistrySeedState(root, had_completed_install || had_previous_record_file))
     return fail("registry_seed_state", "COULD NOT SAVE TITLE SETUP STATE.");
   unlink((root + "/" + kRecord).c_str());
+  // What is there counts by the blocks the drive holds for it, not by the file's length: a resumed install's
+  // files are set to their final size first and stay sparse until written, so their length promised space
+  // that was never taken (LEGO DC Super-Villains, #627: free=32 GB, present=20.6 GB of 20.6, need=0, then the
+  // drive filled up while writing).
   std::uint64_t present = 0;
   for (const auto& [key, placed] : files) {
     const int fd = open((root + "/" + placed.file->path).c_str(), O_RDONLY);
     if (fd < 0) continue;
-    present += std::min(FileSize(fd), placed.file->size);
+    struct stat st {};
+    const std::uint64_t held = fstat(fd, &st) == 0 ? static_cast<std::uint64_t>(st.st_blocks) * 512u : 0;
+    present += std::min({FileSize(fd), placed.file->size, held});
     close(fd);
   }
   const auto space = MeasureFreeSpace(root);
@@ -1561,7 +1594,7 @@ void RemoveEntries(const std::string& root, const std::string& relative, Uninsta
   };
   const int fd = open(folder.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
   if (fd < 0) {
-    fail(relative, errno);
+    if (errno != ENOENT) fail(relative, errno);  // already gone: nothing of it is left to remove
     return;
   }
   DIR* listing = fdopendir(fd);
@@ -1582,15 +1615,18 @@ void RemoveEntries(const std::string& root, const std::string& relative, Uninsta
   for (const auto& name : names) {
     const std::string inner = relative.empty() ? name : relative + "/" + name;
     const std::string path = root + "/" + inner;
-    // a folder opens with O_DIRECTORY | O_NOFOLLOW; a file or a link doesn't, and is unlinked
+    // a folder opens with O_DIRECTORY | O_NOFOLLOW; a file or a link doesn't, and is unlinked. An entry that is
+    // already gone (ENOENT) is what the removal wants: the listing can name a file the drive no longer holds
+    // (Gladius on 09.00: steam_api64.dll listed, unlink ENOENT, FTP showed only the record), and stopping there
+    // left a game that could never be uninstalled.
     const int probe = open(path.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
     if (probe >= 0) {
       close(probe);
       RemoveEntries(root, inner, result, progress);
-      if (pw_steam_rmdir(path.c_str())) fail(inner, errno);
+      if (pw_steam_rmdir(path.c_str()) && errno != ENOENT) fail(inner, errno);
       else ++result->folders;
     } else if (unlink(path.c_str())) {
-      fail(inner, errno);
+      if (errno != ENOENT) fail(inner, errno);
     } else if (++result->files % 500 == 0 && progress) {
       progress(result->files);
     }
@@ -1659,7 +1695,7 @@ UninstallResult RemoveGameFolder(const std::string& root, NoteFn note, void (*pr
       result.failures = 1;
       result.first_errno = errno;
       result.first_failure = kRecord;
-    } else if (pw_steam_rmdir(root.c_str())) {
+    } else if (pw_steam_rmdir(root.c_str()) && errno != ENOENT) {
       result.failures = 1;
       result.first_errno = errno;
       result.first_failure = ".";

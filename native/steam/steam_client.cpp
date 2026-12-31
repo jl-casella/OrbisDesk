@@ -631,7 +631,7 @@ struct Game {
   std::uint32_t app = 0;
   std::string name;
   steam::AppInfo info;
-  std::uint64_t windows_bytes = 0;  // the Windows depots with a public manifest, before selection
+  std::uint64_t windows_bytes = 0;  // what an install takes (BuildLibrary); every Windows depot when it can't be planned
   bool family_shared = false;
   bool non_steam = false;            // added from the console (steam_nonsteam.h): `ns` holds it
   orbisdesk::NonSteamGame ns;
@@ -707,6 +707,8 @@ std::map<std::uint32_t, steam::AppInfo> FetchInfos(Context& context, const playd
   return infos;
 }
 
+std::string SteamLanguage();  // the content language (defined with the Settings choices below)
+
 // The library from what Steam sent (a load, or the cache of the last one). `write`: the list goes to
 // LIBRARY_FILE (0600): app, Windows depots, their bytes, name.
 Library BuildLibrary(const LibraryCache& raw, bool write) {
@@ -732,6 +734,9 @@ Library BuildLibrary(const LibraryCache& raw, bool write) {
   std::sort(apps.begin(), apps.end());
   library.described = infos.size();
   std::string text = "# app\twindows_depots\twindows_bytes\tname\n";
+  const std::string language = SteamLanguage();
+  std::set<std::uint32_t> owned(raw.licenses.owned_apps.begin(), raw.licenses.owned_apps.end());
+  owned.insert(apps.begin(), apps.end());
   for (const auto app : apps) {
     Game game;
     game.app = app;
@@ -746,6 +751,29 @@ Library BuildLibrary(const LibraryCache& raw, bool write) {
           ++depots;
           game.windows_bytes += depot.size;
         }
+      // The size the page shows is what an install takes (#628): the depots Playden's selection keeps for the
+      // Steam language, one architecture and the owned DLC, as PlanInstall chooses them. Every Windows depot
+      // together counted each language and both architectures: Dying Light showed 75.9 GB for a 28.3 GB install.
+      // The licenses' depots count too, as in PlanInstall: Dying Light's family license leaves out a 23.8 GB
+      // depot, so without them the page still said 56.2 GB. When they leave nothing of the game (Dreamfall's
+      // family package, #626) the install falls back to every depot of its own, and so does this size. A game
+      // the selection can't plan at all keeps the sum.
+      if (depots) {
+        steam::DepotSelection selection;
+        selection.language = language;
+        const auto install_bytes = [&](const std::optional<std::set<std::uint32_t>>& licensed) -> std::uint64_t {
+          steam::SelectionResult selected;
+          if (!steam::SelectDepots(game.info, {}, owned, licensed, selection, &selected) || selected.depots.empty())
+            return 0;
+          std::uint64_t install = 0, download = 0;
+          steam::DepotBytes(selected.depots, &install, &download);
+          return install;
+        };
+        std::uint64_t install = 0;
+        if (raw.licenses.ok()) install = install_bytes(raw.licenses.owned_depots);
+        if (!install) install = install_bytes(std::nullopt);
+        if (install) game.windows_bytes = install;
+      }
     }
     for (auto& c : game.name)
       if (c == '\t' || c == '\n' || c == '\r' || c == STEAM_UI_MARK) c = ' ';

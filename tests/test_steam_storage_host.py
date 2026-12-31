@@ -16,7 +16,9 @@ with tempfile.TemporaryDirectory(prefix='orbisdesk-storage-') as temp:
     sources=['tests/steam_storage_host.cpp','native/steam/steam_storage.cpp',
              'native/steam/steam_install.cpp','native/steam/steam_shortcut.cpp',
              str(playden/'steam/backend/json.cpp'),
-             str(playden/'steam/backend/game_path.cpp')]
+             str(playden/'steam/backend/game_path.cpp'),
+             str(playden/'steam/backend/app_info.cpp'),
+             str(playden/'steam/backend/content_language.cpp')]
     subprocess.run(['clang++','-std=c++17','-DSTEAM_HOST','-DSTEAM_STORAGE_TEST',
         '-g','-O1','-fsanitize=address,undefined','-fno-sanitize=vptr',
         '-mllvm','-asan-globals=0','-fno-omit-frame-pointer','-no-pie',

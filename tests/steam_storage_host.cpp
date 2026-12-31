@@ -4,6 +4,8 @@
 #include "steam_shortcut.h"
 #include "steam_known_games.h"
 #include <cassert>
+#include <cstdarg>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -51,6 +53,8 @@ static MoveResult move(const std::string& source,GameStorage target,std::atomic<
   pthread_attr_destroy(&attr);assert(!pthread_join(thread,nullptr));if(work.error)std::rethrow_exception(work.error);return work.result;
 }
 static void pass(const char* name){++cases;std::cout<<"PASS "<<name<<std::endl;}
+static std::vector<std::string> g_notes;
+static void keep_note(const char* fmt,...){char line[512];va_list ap;va_start(ap,fmt);vsnprintf(line,sizeof line,fmt,ap);va_end(ap);g_notes.push_back(line);}
 int main(int argc,char**argv){
   assert(argc==2);home=argv[1];
   setup();auto src=fixture();auto target=volume(2);std::atomic<bool> cancel{false};MoveProgress p;
@@ -159,6 +163,44 @@ int main(int argc,char**argv){
     assert(find(228988).manifest_gid==2288u&&find(228988).language.empty()&&!find(228988).shared_install);
     assert(!find(6).manifest_gid&&!find(5).manifest_gid&&find(11).manifest_gid==111u);
     pass("depotfromapp engine depots adopted with their language, low violence and unlisted left out");
+  }
+  {
+    // a game's folder that is already gone counts as removed; one with files in folders goes whole
+    const auto root=home+"/uninstall-gone";
+    const auto gone=RemoveGameFolder(root,keep_note,nullptr);assert(gone.ok&&!gone.failures&&!gone.first_errno);
+    fs::create_directories(root+"/bin/sub");std::ofstream(root+"/bin/sub/a.dll")<<"x";std::ofstream(root+"/game.exe")<<"x";
+    const auto removed=RemoveGameFolder(root,keep_note,nullptr);
+    assert(removed.ok&&removed.files==2&&removed.folders==2&&!fs::exists(root));
+    pass("uninstall: a folder that is already gone counts as removed");
+  }
+  {
+    // Dreamfall Chapters' shape (#626): Windows 32/64-bit content depots, Mac/Linux ones, a DLC depot without an OS.
+    // The family license's package lists only the DLC depot: the game's own Windows depots are tried anyway (the
+    // depot key request decides), and a license list that covers them keeps its own choice without the fallback.
+    using playden::steam::AppInfo;using playden::steam::DepotInfo;using playden::steam::AppLaunch;
+    auto depot=[](std::uint32_t id,const char* os,const char* arch,std::optional<std::uint32_t> dlc){
+      DepotInfo d;d.id=id;d.os_list=os;d.os_arch=arch;d.dlc_app_id=dlc;d.manifest_gid=id*10ull;d.size=1000;return d;};
+    AppInfo app;app.app_id=237850;app.name="Dreamfall Chapters";app.install_dir="Dreamfall Chapters";
+    app.depots={depot(237851,"windows","32",std::nullopt),depot(237852,"macos","64",std::nullopt),
+                depot(237854,"windows","64",std::nullopt),depot(320530,"","",320530)};
+    app.dlc_app_ids={320530};
+    AppLaunch launch;launch.id="0";launch.executable="Dreamfall Chapters.exe";launch.os_list="windows";launch.type="default";
+    app.launches={launch};
+    playden::steam::AcquisitionResult licenses;licenses.error=playden::steam::CmError::kNone;
+    licenses.owned_apps={237850,320530};licenses.owned_depots={320530};
+    auto& notes=g_notes;notes.clear();
+    const NoteFn keep=keep_note;
+    InstallPlan plan;
+    assert(PlanInstall(app,{},licenses,"english",keep,&plan));
+    bool fallback=false,has64=false;
+    for(auto& n:notes)if(n.find("licence_fallback app=237850 depots=237851,237854")!=std::string::npos)fallback=true;
+    for(auto& d:plan.depots)if(d.id==237854)has64=true;
+    assert(fallback&&has64&&plan.failure.empty());
+    // the license list covers the Windows depots: no fallback
+    notes.clear();licenses.owned_depots={237851,237854,320530};InstallPlan covered;
+    assert(PlanInstall(app,{},licenses,"english",keep,&covered));
+    for(auto& n:notes)assert(n.find("licence_fallback")==std::string::npos);
+    pass("family license without the game's Windows depots: they are tried, the key request decides (#626)");
   }
   {
     // a SteamStub game: its shortcut is the launcher's (steam-open.exe --play <app>) with the game's icon, an
