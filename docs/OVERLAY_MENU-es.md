@@ -30,9 +30,11 @@ Todos los pedidos GET y SET tienen ahora un límite de tres segundos, incluso un
 
 CONTROLES suma dos interruptores independientes, apagados por defecto y guardados para el EXE elegido: **INTERCAMBIAR STICKS** (`swapsticks.<exe>=on`) intercambia los dos ejes de los sticks izquierdo/derecho y L3/R3; **INVERTIR A/B Y X/Y** (`swapbuttons.<exe>=on`) intercambia Cruz/Círculo y Cuadrado/Triángulo. Intercambiar sticks pasa una función de mouse del stick izquierdo al stick físico derecho y viceversa, sin reescribir el perfil de teclas.
 
-**MOUSE STICK DERECHO** (05.22) reemplaza el interruptor MOUSE de toda la sesión. Viene apagado y se guarda por EXE como `rstickmouse.<exe>=on`. Encendido, el stick derecho mueve el mouse con movimiento relativo, también en modo juego, y eso pisa el uso que el juego hace de ese stick: XInput, DirectInput y el reporte DualSense lo ven centrado, y R3 sigue siendo un botón. Sin él, un juego que lee XInput (modo juego, por ejemplo GTA III) no tiene puntero por stick y sólo el touchpad mueve el mouse. El touchpad sigue siendo mouse en ambos casos. Con INTERCAMBIAR STICKS también encendido, primero se aplica el intercambio, así que cada stick conserva el rol que se le dio: el stick físico izquierdo es el mouse y el físico derecho es el stick izquierdo del juego.
+**MOUSE STICK DERECHO** (05.22) sigue siendo una opción de encendido/apagado por EXE (`rstickmouse.<exe>=on`). Al activarla, el stick derecho mueve el mouse con movimiento relativo, también en modo juego, y el juego deja de leer ese stick: XInput, DirectInput y el reporte DualSense lo ven centrado, y R3 sigue siendo un botón. Con INTERCAMBIAR STICKS, primero se aplica el intercambio.
 
-Ambos usan el mismo alcance inmediato/al próximo inicio que los demás ajustes del perfil. La entrada se transforma una sola vez, después de que el overlay y los menús nativos de Steam lean el mando físico y antes de publicar el estado del control o generar eventos de mouse/teclas. Así XInput, las rutas HID/DualSense y los perfiles de teclas/mouse comparten la misma disposición lógica. Los botones de confirmar/volver y la navegación del overlay no cambian; el teclado/mouse USB tampoco. No se agregan lecturas de configuración durante el sondeo de entrada. Las pruebas de host cubren todas las combinaciones de botones frontales/clics, direcciones de ejes, ambos interruptores juntos, persistencia, reversión ante fallos y aislamiento de perfiles inactivos; falta probar el comportamiento en consola.
+**VELOCIDAD DEL MOUSE** es un ajuste global para el touchpad y para el stick derecho cuando está activado como mouse. Va del 25% al 500%; 100% conserva la velocidad anterior. Se guarda como `mouse_speed=<porcentaje>` en `C:\orbis\overlay.ini` y se aplica al instante, también en el escritorio. El touchpad sigue moviendo el mouse independientemente del ajuste por EXE del stick derecho.
+
+El interruptor por EXE del stick derecho y los intercambios de sticks usan el mismo alcance inmediato/al próximo inicio que los demás ajustes del perfil. VELOCIDAD DEL MOUSE es global y se aplica al instante. La entrada se transforma una sola vez, después de que el overlay y los menús nativos de Steam lean el mando físico y antes de publicar el estado del control o generar eventos de mouse/teclas. Así XInput, las rutas HID/DualSense y los perfiles de teclas/mouse comparten la misma disposición lógica. El teclado/mouse USB tampoco cambia. No se agregan lecturas de configuración durante el sondeo de entrada. Las pruebas de host cubren la persistencia del interruptor por perfil, la persistencia de la velocidad global y su reversión ante fallos; falta probar el comportamiento en consola.
 
 ## Disposición
 
@@ -43,6 +45,7 @@ Ambos usan el mismo alcance inmediato/al próximo inicio que los demás ajustes 
   - Después vienen los ítems, cada uno en una de tres formas:
     - un interruptor: sí o no, con la perilla a la derecha y la pista en color de acento cuando está en sí;
     - un deslizador de pasos para una elección. El paso vigente se nombra en color de acento, y la perilla queda en el paso pendiente. El nombre completo del valor pendiente va a la derecha del nombre del ítem, en color de acento mientras difiere del vigente;
+    - una elección compacta: izquierda/derecha cambia el valor pendiente y X lo guarda;
     - una acción, con `>` a la derecha.
 - **Franja de abajo**, como en las páginas del cliente nativo de Steam (`native/steam/steam_ui.c`):
   - una línea de acento;
@@ -66,7 +69,8 @@ Los colores son los del cliente de Steam: página `#1b2838`, franja `#171a21`, r
 | CONTROLES | CONTROL: genérico, Xbox 360, Xbox One, DualSense | deslizador | por programa, `pad.<exe>=` |
 | | INTERCAMBIAR STICKS | interruptor | por programa, `swapsticks.<exe>=on` |
 | | INVERTIR A/B Y X/Y | interruptor | por programa, `swapbuttons.<exe>=on` |
-| | MOUSE STICK DERECHO (05.22) | interruptor, apagado por defecto | por programa, `rstickmouse.<exe>=on` |
+| | MOUSE STICK DERECHO (05.22) | interruptor | por programa, `rstickmouse.<exe>=on` |
+| | VELOCIDAD DEL MOUSE | 25%, 50%, 75%, 100% (predeterminado), 125%, 150%, 200%, 300%, 500% | global, `mouse_speed=<porcentaje>` |
 | | CURSOR: juego, siempre, oculto | deslizador | por programa, `cursor.<exe>=` |
 | | MAPEO DE TECLAS (04.36) | acción: una pantalla con los botones del mando y sus teclas | por programa, `C:\orbis\padmaps\<exe>.ini` |
 | | TECLADO | acción: el teclado en pantalla | no |
@@ -311,7 +315,7 @@ CONTROLES → MAPEO DE TECLAS le da a cada botón y dirección de stick una tecl
 - El `<stem>.overlay.ini` propio de un juego (#630, [juegos conocidos](STEAM_BIG_PICTURE-es.md)) le da al programa sus primeros ajustes de la superposición, que se guardan en `overlay.ini` al arrancar mientras no tiene ninguno. Una instalación los toma sobre una copia de los del lanzador, salvo la primera carpeta en la que se vio un EXE cuando el lanzador tiene ajustes: esos son los suyos. Registro: `PWOVERLAY defaults program=… file=… lines=… used=… saved=…`.
 - Los archivos de diseños de Steam (`C:\orbis\steam-layouts\`) siguen la misma regla: el `.app` y el `.vdf` de la instalación, o si no los del lanzador.
 - Cualquier otro programa conserva el nombre de su EXE.
-- **Los ajustes propios de la superposición también son por instalación.** LÍMITE DE FPS, la generación de fotogramas, el cursor, el estirado, el escalado, CONTROL, los intercambios de sticks y botones y RIGHT STICK MOUSE se guardan como `<ajuste>.<exe>@<instalación>` en `C:\orbis\overlay.ini`. Una instalación sin ellos usa los del lanzador (`<ajuste>.<exe>`). El primero que se guarda para una instalación copia los del lanzador y luego cambia ese.
+- **Los ajustes propios de la superposición también son por instalación.** LÍMITE DE FPS, la generación de fotogramas, el cursor, el estirado, el escalado, CONTROL, los intercambios de sticks y botones y MOUSE STICK DERECHO se guardan como `<ajuste>.<exe>@<instalación>` en `C:\orbis\overlay.ini`. Una instalación sin ellos usa los del lanzador (`<ajuste>.<exe>`). El primero que se guarda para una instalación copia los del lanzador y luego cambia ese. VELOCIDAD DEL MOUSE es global.
 - **Lo que Wine lee por el nombre del EXE sigue siendo del lanzador:** DXVK, RESOLUCIÓN, el perfil de CPU, el renderizador, EXECUTION MODE y DLL OVERRIDES. Para una instalación, esas filas editan los valores del lanzador.
 - EXE PROFILE muestra una instalación como su EXE, con la instalación en la línea de abajo (p. ej. `DOSBox.exe` y luego `EN EJECUCIÓN  32-bit  Duke Nukem 3D`). El panel la muestra igual.
 

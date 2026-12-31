@@ -130,16 +130,20 @@ static void tests(void){
  assert(profile_select("left4dead2.exe"));reply_get();fps_choice=2;fps_choose();assert(fps_limit==60);
  profile_store(IT_SWAPSTICKS,1);assert(pw_hw_overlay_input_options()==PW_PAD_SWAP_STICKS);
  fail_rename=1;assert(!profile_store(IT_SWAPSTICKS,0));assert(pw_hw_overlay_input_options()==PW_PAD_SWAP_STICKS);fail_rename=0;
- /* 05.22: RIGHT STICK MOUSE replaces the session MOUSE toggle: per EXE, off by default, applied live with swap sticks,
-  * saved as rstickmouse.<exe>=on and read back; a failed save keeps the live option. */
+ /* 05.22 / issue 644: right-stick mouse enable is per EXE; mouse speed is global for both stick and touchpad. */
  assert(!profile_value(IT_MOUSE));
+ assert(section_count(SEC_CONTROLS)==8);
+ {int n,current,*pending=choice_of(IT_MOUSE_SPEED,&n,&current);assert(n==MOUSE_SPEED_CHOICES && mouse_speed_values[current]==100 && pending==&mouse_speed_choice);}
  assert(profile_store(IT_MOUSE,1));assert(pw_hw_overlay_input_options()==(PW_PAD_SWAP_STICKS|PW_PAD_RSTICK_MOUSE));
- expect_file(CONFIG_FILE,"rstickmouse.left4dead2.exe=on");
- fail_rename=1;assert(!profile_store(IT_MOUSE,0));assert(pw_hw_overlay_input_options()&PW_PAD_RSTICK_MOUSE);fail_rename=0;
+ assert(pw_hw_overlay_mouse_speed()==100);
+ assert(mouse_speed_store(150));assert(pw_hw_overlay_mouse_speed()==150);
+ expect_file(CONFIG_FILE,"rstickmouse.left4dead2.exe=on");expect_file(CONFIG_FILE,"mouse_speed=150");
+ fail_rename=1;assert(!mouse_speed_store(200));assert(pw_hw_overlay_mouse_speed()==150);fail_rename=0;
  {int n=cursor_saved_count;memset(cursor_saved,0,sizeof(cursor_saved));cursor_saved_count=0;read_config();
-  int s=cursor_slot("left4dead2.exe",0);assert(cursor_saved_count==n && s>=0 && cursor_saved[s].rsmouse && cursor_saved[s].swapsticks);}
+  int s=cursor_slot("left4dead2.exe",0);assert(cursor_saved_count==n && s>=0 && cursor_saved[s].rsmouse && mouse_speed==150 && cursor_saved[s].swapsticks);}
  assert(cursor_slot("hl2.exe",0)>=0 && !cursor_saved[cursor_slot("hl2.exe",0)].rsmouse);
  assert(profile_store(IT_MOUSE,0));assert(pw_hw_overlay_input_options()==PW_PAD_SWAP_STICKS);
+ assert(pw_hw_overlay_mouse_speed()==150);
  fail_rename=1;fps_choice=0;fps_choose();assert(fps_limit==60);fail_rename=0;
  /* STEAM BIG PICTURE opens Steam over the game: not EXIT's answer, which closed the game it was opened over. */
  for(int sec=0;sec<SECTIONS;sec++)for(int i=0;i<section_count(sec);i++){
@@ -222,6 +226,28 @@ static void folder_defaults(void){
  view=VIEW_PANEL;pw_hw_overlay_program(tlj,0);
  puts("PASS: overlay settings and pad map kept with a game: taken once, over a shared launcher's, never over the user's");
 }
+/* #644: the global mouse speed's import and the scrolled list */
+static void mouse_speed_checks(void){
+ /* a plain on, of any game and in any order, leaves the speed; #644's test builds' numbers are imported */
+ fresh("lang=en\nrstickmouse.a.exe=on\n");assert(mouse_speed==100 && cursor_saved[cursor_slot("a.exe",0)].rsmouse);
+ fresh("lang=en\nrstickmouse.a.exe=1350\nrstickmouse.b.exe=on\nrstickmouse.c.exe=0\n");
+ assert(mouse_speed==150 && cursor_saved[cursor_slot("a.exe",0)].rsmouse && cursor_saved[cursor_slot("b.exe",0)].rsmouse && !cursor_saved[cursor_slot("c.exe",0)].rsmouse);
+ fresh("lang=en\ntouchpad.a.exe=200\nrstickmouse.b.exe=on\n");assert(mouse_speed==200 && cursor_slot("a.exe",0)<0);
+ fresh("lang=en\nmouse_speed=50\nrstickmouse.a.exe=1350\n");assert(mouse_speed==50);
+ fresh("lang=en\nmouse_speed=33\nrstickmouse.a.exe=77\n");assert(mouse_speed==100 && cursor_slot("a.exe",0)<0);
+ /* a short screen: the selected row is always inside; back on the rail, a shorter section starts at its top */
+ focus=FOCUS_ITEMS;section=SEC_CONTROLS;item_scroll=0;
+ for(item=0;item<section_count(section);item++){
+  panel_scroll_adjust(0,200);int used=0;assert(item_scroll<=item);
+  for(int i=item_scroll;i<=item;i++)used+=panel_item_height(i)+6;
+  assert(used-6<=200);
+ }
+ item=section_count(section)-1;assert(item_scroll>0);
+ focus=FOCUS_RAIL;
+ for(section=0;section<SECTIONS;section++){item_scroll=item;panel_scroll_adjust(0,200);assert(!item_scroll);}
+ section=0;item=0;
+ puts("PASS: global mouse speed import, and the item list on a short screen");
+}
 static void ppm(const char *path,const struct surface *s){FILE *f=fopen(path,"wb");assert(f);fprintf(f,"P6\n%d %d\n255\n",s->width,s->height);for(int y=0;y<s->height;y++)for(int x=0;x<s->width;x++){uint32_t c=s->pixels[y*s->pitch+x];unsigned char rgb[]={c>>16,c>>8,c};fwrite(rgb,1,3,f);}fclose(f);}
 static void previews(void){
  enum {W=1280,H=720};uint32_t *pixels=calloc(W*H,sizeof(*pixels));assert(pixels);struct surface s={pixels,W,W,H};
@@ -240,7 +266,7 @@ static void previews(void){
  }
  free(pixels);
 }
-int main(int argc,char **argv){unlink(CONFIG_FILE);unlink(TYPE_FILE);tests();folder_defaults();if(argc>1)previews();return 0;}
+int main(int argc,char **argv){unlink(CONFIG_FILE);unlink(TYPE_FILE);tests();folder_defaults();mouse_speed_checks();if(argc>1)previews();return 0;}
 '''.replace('OVERLAY_SOURCE',str(source))
 def run(d):
     inc=d/'include/orbis';inc.mkdir(parents=True,exist_ok=True)
