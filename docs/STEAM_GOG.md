@@ -56,6 +56,7 @@ The GOG protocol, installer and phone page come from Playden PS5 (`native/gog/pl
 
 - **PLAY** starts the program of the primary play task (or the one chosen with EXECUTABLE) through Explorer, and waits until the game ends, as Play does for a Steam game. Paths in the play task are matched ignoring case.
 - When the game has a registry seed to apply, or redistributables still to run, Play writes a launch plan and starts `C:\orbis\steam-open.exe --play <app>`. steam-open applies the seed, runs the redistributables, then starts the game.
+- **Fallout 3 GOTY** (`kKnownGogLauncherFirst` in `native/steam/steam_known_games.h`): PLAY starts `FalloutLauncher.exe` until it has written `My Games/Fallout3/FalloutPrefs.ini` with a usable graphics device, and `Fallout3.exe` after that. Close the launcher and press PLAY again; the launcher's own Play can't start the game, because both need the same address. The game starts its launcher itself when that file is missing or names another device, and a launcher started that way has no sound or 3D ("No sound device detected"). Another program chosen with EXECUTABLE goes first. Log: `PWGOG play launcher_first launcher=…`. Other GOG games keep their primary play task, launchers included.
 - PLAY is off while an update is half in place. A game whose play task names no program asks for one with EXECUTABLE.
 
 ## Registry values

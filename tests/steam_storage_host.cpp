@@ -368,6 +368,41 @@ int main(int argc,char**argv){
     pass("known game files: overlay settings and pad map beside the EXE, only when missing");
   }
   {
+    // Fallout: the launcher until it wrote FalloutPrefs.ini, then the game, Steam and GOG
+    const std::string work=home+"/launcher-first",nv=work+"/22380";
+    fs::create_directories(work);const auto cwd=fs::current_path();fs::current_path(work);
+    put(nv+"/FalloutNVLauncher.exe","MZ");put(nv+"/falloutnv.exe","MZ");
+    const KnownLauncherFirst* steam=KnownSteamLauncherFirst(22380);
+    const KnownLauncherFirst* gog=KnownGogLauncherFirst(1454315831);
+    assert(steam&&gog&&!KnownSteamLauncherFirst(1454315831)&&!KnownGogLauncherFirst(22380));
+    assert(std::string(gog->launcher)=="FalloutLauncher.exe"&&std::string(KnownLaunchModeName(22380))=="online");
+    ApplyLauncherFirst(nv,22380,note);assert(!ReadLaunchOverride(nv).set&&!LauncherFirstDone(*steam));  // Steam's entry: the launcher
+    const std::string prefs=work+"/wine-prefix/drive_c/users/orbis/Documents/"+steam->prefs;
+    fs::create_directories(fs::path(prefs).parent_path());put(prefs,"[General]\r\n");
+    assert(LauncherFirstDone(*steam)&&!LauncherFirstDone(*gog));
+    ApplyLauncherFirst(nv,22380,note);
+    auto chosen=ReadLaunchOverride(nv);assert(chosen.set&&chosen.program=="falloutnv.exe");
+    LaunchOverride mine;mine.set=true;mine.program="FalloutNVLauncher.exe";assert(WriteLaunchOverride(nv,mine));
+    ApplyLauncherFirst(nv,22380,note);assert(ReadLaunchOverride(nv).program=="FalloutNVLauncher.exe");  // a chosen one stays
+    ApplyLauncherFirst(nv,70,note);
+    // a file the launcher wrote without 3D: not done, and the game this function chose gives way to the launcher again
+    LaunchOverride game;game.set=true;game.program="FalloutNV.exe";
+    const std::string bad="[Display]\r\nsD3DDevice=\"WineD3D DirectDraw Emulation\"\r\niSize W=1280\r\n";
+    put(prefs,bad);assert(!LauncherFirstDone(*steam));
+    ApplyLauncherFirst(nv,22380,note);assert(ReadLaunchOverride(nv).program=="FalloutNVLauncher.exe");
+    assert(WriteLaunchOverride(nv,game));ApplyLauncherFirst(nv,22380,note);assert(!ReadLaunchOverride(nv).set);
+    ApplyLauncherFirst(nv,22380,note);assert(!ReadLaunchOverride(nv).set);  // until the launcher wrote it well
+    game.arguments="-x";assert(WriteLaunchOverride(nv,game));
+    ApplyLauncherFirst(nv,22380,note);assert(ReadLaunchOverride(nv).arguments=="-x");  // the user's options stay
+    game.arguments.clear();assert(WriteLaunchOverride(nv,game));fs::remove(nv+"/FalloutNVLauncher.exe");
+    ApplyLauncherFirst(nv,22380,note);assert(ReadLaunchOverride(nv).set);  // no launcher to go back to
+    put(prefs,"[Display]\r\nsD3DDevice=\"AMD Liverpool (PS4) (RADV BONAIRE)\"\r\n");assert(LauncherFirstDone(*steam));
+    const std::string gog_prefs=work+"/wine-prefix/drive_c/users/orbis/Documents/"+gog->prefs;
+    fs::create_directories(fs::path(gog_prefs).parent_path());put(gog_prefs,bad);assert(!LauncherFirstDone(*gog));
+    fs::current_path(cwd);
+    pass("launcher first: the game once the launcher wrote its settings file");
+  }
+  {
     // a local game's folder under Storage: a link is one file, never followed; stopped or gone midway is not ok
     const std::string root=home+"/measured";
     put(root+"/a.bin",std::string(1000,'a'));put(root+"/sub/deep/b.bin",std::string(234,'b'));put(home+"/outside.bin",std::string(5000,'c'));

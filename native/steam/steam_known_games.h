@@ -21,6 +21,8 @@ inline constexpr KnownLaunchMode kKnownLaunchModes[] = {
     // The Elder Scrolls V: Skyrim Special Edition. SkyrimSE.exe has SteamStub and asks Steam for Valve's signed
     // ownership ticket: ColdClient's steamclient was refused (exit 51, W303 run-0228/run-0244); Online ran (run-0248).
     {489830, "online"},
+    // Fallout: New Vegas: started without Steam online it does not get past its start (console, 07.77).
+    {22380, "online"},
     // Dreamfall: The Longest Journey. A Steam2-era game: without Valve's client it stops at "Unable to load Steam.dll";
     // Online ran it (04.79, #477).
     {6300, "online"},
@@ -159,6 +161,38 @@ inline const KnownSettings* KnownSettingsFor(std::uint32_t app) {
 inline const char* KnownLaunchModeName(std::uint32_t app) {
   for (const auto& known : kKnownLaunchModes)
     if (known.app == app) return known.mode;
+  return nullptr;
+}
+
+// Games whose launcher has to run once before the game, started by Play as a program of its own. The game starts its
+// launcher itself while its settings file is missing or names another graphics device than the one it sees, and the
+// launcher started that way runs apart, with no 3D: Fallout 3's wrote "WineD3D DirectDraw Emulation" as the device
+// and crashed (07.87 run-1031). A settings file OrbisDesk writes can't name the device either: the game's DXVK named
+// it "PS5 (radv 26.0.8)" in one session and the launcher "AMD Liverpool (PS4) (RADV BONAIRE)" in another (07.88).
+// So Play starts `launcher` while `prefs` (in the Wine user's Documents) is missing or names that device without 3D,
+// and `game` once the launcher wrote it. Another program chosen with EXECUTABLE goes first.
+struct KnownLauncherFirst {
+  std::uint64_t id;  // Steam app id or GOG product id
+  const char* launcher;
+  const char* game;
+  const char* prefs;
+};
+inline constexpr KnownLauncherFirst kKnownSteamLauncherFirst[] = {
+    // Fallout: New Vegas: Steam's entry is its launcher; Online mode ran FalloutNV.exe after it (console, 07.77)
+    {22380, "FalloutNVLauncher.exe", "FalloutNV.exe", "My Games/FalloutNV/FalloutPrefs.ini"},
+};
+inline constexpr KnownLauncherFirst kKnownGogLauncherFirst[] = {
+    // Fallout 3 GOTY: GOG names Fallout3.exe (#397's launch rule); its launcher run by hand, then the game, ran (07.87)
+    {1454315831, "FalloutLauncher.exe", "Fallout3.exe", "My Games/Fallout3/FalloutPrefs.ini"},
+};
+inline const KnownLauncherFirst* KnownSteamLauncherFirst(std::uint64_t app) {
+  for (const auto& known : kKnownSteamLauncherFirst)
+    if (known.id == app) return &known;
+  return nullptr;
+}
+inline const KnownLauncherFirst* KnownGogLauncherFirst(std::uint64_t product) {
+  for (const auto& known : kKnownGogLauncherFirst)
+    if (known.id == product) return &known;
   return nullptr;
 }
 
