@@ -472,6 +472,9 @@ static HRESULT create_filter(IUnknown *outer, IUnknown **out)
 /* alpha-1: the AVI splitter (pwavi.c) is the module's second class */
 extern const GUID CLSID_PWAviSplitter;
 HRESULT pwavi_create(IUnknown *outer, IUnknown **out);
+/* W304: WM ASF Reader backed by Media Foundation's FFmpeg SourceReader. */
+extern const GUID CLSID_PWAsfReader;
+HRESULT pwasf_create(IUnknown *outer, IUnknown **out);
 
 struct factory
 {
@@ -514,6 +517,7 @@ static IClassFactoryVtbl factory_vtbl =
 };
 static struct factory mpeg_factory = {{&factory_vtbl}, create_filter};
 static struct factory avi_factory = {{&factory_vtbl}, pwavi_create};
+static struct factory asf_factory = {{&factory_vtbl}, pwasf_create};
 
 HRESULT WINAPI DllGetClassObject(REFCLSID clsid, REFIID iid, void **out)
 {
@@ -521,6 +525,8 @@ HRESULT WINAPI DllGetClassObject(REFCLSID clsid, REFIID iid, void **out)
         return IClassFactory_QueryInterface(&mpeg_factory.IClassFactory_iface, iid, out);
     if (IsEqualGUID(clsid, &CLSID_PWAviSplitter))
         return IClassFactory_QueryInterface(&avi_factory.IClassFactory_iface, iid, out);
+    if (IsEqualGUID(clsid, &CLSID_PWAsfReader))
+        return IClassFactory_QueryInterface(&asf_factory.IClassFactory_iface, iid, out);
     *out = NULL;
     return CLASS_E_CLASSNOTAVAILABLE;
 }
