@@ -1085,6 +1085,34 @@ bool WriteKnownSettings(const std::string& root, std::uint32_t app, NoteFn note)
   return written;
 }
 
+unsigned WriteKnownGameFiles(const std::string& root, std::uint32_t app, NoteFn note) {
+  unsigned written = 0;
+  for (const auto& known : kKnownGameFiles) {
+    if (known.app != app) continue;
+    const std::string program = GameFile(root, known.program);
+    if (program.empty()) {
+      note("PWSTEAM known_files app=%u program=missing", app);
+      continue;
+    }
+    // named as the overlay and the pad find them: the EXE's name up to its last dot (native/hw_winpath.h)
+    const auto slash = program.rfind('/');
+    std::string stem = program.substr(slash + 1);
+    if (const auto dot = stem.rfind('.'); dot != std::string::npos && dot) stem.resize(dot);
+    const std::string base = program.substr(0, slash + 1) + stem;
+    const auto write = [&](const char* text, const char* suffix) -> int {
+      if (!text) return -1;
+      const std::string path = base + suffix;
+      if (PathExists(path)) return 2;
+      const bool ok = WriteSmall(path, text);
+      written += ok;
+      return ok;
+    };
+    const int overlay = write(known.overlay, ".overlay.ini"), padmap = write(known.padmap, ".padmap.ini");
+    note("PWSTEAM known_files app=%u overlay=%d padmap=%d", app, overlay, padmap);
+  }
+  return written;
+}
+
 namespace {
 
 // A new install's defaults the game's Steam data gives or OrbisDesk knows (steam_known_games.h). Never over a
@@ -1118,6 +1146,7 @@ void NewInstallDefaults(const std::string& root, std::uint32_t app, const std::m
   // the settings file OrbisDesk knows works (its launcher's preset), then installscript.vdf's Copy Folders
   const std::string documents = std::string(kInstallPrefix) + "/drive_c/users/orbis/Documents";
   WriteKnownSettings(root, app, note);
+  WriteKnownGameFiles(root, app, note);  // #630
   if (!script.empty() || (files.count("installscript.vdf") &&
                           ReadSmall(root + "/" + files.at("installscript.vdf").file->path, &script))) {
     unsigned folders = 0, copied = 0, kept = 0, failed = 0;

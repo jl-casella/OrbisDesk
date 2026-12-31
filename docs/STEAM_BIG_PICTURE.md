@@ -124,7 +124,7 @@ The choice is written to `.orbisdesk-launch-exe.txt` in the game's folder, game-
 
 ### Known games
 
-Some games need a default their Steam data does not say. `native/steam/steam_known_games.h` keeps four short lists, by
+Some games need a default their Steam data does not say. `native/steam/steam_known_games.h` keeps five short lists, by
 Steam AppID, each entry with the console run that showed it is needed. A choice the user made always wins over them.
 
 - **Launch mode.** The game's recommended mode and the one it starts in while nobody chose one with Triangle, whatever the
@@ -141,6 +141,12 @@ Steam AppID, each entry with the console run that showed it is needed. A choice 
   changed. Log: `PWSTEAM known_settings app=… base=… preset=… written=…`.
 - **Arguments.** Added to Steam's launch entry when nobody chose an executable with EXECUTABLE (whose own arguments
   replace Steam's), and only when the entry doesn't already have them.
+- **Files beside the EXE** (#630). `<name>.overlay.ini`, the overlay's settings for the program (`stretch=on`: `overlay.ini`'s
+  lines without the program's name), and `<name>.padmap.ini`, its pad key map. A new install writes them, and so does each
+  Play from Big Picture or in Online, when they are not there. The program's start takes them only while it has no
+  settings or no map of its own, so the user's always stay ([overlay menu](OVERLAY_MENU.md)). A game already installed gets
+  them at its next Play. Log: `PWSTEAM known_files app=… overlay=… padmap=…` (-1 none listed, 0 failed, 1 written, 2 already
+  there).
 
 The games in the lists today:
 
@@ -155,8 +161,11 @@ The games in the lists today:
   `Binaries/Windows-x86_64/Gladius.exe` started in the game's own folder (`folder=.`; Steam's 32-bit .NET `Launcher.exe`
   can't start the 64-bit game: "Invalid target location"). An executable entry can name a working folder this way.
 - Dreamfall: The Longest Journey (6300): Online (without Valve's client: "Unable to load Steam.dll").
-- The Longest Journey (6310): Online (`game.exe` has Steam's DRM wrapper: "Failed to find Steam" otherwise).
+- The Longest Journey (6310): Online (`game.exe` has Steam's DRM wrapper: "Failed to find Steam" otherwise) and the
+  overlay's STRETCH.
 - The Talos Principle (257510): `+gfx_strAPI Direct3D11` (its default Vulkan renderer crashes in RADV).
+- A pad key map: FTL (212680), Nodebuster (3107330), Your Only Move Is HUSTLE (2212330), Lethal Company (1966720),
+  Hardspace: Shipbreaker (1161580), Buckshot Roulette (2835570), Half-Life 2: Deathmatch and Dreamfall.
 
 A new install also reads the game's own files for what Steam does at install:
 

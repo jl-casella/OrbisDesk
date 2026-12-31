@@ -100,6 +100,50 @@ inline constexpr KnownArguments kKnownArguments[] = {
     {257510, "+gfx_strAPI Direct3D11"},
 };
 
+// #630: files a game's EXE needs beside it from its first start, written by a new install and before each Play when
+// they are not there (steam_install.cpp WriteKnownGameFiles). `program` is game-relative, '/' separators; the files
+// are named after it without its extension:
+//   <name>.overlay.ini  the overlay's settings for it: overlay.ini's per-program lines without the program's name
+//                       ("stretch=on"), taken at its start while overlay.ini has none (native/hw_overlay.c)
+//   <name>.padmap.ini   its pad key map ("source = key" lines, native/hw_pad.c), copied to C:\orbis\padmaps at its
+//                       start while it has none (issue 278): what the overlay's KEY MAPPING shows and edits
+// Either may be null. Once the program has settings or a map of its own, a map saved without keys included,
+// these files are not taken again; KEY MAPPING's DEFAULT offers the map. An EXE name that two games share (Syberia's
+// Game.exe) has its settings and map per install (issue 386).
+struct KnownGameFiles {
+  std::uint32_t app;
+  const char* program;
+  const char* overlay;
+  const char* padmap;
+};
+inline constexpr KnownGameFiles kKnownGameFiles[] = {
+    // The Longest Journey. game.exe sets 640x480: with the picture as it is the aspect ratio was wrong and it
+    // flickered; with STRETCH it looked right and played (04.79, #599).
+    {6310, "game.exe", "stretch=on\n", nullptr},
+    // Pad maps the user made on the console. These games poll XInput but take only mouse and keyboard, so game
+    // mode (#583) leaves the pad doing nothing until KEY MAPPING gives it keys.
+    // FTL: Faster Than Light (#551).
+    {212680, "FTLGame.exe", nullptr, "cross = mouse_left\ncircle = mouse_right\ntouchpad = space\n"},
+    // Nodebuster (#552), Your Only Move Is HUSTLE (#553), Lethal Company (#594), Hardspace: Shipbreaker (#613):
+    // the touchpad clicks.
+    {3107330, "Nodebuster.exe", nullptr, "touchpad = mouse_left\n"},
+    {2212330, "YourOnlyMoveIsHUSTLE.exe", nullptr, "touchpad = mouse_left\n"},
+    {1966720, "Lethal Company.exe", nullptr, "touchpad = mouse_left\n"},
+    {1161580, "Shipbreaker.exe", nullptr, "touchpad = mouse_left\n"},
+    // Buckshot Roulette (#565), from a Steam Input community layout.
+    {2835570, "Buckshot Roulette_windows/Buckshot Roulette.exe", nullptr,
+     "cross = mouse_left\nr2 = mouse_left\ntouchpad = mouse_left\n"},
+    // Half-Life 2: Deathmatch (#595) and Dreamfall: The Longest Journey (#477) were played with a Steam Input community
+    // layout, which KEY MAPPING's READ FROM STEAM turned into these maps.
+    {320, "hl2mp_win64.exe", nullptr,
+     "cross = space\ncircle = z\nsquare = r\nup = e\nl1 = wheel_down\nr1 = wheel_up\nl2 = mouse_right\n"
+     "r2 = mouse_left\nl3 = lshift\nr3 = lctrl\nstick_up = w\nstick_down = s\nstick_left = a\nstick_right = d\n"},
+    {6300, "dreamfall.exe", nullptr,
+     "cross = space\ncircle = e\nsquare = q\ntriangle = m\nup = w\ndown = s\nleft = a\nright = d\nl2 = l\n"
+     "r2 = k\nl3 = ctrl\nr3 = mouse_right\nstick_up = w\nstick_down = s\nstick_left = a\nstick_right = d\n"
+     "options = escape\ntouchpad = tab\n"},
+};
+
 inline const char* KnownArgumentsFor(std::uint32_t app) {
   for (const auto& known : kKnownArguments)
     if (known.app == app) return known.arguments;

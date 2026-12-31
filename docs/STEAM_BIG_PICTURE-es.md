@@ -124,7 +124,7 @@ La elección se escribe en `.orbisdesk-launch-exe.txt` en la carpeta del juego, 
 ### Juegos conocidos
 
 Algunos juegos necesitan un valor por defecto que sus datos de Steam no dicen. `native/steam/steam_known_games.h` guarda
-cuatro listas cortas, por AppID de Steam, cada entrada con la corrida en la consola que mostró que hace falta. Una elección
+cinco listas cortas, por AppID de Steam, cada entrada con la corrida en la consola que mostró que hace falta. Una elección
 del usuario siempre les gana.
 
 - **Modo de arranque.** El modo recomendado del juego y con el que arranca mientras nadie eligió uno con Triángulo, sea
@@ -142,6 +142,12 @@ del usuario siempre les gana.
   `PWSTEAM known_settings app=… base=… preset=… written=…`.
 - **Argumentos.** Se agregan a la entrada de arranque de Steam cuando nadie eligió un ejecutable con EXECUTABLE (cuyos
   propios argumentos reemplazan a los de Steam), y solo cuando la entrada no los tiene ya.
+- **Archivos junto al EXE** (#630). `<nombre>.overlay.ini`, los ajustes de la superposición para el programa (`stretch=on`:
+  las líneas de `overlay.ini` sin el nombre del programa), y `<nombre>.padmap.ini`, su mapa de teclas del mando. Los escribe
+  una instalación nueva, y también cada Jugar desde Big Picture o en Online, cuando no están. El arranque del programa los
+  toma solo mientras no tiene ajustes o mapa propios, así que los del usuario siempre quedan
+  ([menú de la superposición](OVERLAY_MENU-es.md)). Un juego ya instalado los recibe en su próximo Jugar. Registro:
+  `PWSTEAM known_files app=… overlay=… padmap=…` (-1 ninguno en la lista, 0 falló, 1 escrito, 2 ya estaba).
 
 Los juegos de las listas hoy:
 
@@ -158,8 +164,11 @@ Los juegos de las listas hoy:
   32 bits de Steam no puede arrancar el juego de 64 bits: "Invalid target location"). Una entrada de ejecutable puede
   nombrar así una carpeta de trabajo.
 - Dreamfall: The Longest Journey (6300): Online (sin el cliente de Valve: "Unable to load Steam.dll").
-- The Longest Journey (6310): Online (`game.exe` tiene el DRM de Steam: si no, "Failed to find Steam").
+- The Longest Journey (6310): Online (`game.exe` tiene el DRM de Steam: si no, "Failed to find Steam") y el ESTIRADO de
+  la superposición.
 - The Talos Principle (257510): `+gfx_strAPI Direct3D11` (su renderer Vulkan por defecto se cae en RADV).
+- Un mapa de teclas del mando: FTL (212680), Nodebuster (3107330), Your Only Move Is HUSTLE (2212330), Lethal Company
+  (1966720), Hardspace: Shipbreaker (1161580), Buckshot Roulette (2835570), Half-Life 2: Deathmatch y Dreamfall.
 
 Una instalación nueva también lee los archivos del propio juego para hacer lo que Steam hace al instalar:
 

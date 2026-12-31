@@ -319,6 +319,24 @@ int main(int argc,char**argv){
     fs::current_path(cwd);
     pass("known settings file: default, preset and lines merged, only when missing");
   }
+  {  // #630: the overlay settings beside a known game's EXE, found in any letter case, never over one there
+    const std::string root=home+"/known-files/6310";
+    fs::create_directories(root);
+    assert(!WriteKnownGameFiles(root,6310,note));  // its EXE isn't there
+    put(root+"/Game.EXE","MZ");
+    assert(!WriteKnownGameFiles(root,70,note));  // not a listed game
+    assert(WriteKnownGameFiles(root,6310,note)==1);
+    assert(get(root+"/Game.overlay.ini")=="stretch=on\n"&&!fs::exists(root+"/Game.padmap.ini"));
+    put(root+"/Game.overlay.ini","mine");
+    assert(!WriteKnownGameFiles(root,6310,note)&&get(root+"/Game.overlay.ini")=="mine");
+    // a pad map only, below the game's folder
+    const std::string buckshot=home+"/known-files/2835570",program=buckshot+"/Buckshot Roulette_windows/Buckshot Roulette";
+    put(program+".exe","MZ");
+    assert(WriteKnownGameFiles(buckshot,2835570,note)==1&&!fs::exists(program+".overlay.ini"));
+    assert(get(program+".padmap.ini")=="cross = mouse_left\nr2 = mouse_left\ntouchpad = mouse_left\n");
+    assert(!WriteKnownGameFiles(buckshot,2835570,note));
+    pass("known game files: overlay settings and pad map beside the EXE, only when missing");
+  }
   {
     // a local game's folder under Storage: a link is one file, never followed; stopped or gone midway is not ok
     const std::string root=home+"/measured";
