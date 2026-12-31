@@ -4625,7 +4625,8 @@ static int panel_input(uint32_t pressed,uint32_t nav)
         extern const char *pw_hw_steam_open(void) __attribute__((weak));
         close_overlay();
         if(pw_hw_steam_open) fprintf(stderr,"PWOVERLAY steam open=%s\n",pw_hw_steam_open());
-        return 1;
+        /* not 1: that is EXIT's answer, and the caller then closed the game Big Picture was opened over */
+        return 0;
     }
     case IT_STATS:
         if(hud_mode()) {
