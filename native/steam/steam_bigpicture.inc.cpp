@@ -738,6 +738,7 @@ int LaunchReply(unsigned token, unsigned* value) {
 }
 
 bool LaunchThroughExplorer(const orbisdesk::LaunchEntry& entry, unsigned* token);
+void ForgetLocalGameSizes();  // Storage's measuring of local games stops (steam_nonsteam_ui.inc.cpp)
 
 constexpr char kValveHostExe[] = "/data/wine-prefix/drive_c/orbis/steam/steam-host.exe";
 // the host's handshake files (steam_valve_host.h): DATA_DIR, which the host sees as Z:\orbisdesk\steam
@@ -1238,6 +1239,7 @@ bool ReuseSteamHostLocked(Shell& shell, const Game& game) {
 }
 
 bool LaunchThroughExplorer(const orbisdesk::LaunchEntry& entry, unsigned* token) {
+  ForgetLocalGameSizes();
   const std::string dir = kTitleLaunchDir;
   mkdir(dir.c_str(), 0777);
   unlink((dir + "/title-launch-reply").c_str());
@@ -3883,7 +3885,7 @@ void DrawTab(Shell& shell) {
         if (!drive.id.empty() && drive.id == DefaultStorageId()) view.chip = "DEFAULT INSTALL LOCATION";
         view.paths = orbisdesk::StorageWindowsPath(drive.library, "") + " \xc2\xb7 " + drive.library;
         // each store's games add up to its part of the bar, in the store table's order (a local game's size is
-        // measured in the background: LocalGameBytes)
+        // measured in the background: LocalFolderSize)
         std::uint64_t by_store[kStores] = {};
         bool measuring = false;
         std::set<std::string> counted;  // local folders already added: a shared one counts once
@@ -3893,11 +3895,11 @@ void DrawTab(Shell& shell) {
           if (game->non_steam) {
             bool shared = false;
             const std::string folder = LocalGameFolder(shell, *game, &shared);
-            const auto measured = LocalGameBytes(shell, *game);
-            size = measured ? Size(*measured) + (shared ? " \xc2\xb7 SHARED" : "")
-                            : folder.empty() ? "NOT MEASURED" : "MEASURING\xe2\x80\xa6";
-            measuring = measuring || (!measured && !folder.empty());
-            bytes = measured && counted.insert(LocalFolderKey(folder)).second ? *measured : 0;
+            const auto local = LocalFolderSize(folder);
+            size = local.ok ? Size(local.bytes) + (shared ? " \xc2\xb7 SHARED" : "")
+                            : local.measuring ? "MEASURING\xe2\x80\xa6" : "NOT MEASURED";
+            measuring = measuring || local.measuring;
+            bytes = local.ok && counted.insert(LocalFolderKey(folder)).second ? local.bytes : 0;
           } else {
             size = Size(bytes);
           }
@@ -4205,6 +4207,7 @@ ShellExit TabButton(Shell& shell, unsigned button) {
                                   : std::vector<const Game*>{};
       const int n = static_cast<int>(list.size());
       if (button == STEAM_UI_TRIANGLE) {
+        ForgetLocalGameSizes();
         LoadDrives(shell);
         Refresh(shell);
       } else if (button == STEAM_UI_SQUARE && shell.st_drive < drives) {
@@ -4542,7 +4545,7 @@ void BigPictureShell(Context& context, playden::StoredSession& session, Library&
     if (button == STEAM_UI_L1 || button == STEAM_UI_R1) {
       shell.tab = (shell.tab + (button == STEAM_UI_R1 ? 1 : bp::kTabs - 1)) % bp::kTabs;
       if (shell.tab == bp::kStorage || shell.tab == bp::kSettings) shell.drives_loaded = false;
-      if (shell.tab == bp::kStorage) ForgetLocalGameSizes();  // measured again: their folders may have changed
+      ForgetLocalGameSizes();  // into Storage: measured again, their folders may have changed; out of it: no more reads
       if (shell.tab == bp::kDownloads || shell.tab == bp::kHome) Refresh(shell);
       trace_note("PWSTEAM bigpicture tab=%d", shell.tab);
       continue;
@@ -4553,6 +4556,7 @@ void BigPictureShell(Context& context, playden::StoredSession& session, Library&
     }
     exit = TabButton(shell, button);
   }
+  ForgetLocalGameSizes();
   shell.covers.Stop();
   StopEpicCovers();
   StopGogCovers();

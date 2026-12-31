@@ -190,7 +190,9 @@ int main(int argc, char** argv) {
     CHECK(StorageFolder("E:\\Col\\bin\\a.exe", "", {"E:\\Col\\bin\\b.exe"}, &shared) == "E:\\Col" && shared);
     // a folder holding another game's: not counted
     CHECK(StorageFolder("E:\\Pack\\launcher.exe", "", {"E:\\Pack\\Two\\two.exe"}).empty());
-    // never counted: roots, folders straight under C: and Z:, Windows, OrbisDesk's own, a store's
+    // a game's own folder straight under C: counts
+    CHECK(StorageFolder("C:\\GTA\\gta.exe", "", {}) == "C:\\GTA");
+    // never counted: roots, folders straight under Z:, Program Files itself, Windows, OrbisDesk's own, a store's
     CHECK(StorageFolder("E:\\game.exe", "", {}).empty());
     CHECK(StorageFolder("Z:\\orbisdesk\\import\\x.exe", "", {}).empty());
     CHECK(StorageFolder("Z:\\Games\\x.exe", "", {}).empty());

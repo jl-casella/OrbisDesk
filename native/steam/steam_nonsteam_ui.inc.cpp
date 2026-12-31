@@ -1184,7 +1184,7 @@ void SteamExecutableScreen(Shell& shell, const Game& game, const orbisdesk::Inst
 // program's, or where it starts when that holds it). Games whose programs share one folder (a collection: dmc1.exe,
 // dmc2.exe, dmc3.exe side by side) count it once, each of them SHARED. Never a drive's root, Windows, a store's folder
 // or one holding another game's. Measured on a thread of its own, one folder at a time, while Storage shows; measured
-// again each time Storage opens.
+// again each time Storage opens and on its Triangle.
 
 bool LocalGameOn(const GameInfo& info, const orbisdesk::GameStorage& drive) {
   if (info.letter == "C:" || info.letter == "Z:") return !drive.external;
@@ -1205,55 +1205,80 @@ std::string LocalGameFolder(Shell& shell, const Game& game, bool* shared = nullp
   return orbisdesk::StorageFolder(game.ns.program, game.ns.folder, others, shared);
 }
 
+// What Storage shows for a local game: MEASURING, its bytes, or NOT MEASURED (neither)
+struct LocalSize {
+  bool measuring = false, ok = false;
+  std::uint64_t bytes = 0;
+};
+
 struct LocalSizes {
   std::mutex mutex;
-  std::map<std::string, std::uint64_t> measured;  // folder (LocalFolderKey): its bytes
-  std::vector<std::string> waiting;                // folders to measure
-  std::set<std::string> asked;
+  std::map<std::string, LocalSize> known;  // folder (LocalFolderKey): being measured, or its result
+  std::vector<std::string> waiting;        // folders to measure
+  std::atomic<unsigned> round{0};          // ForgetLocalGameSizes starts another: a measure of an earlier one stops
   bool worker = false;
 };
 LocalSizes* local_sizes = new LocalSizes;  // never freed: its thread may outlive Big Picture
 
+// Forgets every size and stops measuring: on a change of tab, Storage's Triangle, a program's start (its loading has
+// the disk to itself) and Big Picture's end. Storage asks again for what it shows.
 void ForgetLocalGameSizes() {
   std::lock_guard<std::mutex> lock(local_sizes->mutex);
-  local_sizes->measured.clear();
-  local_sizes->asked.clear();
+  ++local_sizes->round;
+  local_sizes->known.clear();
+  local_sizes->waiting.clear();
 }
 
-// The bytes of the game's folder; nothing while it is measured (started now when it isn't) or when it has none
-std::optional<std::uint64_t> LocalGameBytes(Shell& shell, const Game& game) {
-  const std::string folder = LocalGameFolder(shell, game);
-  if (folder.empty()) return std::nullopt;
+void* LocalSizeWorker(void*) {
+  for (;;) {
+    std::string next;
+    unsigned round = 0;
+    {
+      std::lock_guard<std::mutex> take(local_sizes->mutex);
+      if (local_sizes->waiting.empty()) {
+        local_sizes->worker = false;
+        return nullptr;
+      }
+      next = local_sizes->waiting.front();
+      local_sizes->waiting.erase(local_sizes->waiting.begin());
+      round = local_sizes->round;
+    }
+    const std::string root = orbisdesk::WindowsToUnix(next);
+    const auto totals = root.empty() ? orbisdesk::FolderTotals{}
+                                     : orbisdesk::MeasureGameFolder(root, [round] { return local_sizes->round != round; });
+    {
+      std::lock_guard<std::mutex> done(local_sizes->mutex);
+      if (local_sizes->round != round) continue;  // forgotten meanwhile: not this round's size
+      local_sizes->known[LocalFolderKey(next)] = {false, totals.ok, totals.bytes};
+    }
+    note("PWSTEAM nonsteam measured folder=%s ok=%d files=%llu", next.c_str(), totals.ok,
+         static_cast<unsigned long long>(totals.files));
+    steam_ui_poke();
+  }
+}
+
+// The size of a local game's folder (LocalGameFolder's, "" when it has none), measured from now on when it isn't known
+LocalSize LocalFolderSize(const std::string& folder) {
+  if (folder.empty()) return {};
   const std::string key = LocalFolderKey(folder);
   std::lock_guard<std::mutex> lock(local_sizes->mutex);
-  const auto found = local_sizes->measured.find(key);
-  if (found != local_sizes->measured.end()) return found->second;
-  if (!local_sizes->asked.insert(key).second) return std::nullopt;
-  local_sizes->waiting.push_back(folder);
-  if (local_sizes->worker) return std::nullopt;
-  local_sizes->worker = true;
-  std::thread([] {
-    for (;;) {
-      std::string next;
-      {
-        std::lock_guard<std::mutex> take(local_sizes->mutex);
-        if (local_sizes->waiting.empty()) {
-          local_sizes->worker = false;
-          return;
-        }
-        next = local_sizes->waiting.front();
-        local_sizes->waiting.erase(local_sizes->waiting.begin());
-      }
-      const std::string root = orbisdesk::WindowsToUnix(next);
-      const auto totals = root.empty() ? orbisdesk::FolderTotals{} : orbisdesk::MeasureGameFolder(root);
-      note("PWSTEAM nonsteam measured folder=%s ok=%d files=%llu", next.c_str(), totals.ok,
-           static_cast<unsigned long long>(totals.files));
-      {
-        std::lock_guard<std::mutex> done(local_sizes->mutex);
-        local_sizes->measured[LocalFolderKey(next)] = totals.bytes;
-      }
-      steam_ui_poke();
+  const auto found = local_sizes->known.find(key);
+  if (found != local_sizes->known.end()) return found->second;
+  if (!local_sizes->worker) {
+    // a pthread, as the release check's: a std::thread that can't be created ends the whole title
+    pthread_t thread{};
+    pthread_attr_t attributes;
+    pthread_attr_init(&attributes);
+    pthread_attr_setstacksize(&attributes, 2 << 20);
+    pthread_attr_setdetachstate(&attributes, PTHREAD_CREATE_DETACHED);
+    const int rc = pthread_create(&thread, &attributes, LocalSizeWorker, nullptr);
+    pthread_attr_destroy(&attributes);
+    if (rc) {
+      note("PWSTEAM nonsteam measure thread=0 rc=%d", rc);
+      return local_sizes->known[key] = {};
     }
-  }).detach();
-  return std::nullopt;
+    local_sizes->worker = true;  // it waits for the lock held here, then finds the folder below
+  }
+  local_sizes->waiting.push_back(folder);
+  return local_sizes->known[key] = {true, false, 0};
 }
