@@ -30,9 +30,11 @@ All GET and SET requests now have a three-second deadline, including a GET no wo
 
 CONTROLS adds two independent toggles, off by default and saved per selected EXE: **SWAP STICKS** (`swapsticks.<exe>=on`) exchanges both axes of the left/right sticks and L3/R3; **SWAP A/B AND X/Y** (`swapbuttons.<exe>=on`) exchanges Cross/Circle and Square/Triangle. Swapping sticks moves an existing left-stick mouse function to the physical right stick and vice versa, without rewriting the key profile.
 
-**RIGHT STICK MOUSE** (05.22) replaces the session-wide MOUSE toggle. It is off by default and saved per EXE as `rstickmouse.<exe>=on`. When on, the right stick moves the mouse, as relative motion, also in game mode, which overrides the game's use of that stick: XInput, DirectInput and the DualSense report see it centred, while R3 stays a button. Without it, a game that reads XInput (game mode, for example GTA III) gets no stick pointer, and only the touchpad moves the mouse. The touchpad stays a mouse either way. With SWAP STICKS also on, the swap is applied first, so each stick keeps the role it was given: the physical left stick is the mouse and the physical right stick is the game's left stick.
+**RIGHT STICK MOUSE** (05.22) is now a per-EXE speed choice: OFF, 50%, 75%, 100%, 150%, 200%, 300% or 500%. 100% is the existing default rate of 900 pixels per second at full tilt. Old `rstickmouse.<exe>=on` settings remain 100%; new non-default values are stored as the speed in pixels per second. When enabled, the right stick moves the mouse as relative motion, including in game mode, and overrides the game's use of that stick: XInput, DirectInput and the DualSense report see it centred, while R3 stays a button. With SWAP STICKS on, the swap is applied first.
 
-Both use the same live-versus-next-start scope as the other profile settings. Input is remapped once, after the native overlay and Steam menus read the physical pad and before publishing gamepad state or generating mouse/key events. XInput, the HID/DualSense paths and key/mouse profiles therefore share the same logical layout. The overlay's confirmation/back buttons and its navigation remain unchanged; USB keyboard/mouse are unaffected. No polling-time configuration file reads are added. Host tests cover all face/click combinations, axis directions, both toggles together, persistence, rollback and inactive-profile isolation; console behavior remains to be tested.
+**TOUCHPAD SPEED** is a separate per-EXE choice from 25% to 200%. It starts at 50% of the former pointer rate to reduce the trackpad's sensitivity; 100% restores the old rate. A non-default value is saved as `touchpad.<exe>=<percent>`. The touchpad remains available as the mouse regardless of the right-stick setting.
+
+Both sensitivity values and the stick swaps use the same live-versus-next-start scope as the other profile settings. Input is remapped once, after the native overlay and Steam menus read the physical pad and before publishing gamepad state or generating mouse/key events. XInput, the HID/DualSense paths and key/mouse profiles therefore share the same logical layout. The overlay's confirmation/back buttons and its navigation remain unchanged; USB keyboard/mouse are unaffected. No polling-time configuration file reads are added. Host tests cover all face/click combinations, axis directions, remap persistence, rollback and inactive-profile isolation; console behavior remains to be tested.
 
 ## Layout
 
@@ -43,6 +45,7 @@ Both use the same live-versus-next-start scope as the other profile settings. In
   - Then the items, each in one of three forms:
     - a toggle: on or off, the knob right and the track in the accent colour when on;
     - a slider of steps for a choice. The step in effect is named in the accent colour, and the knob sits on the pending step. The pending value's full name is at the right of the item's name, in the accent colour while it differs from the value in effect;
+    - a compact choice: use left/right to select the pending value, then X to save it;
     - an action, with `>` at the right.
 - **Band at the bottom**, as on the native Steam client's pages (`native/steam/steam_ui.c`):
   - an accent rule;
@@ -66,7 +69,8 @@ The colours are the Steam client's: page `#1b2838`, band `#171a21`, highlight `#
 | CONTROLS | CONTROLLER: generic, Xbox 360, Xbox One, DualSense | slider | per program, `pad.<exe>=` |
 | | SWAP STICKS | toggle | per program, `swapsticks.<exe>=on` |
 | | SWAP A/B AND X/Y | toggle | per program, `swapbuttons.<exe>=on` |
-| | RIGHT STICK MOUSE (05.22) | toggle, off by default | per program, `rstickmouse.<exe>=on` |
+| | RIGHT STICK MOUSE (05.22) | OFF, 50%, 75%, 100%, 150%, 200%, 300%, 500% | per program, `rstickmouse.<exe>=` (legacy `on` means 100%) |
+| | TOUCHPAD SPEED | 25%, 50% (default), 75%, 100%, 125%, 150%, 200% | per program, `touchpad.<exe>=` |
 | | CURSOR: game, always, hidden | slider | per program, `cursor.<exe>=` |
 | | KEY MAPPING (04.36) | action: a screen of the pad's buttons and their keys | per program, `C:\orbis\padmaps\<exe>.ini` |
 | | KEYBOARD | action: the on-screen keyboard | no |

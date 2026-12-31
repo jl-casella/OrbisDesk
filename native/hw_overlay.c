@@ -12,9 +12,10 @@
  *                 W238: MangoHud's own HUD instead, when its layer is loaded and a Vulkan program
  *                 presents: Shift+F12, a hotkey of kernelbase's closer, which MangoHud reads as F12
  *   TECLADO       an on-screen keyboard; its keys go to the focused window as key events
- *   RIGHT STICK MOUSE  05.22: per program, off by default ("rstickmouse.<exe>=on"): the right stick as mouse
- *                 (native/hw_pad.c), in game mode too, and the game no longer reads that stick; with SWAP
- *                 STICKS it is the left stick that is the mouse
+ *   RIGHT STICK MOUSE  05.22 / #644: per program, off or 50%-500% sensitivity ("rstickmouse.<exe>=on" remains 100%):
+ *                 the right stick as mouse (native/hw_pad.c), in game mode too, and the game no longer reads that stick;
+ *                 with SWAP STICKS it is the left stick that is the mouse
+ *   TOUCHPAD SPEED   #644: per program, 25%-200%, default 50%; 100% is the former trackpad rate
  *   CURSOR        W261: whether the sink draws the pointer, per program: game (ps5drv's rule), always or
  *                 hidden, saved in C:\orbis\overlay.ini ("cursor.<exe>=..."; game without a line)
  *   ESTIRAR       W266: the picture fills the whole output, no black bars, per program ("stretch.<exe>=on";
@@ -101,7 +102,7 @@ extern void pw_hw_pad_profile_reload(const char *exe);  /* 04.36: native/hw_pad.
 #define COMPAT_DIR "/data/wine-prefix/drive_c/orbis/compat"
 #endif
 /* 04.31: the items, grouped in sections (section_items below); EXIT is the rail's last section, drawn at its foot */
-enum {IT_FPS,IT_FRAMEGEN,IT_STATS,IT_RENDER,IT_STRETCH,IT_CONTROL,IT_SWAPSTICKS,IT_SWAPBUTTONS,IT_KEYMAP,IT_MOUSE,IT_CURSOR,IT_KEYBOARD,IT_LANG,IT_EXIT,
+enum {IT_FPS,IT_FRAMEGEN,IT_STATS,IT_RENDER,IT_STRETCH,IT_CONTROL,IT_SWAPSTICKS,IT_SWAPBUTTONS,IT_KEYMAP,IT_MOUSE,IT_TOUCHPAD,IT_CURSOR,IT_KEYBOARD,IT_LANG,IT_EXIT,
       IT_STEAM,IT_SHARE,IT_EXECMODE,IT_DLLPRESET,IT_STEAMMODE,IT_SNAP,IT_DXVK,IT_SCALER,IT_RESOLUTION,IT_NEO,IT_CPUPROFILE,ITEMS};
 enum {SEC_PERF,SEC_GRAPHICS,SEC_CONTROLS,SEC_SYSTEM,SEC_STEAM,SEC_EXIT,SECTIONS};
 enum {FOCUS_RAIL,FOCUS_ITEMS,FOCUS_PROFILE};
@@ -126,7 +127,7 @@ enum {LANG_ES,LANG_EN,LANG_PT,LANG_FR,LANG_DE,LANG_IT,LANG_TR,LANGS};
 static const char *const lang_words[LANGS]={"es","en","pt","fr","de","it","tr"};
 static const char *const lang_names[LANGS]={"ESPAÑOL","ENGLISH","PORTUGUÊS","FRANÇAIS","DEUTSCH","ITALIANO","TÜRKÇE"};
 static const char *const lang_codes[LANGS]={"ES","EN","PT","FR","DE","IT","TR"};
-enum {S_ENTRY_EXIT,S_ENTRY_STATS,S_ENTRY_KEYBOARD,S_ENTRY_MOUSE,S_ENTRY_CONTROL,
+enum {S_ENTRY_EXIT,S_ENTRY_STATS,S_ENTRY_KEYBOARD,S_ENTRY_MOUSE,S_ENTRY_TOUCHPAD,S_ENTRY_CONTROL,
       S_SEC_PERF,S_SEC_GRAPHICS,S_SEC_CONTROLS,S_SEC_SYSTEM,S_ITEM_LANG,S_ITEM_EXIT,S_ITEM_EXIT_ALONE,
       S_FOOT_RAIL,S_FOOT_CHOICE,S_FOOT_SAVE,S_FOOT_TOGGLE,S_FOOT_HUD,S_FOOT_OPEN,S_FOOT_EXIT,S_FOOT_BACK,
       S_RENDER_32_ONLY,S_T_RENDER_64,
@@ -141,7 +142,7 @@ enum {S_ENTRY_EXIT,S_ENTRY_STATS,S_ENTRY_KEYBOARD,S_ENTRY_MOUSE,S_ENTRY_CONTROL,
       S_PAD_GENERIC,S_T_PAD_NO_PROGRAM,
       S_ON,S_OFF,S_ITEM_SNAP,S_HELP_SNAP,S_SCOPE_ALL,
       S_ITEM_NEO,S_HELP_NEO,S_NEO_NEXT,S_NEO_NOW_PRO,S_NEO_NOW_BASE,S_T_NEO_BASE,
-      S_HELP_EXIT,S_HELP_EXIT_ALONE,S_HELP_STATS,S_HELP_STATS_HUD,S_HELP_KEYBOARD,S_HELP_MOUSE,S_HELP_CONTROL,S_HELP_CONFIG,
+      S_HELP_EXIT,S_HELP_EXIT_ALONE,S_HELP_STATS,S_HELP_STATS_HUD,S_HELP_KEYBOARD,S_HELP_MOUSE,S_HELP_TOUCHPAD,S_HELP_CONTROL,S_HELP_CONFIG,
       S_KB_TITLE,S_KB_CAPS,S_KB_LOWER,S_KB_HINT1,S_KB_HINT2,
       S_KEY_SHIFT,S_KEY_SPACE,S_KEY_BACK,S_KEY_ENTER,S_KEY_HOME,S_KEY_END,S_KEY_DELETE,
       S_STAT_FRAMES,S_STAT_INTERVAL,S_STAT_DIRECT,S_STAT_OUTPUT,
@@ -291,7 +292,7 @@ static const char *const strings[LANGS][STRINGS]={
         [S_PROFILE_NEXT]="PERFIL ELEGIDO: PRÓXIMO INICIO",
         [S_PROFILE_SESSION]="ACCIÓN SOBRE LA SESIÓN / VENTANA ACTUAL",
         [S_PROFILE_EMPTY]="Elegir o agregar EXE",
-        [S_ENTRY_EXIT]="SALIR",[S_ENTRY_STATS]="ESTADÍSTICAS",[S_ENTRY_KEYBOARD]="TECLADO",[S_ENTRY_MOUSE]="MOUSE STICK DERECHO",
+        [S_ENTRY_EXIT]="SALIR",[S_ENTRY_STATS]="ESTADÍSTICAS",[S_ENTRY_KEYBOARD]="TECLADO",[S_ENTRY_MOUSE]="MOUSE STICK DERECHO",[S_ENTRY_TOUCHPAD]="VELOCIDAD TOUCHPAD",
         [S_ENTRY_CONTROL]="CONTROL",
         [S_SEC_PERF]="RENDIMIENTO",[S_SEC_GRAPHICS]="GRÁFICOS",[S_SEC_CONTROLS]="CONTROLES",[S_SEC_SYSTEM]="SISTEMA",
         [S_ITEM_CPUPROFILE]="CPU DEL JUEGO",
@@ -357,8 +358,9 @@ static const char *const strings[LANGS][STRINGS]={
                            "QUEDÓ VISIBLE: MIRALO EN PANTALLA. LO QUE SE EDITA EN MANGOJUICE VALE PARA TODO HUD.",
         [S_HELP_KEYBOARD]="UN TECLADO EN PANTALLA PARA LA VENTANA CON EL FOCO. CUADRADO BORRA, TRIÁNGULO ESPACIO, L1 R1 "
                           "MUEVEN, L2 MAYÚSCULA, R2 SÍMBOLOS, OPTIONS ENTER, CÍRCULO CIERRA.",
-        [S_HELP_MOUSE]="EL STICK DERECHO MUEVE EL MOUSE PARA ESTE EXE, TAMBIÉN EN MODO JUEGO, Y EL JUEGO DEJA DE LEER ESE "
-                       "STICK. EL TOUCHPAD SIGUE COMO MOUSE. CON INTERCAMBIAR STICKS, EL MOUSE PASA AL STICK IZQUIERDO.",
+        [S_HELP_MOUSE]="ELIGE OFF O LA SENSIBILIDAD DEL STICK DERECHO PARA ESTE EXE. 100% ES LA VELOCIDAD ACTUAL. "
+                       "ENCENDIDO, EL JUEGO DEJA DE LEER ESE STICK; CON INTERCAMBIAR STICKS, EL MOUSE PASA AL IZQUIERDO.",
+        [S_HELP_TOUCHPAD]="AJUSTA LA SENSIBILIDAD DEL TOUCHPAD PARA ESTE EXE. EL VALOR PREDETERMINADO ES 50%; 100% ES LA VELOCIDAD ANTERIOR.",
         [S_HELP_CONTROL]="GENÉRICO: SIGUEN TECLAS Y PERFILES. XBOX 360 Y ONE: UN MANDO XBOX PARA XINPUT. DUALSENSE: UN "
                          "DUALSENSE CRUDO. EL ARRANQUE DEL PROGRAMA LO ESPERA; SI NO CAMBIA, REINICIÁ EL JUEGO.",
         [S_HELP_CONFIG]="EL IDIOMA DEL OVERLAY, GUARDADO EN C:\\ORBIS\\OVERLAY.INI. SE APLICA EN EL MOMENTO.",
@@ -509,7 +511,7 @@ static const char *const strings[LANGS][STRINGS]={
         [S_PROFILE_NEXT]="SELECTED PROFILE: NEXT START",
         [S_PROFILE_SESSION]="ACTION ON THE CURRENT SESSION / WINDOW",
         [S_PROFILE_EMPTY]="Choose or add EXE",
-        [S_ENTRY_EXIT]="EXIT",[S_ENTRY_STATS]="STATISTICS",[S_ENTRY_KEYBOARD]="KEYBOARD",[S_ENTRY_MOUSE]="RIGHT STICK MOUSE",
+        [S_ENTRY_EXIT]="EXIT",[S_ENTRY_STATS]="STATISTICS",[S_ENTRY_KEYBOARD]="KEYBOARD",[S_ENTRY_MOUSE]="RIGHT STICK MOUSE",[S_ENTRY_TOUCHPAD]="TOUCHPAD SPEED",
         [S_ENTRY_CONTROL]="CONTROLLER",
         [S_SEC_PERF]="PERFORMANCE",[S_SEC_GRAPHICS]="GRAPHICS",[S_SEC_CONTROLS]="CONTROLS",[S_SEC_SYSTEM]="SYSTEM",
         [S_ITEM_CPUPROFILE]="GAME CPU",
@@ -575,8 +577,9 @@ static const char *const strings[LANGS][STRINGS]={
                            "WHETHER IT SHOWS: CHECK THE SCREEN. MANGOJUICE EDITS APPLY TO EVERY HUD.",
         [S_HELP_KEYBOARD]="AN ON-SCREEN KEYBOARD FOR THE FOCUSED WINDOW. SQUARE DELETES, TRIANGLE SPACE, L1 R1 MOVE, "
                           "L2 SHIFT, R2 SYMBOLS, OPTIONS ENTER, CIRCLE CLOSES.",
-        [S_HELP_MOUSE]="THE RIGHT STICK MOVES THE MOUSE FOR THIS EXE, IN GAME MODE TOO, AND THE GAME STOPS READING THAT "
-                       "STICK. THE TOUCHPAD STAYS A MOUSE. WITH SWAP STICKS, THE MOUSE MOVES TO THE LEFT STICK.",
+        [S_HELP_MOUSE]="CHOOSE OFF OR THE RIGHT STICK SENSITIVITY FOR THIS EXE. 100% IS THE CURRENT SPEED. "
+                       "WHEN ON, THE GAME STOPS READING THAT STICK; SWAP STICKS MOVES THE MOUSE TO THE LEFT STICK.",
+        [S_HELP_TOUCHPAD]="SET TOUCHPAD SENSITIVITY FOR THIS EXE. DEFAULT IS 50%; 100% IS THE PREVIOUS SPEED.",
         [S_HELP_CONTROL]="GENERIC: PAD KEYS AND PROFILES STAY. XBOX 360 AND ONE: AN XBOX PAD FOR XINPUT. DUALSENSE: A RAW "
                          "DUALSENSE. THE PROGRAM'S START WAITS FOR IT; IF IT DOES NOT CHANGE, RESTART THE GAME.",
         [S_HELP_CONFIG]="THE OVERLAY'S LANGUAGE, SAVED IN C:\\ORBIS\\OVERLAY.INI. IT APPLIES AT ONCE.",
@@ -624,7 +627,7 @@ static const char *const strings[LANGS][STRINGS]={
         [S_T_KM_APP_ZERO]="ENTER AN APP ID FIRST"},
     [LANG_PT]={
         [S_ENTRY_EXIT]="SAIR",[S_ENTRY_STATS]="ESTATÍSTICAS",[S_ENTRY_KEYBOARD]="TECLADO",
-        [S_ENTRY_MOUSE]="MOUSE STICK DIREITO",[S_ENTRY_CONTROL]="CONTROLE",[S_SEC_PERF]="DESEMPENHO",
+        [S_ENTRY_MOUSE]="MOUSE STICK DIREITO",[S_ENTRY_TOUCHPAD]="VELOCIDADE DO TOUCHPAD",[S_ENTRY_CONTROL]="CONTROLE",[S_SEC_PERF]="DESEMPENHO",
         [S_SEC_GRAPHICS]="GRÁFICOS",[S_SEC_CONTROLS]="CONTROLES",[S_SEC_SYSTEM]="SISTEMA",[S_ITEM_LANG]="IDIOMA",
         [S_ITEM_EXIT]="FECHAR O PROGRAMA",[S_ITEM_EXIT_ALONE]="VOLTAR AO DESKTOP",
         [S_FOOT_RAIL]="X: ABRIR     O: FECHAR",[S_FOOT_CHOICE]="< >: MUDAR     O: VOLTAR",
@@ -689,9 +692,9 @@ static const char *const strings[LANGS][STRINGS]={
                            "HUD.",
         [S_HELP_KEYBOARD]="UM TECLADO NA TELA PARA A JANELA EM FOCO. QUADRADO APAGA, TRIÂNGULO ESPAÇO, L1 R1 MOVEM, "
                           "L2 MAIÚSCULA, R2 SÍMBOLOS, OPTIONS ENTER, BOLINHA FECHA.",
-        [S_HELP_MOUSE]="O STICK DIREITO MOVE O MOUSE PARA ESTE EXE, TAMBÉM NO MODO JOGO, E O JOGO PARA DE LER ESSE "
-                       "STICK. O TOUCHPAD CONTINUA COMO MOUSE. COM INVERTER STICKS, O MOUSE PASSA PARA O STICK "
-                       "ESQUERDO.",
+        [S_HELP_MOUSE]="ESCOLHA OFF OU A SENSIBILIDADE DO STICK DIREITO PARA ESTE EXE. 100% É A VELOCIDADE ATUAL. "
+                       "LIGADO, O JOGO PARA DE LER ESSE STICK; INVERTER STICKS PASSA O MOUSE PARA O ESQUERDO.",
+        [S_HELP_TOUCHPAD]="AJUSTA A SENSIBILIDADE DO TOUCHPAD PARA ESTE EXE. O PADRÃO É 50%; 100% É A VELOCIDADE ANTERIOR.",
         [S_HELP_CONTROL]="GENÉRICO: TECLAS E PERFIS CONTINUAM. XBOX 360 E ONE: UM CONTROLE XBOX PARA XINPUT. "
                          "DUALSENSE: UM DUALSENSE PURO. O INÍCIO DO PROGRAMA ESPERA POR ELE; SE NÃO MUDAR, REINICIE "
                          "O JOGO.",
@@ -839,7 +842,7 @@ static const char *const strings[LANGS][STRINGS]={
     },
     [LANG_FR]={
         [S_ENTRY_EXIT]="SORTIR",[S_ENTRY_STATS]="STATISTIQUES",[S_ENTRY_KEYBOARD]="CLAVIER",
-        [S_ENTRY_MOUSE]="SOURIS STICK DROIT",[S_ENTRY_CONTROL]="MANETTE",[S_SEC_PERF]="PERFORMANCE",
+        [S_ENTRY_MOUSE]="SOURIS STICK DROIT",[S_ENTRY_TOUCHPAD]="VITESSE DU PAVÉ TACTILE",[S_ENTRY_CONTROL]="MANETTE",[S_SEC_PERF]="PERFORMANCE",
         [S_SEC_GRAPHICS]="VIDÉO",[S_SEC_CONTROLS]="COMMANDES",[S_SEC_SYSTEM]="SYSTÈME",[S_ITEM_LANG]="LANGUE",
         [S_ITEM_EXIT]="FERMER LE PROGRAMME",[S_ITEM_EXIT_ALONE]="RETOUR AU BUREAU",
         [S_FOOT_RAIL]="X: OUVRIR     O: FERMER",[S_FOOT_CHOICE]="< >: CHOIX     O: RETOUR",
@@ -906,9 +909,9 @@ static const char *const strings[LANGS][STRINGS]={
                            "TOUT HUD.",
         [S_HELP_KEYBOARD]="UN CLAVIER À L'ÉCRAN POUR LA FENÊTRE ACTIVE. CARRÉ EFFACE, TRIANGLE ESPACE, L1 R1 "
                           "DÉPLACENT, L2 MAJ, R2 SYMBOLES, OPTIONS ENTER, ROND FERME.",
-        [S_HELP_MOUSE]="LE STICK DROIT DÉPLACE LA SOURIS POUR CET EXE, AUSSI EN MODE JEU, ET LE JEU NE LIT PLUS CE "
-                       "STICK. LE PAVÉ TACTILE RESTE UNE SOURIS. AVEC INVERSER LES STICKS, LA SOURIS PASSE AU STICK "
-                       "GAUCHE.",
+        [S_HELP_MOUSE]="CHOISISSEZ OFF OU LA SENSIBILITÉ DU STICK DROIT POUR CET EXE. 100% EST LA VITESSE ACTUELLE. "
+                       "ACTIVÉ, LE JEU NE LIT PLUS CE STICK; INVERSER LES STICKS PASSE LA SOURIS À GAUCHE.",
+        [S_HELP_TOUCHPAD]="RÈGLE LA SENSIBILITÉ DU PAVÉ TACTILE POUR CET EXE. PAR DÉFAUT: 50%; 100% EST L'ANCIENNE VITESSE.",
         [S_HELP_CONTROL]="STANDARD: TOUCHES ET PROFILS GARDÉS. XBOX 360 ET ONE: MANETTE XBOX POUR XINPUT. "
                          "DUALSENSE: DUALSENSE BRUTE. LE PROGRAMME L'ATTEND AU LANCEMENT; SI RIEN NE CHANGE, "
                          "RELANCEZ LE JEU.",
@@ -1057,7 +1060,7 @@ static const char *const strings[LANGS][STRINGS]={
     },
     [LANG_DE]={
         [S_ENTRY_EXIT]="ENDE",[S_ENTRY_STATS]="STATISTIK",[S_ENTRY_KEYBOARD]="TASTATUR",
-        [S_ENTRY_MOUSE]="MAUS RECHTER STICK",[S_ENTRY_CONTROL]="CONTROLLER",[S_SEC_PERF]="LEISTUNG",
+        [S_ENTRY_MOUSE]="MAUS RECHTER STICK",[S_ENTRY_TOUCHPAD]="TOUCHPAD-TEMPO",[S_ENTRY_CONTROL]="CONTROLLER",[S_SEC_PERF]="LEISTUNG",
         [S_SEC_GRAPHICS]="GRAFIK",[S_SEC_CONTROLS]="STEUERUNG",[S_SEC_SYSTEM]="SYSTEM",[S_ITEM_LANG]="SPRACHE",
         [S_ITEM_EXIT]="PROGRAMM BEENDEN",[S_ITEM_EXIT_ALONE]="ZURÜCK ZUM DESKTOP",
         [S_FOOT_RAIL]="X: ÖFFNEN     O: ZURÜCK",[S_FOOT_CHOICE]="< >: WÄHLEN     O: ZURÜCK",
@@ -1125,9 +1128,9 @@ static const char *const strings[LANGS][STRINGS]={
                            "JEDES HUD.",
         [S_HELP_KEYBOARD]="EINE BILDSCHIRMTASTATUR FÜR DAS FENSTER MIT FOKUS. QUADRAT LÖSCHT, DREIECK LEERTASTE, L1 "
                           "R1 BEWEGEN, L2 SHIFT, R2 SYMBOLE, OPTIONS ENTER, KREIS SCHLIESST.",
-        [S_HELP_MOUSE]="DER RECHTE STICK BEWEGT DIE MAUS FÜR DIESE EXE, AUCH IM SPIELMODUS, UND DAS SPIEL LIEST IHN "
-                       "NICHT MEHR. DAS TOUCHPAD BLEIBT MAUS. MIT STICKS TAUSCHEN WANDERT DIE MAUS AUF DEN LINKEN "
-                       "STICK.",
+        [S_HELP_MOUSE]="OFF ODER EMPFINDLICHKEIT DES RECHTEN STICKS FÜR DIESE EXE WÄHLEN. 100% IST DAS BISHERIGE TEMPO. "
+                       "AKTIVIERT LIEST DAS SPIEL DEN STICK NICHT; STICKS TAUSCHEN VERSCHIEBT DIE MAUS NACH LINKS.",
+        [S_HELP_TOUCHPAD]="STELLT DIE TOUCHPAD-EMPFINDLICHKEIT FÜR DIESE EXE EIN. STANDARD: 50%; 100% IST DAS BISHERIGE TEMPO.",
         [S_HELP_CONTROL]="STANDARD: TASTEN UND PROFILE BLEIBEN. XBOX 360 UND ONE: XBOX-CONTROLLER FÜR XINPUT. "
                          "DUALSENSE: ROHER DUALSENSE. DER PROGRAMMSTART WARTET DARAUF; WENN NICHT, SPIEL NEU "
                          "STARTEN.",
@@ -1275,7 +1278,7 @@ static const char *const strings[LANGS][STRINGS]={
     },
     [LANG_IT]={
         [S_ENTRY_EXIT]="ESCI",[S_ENTRY_STATS]="STATISTICHE",[S_ENTRY_KEYBOARD]="TASTIERA",
-        [S_ENTRY_MOUSE]="MOUSE STICK DESTRO",[S_ENTRY_CONTROL]="CONTROLLER",[S_SEC_PERF]="PRESTAZIONI",
+        [S_ENTRY_MOUSE]="MOUSE STICK DESTRO",[S_ENTRY_TOUCHPAD]="VELOCITÀ TOUCHPAD",[S_ENTRY_CONTROL]="CONTROLLER",[S_SEC_PERF]="PRESTAZIONI",
         [S_SEC_GRAPHICS]="GRAFICA",[S_SEC_CONTROLS]="COMANDI",[S_SEC_SYSTEM]="SISTEMA",[S_ITEM_LANG]="LINGUA",
         [S_ITEM_EXIT]="CHIUDI PROGRAMMA",[S_ITEM_EXIT_ALONE]="TORNA AL DESKTOP",[S_FOOT_RAIL]="X: APRI     O: CHIUDI",
         [S_FOOT_CHOICE]="< >: SCEGLI     O: TORNA",[S_FOOT_SAVE]="< >: SCEGLI     X: SALVA     O: TORNA",
@@ -1343,9 +1346,9 @@ static const char *const strings[LANGS][STRINGS]={
                            "PER OGNI HUD.",
         [S_HELP_KEYBOARD]="UNA TASTIERA SU SCHERMO PER LA FINESTRA ATTIVA. QUADRATO CANCELLA, TRIANGOLO SPAZIO, L1 "
                           "R1 SPOSTANO, L2 MAIUSCOLE, R2 SIMBOLI, OPTIONS ENTER, CERCHIO CHIUDE.",
-        [S_HELP_MOUSE]="LO STICK DESTRO MUOVE IL MOUSE PER QUESTO EXE, ANCHE IN MODO GIOCO, E IL GIOCO SMETTE DI "
-                       "LEGGERE QUELLO STICK. IL TOUCHPAD RESTA UN MOUSE. CON SCAMBIA STICK, IL MOUSE PASSA ALLO "
-                       "STICK SINISTRO.",
+        [S_HELP_MOUSE]="SCEGLI OFF O LA SENSIBILITÀ DELLO STICK DESTRO PER QUESTO EXE. 100% È LA VELOCITÀ ATTUALE. "
+                       "ATTIVO, IL GIOCO NON LEGGE LO STICK; SCAMBIA STICK SPOSTA IL MOUSE A SINISTRA.",
+        [S_HELP_TOUCHPAD]="REGOLA LA SENSIBILITÀ DEL TOUCHPAD PER QUESTO EXE. PREDEFINITO: 50%; 100% È LA VELOCITÀ PRECEDENTE.",
         [S_HELP_CONTROL]="GENERICO: RESTANO TASTI E PROFILI. XBOX 360 E ONE: UN CONTROLLER XBOX PER XINPUT. "
                          "DUALSENSE: UN DUALSENSE GREZZO. L'AVVIO DEL PROGRAMMA LO ATTENDE; SE NON CAMBIA, RIAVVIA "
                          "IL GIOCO.",
@@ -1596,7 +1599,7 @@ static const char *const strings[LANGS][STRINGS]={
         [S_PROFILE_NEXT]="SEÇİLİ PROFİL: SONRAKİ AÇILIŞ",
         [S_PROFILE_SESSION]="MEVCUT OTURUM / PENCERE İŞLEMİ",
         [S_PROFILE_EMPTY]="EXE seç veya ekle",
-        [S_ENTRY_EXIT]="ÇIKIŞ",[S_ENTRY_STATS]="İSTATİSTİKLER",[S_ENTRY_KEYBOARD]="KLAVYE",[S_ENTRY_MOUSE]="SAĞ STICK FARE",
+        [S_ENTRY_EXIT]="ÇIKIŞ",[S_ENTRY_STATS]="İSTATİSTİKLER",[S_ENTRY_KEYBOARD]="KLAVYE",[S_ENTRY_MOUSE]="SAĞ STICK FARE",[S_ENTRY_TOUCHPAD]="TOUCHPAD HIZI",
         [S_ENTRY_CONTROL]="KONTROLCÜ",
         [S_SEC_PERF]="PERFORMANS",[S_SEC_GRAPHICS]="GRAFİKLER",[S_SEC_CONTROLS]="KONTROLLER",[S_SEC_SYSTEM]="SİSTEM",
         [S_ITEM_LANG]="DİL",[S_ITEM_EXIT]="PROGRAMI KAPAT",[S_ITEM_EXIT_ALONE]="MASAÜSTÜNE DÖN",
@@ -1645,8 +1648,9 @@ static const char *const strings[LANGS][STRINGS]={
                            "OLUP OLMADIĞINI BİLMEZ: EKRANA BAKIN. MANGOJUICE AYARLARI TÜM HUD'LARA UYGULANIR.",
         [S_HELP_KEYBOARD]="ODAKTAKİ PENCERE İÇİN EKRAN KLAVYESİ. KARE SİLER, ÜÇGEN BOŞLUK, L1 R1 İMLEÇ, "
                           "L2 BÜYÜK HARF, R2 SEMBOLLER, OPTIONS ENTER, DAİRE KAPATIR.",
-        [S_HELP_MOUSE]="BU EXE İÇİN SAĞ STICK OYUN MODUNDA DA FAREYİ HAREKET ETTİRİR VE OYUN BU STICKİ OKUMAZ. "
-                       "TOUCHPAD FARE KALIR. STICKLERİ DEĞİŞTİR AÇIKSA FARE SOL STICKE GEÇER.",
+        [S_HELP_MOUSE]="BU EXE İÇİN KAPALI VEYA SAĞ STICK HASSASİYETİNİ SEÇİN. %100 ÖNCEKİ HIZDIR. "
+                       "AÇIKKEN OYUN BU STICKİ OKUMAZ; STICKLERİ DEĞİŞTİR FAREYİ SOLA TAŞIR.",
+        [S_HELP_TOUCHPAD]="BU EXE İÇİN TOUCHPAD HASSASİYETİNİ AYARLAR. VARSAYILAN: %50; %100 ÖNCEKİ HIZDIR.",
         [S_HELP_CONTROL]="GENEL: TUŞ ATAMALARI VE PROFİLLER KALIR. XBOX 360 VE ONE: XINPUT İÇİN XBOX KOLU. DUALSENSE: "
                          "HAM DUALSENSE. PROGRAM AÇILIŞTA BUNU BEKLER; DEĞİŞMEZSE OYUNU YENİDEN BAŞLATIN.",
         [S_HELP_CONFIG]="OVERLAY DİLİ, C:\\ORBIS\\OVERLAY.INI DOSYASINA KAYDEDİLİR. ANINDA UYGULANIR.",
@@ -1719,7 +1723,8 @@ static const struct {int name,help,kind;} item_info[ITEMS]={
     [IT_SWAPBUTTONS]={S_SWAPBUTTONS,S_HELP_SWAPBUTTONS,KIND_TOGGLE},
     [IT_STRETCH]={S_ENTRY_STRETCH,S_HELP_STRETCH,KIND_TOGGLE},[IT_SCALER]={S_ENTRY_SCALER,S_HELP_SCALER,KIND_CHOICE},[IT_RESOLUTION]={S_ENTRY_RESOLUTION,S_HELP_RESOLUTION,KIND_CHOICE},[IT_CONTROL]={S_ENTRY_CONTROL,S_HELP_CONTROL,KIND_CHOICE},
     [IT_KEYMAP]={S_ITEM_KEYMAP,S_HELP_KEYMAP,KIND_ACTION},  /* 04.36 */
-    [IT_MOUSE]={S_ENTRY_MOUSE,S_HELP_MOUSE,KIND_TOGGLE},[IT_CURSOR]={S_ENTRY_CURSOR,S_HELP_CURSOR,KIND_CHOICE},
+    [IT_MOUSE]={S_ENTRY_MOUSE,S_HELP_MOUSE,KIND_CHOICE_COMPACT},[IT_TOUCHPAD]={S_ENTRY_TOUCHPAD,S_HELP_TOUCHPAD,KIND_CHOICE_COMPACT},
+    [IT_CURSOR]={S_ENTRY_CURSOR,S_HELP_CURSOR,KIND_CHOICE},
     [IT_KEYBOARD]={S_ENTRY_KEYBOARD,S_HELP_KEYBOARD,KIND_ACTION},[IT_LANG]={S_ITEM_LANG,S_HELP_CONFIG,KIND_CHOICE},
     [IT_EXIT]={S_ITEM_EXIT,S_HELP_EXIT,KIND_ACTION},[IT_STEAM]={S_ITEM_STEAM,S_HELP_STEAM,KIND_ACTION},
     [IT_SHARE]={S_ITEM_SHARE,S_HELP_SHARE,KIND_ACTION},
@@ -1730,11 +1735,11 @@ static const struct {int name,help,kind;} item_info[ITEMS]={
     [IT_NEO]={S_ITEM_NEO,S_HELP_NEO,KIND_TOGGLE}};  /* #354 */
 /* each section's items, -1 after the last; PERFORMANCE, GRAPHICS and CONTROLS hold per-program settings and show
  * the program they are saved for at their top */
-enum {SECTION_ITEMS=7};
+enum {SECTION_ITEMS=8};
 static const int section_items[SECTIONS][SECTION_ITEMS]={
     [SEC_PERF]={IT_FPS,IT_FRAMEGEN,IT_STATS,-1,-1,-1,-1},[SEC_GRAPHICS]={IT_STRETCH,IT_RENDER,IT_RESOLUTION,IT_SCALER,IT_DXVK,-1,-1},
-    [SEC_CONTROLS]={IT_CONTROL,IT_SWAPSTICKS,IT_SWAPBUTTONS,IT_KEYMAP,IT_MOUSE,IT_CURSOR,IT_KEYBOARD},
-    [SEC_SYSTEM]={IT_EXECMODE,IT_CPUPROFILE,IT_DLLPRESET,IT_SNAP,IT_NEO,IT_SHARE,IT_LANG},  /* 7: no end mark needed */
+    [SEC_CONTROLS]={IT_CONTROL,IT_SWAPSTICKS,IT_SWAPBUTTONS,IT_KEYMAP,IT_MOUSE,IT_TOUCHPAD,IT_CURSOR,IT_KEYBOARD},
+    [SEC_SYSTEM]={IT_EXECMODE,IT_CPUPROFILE,IT_DLLPRESET,IT_SNAP,IT_NEO,IT_SHARE,IT_LANG,-1},
     [SEC_STEAM]={IT_STEAMMODE,IT_STEAM,-1,-1,-1,-1,-1},  /* 05.86: STEAM BIG PICTURE only here, not in EXIT */
     [SEC_EXIT]={IT_EXIT,-1,-1,-1,-1,-1,-1}};
 static const int section_names[SECTIONS]={S_SEC_PERF,S_SEC_GRAPHICS,S_SEC_CONTROLS,S_SEC_SYSTEM,S_SEC_STEAM,S_ENTRY_EXIT};
@@ -1856,7 +1861,7 @@ static void init(void);
 
 /* overlay.ini: cursor, stretch, fpslimit, framegen; 04.26: pad (a TYPE_, -1 without a line) */
 /* dxvkmode: the execution mode the game had before DXVK 3.1.1 switched it to exclusive, -1 none */
-static struct {char name[HW_INSTALL_KEY_MAX];int mode,stretch,fps,fg,pad,swapsticks,swapbuttons,rsmouse,dxvk,dxvkmode,scaler,resolution;char cpuid[24];} cursor_saved[CURSOR_SAVED];
+static struct {char name[HW_INSTALL_KEY_MAX];int mode,stretch,fps,fg,pad,swapsticks,swapbuttons,rsmouse,touchpad,dxvk,dxvkmode,scaler,resolution;char cpuid[24];} cursor_saved[CURSOR_SAVED];
 static struct pw_cpu_profile cpu_profiles[PW_CPU_PROFILE_MAX];
 static int cpu_profile_count,cpu_profile_choice;
 static unsigned input_options; /* atomically published; no file reads in pad polling */
@@ -1868,6 +1873,13 @@ static int cursor_choice;
 static int scaler_choice;  /* ESCALADO: the pending choice */
 static int resolution_choice;  /* RESOLUCION: the pending choice */
 static int dxvk_choice;
+enum {RSMOUSE_CHOICES=8,TOUCHPAD_CHOICES=7};
+static const int rsmouse_values[RSMOUSE_CHOICES]={0,450,675,900,1350,1800,2700,4500};
+static const char *const rsmouse_names[RSMOUSE_CHOICES]={"OFF","50%","75%","100%","150%","200%","300%","500%"};
+static const int touchpad_values[TOUCHPAD_CHOICES]={25,50,75,100,125,150,200};
+static const char *const touchpad_names[TOUCHPAD_CHOICES]={"25%","50%","75%","100%","125%","150%","200%"};
+static int rsmouse_choice,touchpad_choice;
+static volatile int live_rstick_speed,live_touchpad_sensitivity=50;
 /* W303 06.36: 0 is the default runtime; the others run in exclusive mode (platform/ps4/pw_dxvk_root.inc.c) */
 enum {DXVK_VERSIONS=4};
 static const char *const dxvk_versions[DXVK_VERSIONS]={"2.7.1","3.1.1","2.7.1-async","3.1.1-async"};
@@ -1953,7 +1965,7 @@ static int cursor_slot(const char *name,int add)
     cursor_saved[cursor_saved_count].fps=FPS_DEFAULT;cursor_saved[cursor_saved_count].fg=0;
     cursor_saved[cursor_saved_count].pad=-1;
     cursor_saved[cursor_saved_count].swapsticks=cursor_saved[cursor_saved_count].swapbuttons=0;
-    cursor_saved[cursor_saved_count].rsmouse=0;
+    cursor_saved[cursor_saved_count].rsmouse=0;cursor_saved[cursor_saved_count].touchpad=50;
     cursor_saved[cursor_saved_count].dxvk=0;cursor_saved[cursor_saved_count].dxvkmode=-1;
     return cursor_saved_count++;
 }
@@ -2034,8 +2046,20 @@ static void read_config(void)
         }
         if(!strncmp(line,"rstickmouse.",12) && (eq=strrchr(line,'='))) {  /* 05.22 */
             *eq=0;
-            if((strcmp(eq+1,"on") && strcmp(eq+1,"off")) || (slot=cursor_slot(line+12,1))<0) continue;
-            cursor_saved[slot].rsmouse=!strcmp(eq+1,"on");
+            int value,valid=0;
+            if(!strcmp(eq+1,"on")) value=900;
+            else if(!strcmp(eq+1,"off")) value=0;
+            else {char *end;long parsed=strtol(eq+1,&end,10);if(end==eq+1 || *end || parsed<0 || parsed>5000) continue;value=(int)parsed;}
+            for(int i=0;i<RSMOUSE_CHOICES;i++) if(rsmouse_values[i]==value) valid=1;
+            if(!valid || (slot=cursor_slot(line+12,1))<0) continue;
+            cursor_saved[slot].rsmouse=value;
+            continue;
+        }
+        if(!strncmp(line,"touchpad.",9) && (eq=strrchr(line,'='))) {
+            *eq=0;char *end;long parsed=strtol(eq+1,&end,10);int value=(int)parsed,valid=0;
+            if(end==eq+1 || *end || parsed<0 || parsed>200) continue;
+            for(int i=0;i<TOUCHPAD_CHOICES;i++) if(touchpad_values[i]==value) valid=1;
+            if(valid && (slot=cursor_slot(line+9,1))>=0) cursor_saved[slot].touchpad=value;
             continue;
         }
         if(!strncmp(line,"scaler.",7) && (eq=strrchr(line,'=')) && eq>line+7) {  /* ESCALADO */
@@ -2132,7 +2156,9 @@ static int write_config(int new_lang)
             ok=fprintf(file,"resolution.%s=%s\n",cursor_saved[i].name,resolution_words[cursor_saved[i].resolution])>0;
         if(ok && cursor_saved[i].swapsticks) ok=fprintf(file,"swapsticks.%s=on\n",cursor_saved[i].name)>0;
         if(ok && cursor_saved[i].swapbuttons) ok=fprintf(file,"swapbuttons.%s=on\n",cursor_saved[i].name)>0;
-        if(ok && cursor_saved[i].rsmouse) ok=fprintf(file,"rstickmouse.%s=on\n",cursor_saved[i].name)>0;
+        if(ok && cursor_saved[i].rsmouse==900) ok=fprintf(file,"rstickmouse.%s=on\n",cursor_saved[i].name)>0;
+        else if(ok && cursor_saved[i].rsmouse>0) ok=fprintf(file,"rstickmouse.%s=%d\n",cursor_saved[i].name,cursor_saved[i].rsmouse)>0;
+        if(ok && cursor_saved[i].touchpad!=50) ok=fprintf(file,"touchpad.%s=%d\n",cursor_saved[i].name,cursor_saved[i].touchpad)>0;
         /* 04.18: 30 is the default and writes no line; off does */
         if(ok && cursor_saved[i].fps!=FPS_DEFAULT)
             ok=fprintf(file,"fpslimit.%s=%s\n",cursor_saved[i].name,fps_words[fps_index(cursor_saved[i].fps)])>0;
@@ -2270,6 +2296,8 @@ static int cursor_apply(const char *why)
     unsigned remap=slot>=0?((cursor_saved[slot].swapsticks?PW_PAD_SWAP_STICKS:0)|
                             (cursor_saved[slot].swapbuttons?PW_PAD_SWAP_BUTTONS:0)|
                             (cursor_saved[slot].rsmouse?PW_PAD_RSTICK_MOUSE:0)):0;
+    __atomic_store_n(&live_rstick_speed,slot>=0?cursor_saved[slot].rsmouse:0,__ATOMIC_RELAXED);
+    __atomic_store_n(&live_touchpad_sensitivity,slot>=0?cursor_saved[slot].touchpad:50,__ATOMIC_RELAXED);
     unsigned previous_remap=__atomic_exchange_n(&input_options,remap,__ATOMIC_RELAXED);
     if(previous_remap!=remap)
         fprintf(stderr,"PWPAD remap program=%s sticks=%d buttons=%d rstick_mouse=%d why=%s\n",name[0]?name:"-",
@@ -2301,6 +2329,8 @@ static int cursor_apply(const char *why)
 }
 unsigned pw_hw_overlay_input_options(void);
 unsigned pw_hw_overlay_input_options(void) {return __atomic_load_n(&input_options,__ATOMIC_RELAXED);}
+int pw_hw_overlay_rstick_speed(void) {return __atomic_load_n(&live_rstick_speed,__ATOMIC_RELAXED);}
+int pw_hw_overlay_touchpad_sensitivity(void) {return __atomic_load_n(&live_touchpad_sensitivity,__ATOMIC_RELAXED);}
 /* lock held: editing another EXE never installs its settings into the live runtime. */
 static int profile_live(void)
 {
@@ -2312,7 +2342,7 @@ static int profile_value_of(const char *name,int field)
     char exe[64];
     hw_install_exe(name,exe,sizeof(exe));
     int slot=profile_exe_field(field)?cursor_slot(exe,0):profile_slot(name);
-    if(slot<0) return field==IT_FPS?FPS_DEFAULT:field==IT_CONTROL?profile_default_pad:field==IT_RESOLUTION?RESOLUTION_CURRENT:0;
+    if(slot<0) return field==IT_FPS?FPS_DEFAULT:field==IT_CONTROL?profile_default_pad:field==IT_RESOLUTION?RESOLUTION_CURRENT:field==IT_TOUCHPAD?50:0;
     switch(field) {
     case IT_FPS:return cursor_saved[slot].fps;
     case IT_FRAMEGEN:return cursor_saved[slot].fg;
@@ -2324,6 +2354,7 @@ static int profile_value_of(const char *name,int field)
     case IT_SWAPSTICKS:return cursor_saved[slot].swapsticks;
     case IT_SWAPBUTTONS:return cursor_saved[slot].swapbuttons;
     case IT_MOUSE:return cursor_saved[slot].rsmouse;
+    case IT_TOUCHPAD:return cursor_saved[slot].touchpad;
     case IT_CONTROL:return cursor_saved[slot].pad>=0?cursor_saved[slot].pad:profile_default_pad;
     case IT_CPUPROFILE:return cpu_profile_index(cursor_saved[slot].cpuid);
     }
@@ -2350,7 +2381,12 @@ static int profile_store(int field,int value)
     case IT_DXVK:cursor_saved[slot].dxvk=value;break;
     case IT_SWAPSTICKS:cursor_saved[slot].swapsticks=value;break;
     case IT_SWAPBUTTONS:cursor_saved[slot].swapbuttons=value;break;
-    case IT_MOUSE:cursor_saved[slot].rsmouse=value;break;
+    case IT_MOUSE:
+        {int valid=0;for(int i=0;i<RSMOUSE_CHOICES;i++) if(rsmouse_values[i]==value) valid=1;if(!valid)return 0;}
+        cursor_saved[slot].rsmouse=value;break;
+    case IT_TOUCHPAD:
+        {int valid=0;for(int i=0;i<TOUCHPAD_CHOICES;i++) if(touchpad_values[i]==value) valid=1;if(!valid)return 0;}
+        cursor_saved[slot].touchpad=value;break;
     case IT_CONTROL:cursor_saved[slot].pad=value;break;
     case IT_CPUPROFILE:
         if(value<0 || value>cpu_profile_count) return 0;
@@ -3817,7 +3853,7 @@ static int map_save(void)
     map_load();
     /* issue 278: the overlay's own RIGHT STICK MOUSE for the program, as a tick of that entry (profile_store) */
     if(rsmouse && !strcasecmp(map_program,edit_program)) {
-        const int stored=profile_value(IT_MOUSE) || profile_store(IT_MOUSE,1);
+        const int stored=profile_value(IT_MOUSE) || profile_store(IT_MOUSE,900);
         fprintf(stderr,"PWOVERLAY keymap program=%s right_stick_mouse=on stored=%d\n",map_program,stored);
     }
     if(program_count && !strcasecmp(map_program,cursor_program)) pw_hw_pad_profile_reload(map_key_name);  /* the pad thread applies it at its next read */
@@ -4519,6 +4555,8 @@ static void reset_choices(void)
     cpu_profile_choice=profile_value(IT_CPUPROFILE);
     render_choice=render_saved>=0?render_saved:0;fps_choice=fps_index(profile_value(IT_FPS));
     wine_mode_choice=wine_mode>=0?wine_mode:0;
+    rsmouse_choice=0;for(int i=0;i<RSMOUSE_CHOICES;i++) if(rsmouse_values[i]==profile_value(IT_MOUSE)) rsmouse_choice=i;
+    touchpad_choice=1;for(int i=0;i<TOUCHPAD_CHOICES;i++) if(touchpad_values[i]==profile_value(IT_TOUCHPAD)) touchpad_choice=i;
     steam_tab_refresh();
     steam_mode_choice=steam_tab.app?steam_mode_shown():0;
 }
@@ -4530,6 +4568,8 @@ static int *choice_of(int it,int *count,int *current)
     case IT_FPS: *count=FPS_CHOICES;*current=fps_index(profile_value(IT_FPS));return &fps_choice;
     case IT_RENDER: *count=RENDERS;*current=render_saved;return &render_choice;
     case IT_CONTROL: *count=TYPES;*current=profile_value(IT_CONTROL);return &type_choice;
+    case IT_MOUSE: *count=RSMOUSE_CHOICES;*current=0;for(int i=0;i<RSMOUSE_CHOICES;i++) if(rsmouse_values[i]==profile_value(IT_MOUSE)) *current=i;return &rsmouse_choice;
+    case IT_TOUCHPAD: *count=TOUCHPAD_CHOICES;*current=1;for(int i=0;i<TOUCHPAD_CHOICES;i++) if(touchpad_values[i]==profile_value(IT_TOUCHPAD)) *current=i;return &touchpad_choice;
     case IT_CURSOR: *count=CURSOR_MODES;*current=profile_value(IT_CURSOR);return &cursor_choice;
     case IT_SCALER: *count=SCALERS;*current=profile_value(IT_SCALER);return &scaler_choice;
     case IT_RESOLUTION: *count=RESOLUTIONS;*current=profile_value(IT_RESOLUTION);return &resolution_choice;
@@ -4617,7 +4657,9 @@ static int panel_input(uint32_t pressed,uint32_t nav)
             fprintf(stderr,"PWOVERLAY resolution=%s saved for next start\n",resolution_words[resolution_choice]);
         break;
     case IT_STRETCH: stretch_toggle();break;
-    case IT_SWAPSTICKS: case IT_SWAPBUTTONS: case IT_MOUSE: profile_store(it,!profile_value(it));break;
+    case IT_SWAPSTICKS: case IT_SWAPBUTTONS: profile_store(it,!profile_value(it));break;
+    case IT_MOUSE: profile_store(IT_MOUSE,rsmouse_values[rsmouse_choice]);break;
+    case IT_TOUCHPAD: profile_store(IT_TOUCHPAD,touchpad_values[touchpad_choice]);break;
     case IT_SNAP:  /* #215: the next dialog that opens reads it */
         snap_off=!snap_off;
         if(!write_config(lang)) {snap_off=!snap_off;set_toast(str(S_T_CONFIG_NOT_SAVED));}
@@ -5096,6 +5138,8 @@ static void choice_names(int it,const char **names)
     case IT_FPS: names[0]=str(S_OFF);names[1]=fps_words[1];names[2]=fps_words[2];names[3]=str(S_FPS_AUTO);break;
     case IT_RENDER: for(int r=0;r<RENDERS;r++) names[r]=render_short[r];break;
     case IT_CONTROL: names[0]=type_name(TYPE_GENERIC);names[1]="360";names[2]="ONE";names[3]=type_name(TYPE_DUALSENSE);break;
+    case IT_MOUSE: names[0]=str(S_OFF);for(int m=1;m<RSMOUSE_CHOICES;m++) names[m]=rsmouse_names[m];break;
+    case IT_TOUCHPAD: for(int m=0;m<TOUCHPAD_CHOICES;m++) names[m]=touchpad_names[m];break;
     case IT_CURSOR: for(int m=0;m<CURSOR_MODES;m++) names[m]=str(cursor_names[m]);break;
     case IT_SCALER: for(int m=0;m<SCALERS;m++) names[m]=str(scaler_names[m]);break;
     case IT_RESOLUTION: {  /* 06.42: 960X540, the desktop's size (CURRENT) in the middle, 1920X1080 */
@@ -5264,7 +5308,7 @@ static void draw_panel(const struct surface *s,int alone,int hud)
     {
         int it=section_items[section][in_items && item<count?item:0];
         int wine=it==IT_EXECMODE || it==IT_DLLPRESET;
-        int scoped=wine || it==IT_FPS || it==IT_FRAMEGEN || it==IT_RENDER || it==IT_CPUPROFILE || it==IT_STRETCH || it==IT_SCALER || it==IT_RESOLUTION || it==IT_CONTROL || it==IT_KEYMAP || it==IT_CURSOR || it==IT_SWAPSTICKS || it==IT_SWAPBUTTONS || it==IT_MOUSE;
+        int scoped=wine || it==IT_FPS || it==IT_FRAMEGEN || it==IT_RENDER || it==IT_CPUPROFILE || it==IT_STRETCH || it==IT_SCALER || it==IT_RESOLUTION || it==IT_CONTROL || it==IT_KEYMAP || it==IT_CURSOR || it==IT_SWAPSTICKS || it==IT_SWAPBUTTONS || it==IT_MOUSE || it==IT_TOUCHPAD;
         const char *scope=it==IT_STEAMMODE?str(S_STEAM_SCOPE):it==IT_SNAP?str(S_SCOPE_ALL):it==IT_NEO?str(S_NEO_NEXT):scoped?str(wine || it==IT_RENDER || it==IT_RESOLUTION || !profile_live()?S_PROFILE_NEXT:S_PROFILE_NOW):
             str(it==IT_SHARE?S_SHARE_SCOPE:S_PROFILE_SESSION);  /* SHARE SETTINGS reads the selected profile */
         text(s,x0+16,foot+10,scope,C_EDGE,1);
