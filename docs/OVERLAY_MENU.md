@@ -30,11 +30,11 @@ All GET and SET requests now have a three-second deadline, including a GET no wo
 
 CONTROLS adds two independent toggles, off by default and saved per selected EXE: **SWAP STICKS** (`swapsticks.<exe>=on`) exchanges both axes of the left/right sticks and L3/R3; **SWAP A/B AND X/Y** (`swapbuttons.<exe>=on`) exchanges Cross/Circle and Square/Triangle. Swapping sticks moves an existing left-stick mouse function to the physical right stick and vice versa, without rewriting the key profile.
 
-**RIGHT STICK MOUSE** (05.22) is now a per-EXE speed choice: OFF, 50%, 75%, 100%, 150%, 200%, 300% or 500%. 100% is the existing default rate of 900 pixels per second at full tilt. Old `rstickmouse.<exe>=on` settings remain 100%; new non-default values are stored as the speed in pixels per second. When enabled, the right stick moves the mouse as relative motion, including in game mode, and overrides the game's use of that stick: XInput, DirectInput and the DualSense report see it centred, while R3 stays a button. With SWAP STICKS on, the swap is applied first.
+**RIGHT STICK AS MOUSE** (05.22) stays a per-EXE on/off choice (`rstickmouse.<exe>=on`). When enabled, the right stick moves the mouse as relative motion, including in game mode, and overrides the game's use of that stick: XInput, DirectInput and the DualSense report see it centred, while R3 stays a button. With SWAP STICKS on, the swap is applied first.
 
-**TOUCHPAD SPEED** is a separate per-EXE choice from 25% to 200%. It starts at 50% of the former pointer rate to reduce the trackpad's sensitivity; 100% restores the old rate. A non-default value is saved as `touchpad.<exe>=<percent>`. The touchpad remains available as the mouse regardless of the right-stick setting.
+**MOUSE SPEED** is one global setting for both the touchpad and the right stick when RIGHT STICK AS MOUSE is enabled. It ranges from 25% to 500%; 100% is the previous speed. It is saved as `mouse_speed=<percent>` in `C:\orbis\overlay.ini` and applies immediately, including on the desktop. The touchpad remains available as the mouse regardless of the per-EXE right-stick setting.
 
-Both sensitivity values and the stick swaps use the same live-versus-next-start scope as the other profile settings. Input is remapped once, after the native overlay and Steam menus read the physical pad and before publishing gamepad state or generating mouse/key events. XInput, the HID/DualSense paths and key/mouse profiles therefore share the same logical layout. The overlay's confirmation/back buttons and its navigation remain unchanged; USB keyboard/mouse are unaffected. No polling-time configuration file reads are added. Host tests cover all face/click combinations, axis directions, remap persistence, rollback and inactive-profile isolation; console behavior remains to be tested.
+The per-EXE right-stick toggle and stick swaps use the same live-versus-next-start scope as the other profile settings. MOUSE SPEED is global and takes effect immediately. Input is remapped once, after the native overlay and Steam menus read the physical pad and before publishing gamepad state or generating mouse/key events. XInput, the HID/DualSense paths and key/mouse profiles therefore share the same logical layout. USB keyboard/mouse are unaffected. No polling-time configuration file reads are added. Host tests cover profile-toggle persistence, global speed persistence and rollback; console behavior remains to be tested.
 
 ## Layout
 
@@ -69,8 +69,8 @@ The colours are the Steam client's: page `#1b2838`, band `#171a21`, highlight `#
 | CONTROLS | CONTROLLER: generic, Xbox 360, Xbox One, DualSense | slider | per program, `pad.<exe>=` |
 | | SWAP STICKS | toggle | per program, `swapsticks.<exe>=on` |
 | | SWAP A/B AND X/Y | toggle | per program, `swapbuttons.<exe>=on` |
-| | RIGHT STICK MOUSE (05.22) | OFF, 50%, 75%, 100%, 150%, 200%, 300%, 500% | per program, `rstickmouse.<exe>=` (legacy `on` means 100%) |
-| | TOUCHPAD SPEED | 25%, 50% (default), 75%, 100%, 125%, 150%, 200% | per program, `touchpad.<exe>=` |
+| | RIGHT STICK AS MOUSE (05.22) | toggle | per program, `rstickmouse.<exe>=on` |
+| | MOUSE SPEED | 25%, 50%, 75%, 100% (default), 125%, 150%, 200%, 300%, 500% | global, `mouse_speed=<percent>` |
 | | CURSOR: game, always, hidden | slider | per program, `cursor.<exe>=` |
 | | KEY MAPPING (04.36) | action: a screen of the pad's buttons and their keys | per program, `C:\orbis\padmaps\<exe>.ini` |
 | | KEYBOARD | action: the on-screen keyboard | no |
@@ -305,7 +305,7 @@ CONTROLS → KEY MAPPING gives each button and stick direction a keyboard key or
 - A game's own `<stem>.padmap.ini` is copied to the install's name, except for the first folder an EXE was seen in when `<exe>.ini` exists: that map is its own.
 - The Steam layout files (`C:\orbis\steam-layouts\`) follow the same rule: the install's `.app` and `.vdf`, else the launcher's.
 - Every other program keeps its EXE name.
-- **The overlay's own settings are per install too.** FPS LIMIT, frame generation, cursor, stretch, scaler, CONTROL, the stick and button swaps and RIGHT STICK MOUSE are kept as `<setting>.<exe>@<install>` in `C:\orbis\overlay.ini`. An install without them uses the launcher's (`<setting>.<exe>`). The first one saved for an install copies the launcher's, then changes that one.
+- **The overlay's own settings are per install too.** FPS LIMIT, frame generation, cursor, stretch, scaler, CONTROL, the stick and button swaps and RIGHT STICK AS MOUSE are kept as `<setting>.<exe>@<install>` in `C:\orbis\overlay.ini`. An install without them uses the launcher's (`<setting>.<exe>`). The first one saved for an install copies the launcher's, then changes that one. MOUSE SPEED is global.
 - **What Wine reads by the EXE's name stays the launcher's:** DXVK, RESOLUTION, the CPU profile, the renderer, EXECUTION MODE and DLL OVERRIDES. For an install, these rows edit the launcher's values.
 - EXE PROFILE lists an install as its EXE, with the install on the line below (e.g. `DOSBox.exe`, then `RUNNING  32-bit  Duke Nukem 3D`). The panel shows it the same way.
 

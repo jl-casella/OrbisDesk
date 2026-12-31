@@ -117,23 +117,20 @@ static void tests(void){
  assert(profile_select("left4dead2.exe"));reply_get();fps_choice=2;fps_choose();assert(fps_limit==60);
  profile_store(IT_SWAPSTICKS,1);assert(pw_hw_overlay_input_options()==PW_PAD_SWAP_STICKS);
  fail_rename=1;assert(!profile_store(IT_SWAPSTICKS,0));assert(pw_hw_overlay_input_options()==PW_PAD_SWAP_STICKS);fail_rename=0;
- /* 05.22 / issue 644: right-stick sensitivity and touchpad sensitivity are per EXE and live. Legacy `on` means 100%. */
+ /* 05.22 / issue 644: right-stick mouse enable is per EXE; mouse speed is global for both stick and touchpad. */
  assert(!profile_value(IT_MOUSE));
  assert(section_count(SEC_CONTROLS)==8);
- {int n,current,*pending=choice_of(IT_MOUSE,&n,&current);assert(n==RSMOUSE_CHOICES && current==0 && pending==&rsmouse_choice);
-  pending=choice_of(IT_TOUCHPAD,&n,&current);assert(n==TOUCHPAD_CHOICES && current==1 && pending==&touchpad_choice);}
- assert(profile_store(IT_MOUSE,1350));assert(pw_hw_overlay_input_options()==(PW_PAD_SWAP_STICKS|PW_PAD_RSTICK_MOUSE));
- assert(pw_hw_overlay_rstick_speed()==1350);
- assert(profile_store(IT_TOUCHPAD,75));assert(pw_hw_overlay_touchpad_sensitivity()==75);
- expect_file(CONFIG_FILE,"rstickmouse.left4dead2.exe=1350");expect_file(CONFIG_FILE,"touchpad.left4dead2.exe=75");
- assert(profile_store(IT_MOUSE,900));
- expect_file(CONFIG_FILE,"rstickmouse.left4dead2.exe=on");
- fail_rename=1;assert(!profile_store(IT_MOUSE,0));assert(pw_hw_overlay_input_options()&PW_PAD_RSTICK_MOUSE);assert(pw_hw_overlay_rstick_speed()==900);fail_rename=0;
+ {int n,current,*pending=choice_of(IT_MOUSE_SPEED,&n,&current);assert(n==MOUSE_SPEED_CHOICES && mouse_speed_values[current]==100 && pending==&mouse_speed_choice);}
+ assert(profile_store(IT_MOUSE,1));assert(pw_hw_overlay_input_options()==(PW_PAD_SWAP_STICKS|PW_PAD_RSTICK_MOUSE));
+ assert(pw_hw_overlay_mouse_speed()==100);
+ assert(mouse_speed_store(150));assert(pw_hw_overlay_mouse_speed()==150);
+ expect_file(CONFIG_FILE,"rstickmouse.left4dead2.exe=on");expect_file(CONFIG_FILE,"mouse_speed=150");
+ fail_rename=1;assert(!mouse_speed_store(200));assert(pw_hw_overlay_mouse_speed()==150);fail_rename=0;
  {int n=cursor_saved_count;memset(cursor_saved,0,sizeof(cursor_saved));cursor_saved_count=0;read_config();
-  int s=cursor_slot("left4dead2.exe",0);assert(cursor_saved_count==n && s>=0 && cursor_saved[s].rsmouse==900 && cursor_saved[s].touchpad==75 && cursor_saved[s].swapsticks);}
+  int s=cursor_slot("left4dead2.exe",0);assert(cursor_saved_count==n && s>=0 && cursor_saved[s].rsmouse && mouse_speed==150 && cursor_saved[s].swapsticks);}
  assert(cursor_slot("hl2.exe",0)>=0 && !cursor_saved[cursor_slot("hl2.exe",0)].rsmouse);
  assert(profile_store(IT_MOUSE,0));assert(pw_hw_overlay_input_options()==PW_PAD_SWAP_STICKS);
- assert(pw_hw_overlay_rstick_speed()==0);
+ assert(pw_hw_overlay_mouse_speed()==150);
  fail_rename=1;fps_choice=0;fps_choose();assert(fps_limit==60);fail_rename=0;
  /* Header/list navigation and internal filtering; list order remains fixed on guest exit. */
  cursor_slot("wfm.exe",1);cursor_slot("explorer.exe",1);focus=FOCUS_ITEMS;section=SEC_PERF;item=0;

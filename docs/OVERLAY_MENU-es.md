@@ -30,11 +30,11 @@ Todos los pedidos GET y SET tienen ahora un límite de tres segundos, incluso un
 
 CONTROLES suma dos interruptores independientes, apagados por defecto y guardados para el EXE elegido: **INTERCAMBIAR STICKS** (`swapsticks.<exe>=on`) intercambia los dos ejes de los sticks izquierdo/derecho y L3/R3; **INVERTIR A/B Y X/Y** (`swapbuttons.<exe>=on`) intercambia Cruz/Círculo y Cuadrado/Triángulo. Intercambiar sticks pasa una función de mouse del stick izquierdo al stick físico derecho y viceversa, sin reescribir el perfil de teclas.
 
-**MOUSE STICK DERECHO** (05.22) ahora permite elegir una velocidad por EXE: NO, 50%, 75%, 100%, 150%, 200%, 300% o 500%. El 100% conserva la velocidad actual de 900 píxeles por segundo con inclinación máxima. Los valores antiguos `rstickmouse.<exe>=on` siguen significando 100%; los nuevos valores distintos del predeterminado se guardan como velocidad en píxeles por segundo. Encendido, el stick derecho mueve el mouse con movimiento relativo, también en modo juego, y el juego deja de leer ese stick: XInput, DirectInput y el reporte DualSense lo ven centrado, y R3 sigue siendo un botón. Con INTERCAMBIAR STICKS, primero se aplica el intercambio.
+**STICK DERECHO COMO MOUSE** (05.22) sigue siendo una opción de encendido/apagado por EXE (`rstickmouse.<exe>=on`). Al activarla, el stick derecho mueve el mouse con movimiento relativo, también en modo juego, y el juego deja de leer ese stick: XInput, DirectInput y el reporte DualSense lo ven centrado, y R3 sigue siendo un botón. Con INTERCAMBIAR STICKS, primero se aplica el intercambio.
 
-**VELOCIDAD TOUCHPAD** tiene una elección por EXE independiente: 25% a 200%. Empieza en 50% de la velocidad anterior para reducir la sensibilidad del trackpad; 100% restaura la velocidad anterior. El valor distinto de 50% se guarda como `touchpad.<exe>=<porcentaje>`. El touchpad sigue moviendo el mouse sin importar el ajuste del stick derecho.
+**VELOCIDAD DEL MOUSE** es un ajuste global para el touchpad y para el stick derecho cuando está activado como mouse. Va del 25% al 500%; 100% conserva la velocidad anterior. Se guarda como `mouse_speed=<porcentaje>` en `C:\orbis\overlay.ini` y se aplica al instante, también en el escritorio. El touchpad sigue moviendo el mouse independientemente del ajuste por EXE del stick derecho.
 
-Ambos valores de sensibilidad y los intercambios de sticks usan el mismo alcance inmediato/al próximo inicio que los demás ajustes del perfil. La entrada se transforma una sola vez, después de que el overlay y los menús nativos de Steam lean el mando físico y antes de publicar el estado del control o generar eventos de mouse/teclas. Así XInput, las rutas HID/DualSense y los perfiles de teclas/mouse comparten la misma disposición lógica. Los botones de confirmar/volver y la navegación del overlay no cambian; el teclado/mouse USB tampoco. No se agregan lecturas de configuración durante el sondeo de entrada. Las pruebas de host cubren las combinaciones de botones/clics, direcciones de ejes, persistencia, reversión ante fallos y aislamiento de perfiles inactivos; falta probar el comportamiento en consola.
+El interruptor por EXE del stick derecho y los intercambios de sticks usan el mismo alcance inmediato/al próximo inicio que los demás ajustes del perfil. VELOCIDAD DEL MOUSE es global y se aplica al instante. La entrada se transforma una sola vez, después de que el overlay y los menús nativos de Steam lean el mando físico y antes de publicar el estado del control o generar eventos de mouse/teclas. Así XInput, las rutas HID/DualSense y los perfiles de teclas/mouse comparten la misma disposición lógica. El teclado/mouse USB tampoco cambia. No se agregan lecturas de configuración durante el sondeo de entrada. Las pruebas de host cubren la persistencia del interruptor por perfil, la persistencia de la velocidad global y su reversión ante fallos; falta probar el comportamiento en consola.
 
 ## Disposición
 
@@ -69,8 +69,8 @@ Los colores son los del cliente de Steam: página `#1b2838`, franja `#171a21`, r
 | CONTROLES | CONTROL: genérico, Xbox 360, Xbox One, DualSense | deslizador | por programa, `pad.<exe>=` |
 | | INTERCAMBIAR STICKS | interruptor | por programa, `swapsticks.<exe>=on` |
 | | INVERTIR A/B Y X/Y | interruptor | por programa, `swapbuttons.<exe>=on` |
-| | MOUSE STICK DERECHO (05.22) | NO, 50%, 75%, 100%, 150%, 200%, 300%, 500% | por programa, `rstickmouse.<exe>=` (el `on` anterior equivale a 100%) |
-| | VELOCIDAD TOUCHPAD | 25%, 50% (predeterminado), 75%, 100%, 125%, 150%, 200% | por programa, `touchpad.<exe>=` |
+| | STICK DERECHO COMO MOUSE (05.22) | interruptor | por programa, `rstickmouse.<exe>=on` |
+| | VELOCIDAD DEL MOUSE | 25%, 50%, 75%, 100% (predeterminado), 125%, 150%, 200%, 300%, 500% | global, `mouse_speed=<porcentaje>` |
 | | CURSOR: juego, siempre, oculto | deslizador | por programa, `cursor.<exe>=` |
 | | MAPEO DE TECLAS (04.36) | acción: una pantalla con los botones del mando y sus teclas | por programa, `C:\orbis\padmaps\<exe>.ini` |
 | | TECLADO | acción: el teclado en pantalla | no |
@@ -314,7 +314,7 @@ CONTROLES → MAPEO DE TECLAS le da a cada botón y dirección de stick una tecl
 - El `<stem>.padmap.ini` propio de un juego se copia con el nombre de la instalación, salvo para la primera carpeta en la que se vio un EXE cuando existe `<exe>.ini`: ese mapa es el suyo.
 - Los archivos de diseños de Steam (`C:\orbis\steam-layouts\`) siguen la misma regla: el `.app` y el `.vdf` de la instalación, o si no los del lanzador.
 - Cualquier otro programa conserva el nombre de su EXE.
-- **Los ajustes propios de la superposición también son por instalación.** LÍMITE DE FPS, la generación de fotogramas, el cursor, el estirado, el escalado, CONTROL, los intercambios de sticks y botones y RIGHT STICK MOUSE se guardan como `<ajuste>.<exe>@<instalación>` en `C:\orbis\overlay.ini`. Una instalación sin ellos usa los del lanzador (`<ajuste>.<exe>`). El primero que se guarda para una instalación copia los del lanzador y luego cambia ese.
+- **Los ajustes propios de la superposición también son por instalación.** LÍMITE DE FPS, la generación de fotogramas, el cursor, el estirado, el escalado, CONTROL, los intercambios de sticks y botones y STICK DERECHO COMO MOUSE se guardan como `<ajuste>.<exe>@<instalación>` en `C:\orbis\overlay.ini`. Una instalación sin ellos usa los del lanzador (`<ajuste>.<exe>`). El primero que se guarda para una instalación copia los del lanzador y luego cambia ese. VELOCIDAD DEL MOUSE es global.
 - **Lo que Wine lee por el nombre del EXE sigue siendo del lanzador:** DXVK, RESOLUCIÓN, el perfil de CPU, el renderizador, EXECUTION MODE y DLL OVERRIDES. Para una instalación, esas filas editan los valores del lanzador.
 - EXE PROFILE muestra una instalación como su EXE, con la instalación en la línea de abajo (p. ej. `DOSBox.exe` y luego `EN EJECUCIÓN  32-bit  Duke Nukem 3D`). El panel la muestra igual.
 

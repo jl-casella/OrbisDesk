@@ -911,8 +911,8 @@ static int poll_controller(unsigned reads,uint32_t *previous,int *moved)
     if(data.touch.fingers>0) {
         int finger=data.touch.touch[0].finger,tx=data.touch.touch[0].x,ty=data.touch.touch[0].y;
         if(touching && finger==last_finger && !mouse_off) {
-            extern int pw_hw_overlay_touchpad_sensitivity(void);
-            double sensitivity=pw_hw_overlay_touchpad_sensitivity()/100.0;
+            extern int pw_hw_overlay_mouse_speed(void);
+            double sensitivity=pw_hw_overlay_mouse_speed()/100.0;
             if(move_by((tx-last_tx)*0.75*sensitivity,(ty-last_ty)*0.75*sensitivity)) *moved=1;
         }
         touching=1;last_finger=finger;last_tx=tx;last_ty=ty;
@@ -934,9 +934,8 @@ static int poll_controller(unsigned reads,uint32_t *previous,int *moved)
      * turns its camera with the mouse): relative motion, quadratic past the dead zone up to rstick_speed pixels
      * a second at full tilt; an enabled overlay profile can choose another rate. The overlay remap controls this path. */
     if(rs_mouse && !mouse_off) {
-        extern int pw_hw_overlay_rstick_speed(void);
-        int overlay_speed=pw_hw_overlay_rstick_speed();
-        int speed=overlay_speed>0?overlay_speed:rstick_speed;
+        extern int pw_hw_overlay_mouse_speed(void);
+        int speed=rstick_speed*pw_hw_overlay_mouse_speed()/100;
         int axes[2]={(int)data.rightStick.x-128,ry};
         double *carry[2]={&rstick_fx,&rstick_fy},range=128.0-rstick_deadzone;
         int delta[2];
