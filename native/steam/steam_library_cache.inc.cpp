@@ -3,7 +3,8 @@
 // background (2026-11-25). Included by steam_client.cpp and by tests/steam_library_cache_host.cpp.
 //
 // The file (0600, written to a temporary name and renamed) holds what the load got from Steam:
-// the owned count, the licenses and each owned or family-shared app's PICS buffer. The library is rebuilt from them
+// the owned count, the licenses and the PICS buffer of each owned or family-shared app and of each game or demo only
+// the licenses hold (issue 653). The library is rebuilt from them
 // exactly as from a network load. It belongs to one account: a key derived from the SteamID
 // (not the SteamID itself) is checked before it is used, and signing out deletes it.
 //
@@ -14,14 +15,16 @@ struct LibraryCache {
   std::size_t owned = 0;
   std::vector<std::uint32_t> apps;                 // the owned Steam apps, in GetOwnedGames' order
   std::vector<std::uint32_t> family_apps;           // entitled family games, in Steam's family response
-  std::map<std::uint32_t, std::string> buffers;    // app -> PICS VDF text (absent: Steam gave none)
+  std::map<std::uint32_t, std::string> buffers;    // app -> PICS VDF text (absent: Steam gave none); the ones in
+                                                   // neither list are the licensed-only games and demos
   playden::steam::AcquisitionResult licenses;
 };
 
 namespace library_cache {
 
 constexpr char kMagicV1[8] = {'O', 'D', 'S', 'T', 'L', 'C', '1', '\n'};
-constexpr char kMagic[8] = {'O', 'D', 'S', 'T', 'L', 'C', '2', '\n'};
+constexpr char kMagicV2[8] = {'O', 'D', 'S', 'T', 'L', 'C', '2', '\n'};  // no licensed-only apps
+constexpr char kMagic[8] = {'O', 'D', 'S', 'T', 'L', 'C', '3', '\n'};
 constexpr std::uint32_t kMaxCount = 1u << 20;      // apps, licenses entries
 constexpr std::uint32_t kMaxBuffer = 16u << 20;    // one app's PICS text
 
@@ -128,6 +131,18 @@ std::string EncodeLibraryCache(const LibraryCache& cache, std::uint64_t steam_id
   }
   PutU32(&out, static_cast<std::uint32_t>(cache.family_apps.size()));
   for (const auto app : cache.family_apps) PutU32(&out, app);
+  // v3: the licensed-only apps' buffers, apart from the lists above: they are not owned apps, and the library
+  // checks their type again when it is rebuilt
+  std::vector<std::uint32_t> licensed;
+  for (const auto& entry : cache.buffers)
+    if (!std::binary_search(cached_apps.begin(), cached_apps.end(), entry.first)) licensed.push_back(entry.first);
+  PutU32(&out, static_cast<std::uint32_t>(licensed.size()));
+  for (const auto app : licensed) {
+    const auto& buffer = cache.buffers.at(app);
+    PutU32(&out, app);
+    PutU32(&out, static_cast<std::uint32_t>(buffer.size()));
+    out += buffer;
+  }
   return out;
 }
 
@@ -135,10 +150,12 @@ std::string EncodeLibraryCache(const LibraryCache& cache, std::uint64_t steam_id
 // another format, cut short).
 std::optional<LibraryCache> DecodeLibraryCache(const std::string& data, std::uint64_t steam_id) {
   using namespace library_cache;
-  const bool v2 = data.size() >= sizeof(kMagic) && data.compare(0, sizeof(kMagic), kMagic, sizeof(kMagic)) == 0;
+  const bool v3 = data.size() >= sizeof(kMagic) && data.compare(0, sizeof(kMagic), kMagic, sizeof(kMagic)) == 0;
+  const bool v2 = data.size() >= sizeof(kMagicV2) &&
+                  data.compare(0, sizeof(kMagicV2), kMagicV2, sizeof(kMagicV2)) == 0;
   const bool v1 = data.size() >= sizeof(kMagicV1) &&
                   data.compare(0, sizeof(kMagicV1), kMagicV1, sizeof(kMagicV1)) == 0;
-  if (steam_id == 0 || (!v1 && !v2))
+  if (steam_id == 0 || (!v1 && !v2 && !v3))
     return std::nullopt;
   Reader r{data, sizeof(kMagic)};
   std::uint64_t key = 0, owned = 0;
@@ -163,7 +180,7 @@ std::optional<LibraryCache> DecodeLibraryCache(const std::string& data, std::uin
     if (size) cache.buffers.emplace(app, data.substr(r.at, size));
     r.at += size;
   }
-  if (v2) {
+  if (v2 || v3) {
     if (!r.Count(&n)) return std::nullopt;
     for (std::uint32_t i = 0; i < n; ++i) {
       std::uint32_t app = 0;
@@ -176,6 +193,15 @@ std::optional<LibraryCache> DecodeLibraryCache(const std::string& data, std::uin
     cache.apps.clear();
     for (const auto app : all_apps)
       if (!std::binary_search(cache.family_apps.begin(), cache.family_apps.end(), app)) cache.apps.push_back(app);
+  }
+  if (v3) {
+    if (!r.Count(&n)) return std::nullopt;
+    for (std::uint32_t i = 0; i < n; ++i) {
+      std::uint32_t app = 0, size = 0;
+      if (!r.U32(&app) || !r.U32(&size) || size > kMaxBuffer || data.size() - r.at < size) return std::nullopt;
+      cache.buffers.emplace(app, data.substr(r.at, size));
+      r.at += size;
+    }
   }
   if (r.at != data.size()) return std::nullopt;
   l.error = playden::steam::CmError::kNone;

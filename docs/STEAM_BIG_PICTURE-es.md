@@ -124,7 +124,7 @@ La elección se escribe en `.orbisdesk-launch-exe.txt` en la carpeta del juego, 
 ### Juegos conocidos
 
 Algunos juegos necesitan un valor por defecto que sus datos de Steam no dicen. `native/steam/steam_known_games.h` guarda
-tres listas cortas, por AppID de Steam, cada entrada con la corrida en la consola que mostró que hace falta. Una elección
+cinco listas cortas, por AppID de Steam, cada entrada con la corrida en la consola que mostró que hace falta. Una elección
 del usuario siempre les gana.
 
 - **Modo de arranque.** El modo recomendado del juego y con el que arranca mientras nadie eligió uno con Triángulo, sea
@@ -140,12 +140,40 @@ del usuario siempre les gana.
   escribe el propio launcher del juego; un juego arrancado sin su launcher escribe sus propios valores por defecto
   (Skyrim SE: 1920x1080, en ventana, 06.10). Un archivo que ya está nunca se cambia. Registro:
   `PWSTEAM known_settings app=… base=… preset=… written=…`.
+- **Argumentos.** Se agregan a la entrada de arranque de Steam cuando nadie eligió un ejecutable con EXECUTABLE (cuyos
+  propios argumentos reemplazan a los de Steam), y solo cuando la entrada no los tiene ya.
+- **Archivos junto al EXE** (#630). `<nombre>.overlay.ini`, los ajustes de la superposición para el programa (`stretch=on`:
+  las líneas de `overlay.ini` sin el nombre del programa), y `<nombre>.padmap.ini`, su mapa de teclas del mando. Los escribe
+  una instalación nueva, y también cada Jugar desde Big Picture o en Online, cuando no están. El arranque del programa los
+  toma solo mientras no tiene ajustes o mapa propios, así que los del usuario siempre quedan
+  ([menú de la superposición](OVERLAY_MENU-es.md)). Un juego ya instalado los recibe en su próximo Jugar. Registro:
+  `PWSTEAM known_files app=… overlay=… padmap=…` (-1 ninguno en la lista, 0 falló, 1 escrito, 2 ya estaba).
+- **Primero el launcher.** Jugar inicia el launcher del juego hasta que escribió el archivo de configuración con un
+  dispositivo gráfico válido, y después escribe el juego como el ejecutable elegido. Si ese archivo falta o nombra el
+  dispositivo sin 3D de Wine, el launcher corre de nuevo. Si se eligió otro programa, una carpeta u opciones de
+  lanzamiento, la elección queda. Un juego de Steam, Fallout: New Vegas (22380), que además usa Online; el Fallout 3 de
+  GOG está en [STEAM_GOG](STEAM_GOG-es.md). Registro: `PWSTEAM launcher_first app=… prefs=…`.
 
-Hoy las listas tienen un juego, The Elder Scrolls V: Skyrim Special Edition (489830): Online (el steamclient de
-ColdClient no puede darle al juego el ticket firmado de Valve, salida 51), `SkyrimSE.exe` (la entrada de Steam,
-`SkyrimSELauncher.exe`, no tiene relocaciones y reinicia el título solo, llevándose el host del cliente de Online), y
-`Skyrim/SkyrimPrefs.ini` con `Low.ini` a 1280x720, pantalla completa sin bordes, como
-`My Games/Skyrim Special Edition/SkyrimPrefs.ini`.
+Los juegos de las listas hoy:
+
+- The Elder Scrolls V: Skyrim Special Edition (489830): Online (el steamclient de ColdClient no puede darle al juego el
+  ticket firmado de Valve, salida 51), `SkyrimSE.exe` (la entrada de Steam, `SkyrimSELauncher.exe`, no tiene
+  relocaciones y reinicia el título solo, llevándose el host del cliente de Online), y `Skyrim/SkyrimPrefs.ini` con
+  `Low.ini` a 1280x720, pantalla completa sin bordes, como `My Games/Skyrim Special Edition/SkyrimPrefs.ini`.
+- Black Mesa (362890): `-oldgameui`, el menú propio de Source (su menú Qt necesita una textura compartida que DXVK no
+  puede crear acá).
+- Half-Life 2: Deathmatch (320): Online (lista servidores) y `hl2mp_win64.exe` (desde la actualización 2024 de Source,
+  el `hl2mp.exe` de Steam es un stub de 32 bits que arranca el juego de 64 bits, y un invitado de 32 bits no puede).
+- Warhammer 40,000: Gladius - Relics of War (489630): Online (con el emulador: salida 53) y
+  `Binaries/Windows-x86_64/Gladius.exe` arrancado en la carpeta propia del juego (`folder=.`; el `Launcher.exe` .NET de
+  32 bits de Steam no puede arrancar el juego de 64 bits: "Invalid target location"). Una entrada de ejecutable puede
+  nombrar así una carpeta de trabajo.
+- Dreamfall: The Longest Journey (6300): Online (sin el cliente de Valve: "Unable to load Steam.dll").
+- The Longest Journey (6310): Online (`game.exe` tiene el DRM de Steam: si no, "Failed to find Steam") y el ESTIRADO de
+  la superposición.
+- The Talos Principle (257510): `+gfx_strAPI Direct3D11` (su renderer Vulkan por defecto se cae en RADV).
+- Un mapa de teclas del mando: FTL (212680), Nodebuster (3107330), Your Only Move Is HUSTLE (2212330), Lethal Company
+  (1966720), Hardspace: Shipbreaker (1161580), Buckshot Roulette (2835570), Half-Life 2: Deathmatch y Dreamfall.
 
 Una instalación nueva también lee los archivos del propio juego para hacer lo que Steam hace al instalar:
 
@@ -178,7 +206,7 @@ La portada de biblioteca de Steam de cada juego se descarga una vez del CDN de S
 
 ## Caché de la biblioteca
 
-Cargar la biblioteca le pide a Steam tres cosas seguidas (los juegos de la cuenta, sus licencias y la información de cada juego), y eso tarda segundos en cada inicio. Desde el 2026-11-25 la última carga completa se guarda en `/data/orbisdesk/steam/library-cache.bin` (0600, escrita en un archivo temporal y renombrada): la cantidad de juegos, las licencias y la información de cada juego tal como la mandó Steam. En el siguiente inicio con la misma cuenta, el cliente arma la biblioteca con ese archivo al instante, la muestra y la vuelve a pedir a Steam en un hilo de fondo. Una recarga completa reemplaza la lista entre pantallas (aparece un juego comprado desde entonces y se descarga su portada); una incompleta (error de red, un paso fallido) deja la lista en caché. Instalar y Verify esperan antes a la recarga, así planifican con las licencias actuales de la cuenta y nunca comparten el cliente CM con ella.
+Cargar la biblioteca le pide a Steam tres cosas seguidas (los juegos de la cuenta, sus licencias y la información de cada juego), y eso tarda segundos en cada inicio. Desde el 2026-11-25 la última carga completa se guarda en `/data/orbisdesk/steam/library-cache.bin` (0600, escrita en un archivo temporal y renombrada): la cantidad de juegos, las licencias y la información, tal como la mandó Steam, de cada juego propio o familiar y de los juegos gratis nunca jugados y demos que solo están en las licencias (issue 653). En el siguiente inicio con la misma cuenta, el cliente arma la biblioteca con ese archivo al instante, la muestra y la vuelve a pedir a Steam en un hilo de fondo. Una recarga completa reemplaza la lista entre pantallas (aparece un juego comprado desde entonces y se descarga su portada); una incompleta (error de red, un paso fallido) deja la lista en caché. Instalar y Verify esperan antes a la recarga, así planifican con las licencias actuales de la cuenta y nunca comparten el cliente CM con ella.
 
 - El archivo guarda una clave derivada del SteamID, no el SteamID, y no se usa el de otra cuenta. Cerrar sesión, o iniciar sin sesión guardada (nunca iniciada, revocada), lo borra; así los juegos de una cuenta que cerró sesión nunca aparecen en el siguiente inicio.
 - Salir del cliente o reiniciar al escritorio o a Big Picture cancela la recarga y espera a su hilo antes de que se vayan la sesión y la biblioteca, así el hilo nunca sobrevive a lo que usa.

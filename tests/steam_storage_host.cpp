@@ -2,7 +2,10 @@
 // Exercise the production storage, install-record and shortcut implementations.
 #include "steam_storage.h"
 #include "steam_shortcut.h"
+#include "steam_known_games.h"
 #include <cassert>
+#include <cstdarg>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -50,6 +53,8 @@ static MoveResult move(const std::string& source,GameStorage target,std::atomic<
   pthread_attr_destroy(&attr);assert(!pthread_join(thread,nullptr));if(work.error)std::rethrow_exception(work.error);return work.result;
 }
 static void pass(const char* name){++cases;std::cout<<"PASS "<<name<<std::endl;}
+static std::vector<std::string> g_notes;
+static void keep_note(const char* fmt,...){char line[512];va_list ap;va_start(ap,fmt);vsnprintf(line,sizeof line,fmt,ap);va_end(ap);g_notes.push_back(line);}
 int main(int argc,char**argv){
   assert(argc==2);home=argv[1];
   setup();auto src=fixture();auto target=volume(2);std::atomic<bool> cancel{false};MoveProgress p;
@@ -160,6 +165,44 @@ int main(int argc,char**argv){
     pass("depotfromapp engine depots adopted with their language, low violence and unlisted left out");
   }
   {
+    // a game's folder that is already gone counts as removed; one with files in folders goes whole
+    const auto root=home+"/uninstall-gone";
+    const auto gone=RemoveGameFolder(root,keep_note,nullptr);assert(gone.ok&&!gone.failures&&!gone.first_errno);
+    fs::create_directories(root+"/bin/sub");std::ofstream(root+"/bin/sub/a.dll")<<"x";std::ofstream(root+"/game.exe")<<"x";
+    const auto removed=RemoveGameFolder(root,keep_note,nullptr);
+    assert(removed.ok&&removed.files==2&&removed.folders==2&&!fs::exists(root));
+    pass("uninstall: a folder that is already gone counts as removed");
+  }
+  {
+    // Dreamfall Chapters' shape (#626): Windows 32/64-bit content depots, Mac/Linux ones, a DLC depot without an OS.
+    // The family license's package lists only the DLC depot: the game's own Windows depots are tried anyway (the
+    // depot key request decides), and a license list that covers them keeps its own choice without the fallback.
+    using playden::steam::AppInfo;using playden::steam::DepotInfo;using playden::steam::AppLaunch;
+    auto depot=[](std::uint32_t id,const char* os,const char* arch,std::optional<std::uint32_t> dlc){
+      DepotInfo d;d.id=id;d.os_list=os;d.os_arch=arch;d.dlc_app_id=dlc;d.manifest_gid=id*10ull;d.size=1000;return d;};
+    AppInfo app;app.app_id=237850;app.name="Dreamfall Chapters";app.install_dir="Dreamfall Chapters";
+    app.depots={depot(237851,"windows","32",std::nullopt),depot(237852,"macos","64",std::nullopt),
+                depot(237854,"windows","64",std::nullopt),depot(320530,"","",320530)};
+    app.dlc_app_ids={320530};
+    AppLaunch launch;launch.id="0";launch.executable="Dreamfall Chapters.exe";launch.os_list="windows";launch.type="default";
+    app.launches={launch};
+    playden::steam::AcquisitionResult licenses;licenses.error=playden::steam::CmError::kNone;
+    licenses.owned_apps={237850,320530};licenses.owned_depots={320530};
+    auto& notes=g_notes;notes.clear();
+    const NoteFn keep=keep_note;
+    InstallPlan plan;
+    assert(PlanInstall(app,{},licenses,"english",keep,&plan));
+    bool fallback=false,has64=false;
+    for(auto& n:notes)if(n.find("licence_fallback app=237850 depots=237851,237854")!=std::string::npos)fallback=true;
+    for(auto& d:plan.depots)if(d.id==237854)has64=true;
+    assert(fallback&&has64&&plan.failure.empty());
+    // the license list covers the Windows depots: no fallback
+    notes.clear();licenses.owned_depots={237851,237854,320530};InstallPlan covered;
+    assert(PlanInstall(app,{},licenses,"english",keep,&covered));
+    for(auto& n:notes)assert(n.find("licence_fallback")==std::string::npos);
+    pass("family license without the game's Windows depots: they are tried, the key request decides (#626)");
+  }
+  {
     // a SteamStub game: its shortcut is the launcher's (steam-open.exe --play <app>) with the game's icon, an
     // uninstall knows it as this game's, and a same-named link of another game's --play stays
     setup();auto root=fixture(71);InstalledRecord r;assert(ReadInstallRecord(root,&r));
@@ -174,7 +217,37 @@ int main(int argc,char**argv){
     auto removed=RemoveGameShortcuts(71,"Stub Game");assert(removed.desktop=="removed"&&removed.start=="removed");
     put(desktop,ShortcutBytes(kLauncherImage,"Stub Game",LauncherArguments(72),kLauncherFolder));
     removed=RemoveGameShortcuts(71,"Stub Game");assert(removed.desktop=="not_ours"&&fs::exists(desktop));
-    pass("SteamStub game shortcut through the launcher, removed as its own");
+    // a move to another drive (previous_root) rewrites this game's own link only: --play 71 is not --play 719
+    const auto before=StorageGameRoot(volume(2),71);
+    const auto theirs=ShortcutBytes(kLauncherImage,"Stub Game",LauncherArguments(719),kLauncherFolder);
+    put(desktop,theirs);WriteGameShortcuts(71,"Stub Game",result,root,r.language,before);assert(get(desktop)==theirs);
+    put(desktop,ShortcutBytes(kLauncherImage,"Stub Game",LauncherArguments(71),kLauncherFolder));
+    assert(!WriteGameShortcuts(71,"Stub Game",result,root,r.language,before).desktop.empty()&&get(desktop)==bytes);
+    pass("SteamStub game shortcut through the launcher, moved and removed as its own");
+  }
+  {
+    // an Epic or GOG game's shortcuts (steam-open.exe --store <app>): removed as its own whatever its icon path's
+    // length. A 51-character icon path's count reads as "3" after the arguments, which once made Tyrian 2000's
+    // "not_ours". Another game's --store, longer or shorter, stays.
+    setup();
+    const std::string icon51="Z:\\orbisdesk\\gog-games\\1207658901\\DOSBOX\\DOSBox.exe";
+    assert(icon51.size()==51);
+    auto s=WriteStoreShortcuts(762064078,"Tyrian 2000","GOG",icon51);
+    assert(s.prefix&&!s.desktop.empty()&&!s.start.empty());
+    auto removed=RemoveStoreShortcuts(762064078,"Tyrian 2000","GOG");
+    assert(removed.desktop=="removed"&&removed.start=="removed");
+    const auto desktop=home+"/wine-prefix/drive_c/users/orbis/Desktop/Store Game.lnk";
+    put(desktop,ShortcutBytes(kLauncherImage,"Store Game",StoreArguments(123),kLauncherFolder,icon51));
+    assert(RemoveStoreShortcuts(12,"Store Game","GOG").desktop=="not_ours"&&fs::exists(desktop));
+    put(desktop,ShortcutBytes(kLauncherImage,"Store Game",StoreArguments(12),kLauncherFolder,icon51));
+    assert(RemoveStoreShortcuts(123,"Store Game","GOG").desktop=="not_ours"&&fs::exists(desktop));
+    assert(RemoveStoreShortcuts(12,"Store Game","GOG").desktop=="removed"&&!fs::exists(desktop));
+    // the same for a Steam game's launcher link: --play 7 is not --play 71
+    const auto play=home+"/wine-prefix/drive_c/users/orbis/Desktop/Play Game.lnk";
+    put(play,ShortcutBytes(kLauncherImage,"Play Game",LauncherArguments(71),kLauncherFolder));
+    assert(RemoveGameShortcuts(7,"Play Game").desktop=="not_ours"&&fs::exists(play));
+    assert(RemoveGameShortcuts(71,"Play Game").desktop=="removed");
+    pass("store shortcuts removed as their own whatever the icon path; another game's --store or --play stays");
   }
   {
     // a game without SteamStub whose launch mode is ColdClient: the launcher's shortcut too; back to Direct, the exe's
@@ -252,6 +325,27 @@ int main(int argc,char**argv){
     pass("known arguments: added to Steam's entry once, not to a chosen executable or an unlisted game");
   }
   {
+    // the 04.79 library test's games (steam_known_games.h): a two-word argument is added and found as one
+    setup();auto root=fixture(257510);InstalledRecord r;assert(ReadInstallRecord(root,&r));
+    auto entry=ChooseLaunchEntry(r.launches,r.checks,root,r.language);
+    assert(entry.ok&&entry.arguments=="-test 42 +gfx_strAPI Direct3D11");
+    auto has=r.launches;has.at(0).arguments="+gfx_strAPI Direct3D11";
+    entry=ChooseLaunchEntry(has,r.checks,root,r.language);
+    assert(entry.ok&&entry.arguments=="+gfx_strAPI Direct3D11");
+    assert(std::string(KnownLaunchModeName(320))=="online"&&std::string(KnownLaunchModeName(6300))=="online"&&
+           std::string(KnownLaunchModeName(6310))=="online"&&!KnownLaunchModeName(257510));
+    assert(std::string(KnownExecutableProgram(320))=="hl2mp_win64.exe"&&!KnownExecutableProgram(6310));
+    assert(!KnownExecutableFor(320)->folder);  // the program's own folder
+    const KnownExecutable* gladius=KnownExecutableFor(489630);  // a program in a subfolder, started in the game's
+    assert(gladius&&std::string(gladius->folder)=="."&&std::string(KnownLaunchModeName(489630))=="online");
+    LaunchOverride known;known.set=true;known.program=gladius->program;known.folder=gladius->folder;
+    assert(WriteLaunchOverride(root,known));
+    const LaunchOverride back=ReadLaunchOverride(root);
+    assert(back.set&&back.program=="Binaries/Windows-x86_64/Gladius.exe"&&back.folder==".");
+    assert(WriteLaunchOverride(root,LaunchOverride{}));
+    pass("known games: Talos's renderer argument, HL2DM's and Gladius's executables, Online for five games");
+  }
+  {
     // installscript.vdf's Registry as a seed: Skyrim SE's own script (HKLM to the 32-bit view, %INSTALLDIR%)
     const std::string skyrim=
       "\"InstallScript\"\n{\n\t\"Registry\"\n\t{\n\t\t\"HKEY_LOCAL_MACHINE\\\\SOFTWARE\\\\Bethesda Softworks\\\\Skyrim Special Edition\\\\\"\n"
@@ -296,6 +390,59 @@ int main(int argc,char**argv){
     fs::remove(target);fs::remove(root+"/LOW.INI");assert(!WriteKnownSettings(root,489830,note)&&!fs::exists(target));
     fs::current_path(cwd);
     pass("known settings file: default, preset and lines merged, only when missing");
+  }
+  {  // #630: the overlay settings beside a known game's EXE, found in any letter case, never over one there
+    const std::string root=home+"/known-files/6310";
+    fs::create_directories(root);
+    assert(!WriteKnownGameFiles(root,6310,note));  // its EXE isn't there
+    put(root+"/Game.EXE","MZ");
+    assert(!WriteKnownGameFiles(root,70,note));  // not a listed game
+    assert(WriteKnownGameFiles(root,6310,note)==1);
+    assert(get(root+"/Game.overlay.ini")=="stretch=on\n"&&!fs::exists(root+"/Game.padmap.ini"));
+    put(root+"/Game.overlay.ini","mine");
+    assert(!WriteKnownGameFiles(root,6310,note)&&get(root+"/Game.overlay.ini")=="mine");
+    // a pad map only, below the game's folder
+    const std::string buckshot=home+"/known-files/2835570",program=buckshot+"/Buckshot Roulette_windows/Buckshot Roulette";
+    put(program+".exe","MZ");
+    assert(WriteKnownGameFiles(buckshot,2835570,note)==1&&!fs::exists(program+".overlay.ini"));
+    assert(get(program+".padmap.ini")=="cross = mouse_left\nr2 = mouse_left\ntouchpad = mouse_left\n");
+    assert(!WriteKnownGameFiles(buckshot,2835570,note));
+    pass("known game files: overlay settings and pad map beside the EXE, only when missing");
+  }
+  {
+    // Fallout: the launcher until it wrote FalloutPrefs.ini, then the game, Steam and GOG
+    const std::string work=home+"/launcher-first",nv=work+"/22380";
+    fs::create_directories(work);const auto cwd=fs::current_path();fs::current_path(work);
+    put(nv+"/FalloutNVLauncher.exe","MZ");put(nv+"/falloutnv.exe","MZ");
+    const KnownLauncherFirst* steam=KnownSteamLauncherFirst(22380);
+    const KnownLauncherFirst* gog=KnownGogLauncherFirst(1454315831);
+    assert(steam&&gog&&!KnownSteamLauncherFirst(1454315831)&&!KnownGogLauncherFirst(22380));
+    assert(std::string(gog->launcher)=="FalloutLauncher.exe"&&std::string(KnownLaunchModeName(22380))=="online");
+    ApplyLauncherFirst(nv,22380,note);assert(!ReadLaunchOverride(nv).set&&!LauncherFirstDone(*steam));  // Steam's entry: the launcher
+    const std::string prefs=work+"/wine-prefix/drive_c/users/orbis/Documents/"+steam->prefs;
+    fs::create_directories(fs::path(prefs).parent_path());put(prefs,"[General]\r\n");
+    assert(LauncherFirstDone(*steam)&&!LauncherFirstDone(*gog));
+    ApplyLauncherFirst(nv,22380,note);
+    auto chosen=ReadLaunchOverride(nv);assert(chosen.set&&chosen.program=="falloutnv.exe");
+    LaunchOverride mine;mine.set=true;mine.program="FalloutNVLauncher.exe";assert(WriteLaunchOverride(nv,mine));
+    ApplyLauncherFirst(nv,22380,note);assert(ReadLaunchOverride(nv).program=="FalloutNVLauncher.exe");  // a chosen one stays
+    ApplyLauncherFirst(nv,70,note);
+    // a file the launcher wrote without 3D: not done, and the game this function chose gives way to the launcher again
+    LaunchOverride game;game.set=true;game.program="FalloutNV.exe";
+    const std::string bad="[Display]\r\nsD3DDevice=\"WineD3D DirectDraw Emulation\"\r\niSize W=1280\r\n";
+    put(prefs,bad);assert(!LauncherFirstDone(*steam));
+    ApplyLauncherFirst(nv,22380,note);assert(ReadLaunchOverride(nv).program=="FalloutNVLauncher.exe");
+    assert(WriteLaunchOverride(nv,game));ApplyLauncherFirst(nv,22380,note);assert(!ReadLaunchOverride(nv).set);
+    ApplyLauncherFirst(nv,22380,note);assert(!ReadLaunchOverride(nv).set);  // until the launcher wrote it well
+    game.arguments="-x";assert(WriteLaunchOverride(nv,game));
+    ApplyLauncherFirst(nv,22380,note);assert(ReadLaunchOverride(nv).arguments=="-x");  // the user's options stay
+    game.arguments.clear();assert(WriteLaunchOverride(nv,game));fs::remove(nv+"/FalloutNVLauncher.exe");
+    ApplyLauncherFirst(nv,22380,note);assert(ReadLaunchOverride(nv).set);  // no launcher to go back to
+    put(prefs,"[Display]\r\nsD3DDevice=\"AMD Liverpool (PS4) (RADV BONAIRE)\"\r\n");assert(LauncherFirstDone(*steam));
+    const std::string gog_prefs=work+"/wine-prefix/drive_c/users/orbis/Documents/"+gog->prefs;
+    fs::create_directories(fs::path(gog_prefs).parent_path());put(gog_prefs,bad);assert(!LauncherFirstDone(*gog));
+    fs::current_path(cwd);
+    pass("launcher first: the game once the launcher wrote its settings file");
   }
   {
     // a local game's folder under Storage: a link is one file, never followed; stopped or gone midway is not ok

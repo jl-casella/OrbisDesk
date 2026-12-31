@@ -105,6 +105,8 @@ if [ "${VARIANT:-}" = wine ]; then
   python3 ${ORBISDESK_ROOT}/tools/vk-h0/patch-mesa-raster-8rb.py "$MESA"
   # ACO gives a shader at most 252 VGPRs: a wave with all 256 never finishes on the PS4 (Playrooms' ending)
   python3 ${ORBISDESK_ROOT}/tools/vk-h0/patch-mesa-ps4-vgpr-limit.py "$MESA"
+  # ACO reaches per-invocation 64-bit addresses with MUBUF, not FLAT, which stops the PS4's GPU (docs/HARDWARE_W152.md)
+  python3 ${ORBISDESK_ROOT}/tools/vk-h0/patch-mesa-ps4-no-flat.py "$MESA"
   shader_cache="-Dshader-cache=enabled -Dshader-cache-max-size=256M"
 fi
 # alpha-4 (VF3 GFX7 textures): libc++ must not reach the SDK libc's 16-bit wmemchr/wmemcmp/wcslen behind std::find,

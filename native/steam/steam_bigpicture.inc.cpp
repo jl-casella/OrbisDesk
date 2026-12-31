@@ -132,7 +132,12 @@ bool CollectDownload(Installs* installs, bool show, bool start_queued = true) {
                       : result.canceled ? "PAUSED \xc2\xb7 THE NEXT INSTALL RESUMES IT"
                                         : "NOT INSTALLED \xc2\xb7 " + result.failure;
   // a paused game is listed under PAUSED from its folder; a stopped client download has no such place
-  // (nor has a stopped update: its game is installed)
+  // (nor has a stopped update: its game is installed). The user's pause replaces an earlier failure of that game: its
+  // page gives the newest failure as the reason it is paused.
+  if (result.canceled && !steam_client && !epic_update)
+    finished_downloads.erase(std::remove_if(finished_downloads.begin(), finished_downloads.end(),
+                                            [&](const FinishedDownload& f) { return f.app == finished.app && !f.ok; }),
+                             finished_downloads.end());
   if (!result.canceled || steam_client || epic_update) finished_downloads.insert(finished_downloads.begin(), finished);
   const std::string page = download->page;
   if (next_game) queued_install_auto_start = true;
@@ -2301,6 +2306,8 @@ bool ServeOnlineRequest(Shell& shell) {
   if (!orbisdesk::ReadInstallRecord(root, &record))
     return fail(game->name + "\nTHE GAME'S INSTALL RECORD COULD NOT BE READ. VERIFY IT WITH VERIFY AND UPDATE.");
   orbisdesk::WriteKnownSettings(root, request.app, note);  // as Play does, for a tile, shortcut or steam://run
+  orbisdesk::ApplyLauncherFirst(root, request.app, note);
+  orbisdesk::WriteKnownGameFiles(root, request.app, note);  // #630
   // a Cloud game in another mode (launch plan "state=client"): started as its Play starts it, Cloud check and sync
   // included, with a steam://run's arguments; the reply comes from WaitForGame's end
   const bool cloud_start = CurrentLaunchMode(root) != kModeOnline && CloudRouted(request.app);
@@ -2448,6 +2455,9 @@ bool PlayGame(Shell& shell, const Game& game, const std::string& extra_arguments
   }
   // a known game's settings file, when the game would otherwise write its own defaults (steam_known_games.h)
   orbisdesk::WriteKnownSettings(root, game.app, note);
+  // a game whose launcher runs first (Fallout): its game once the launcher wrote its settings file
+  orbisdesk::ApplyLauncherFirst(root, game.app, note);
+  orbisdesk::WriteKnownGameFiles(root, game.app, note);  // #630
   {  // issue 278: the community controller layout, named after the executable Direct mode starts
     const auto program = orbisdesk::ChooseLaunchEntry(record.launches, record.checks, root, record.language, false);
     if (program.ok) FetchSteamLayout(shell, game.app, program.image);
@@ -3292,7 +3302,17 @@ bp::GameView GameViewFor(Shell& shell, const Game& game, std::vector<Action>* ac
       view.status = "QUEUED \xc2\xb7 STARTS AFTER THE ACTIVE DOWNLOAD";
       add("REMOVE FROM QUEUE", kRemoveQueuedInstall);
     } else {
-      view.status = info.paused ? "PAUSED" : "NOT INSTALLED  \xc2\xb7  NEEDS " + Size(game.windows_bytes);
+      // a download that stopped on its own (a full drive, #627) says why, not only PAUSED: the newest finished
+      // entry of this game, a failure, gives the reason
+      std::string stopped = "PAUSED";
+      for (const auto& f : finished_downloads) {
+        if (f.app != game.app) continue;
+        constexpr char kNotInstalled[] = "NOT INSTALLED \xc2\xb7 ";
+        if (!f.ok && f.detail.rfind(kNotInstalled, 0) == 0)
+          stopped = "PAUSED \xc2\xb7 " + Upper(f.detail.substr(sizeof kNotInstalled - 1));
+        break;
+      }
+      view.status = info.paused ? stopped : "NOT INSTALLED  \xc2\xb7  NEEDS " + Size(game.windows_bytes);
       add(info.paused ? "RESUME DOWNLOAD" : "INSTALL", info.paused ? kResumeDownload : kInstall, other_download);
       add("ADD TO QUEUE", kQueueInstall);
     }

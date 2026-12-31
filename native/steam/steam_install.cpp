@@ -667,16 +667,43 @@ bool PlanInstall(const steam::AppInfo& app, const std::vector<steam::AppInfo>& d
   selection.language = language.empty() ? "english" : language;
   steam::SelectionResult selected;
   // licenses the CM didn't read are unknown (every depot passes that check), not an empty grant
-  const std::optional<std::set<std::uint32_t>> owned_depots =
+  std::optional<std::set<std::uint32_t>> owned_depots =
       licenses.ok() ? std::optional<std::set<std::uint32_t>>(licenses.owned_depots) : std::nullopt;
-  const bool any = steam::SelectDepots(app, dlc_apps, owned, owned_depots, selection, &selected);
-  std::map<std::string, int> reasons;
-  for (const auto& rejected : selected.rejected) ++reasons[rejected.reason];
-  std::string reason_text;
-  for (const auto& [reason, count] : reasons) reason_text += " " + reason + "=" + std::to_string(count);
-  note("PWSTEAM plan depots=%zu dlc_apps=%zu rejected=%zu%s language=%s asked=%s carried=%zu", selected.depots.size(),
-       dlc_apps.size(), selected.rejected.size(), reason_text.c_str(), selected.effective_language.c_str(),
-       selection.language.c_str(), selected.languages.size());
+  bool any = steam::SelectDepots(app, dlc_apps, owned, owned_depots, selection, &selected);
+  const auto log_plan = [&] {
+    std::map<std::string, int> reasons;
+    for (const auto& rejected : selected.rejected) ++reasons[rejected.reason];
+    std::string reason_text;
+    for (const auto& [reason, count] : reasons) reason_text += " " + reason + "=" + std::to_string(count);
+    note("PWSTEAM plan depots=%zu dlc_apps=%zu rejected=%zu%s language=%s asked=%s carried=%zu", selected.depots.size(),
+         dlc_apps.size(), selected.rejected.size(), reason_text.c_str(), selected.effective_language.c_str(),
+         selection.language.c_str(), selected.languages.size());
+  };
+  log_plan();
+  // Dreamfall Chapters, Rez Infinite (family-shared, #626): the package the account holds was made before the
+  // game's Windows depots were, and its depot list leaves them out, so nothing of the game itself is left.
+  // Steam decides access when it hands out the depot key: the game's own depots the license list leaves out
+  // are tried, and the key request refuses them (STEAM DID NOT GIVE THE GAME KEYS) when the account really
+  // has no access. Only when nothing installable is left: a game the list covers keeps its choice of depots.
+  if (!any && owned_depots) {
+    std::vector<std::uint32_t> unlisted;
+    for (const auto& rejected : selected.rejected) {
+      if (rejected.reason != "licence") continue;
+      for (const auto& depot : app.depots)
+        if (depot.id == rejected.id && !depot.dlc_app_id && !depot.is_dlc && !depot.depot_from_app &&
+            !depot.shared_install)
+          unlisted.push_back(depot.id);
+    }
+    if (!unlisted.empty()) {
+      std::string ids;
+      for (const auto id : unlisted) ids += (ids.empty() ? "" : ",") + std::to_string(id);
+      note("PWSTEAM plan licence_fallback app=%u depots=%s", app.app_id, ids.c_str());
+      owned_depots->insert(unlisted.begin(), unlisted.end());
+      selected = {};
+      any = steam::SelectDepots(app, dlc_apps, owned, owned_depots, selection, &selected);
+      log_plan();
+    }
+  }
   plan->languages = selected.languages;
   // each adopted shared depot: kept, or the gate that dropped it (depot ids only)
   for (const auto id : adopted) {
@@ -1069,6 +1096,48 @@ std::string MergeIni(const std::string& base, const std::string& over) {
   return text;
 }
 
+bool LauncherFirstDone(const KnownLauncherFirst& known) {
+  std::string prefs;
+  if (!ReadSmall(std::string(kInstallPrefix) + "/drive_c/users/orbis/Documents/" + known.prefs, &prefs)) return false;
+  // the file a launcher without 3D wrote (one the game started itself, in the separate process): its device never
+  // matches the game's, which would start that launcher again on every start
+  std::size_t at = 0;
+  while (at < prefs.size()) {
+    auto end = prefs.find('\n', at);
+    if (end == std::string::npos) end = prefs.size();
+    const std::string line = Lower(prefs.substr(at, end - at));
+    at = end + 1;
+    if (line.rfind("sd3ddevice", 0) == 0 && line.find("directdraw emulation") != std::string::npos) return false;
+  }
+  return true;
+}
+
+void ApplyLauncherFirst(const std::string& root, std::uint32_t app, NoteFn note) {
+  const KnownLauncherFirst* known = KnownSteamLauncherFirst(app);
+  if (!known) return;
+  const auto current = ReadLaunchOverride(root);
+  const bool done = LauncherFirstDone(*known);
+  if (current.set) {
+    // the game alone, as this function writes it: back to Steam's entry, the launcher, while its file is not usable. Any
+    // other choice (another program, a folder, launch options) stays.
+    if (done || Lower(current.program) != Lower(known->game) || !current.folder.empty() || !current.arguments.empty() ||
+        GameFile(root, known->launcher).empty())
+      return;
+    const bool cleared = WriteLaunchOverride(root, LaunchOverride{});
+    note("PWSTEAM launcher_first app=%u prefs=0 cleared=%d", app, cleared);
+    return;
+  }
+  const std::string path = done ? GameFile(root, known->game) : std::string();
+  bool written = false;
+  if (path.size() > root.size() + 1 && path.compare(0, root.size() + 1, root + "/") == 0) {
+    LaunchOverride chosen;
+    chosen.set = true;
+    chosen.program = path.substr(root.size() + 1);
+    written = WriteLaunchOverride(root, chosen);
+  }
+  note("PWSTEAM launcher_first app=%u prefs=%d game=%d written=%d", app, done, !path.empty(), written);
+}
+
 bool WriteKnownSettings(const std::string& root, std::uint32_t app, NoteFn note) {
   const KnownSettings* known = KnownSettingsFor(app);
   if (!known) return false;
@@ -1082,6 +1151,34 @@ bool WriteKnownSettings(const std::string& root, std::uint32_t app, NoteFn note)
   const bool written = read_base && read_preset && MakeParents(target) &&
                        WriteSmall(target, MergeIni(MergeIni(base, preset), known->lines));
   note("PWSTEAM known_settings app=%u base=%d preset=%d written=%d", app, read_base, read_preset, written);
+  return written;
+}
+
+unsigned WriteKnownGameFiles(const std::string& root, std::uint32_t app, NoteFn note) {
+  unsigned written = 0;
+  for (const auto& known : kKnownGameFiles) {
+    if (known.app != app) continue;
+    const std::string program = GameFile(root, known.program);
+    if (program.empty()) {
+      note("PWSTEAM known_files app=%u program=missing", app);
+      continue;
+    }
+    // named as the overlay and the pad find them: the EXE's name up to its last dot (native/hw_winpath.h)
+    const auto slash = program.rfind('/');
+    std::string stem = program.substr(slash + 1);
+    if (const auto dot = stem.rfind('.'); dot != std::string::npos && dot) stem.resize(dot);
+    const std::string base = program.substr(0, slash + 1) + stem;
+    const auto write = [&](const char* text, const char* suffix) -> int {
+      if (!text) return -1;
+      const std::string path = base + suffix;
+      if (PathExists(path)) return 2;
+      const bool ok = WriteSmall(path, text);
+      written += ok;
+      return ok;
+    };
+    const int overlay = write(known.overlay, ".overlay.ini"), padmap = write(known.padmap, ".padmap.ini");
+    note("PWSTEAM known_files app=%u overlay=%d padmap=%d", app, overlay, padmap);
+  }
   return written;
 }
 
@@ -1118,6 +1215,7 @@ void NewInstallDefaults(const std::string& root, std::uint32_t app, const std::m
   // the settings file OrbisDesk knows works (its launcher's preset), then installscript.vdf's Copy Folders
   const std::string documents = std::string(kInstallPrefix) + "/drive_c/users/orbis/Documents";
   WriteKnownSettings(root, app, note);
+  WriteKnownGameFiles(root, app, note);  // #630
   if (!script.empty() || (files.count("installscript.vdf") &&
                           ReadSmall(root + "/" + files.at("installscript.vdf").file->path, &script))) {
     unsigned folders = 0, copied = 0, kept = 0, failed = 0;
@@ -1125,11 +1223,13 @@ void NewInstallDefaults(const std::string& root, std::uint32_t app, const std::m
     if (folders) note("PWSTEAM install installscript copy_folders=%u copied=%u kept=%u failed=%u", folders, copied, kept, failed);
   }
   // the program Play starts, when OrbisDesk knows a better one than Steam's entry
-  if (const char* program = KnownExecutableProgram(app); program && !ReadLaunchOverride(root).set) {
+  if (const KnownExecutable* known = KnownExecutableFor(app); known && !ReadLaunchOverride(root).set) {
+    const char* program = known->program;
     const bool present = files.count(Lower(program)) != 0;
     LaunchOverride chosen;
     chosen.set = true;
     chosen.program = present ? files.at(Lower(program)).file->path : program;
+    if (known->folder) chosen.folder = known->folder;
     const bool written = present && WriteLaunchOverride(root, chosen);
     note("PWSTEAM install known_executable app=%u present=%d written=%d", app, present, written);
   }
@@ -1221,11 +1321,17 @@ InstallResult RunInstall(const std::string& ca, steam::CmClient& cm, const playd
   if (!InitializeRegistrySeedState(root, had_completed_install || had_previous_record_file))
     return fail("registry_seed_state", "COULD NOT SAVE TITLE SETUP STATE.");
   unlink((root + "/" + kRecord).c_str());
+  // What is there counts by the blocks the drive holds for it, not by the file's length: a resumed install's
+  // files are set to their final size first and stay sparse until written, so their length promised space
+  // that was never taken (LEGO DC Super-Villains, #627: free=32 GB, present=20.6 GB of 20.6, need=0, then the
+  // drive filled up while writing).
   std::uint64_t present = 0;
   for (const auto& [key, placed] : files) {
     const int fd = open((root + "/" + placed.file->path).c_str(), O_RDONLY);
     if (fd < 0) continue;
-    present += std::min(FileSize(fd), placed.file->size);
+    struct stat st {};
+    const std::uint64_t held = fstat(fd, &st) == 0 ? static_cast<std::uint64_t>(st.st_blocks) * 512u : 0;
+    present += std::min({FileSize(fd), placed.file->size, held});
     close(fd);
   }
   const auto space = MeasureFreeSpace(root);
@@ -1488,7 +1594,7 @@ void RemoveEntries(const std::string& root, const std::string& relative, Uninsta
   };
   const int fd = open(folder.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
   if (fd < 0) {
-    fail(relative, errno);
+    if (errno != ENOENT) fail(relative, errno);  // already gone: nothing of it is left to remove
     return;
   }
   DIR* listing = fdopendir(fd);
@@ -1509,15 +1615,18 @@ void RemoveEntries(const std::string& root, const std::string& relative, Uninsta
   for (const auto& name : names) {
     const std::string inner = relative.empty() ? name : relative + "/" + name;
     const std::string path = root + "/" + inner;
-    // a folder opens with O_DIRECTORY | O_NOFOLLOW; a file or a link doesn't, and is unlinked
+    // a folder opens with O_DIRECTORY | O_NOFOLLOW; a file or a link doesn't, and is unlinked. An entry that is
+    // already gone (ENOENT) is what the removal wants: the listing can name a file the drive no longer holds
+    // (Gladius on 09.00: steam_api64.dll listed, unlink ENOENT, FTP showed only the record), and stopping there
+    // left a game that could never be uninstalled.
     const int probe = open(path.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
     if (probe >= 0) {
       close(probe);
       RemoveEntries(root, inner, result, progress);
-      if (pw_steam_rmdir(path.c_str())) fail(inner, errno);
+      if (pw_steam_rmdir(path.c_str()) && errno != ENOENT) fail(inner, errno);
       else ++result->folders;
     } else if (unlink(path.c_str())) {
-      fail(inner, errno);
+      if (errno != ENOENT) fail(inner, errno);
     } else if (++result->files % 500 == 0 && progress) {
       progress(result->files);
     }
@@ -1586,7 +1695,7 @@ UninstallResult RemoveGameFolder(const std::string& root, NoteFn note, void (*pr
       result.failures = 1;
       result.first_errno = errno;
       result.first_failure = kRecord;
-    } else if (pw_steam_rmdir(root.c_str())) {
+    } else if (pw_steam_rmdir(root.c_str()) && errno != ENOENT) {
       result.failures = 1;
       result.first_errno = errno;
       result.first_failure = ".";
