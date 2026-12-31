@@ -830,9 +830,14 @@ Library LoadLibrary(Context& context, const playden::StoredSession& session, con
   library = BuildLibrary(*raw, !cancel);
   note("PWSTEAM library pics described=%zu unanswered=%zu windows=%zu", library.described, unanswered,
        library.games.size());
+  // the cache keeps the app info of the ones shown, not of the tools, servers and DLC beside them
+  std::set<std::uint32_t> shown;
+  for (const auto& game : library.games) shown.insert(game.app);
   std::size_t licensed_shown = 0;
-  for (const auto& game : library.games)
-    licensed_shown += std::binary_search(licensed.begin(), licensed.end(), game.app);
+  for (const auto app : licensed) {
+    if (shown.count(app)) ++licensed_shown;
+    else raw->buffers.erase(app);
+  }
   note("PWSTEAM library licensed_only candidates=%zu shown=%zu", licensed.size(), licensed_shown);
   const bool family_complete = !family_probe || family_probe->outcome == steam::FamilyProbe::Outcome::kNoGroup ||
                                (family_probe->outcome == steam::FamilyProbe::Outcome::kGroup && family_probe->library);
