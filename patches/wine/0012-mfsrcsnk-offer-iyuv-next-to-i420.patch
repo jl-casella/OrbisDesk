@@ -1,0 +1,42 @@
+From: OrbisDesk <orbis-win@invalid>
+Subject: [PATCH] mfsrcsnk: offer IYUV next to I420 for decoded video
+
+I420 and IYUV name the same planar layout. winedmo reports the frames it decodes as I420, so a source
+reader without a video processor refused IYUV, which BlazBlue Centralfiction's opening video needs, and
+renaming the only type would refuse I420 instead. List both; I420 stays first and current.
+
+--- a/dlls/mfsrcsnk/media_source.c
++++ b/dlls/mfsrcsnk/media_source.c
+@@ -1719,14 +1719,31 @@
+ 
+ static HRESULT stream_descriptor_create(UINT32 id, IMFMediaType *media_type, IMFStreamDescriptor **out)
+ {
++    IMFMediaType *types[2] = {media_type, NULL};
+     IMFStreamDescriptor *descriptor;
+     IMFMediaTypeHandler *handler;
++    UINT count = 1;
++    GUID subtype;
+     HRESULT hr;
+ 
+     TRACE("id %d, media_type %p, out %p\n", id, media_type, out);
+ 
+     *out = NULL;
+-    if (FAILED(hr = MFCreateStreamDescriptor(id, 1, &media_type, &descriptor)))
++
++    /* OrbisDesk: I420 and IYUV name the same layout. winedmo reports I420; offer IYUV as well, for a program
++     * which asks for that name without a video processor. */
++    if (SUCCEEDED(IMFMediaType_GetGUID(media_type, &MF_MT_SUBTYPE, &subtype)) && IsEqualGUID(&subtype, &MFVideoFormat_I420)
++            && SUCCEEDED(MFCreateMediaType(&types[1])))
++    {
++        if (SUCCEEDED(IMFMediaType_CopyAllItems(media_type, (IMFAttributes *)types[1]))
++                && SUCCEEDED(IMFMediaType_SetGUID(types[1], &MF_MT_SUBTYPE, &MFVideoFormat_IYUV)))
++            count = 2;
++    }
++
++    hr = MFCreateStreamDescriptor(id, count, types, &descriptor);
++    if (types[1])
++        IMFMediaType_Release(types[1]);
++    if (FAILED(hr))
+         return hr;
+ 
+     if (FAILED(hr = IMFStreamDescriptor_GetMediaTypeHandler(descriptor, &handler)))

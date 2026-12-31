@@ -56,7 +56,7 @@ What each licence asks of this binary distribution:
 | --- | --- | --- |
 | GPL-3.0-or-later | The ELF as a whole | Licence text; Corresponding Source of the whole ELF (every linked library and the build scripts) offered in one of the GPL-3 §6 ways; Appropriate Legal Notices in interactive interfaces where the program already shows them (§5d) |
 | GPL-2.0(-or-later) | VLC, DOSBox Pure, ReactOS Spider | Licence text; complete source accompanying the binary or a written offer valid three years (§3). Offering the source from the same place as the binary counts |
-| LGPL-2.1/3.0 | Wine (PE and Unix), libVLC, cards.dll, Gecko's FFmpeg parts, FFmpeg's libavcodec/libavutil (`wmadmod.dll`, issue #226), gbe_fork | Licence text; source of the library as distributed, including changes |
+| LGPL-2.1/3.0 | Wine (PE and Unix), libVLC, cards.dll, Gecko's FFmpeg parts, FFmpeg's libavcodec/libavutil (`wmadmod.dll`, issue #226; `msmpeg2vdec.dll`), gbe_fork | Licence text; source of the library as distributed, including changes |
 | MPL-2.0 | Wine Gecko, CA bundle, Crema's repository files | Licence text and how to obtain the source form of MPL files |
 | MIT, BSD, Zlib, BSL, Apache-2.0 | Mesa, MangoHud, ImGui, DXVK, Vulkan loader, curl, Mbed TLS, zstd, etc. | Keep the licence text and copyright notices with the binary (Apache: also its NOTICE if any; none of the shipped Apache projects has one) |
 

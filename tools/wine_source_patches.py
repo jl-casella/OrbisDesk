@@ -8,7 +8,7 @@ the following steps. `python3 tools/wine_source_patches.py reverse` restores the
 
     python3 tools/wine_source_patches.py status|apply|reverse
 """
-import contextlib,pathlib,subprocess,sys
+import contextlib,hashlib,pathlib,subprocess,sys
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 SOURCE=ROOT/'.deps/wine/source'
 # issue #143: Quartz's elementary MPEG-audio splitter and l3codecx's mp3dmod fallback (docs/OBLIVION_MP3.md)
@@ -16,7 +16,16 @@ PATCHES=(ROOT/'patches/wine/0005-quartz-mp3-without-gstreamer.patch',
          ROOT/'patches/wine/0006-msvproc-reject-undersized-video-buffers.patch',
          ROOT/'patches/wine/0007-mfsrcsnk-preserve-demuxer-sample-time.patch',
          ROOT/'patches/wine/0008-mfreadwrite-synthesize-missing-sample-time.patch',
-         ROOT/'patches/wine/0009-user32-skip-pointer-frame-messages.patch')
+         ROOT/'patches/wine/0009-user32-skip-pointer-frame-messages.patch',
+         ROOT/'patches/wine/0010-quartz-honor-extension-source-filter.patch',
+         ROOT/'patches/wine/0011-mfreadwrite-cancel-synchronous-read-on-flush.patch',
+         ROOT/'patches/wine/0012-mfsrcsnk-offer-iyuv-next-to-i420.patch')
+PATCH_SHA256={ROOT/'patches/wine/0010-quartz-honor-extension-source-filter.patch':
+              '5017ef3067c89fafde7c80adbcae3a56a949c045658b1b746215eb0d2c677a55',
+              ROOT/'patches/wine/0011-mfreadwrite-cancel-synchronous-read-on-flush.patch':
+              '8041200df7779b9708f159913c370b3b31e293450d6395114f64ca443fb5d1e0',
+              ROOT/'patches/wine/0012-mfsrcsnk-offer-iyuv-next-to-i420.patch':
+              'f8c0b4788548aa55b3c2514cbb91604213e2bea732c7b4cbae5107b888becd98'}
 
 def _git(*args,check=False):
     return subprocess.run(['git','-C',str(SOURCE),*args],stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True,check=check)
@@ -29,6 +38,11 @@ def touched(patch):
         elif line.startswith('--- a/'):paths.add(line[len('--- a/'):])
     return paths
 
+def verify_patch_hashes():
+    for patch,expected in PATCH_SHA256.items():
+        actual=hashlib.sha256(patch.read_bytes()).hexdigest()
+        if actual!=expected:raise SystemExit(f'{patch.name} hash mismatch: expected {expected}, got {actual}')
+
 def state():
     """'clean', 'applied' (exactly these patches and nothing else), or 'other'."""
     dirty={line[3:] for line in _git('status','--porcelain',check=True).stdout.splitlines() if line.strip()}
@@ -39,6 +53,7 @@ def state():
     return 'other'
 
 def apply():
+    verify_patch_hashes()
     current=state()
     if current=='applied':return
     if current!='clean':raise SystemExit('Wine source has modifications other than '+', '.join(p.name for p in PATCHES))
