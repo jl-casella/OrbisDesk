@@ -122,7 +122,7 @@ int main(int argc, char** argv) {
 
   // issue 653: free games never played and demos come from the account's own licensed packages
   const std::map<std::uint32_t, std::vector<std::uint32_t>> packages = {
-      {0, {700, 10, 701}},     // Steam's basic free package: its apps, a listed one aside (10)
+      {0, {700, 10, 701, 480}}, // Steam's basic free package: its apps, a listed one (10) and Spacewar (480) aside
       {1, {10, 11}},           // a bought game and its DLC: already listed
       {2, {570}},              // a free game added but never played
       {3, {600, 601}},         // a demo package (demo app and a tool)

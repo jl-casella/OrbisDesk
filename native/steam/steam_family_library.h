@@ -52,6 +52,10 @@ inline std::vector<std::uint32_t> FamilyGameApps(const std::set<std::uint32_t>& 
 // (Dota 2, Team Fortress 2) are in it and get no license of their own when added to a library, so its apps are taken
 // whatever else it holds (Playden leaves it out). What is left still holds DLC, tools, servers and SDKs: the library
 // keeps only the ones PICS calls a game or a demo (LicensedAppShown) with Windows depots.
+// Spacewar, the Steamworks SDK's sample game: in package 0 as a "game" with a Windows depot, but no store page and
+// nothing to play.
+constexpr std::uint32_t kSpacewarApp = 480;
+
 inline std::vector<std::uint32_t> LicensedOnlyApps(
     const std::map<std::uint32_t, std::vector<std::uint32_t>>& package_apps,
     const std::set<std::uint32_t>& shared_licenses, const std::vector<std::uint32_t>& listed) {
@@ -64,7 +68,7 @@ inline std::vector<std::uint32_t> LicensedOnlyApps(
     };
     if (entry.first != 0 && (any(shared_licenses) || any(shown))) continue;
     for (const auto app : members)
-      if (app && !shown.count(app)) apps.insert(app);
+      if (app && app != kSpacewarApp && !shown.count(app)) apps.insert(app);
   }
   return {apps.begin(), apps.end()};
 }
