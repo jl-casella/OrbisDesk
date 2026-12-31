@@ -211,3 +211,167 @@ bool MoveGame(const Game& game) {
     return key==STEAM_UI_CROSS&&move.buttons[static_cast<std::size_t>(move.focus)]=="PLAY";
   }
 }
+
+// ---- will it run on a PS4? (steam_fit.h) ----
+// A game's requirements, asked once a session on a thread of its own: Steam's store and Deck report for a Steam game,
+// GOG's catalog for a GOG game, and for an Epic game the Steam page of the same name (Epic gives no requirements).
+
+std::uint32_t StoreAppByName(const std::string& ca, const std::string& name, const std::string& program, bool named);
+
+struct GameFits {
+  std::mutex mutex;
+  std::map<std::uint32_t, orbisdesk::GameFit> judged;  // by the library's app id
+  std::set<std::uint32_t> asked;
+  std::vector<std::pair<std::uint32_t, std::function<orbisdesk::GameFit()>>> waiting;
+  std::condition_variable done;
+  bool worker = false;
+};
+GameFits* game_fits = new GameFits;  // never freed: its thread may outlive Big Picture
+
+std::string FitFetch(steam::HttpClient& http, const std::string& url) {
+  steam::HttpRequest request;
+  request.url = url;
+  request.timeout_ms = 12'000;
+  request.max_response_bytes = 2 << 20;
+  const std::atomic<bool> cancel{false};
+  auto response = http.Perform(request, cancel);
+  if (!response.ok() || response.status_code != 200) return "";
+  return std::string(response.body.begin(), response.body.end());
+}
+
+orbisdesk::GameFit SteamFit(steam::HttpClient& http, std::uint32_t app) {
+  const auto minimum = orbisdesk::ParseSteamRequirements(FitFetch(http, orbisdesk::SteamRequirementsUrl(app)), app);
+  const bool anticheat = orbisdesk::ParseDeckAntiCheat(FitFetch(http, orbisdesk::SteamDeckReportUrl(app)));
+  return orbisdesk::JudgeFit(minimum, anticheat, app);
+}
+
+// The game's verdict; nothing while it is asked (started now when it wasn't), or for a local game
+std::optional<orbisdesk::GameFit> GameFitFor(const std::string& ca, const Game& game) {
+  if (game.non_steam) return std::nullopt;
+  std::lock_guard<std::mutex> lock(game_fits->mutex);
+  const auto found = game_fits->judged.find(game.app);
+  if (found != game_fits->judged.end()) return found->second;
+  if (!game_fits->asked.insert(game.app).second) return std::nullopt;
+  std::function<orbisdesk::GameFit()> ask;
+  if (game.gog) {
+    const std::uint64_t product = game.gog_id;
+    ask = [ca, product] {
+      steam::HttpClient http(ca);
+      return orbisdesk::JudgeFit(orbisdesk::ParseGogRequirements(FitFetch(http, orbisdesk::GogRequirementsUrl(product))),
+                                 false, 0);
+    };
+  } else if (game.epic) {
+    const std::string name = game.name;
+    ask = [ca, name] {
+      const std::uint32_t app = StoreAppByName(ca, name, "", true);
+      if (!app) return orbisdesk::GameFit{};
+      steam::HttpClient http(ca);
+      return SteamFit(http, app);
+    };
+  } else {
+    const std::uint32_t app = game.app;
+    ask = [ca, app] {
+      steam::HttpClient http(ca);
+      return SteamFit(http, app);
+    };
+  }
+  game_fits->waiting.push_back({game.app, std::move(ask)});
+  if (game_fits->worker) return std::nullopt;
+  game_fits->worker = true;
+  std::thread([] {
+    for (;;) {
+      std::pair<std::uint32_t, std::function<orbisdesk::GameFit()>> next;
+      {
+        std::lock_guard<std::mutex> take(game_fits->mutex);
+        if (game_fits->waiting.empty()) {
+          game_fits->worker = false;
+          return;
+        }
+        next = std::move(game_fits->waiting.front());
+        game_fits->waiting.erase(game_fits->waiting.begin());
+      }
+      const orbisdesk::GameFit fit = next.second();
+      note("PWSTEAM fit app=%u judged=%d warn=%d reasons=%zu", next.first, fit.judged, fit.warn, fit.reasons.size());
+      {
+        std::lock_guard<std::mutex> done(game_fits->mutex);
+        game_fits->judged[next.first] = fit;
+      }
+      game_fits->done.notify_all();
+      steam_ui_poke();
+    }
+  }).detach();
+  return std::nullopt;
+}
+
+// The verdict for the page before an install: waits up to `ms` for an answer still on its way (nothing after that)
+std::optional<orbisdesk::GameFit> GameFitWait(const std::string& ca, const Game& game, int ms) {
+  if (auto fit = GameFitFor(ca, game)) return fit;
+  if (game.non_steam) return std::nullopt;
+  std::unique_lock<std::mutex> lock(game_fits->mutex);
+  game_fits->done.wait_for(lock, std::chrono::milliseconds(ms),
+                           [&] { return game_fits->judged.count(game.app) != 0; });
+  const auto found = game_fits->judged.find(game.app);
+  if (found == game_fits->judged.end()) return std::nullopt;
+  return found->second;
+}
+
+// The summary's warning lines and whether INSTALL becomes INSTALL ANYWAY
+std::vector<std::string> FitLines(const std::optional<orbisdesk::GameFit>& fit) {
+  std::vector<std::string> lines;
+  if (!fit || !fit->warn) return lines;
+  lines.push_back(WARN_LINE "PROBABLY WON'T RUN ON A PS4:");
+  for (const auto& reason : fit->reasons) lines.push_back(WARN_LINE "- IT " + Upper(reason) + ".");
+  lines.push_back("YOU CAN INSTALL IT ANYWAY: SOME GAMES RUN BELOW THEIR STORE'S MINIMUM.");
+  return lines;
+}
+
+// ---- the install's pages, the same for every store (Steam's InstallGame, steam_store_page.inc.cpp) ----
+
+// Where a new install goes: the default drive when one is set and present, else the picker (with "make it the
+// default"). `bytes`: the install's size for the picker's "free after" (0: not known yet).
+// `trace`: the store's log prefix ("PWSTEAM"), `folder`: its games' folder in the picker (nullptr: Steam's).
+bool StoreChooseDrive(const char* trace, const StoreFolder* folder, const std::string& heading, const Game& game,
+                      std::uint64_t bytes, orbisdesk::GameStorage* storage) {
+  const bool preset = DefaultInstallStorage(storage);
+  trace_note("%s storage install default_used=%d", trace, preset);
+  if (preset) return true;
+  bool make_default = false;
+  if (!ChooseStorage(heading + "\n" + game.name, "", storage, bytes, true, &make_default, folder)) return false;
+  if (make_default) SaveDefaultStorageId(storage->id);
+  return true;
+}
+
+// What the page before an install says
+struct StoreSummary {
+  bool queue = false;                // ADD TO DOWNLOAD QUEUE, else INSTALL
+  std::string download, install;     // the sizes, as the page says them
+  std::uint64_t install_bytes = 0;   // when known: checked against the drive's free space
+  std::string root;                  // the game's folder
+  std::vector<std::string> lines;    // the store's own: the language, already installed, what resumes...
+  std::vector<std::string> wont_run;  // FitLines: the game probably won't run on a PS4 (INSTALL ANYWAY)
+};
+
+// The page before every install and every game added to the queue: the sizes, the drive's free space, the folder and
+// the store's lines. True on Cross. *space: the free space measured; INSTALL ANYWAY when it couldn't be, or is short.
+bool StoreConfirmInstall(const char* trace, const Game& game, const StoreSummary& summary, orbisdesk::FreeSpace* space) {
+  *space = orbisdesk::MeasureFreeSpace(summary.root);
+  note("%s plan space ok=%d free=%llu", trace, space->ok, static_cast<unsigned long long>(space->bytes));
+  const bool short_of_space = space->ok && summary.install_bytes && space->bytes < summary.install_bytes;
+  std::string page = (summary.queue ? "ADD TO DOWNLOAD QUEUE\n" : "INSTALL\n") + game.name +
+                     "\nDOWNLOAD SIZE: " + summary.download + "\nINSTALL SIZE: " + summary.install +
+                     "\nFREE ON THIS DRIVE: " + (space->ok ? Size(space->bytes) : std::string("COULD NOT BE MEASURED")) +
+                     "\n";
+  if (short_of_space) page += WARN_LINE "NOT ENOUGH SPACE FOR THE GAME ON THIS DRIVE.\n";
+  if (!space->ok)
+    page += WARN_LINE "CHECK THE FREE SPACE UNDER STORAGE. IF THE DRIVE FILLS UP THE INSTALL STOPS WITH A MESSAGE "
+            "AND WHAT WAS DOWNLOADED STAYS.\n";
+  page += "FOLDER: " + orbisdesk::StorageWindowsPath(summary.root, "") + "\n";
+  for (const auto& line : summary.lines) page += line + "\n";
+  for (const auto& line : summary.wont_run) page += line + "\n";
+  const bool anyway = !space->ok || short_of_space || !summary.wont_run.empty();
+  page += summary.queue ? (anyway ? PAGE_FOOTER "X: QUEUE ANYWAY     O: BACK" : PAGE_FOOTER "X: ADD TO QUEUE     O: BACK")
+                        : (anyway ? PAGE_FOOTER "X: INSTALL ANYWAY     O: BACK" : PAGE_FOOTER "X: INSTALL     O: BACK");
+  steam_ui_show(page.c_str(), nullptr);
+  return steam_ui_wait(STEAM_UI_CROSS | STEAM_UI_CIRCLE) == STEAM_UI_CROSS;
+}
+

@@ -33,13 +33,13 @@ El protocolo de GOG, el instalador y la página para el teléfono vienen de Play
 
 ## Instalación
 
-- **INSTALL** usa la unidad predeterminada si hay una; si no, el selector de unidades, que muestra la carpeta de GOG de cada unidad. La instalación corre en Downloads (una descarga a la vez), con progreso y STOP DOWNLOAD. Settings › Download connections define cuántos chunks se descargan a la vez.
+- **INSTALL** usa la unidad predeterminada si hay una; si no, el selector de unidades, que muestra la carpeta de GOG de cada unidad. Antes de empezar, el mismo resumen que una instalación de Steam muestra los tamaños de descarga e instalación, el espacio libre de la unidad (INSTALL ANYWAY si falta o no se puede medir), la carpeta y, para una descarga en pausa, que sigue ahí. La instalación corre en Downloads (una descarga a la vez), con progreso y PAUSE DOWNLOAD. Settings › Download connections define cuántos chunks se descargan a la vez.
 - **Dónde:** `/data/orbisdesk/gog-games/<ID de producto>` en la unidad interna, `<unidad>/GOG Games/<ID de producto>` en un USB, junto a las carpetas de Steam y de Epic.
 - **Qué se descarga:** una compilación gen 2 como chunks, o una compilación gen 1 más antigua como rangos de bytes de su `main.bin`, con todos los DLC que la cuenta tiene. Se verifica el MD5 de cada chunk y los hashes de cada archivo terminado; un archivo que falla se descarga de nuevo, y uno que sigue dañado después de eso detiene la instalación. Primero se verifica el espacio libre. Las escrituras cubren bloques enteros de 64 KiB (`native/gog/playden/SOURCE.md`).
 - **Idioma:** el de Settings › Steam language, con el código más cercano de GOG. Si los depots base no lo tienen, se instala inglés. El árabe, búlgaro, tailandés y vietnamita de Steam no tienen código de GOG y se instalan en inglés.
 - **Después de los archivos:** el `goggame-<id>.info` del juego base da la tarea de juego principal (programa, carpeta de trabajo, argumentos). Luego el `goggame-<id>.script` de cada producto se ejecuta una vez: copias `supportData` (nunca sobre un archivo que ya existe, salvo que el script indique sobrescribir) y valores `setIni`. Los valores de registro forman el `registry.seed` del juego (ver [Valores del registro](#valores-del-registro)). El registro de instalación, `.orbisdesk-gog`, se escribe al final, y se quita el diario del instalador (`.playden-download`).
-- **Instalaciones detenidas:** una carpeta sin registro es una instalación detenida. Aparece en Downloads › Paused y como GO ON y DELETE DOWNLOAD en su página. GO ON descarga solo lo que falta; se reutiliza el plan guardado, así que una reanudación nunca pasa a una compilación más nueva. Una instalación que falla antes de escribir nada (juego no comprado, sin compilación para Windows, GOG inaccesible) borra su carpeta vacía, así que no aparece como detenida.
-- **UNINSTALL** (OPTIONS en la página) pregunta primero y borra la carpeta del juego, sus accesos directos y su ícono de PS4. El juego sigue en la biblioteca de GOG.
+- **Instalaciones detenidas:** una carpeta sin registro es una instalación detenida. Aparece en Downloads › Paused y como RESUME DOWNLOAD y DELETE DOWNLOAD en su página. RESUME DOWNLOAD descarga solo lo que falta; se reutiliza el plan guardado, así que una reanudación nunca pasa a una compilación más nueva. Una instalación que falla antes de escribir nada (juego no comprado, sin compilación para Windows, GOG inaccesible) borra su carpeta vacía, así que no aparece como detenida.
+- **UNINSTALL** (OPTIONS en la página, no mientras el juego corre) muestra la misma página que un juego de Steam: su tamaño, su carpeta y lo que se borra, luego el progreso y lo que se borró. Borra la carpeta del juego, luego sus accesos directos y su ícono de PS4; un borrado que se corta a la mitad los deja y OPTIONS lo intenta de nuevo. El juego sigue en la biblioteca de GOG.
 
 ## Accesos directos e íconos de PS4
 
@@ -49,8 +49,8 @@ El protocolo de GOG, el instalador y la página para el teléfono vienen de Play
 
 ## La cola de descargas
 
-- Mientras se descarga otro juego, INSTALL (o GO ON) queda en gris y se ofrece **ADD TO QUEUE**, como para los juegos de Epic. ADD TO QUEUE pregunta dónde (una descarga detenida sigue en su propia carpeta; si no, la unidad predeterminada o el selector) y luego muestra los tamaños, el espacio libre, la carpeta, y QUEUE ANYWAY cuando la unidad no tiene espacio suficiente o no se puede medir.
-- Cuando le toca, se instala sin preguntar nada. Un juego que no puede empezar se saltea: instalado mientras tanto, o su unidad ya no está. Al arrancar, la cola espera mientras se verifica la sesión guardada y mientras una cuenta con sesión iniciada todavía no tiene juegos de GOG en la lista.
+- Mientras se descarga otro juego, INSTALL (o RESUME DOWNLOAD) queda en gris y se ofrece **ADD TO QUEUE**, como para los juegos de Epic. ADD TO QUEUE pregunta dónde (una descarga detenida sigue en su propia carpeta; si no, la unidad predeterminada o el selector) y luego muestra los tamaños, el espacio libre, la carpeta, y QUEUE ANYWAY cuando la unidad no tiene espacio suficiente o no se puede medir.
+- Cuando le toca, se instala sin preguntar nada. Un juego que no puede empezar se saltea: instalado mientras tanto, sin sesión iniciada, o su unidad ya no está. Al arrancar, la cola espera mientras se verifica la sesión guardada y mientras una cuenta con sesión iniciada todavía no tiene juegos de GOG en la lista.
 
 ## Ejecución
 
@@ -73,9 +73,9 @@ El protocolo de GOG, el instalador y la página para el teléfono vienen de Play
 ## Actualizaciones y DLC
 
 - La página de un juego instalado compara su registro con la compilación vigente de GOG. Cuando GOG tiene otra compilación, o cambiaron los DLC de la cuenta (uno comprado después, o uno que ya no se tiene), la página muestra UPDATE AVAILABLE y **UPDATE**.
-- UPDATE corre en el lugar de descarga con STOP UPDATE. Solo se descargan los archivos que cambiaron, en el idioma instalado, a `.playden-update` junto al juego, así el juego se puede seguir jugando mientras tanto.
-- Una actualización no se puede encolar: mientras corre otra descarga, UPDATE, GO ON UPDATING y FINISH UPDATE quedan en gris. Downloads muestra una actualización como UPDATED, UPDATE READY, UPDATE STOPPED o NOT UPDATED, nunca como una instalación.
-- **Detenida:** una actualización detenida durante la descarga muestra UPDATE STOPPED con **GO ON UPDATING** (descarga solo lo que falta) o **DISCARD UPDATE** (borra solo la carpeta de la actualización; el juego queda como estaba).
+- UPDATE corre en el lugar de descarga con PAUSE UPDATE. Solo se descargan los archivos que cambiaron, en el idioma instalado, a `.playden-update` junto al juego, así el juego se puede seguir jugando mientras tanto.
+- Una actualización no se puede encolar: mientras corre otra descarga, UPDATE, RESUME UPDATE y FINISH UPDATE quedan en gris. Downloads muestra una actualización como UPDATED, UPDATE READY, UPDATE PAUSED o NOT UPDATED, nunca como una instalación.
+- **Detenida:** una actualización detenida durante la descarga muestra UPDATE PAUSED con **RESUME UPDATE** (descarga solo lo que falta) o **DISCARD UPDATE** (borra solo la carpeta de la actualización; el juego queda como estaba).
 - **El juego está abierto:** si lo inició PLAY, la actualización espera cuando todo está descargado: la página muestra UPDATE READY con **FINISH UPDATE** y DISCARD UPDATE. OrbisDesk no ve una copia iniciada desde el escritorio o el explorador de archivos: hay que cerrar el juego antes de actualizar.
 - **Colocar los archivos:** primero se escribe el registro nuevo, los archivos se colocan por renombrado, se borran los que la nueva compilación ya no tiene, y luego los scripts corren otra vez y la semilla se reconstruye y se prepara. Esto no necesita red. Una actualización detenida en este paso muestra UPDATE HALF IN PLACE; PLAY queda desactivado hasta que **FINISH UPDATE** la completa.
 - Todos los DLC comprados se instalan con el juego, y una actualización agrega o quita DLC según la lista de comprados. No hay elección de DLC.
@@ -106,7 +106,7 @@ El protocolo de GOG, el instalador y la página para el teléfono vienen de Play
 
 ## Dónde está el código
 
-- `native/gog/`: la cuenta y el inicio de sesión (`gog_account`, `gog_session`, `gog_signin`, `gog_library`), los datos de la página (`gog_details`), instalaciones, actualizaciones y semillas (`gog_install`), redistribuibles (`gog_redist`) y las pantallas de Big Picture (`gog_ui.inc.cpp`).
+- `native/gog/`: la cuenta y el inicio de sesión (`gog_account`, `gog_session`, `gog_signin`, `gog_library`), los datos de la página (`gog_details`), instalaciones, actualizaciones y semillas (`gog_install`), redistribuibles (`gog_redist`) y las pantallas de Big Picture (`gog_ui.inc.cpp`): la parte de GOG de la página del juego y de los pasos de instalación y desinstalación que comparten todas las tiendas (`native/steam/steam_store_page.inc.cpp`).
 - `native/gog/playden/`: el código de GOG de Playden, su servidor web y la página para el teléfono; `native/gog/shim/`: reemplazos de dos cabeceras de Playden. `SOURCE.md` lista los archivos y los cambios de OrbisDesk.
 - `native/steam/orbis_steam_open.c`: la aplicación y restauración de semillas, y `run_gog_redists`. `native/steam/patches/0015-http-stream-body.patch`: el cuerpo HTTP por streaming que usa el instalador.
 - Pruebas: `tests/test_gog_host.py` (`tests/gog_host.cpp` contra el GOG y CDN de prueba de Playden en `tests/gog`, solo datos sintéticos).

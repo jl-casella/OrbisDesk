@@ -32,7 +32,7 @@ La barra de pestañas tiene Home, Library, Downloads, Storage, Accounts y Settin
 | --- | --- | --- |
 | Home | Continuar jugando (por la última vez que se usó Jugar), luego los juegos instalados | Las direcciones mueven, X abre, cuadrado marca un favorito |
 | Library | Vistas (All Games; Installed; una por tienda: Steam, Epic Games, GOG, Local; Favorites; una por unidad con juegos) y una cuadrícula de 6×2 portadas. Abre en All Games. Un filtro de tienda (ALL, STEAM, EPIC, GOG, LOCAL, junto a SORT) acota All Games, Installed, Favorites y las unidades. Las vistas Epic Games y GOG aparecen mientras hay sesión iniciada en esa tienda o mientras hay juegos suyos en la lista ([Epic Games](STEAM_EPIC_GAMES-es.md), [GOG](STEAM_GOG-es.md)) | Izquierda desde la primera columna llega a las vistas; triángulo cambia el orden (nombre, tamaño, última partida) y, en la vista Epic Games o GOG, vuelve a leer la lista de esa tienda; cuadrado en la columna de vistas cambia el filtro de tienda |
-| Página del juego | Portada, estado, una fila de botones y los datos de la instalación | Izquierda/derecha eligen un botón; siguen los atajos de antes: cuadrado idioma, triángulo emulador de Steam API, R1 mover, OPTIONS desinstalar |
+| Página del juego | Portada, la etiqueta de la tienda, estado, una fila de botones y los datos de la instalación. Una sola página para todas las tiendas (`native/steam/steam_store_page.inc.cpp`): Steam, Epic Games y GOG muestran los mismos estados (no instalado, en cola, descargando, en pausa, instalado, corriendo, unidad desconectada) con los mismos botones y palabras (PAUSE DOWNLOAD, RESUME DOWNLOAD, ADD TO QUEUE, EXECUTABLE, el ícono de PS4); cada tienda agrega solo lo suyo (Steam: VERIFY & UPDATE, MOVE, LANGUAGE, CLOUD SAVES, el modo de inicio) | Izquierda/derecha eligen un botón; siguen los atajos de Steam: cuadrado idioma, triángulo modo de inicio, R1 mover; OPTIONS desinstala, no mientras el juego corre |
 | Lugar de instalación | Las unidades con su espacio libre y el que queda tras instalar | X instala ahí, cuadrado la hace predeterminada |
 | Mover | Destino, confirmación, las cinco etapas con su progreso, el resultado | Círculo detiene el traslado; el original se queda |
 | Downloads | La descarga en curso, juegos en cola, instalaciones en pausa y lo que terminó en esta sesión | Cuadrado pausa o elimina, cruz arranca un juego en cola si no hay nada descargando |
@@ -205,6 +205,17 @@ Desde el 2026-11-25 un juego de Windows que ya está en la consola (instalado po
 - **Sin construir.** Crear accesos directos en el Escritorio y en Inicio para un juego que no tiene (la opción de la revisión) queda para después.
 
 El registro solo tiene cuentas y resultados: `PWSTEAM nonsteam found shortcuts=… folders=… looked=… ms=…` (looked: carpetas que leyó la búsqueda), `nonsteam added count=… store_covers=… wikipedia=… local=… saved=…`, `nonsteam cover_search named=… terms=… tried=… suggest=… search=… items=… results=… not_games=… other_names=… apps=…` (estados HTTP y cuentas), `nonsteam wiki_search named=… typed=… terms=… tried=… requests=… status=… articles=… images=… image_status=… covers=…`, `nonsteam local_covers files=… decoded=…`, `nonsteam cover provider=local|steam|wikipedia|none found=…`, `nonsteam cover_lookup local=… store=… wikipedia=…`, `nonsteam edited program_changed=… cover=…`, `nonsteam cover kind=… provider=local|file|steam|wikipedia`, `nonsteam removed=1`. Desde el 2026-11-29 las líneas de búsqueda, portadas y Wikipedia se escriben también sin trazas (la corrida de la 05.02 en la consola no tenía ninguna).
+
+## ¿Corre en una PS4?
+
+Desde 2026-12-30 la página de un juego y el resumen antes de instalarlo dicen cuando **probablemente no corra en una PS4**, con el porqué; INSTALL sigue funcionando (el botón del resumen dice INSTALL ANYWAY). Se lee de:
+- **Juegos de Steam:** los requisitos mínimos de la tienda (`store.steampowered.com/api/appdetails`) y el informe de Steam Deck (`ajaxgetdeckappcompatibilityreport`), cuyo resultado UnsupportedAntiCheat indica anti-cheat de kernel.
+- **Juegos de GOG:** el mínimo de Windows del catálogo de GOG (`api.gog.com/v2/games/<id>`).
+- **Juegos de Epic:** Epic no da requisitos, así que se lee la página de Steam del mismo nombre (como la encuentran las portadas), si la hay.
+
+Un juego avisa cuando usa anti-cheat de kernel, pide más de 8 GB de memoria, nombra solo tarjetas gráficas por encima de la de una PS4 Pro (cerca de una RX 470; una GTX 960 o R9 280 pasa, una GTX 970, 1060 o RX 570 no), pide DirectX 12 junto a una tarjeta así nombrada (clase GTX 950 o más nueva), o pide AVX2. Los límites se fijaron con juegos que corren en la consola: Skyrim SE pide 8 GB, Deep Rock Galactic 6 GB, y DELTARUNE dice DirectX 12. No hay chequeo de 64 bits. Un juego visto en la consola decide en cualquier sentido (`steam_known_games.h` `kKnownFits`, con la corrida que lo mostró).
+
+Las respuestas se piden una vez por sesión, en segundo plano al abrir la página (el resumen espera hasta 6 s una que esté en camino); sin respuesta, sin aviso. Código: `native/steam/steam_fit.cpp` (lectura y juicio, `tests/test_steam_fit_host.py`), `steam_storage_ui.inc.cpp` (los pedidos en segundo plano, las líneas del resumen). Log: `PWSTEAM fit app=… judged=… warn=… reasons=…`.
 
 ## Elecciones guardadas
 

@@ -33,13 +33,13 @@ The GOG protocol, installer and phone page come from Playden PS5 (`native/gog/pl
 
 ## Installing
 
-- **INSTALL** uses the default drive when one is set, otherwise the drive picker, which shows each drive's GOG folder. The install runs under Downloads (one download at a time), with progress and STOP DOWNLOAD. Settings › Download connections sets how many chunks are fetched at once.
+- **INSTALL** uses the default drive when one is set, otherwise the drive picker, which shows each drive's GOG folder. Before it starts, the same summary as a Steam install's shows the download and install sizes, the drive's free space (INSTALL ANYWAY when it is short or can't be measured), the folder and, for a paused download, that it goes on there. The install runs under Downloads (one download at a time), with progress and PAUSE DOWNLOAD. Settings › Download connections sets how many chunks are fetched at once.
 - **Where:** `/data/orbisdesk/gog-games/<product id>` on the internal drive, `<drive>/GOG Games/<product id>` on a USB drive, beside the Steam and Epic folders.
 - **What is downloaded:** a gen 2 build as chunks, or an older gen 1 build as byte ranges of its `main.bin`, with every DLC the account owns. Every chunk's MD5 and every finished file's hashes are checked; a file that fails is downloaded again, and one still damaged after that stops the install. Free space is checked first. Writes cover whole 64 KiB blocks (`native/gog/playden/SOURCE.md`).
 - **Language:** the one in Settings › Steam language, as GOG's nearest code. When the base depots don't carry it, English is installed. Steam's Arabic, Bulgarian, Thai and Vietnamese have no GOG code and install English.
 - **After the files:** the base game's `goggame-<id>.info` gives the primary play task (program, working folder, arguments). Each product's `goggame-<id>.script` then runs once: `supportData` copies (never over a file already there, unless the script says to overwrite) and `setIni` values. The registry values become the game's `registry.seed` (see [Registry values](#registry-values)). The record, `.orbisdesk-gog`, is written last, and the installer's journal (`.playden-download`) is removed.
-- **Stopped installs:** a folder without a record is a stopped install. It shows under Downloads › Paused and as GO ON and DELETE DOWNLOAD on its page. GO ON downloads only what is missing; the saved plan is reused, so a resume never moves to a newer build. An install that fails before writing anything (not owned, no Windows build, GOG not reached) removes its empty folder, so it is not listed as stopped.
-- **UNINSTALL** (OPTIONS on the page) asks first and deletes the game's folder, its shortcuts and its PS4 tile. The game stays in the GOG library.
+- **Stopped installs:** a folder without a record is a stopped install. It shows under Downloads › Paused and as RESUME DOWNLOAD and DELETE DOWNLOAD on its page. RESUME DOWNLOAD downloads only what is missing; the saved plan is reused, so a resume never moves to a newer build. An install that fails before writing anything (not owned, no Windows build, GOG not reached) removes its empty folder, so it is not listed as stopped.
+- **UNINSTALL** (OPTIONS on the page, not while the game runs) shows the same page as a Steam game's: its size, folder and what goes, then the deletion's progress and what it deleted. It deletes the game's folder, then its shortcuts and its PS4 tile; a deletion that stops halfway keeps them and OPTIONS tries again. The game stays in the GOG library.
 
 ## Shortcuts and PS4 tiles
 
@@ -49,8 +49,8 @@ The GOG protocol, installer and phone page come from Playden PS5 (`native/gog/pl
 
 ## The download queue
 
-- While another game downloads, INSTALL (or GO ON) is greyed out and **ADD TO QUEUE** is offered, as for Epic games. ADD TO QUEUE asks where (a stopped download goes on in its own folder; otherwise the default drive, or the picker), then shows the sizes, the free space, the folder, and QUEUE ANYWAY when the drive is short of space or can't be measured.
-- Its turn installs without asking anything. A game that can't start is skipped: installed meanwhile, or its drive gone. At start, the queue waits while the saved sign-in is checked and while a signed-in account has no GOG games listed yet.
+- While another game downloads, INSTALL (or RESUME DOWNLOAD) is greyed out and **ADD TO QUEUE** is offered, as for Epic games. ADD TO QUEUE asks where (a stopped download goes on in its own folder; otherwise the default drive, or the picker), then shows the sizes, the free space, the folder, and QUEUE ANYWAY when the drive is short of space or can't be measured.
+- Its turn installs without asking anything. A game that can't start is skipped: installed meanwhile, signed out, or its drive gone. At start, the queue waits while the saved sign-in is checked and while a signed-in account has no GOG games listed yet.
 
 ## Playing
 
@@ -73,9 +73,9 @@ The GOG protocol, installer and phone page come from Playden PS5 (`native/gog/pl
 ## Updates and DLC
 
 - An installed game's page compares its record with GOG's live build. When GOG has another build, or the account's owned DLC changed (one bought since, or one no longer owned), the page shows UPDATE AVAILABLE and **UPDATE**.
-- UPDATE runs in the download slot with STOP UPDATE. Only changed files are downloaded, in the installed language, into `.playden-update` beside the game, so the game stays playable meanwhile.
-- An update can't be queued: while another download runs, UPDATE, GO ON UPDATING and FINISH UPDATE are greyed out. Downloads lists an update as UPDATED, UPDATE READY, UPDATE STOPPED or NOT UPDATED, never as an install.
-- **STOP:** an update stopped while downloading shows UPDATE STOPPED with **GO ON UPDATING** (downloads only what is still missing) or **DISCARD UPDATE** (deletes only the update's folder; the game stays as it was).
+- UPDATE runs in the download slot with PAUSE UPDATE. Only changed files are downloaded, in the installed language, into `.playden-update` beside the game, so the game stays playable meanwhile.
+- An update can't be queued: while another download runs, UPDATE, RESUME UPDATE and FINISH UPDATE are greyed out. Downloads lists an update as UPDATED, UPDATE READY, UPDATE PAUSED or NOT UPDATED, never as an install.
+- **PAUSE UPDATE:** an update stopped while downloading shows UPDATE PAUSED with **RESUME UPDATE** (downloads only what is still missing) or **DISCARD UPDATE** (deletes only the update's folder; the game stays as it was).
 - **The game is running:** if PLAY started it, the update waits once everything is downloaded: the page shows UPDATE READY with **FINISH UPDATE** and DISCARD UPDATE. OrbisDesk does not see a copy started from the desktop or the file manager: close the game before updating.
 - **Putting files in place:** the new record is written first, files go in place by rename, files the new build dropped are deleted, then the scripts run again and the seed is rebuilt and armed. This needs no network. An update stopped here shows UPDATE HALF IN PLACE; PLAY is off until **FINISH UPDATE** completes it.
 - Every owned DLC is installed with the game, and an update adds or removes DLC with the owned list. There is no choice of DLC.
@@ -106,7 +106,7 @@ The GOG protocol, installer and phone page come from Playden PS5 (`native/gog/pl
 
 ## Where the code lives
 
-- `native/gog/`: the account and sign-in (`gog_account`, `gog_session`, `gog_signin`, `gog_library`), the page details (`gog_details`), installs, updates and seeds (`gog_install`), redistributables (`gog_redist`), and the Big Picture screens (`gog_ui.inc.cpp`).
+- `native/gog/`: the account and sign-in (`gog_account`, `gog_session`, `gog_signin`, `gog_library`), the page details (`gog_details`), installs, updates and seeds (`gog_install`), redistributables (`gog_redist`), and the Big Picture screens (`gog_ui.inc.cpp`): GOG's part of the game page, install and uninstall flows that every store shares (`native/steam/steam_store_page.inc.cpp`).
 - `native/gog/playden/`: Playden's GOG code, web server and phone page; `native/gog/shim/`: stand-ins for two Playden headers. `SOURCE.md` lists the files and OrbisDesk's changes.
 - `native/steam/orbis_steam_open.c`: seed apply and restore, and `run_gog_redists`. `native/steam/patches/0015-http-stream-body.patch`: the streaming HTTP body the installer uses.
 - Tests: `tests/test_gog_host.py` (`tests/gog_host.cpp` against Playden's stub GOG and CDN in `tests/gog`, synthetic data only).

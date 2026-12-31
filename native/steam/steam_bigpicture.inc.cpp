@@ -91,7 +91,7 @@ bool CollectDownload(Installs* installs, bool show, bool start_queued = true) {
   // a paused game (Pause on its page, Square in Downloads) leaves the queue waiting: the user stopped the downloads
   const bool next_game = start_queued && !steam_client && !result.canceled && !queued_installs.empty();
   const bool next_queued = start_queued && (steam_client_queued || next_game);
-  // an Epic or GOG game's update (StartEpicUpdate, StartGogUpdate): the game stays installed whatever the outcome
+  // an Epic or GOG game's update (EpicStore::StartUpdate, GogStore::StartUpdate): the game stays installed whatever the outcome
   const bool epic_update = epic && (download->epic_update || download->gog_update);
   const bool update_waits = epic_update && !result.ok && !result.canceled && result.failure == "the game is running";
   if (steam_client) {
@@ -116,8 +116,8 @@ bool CollectDownload(Installs* installs, bool show, bool start_queued = true) {
     finished.detail = result.ok ? "UPDATED ON " + download->drive + " \xc2\xb7 PLAY IT FROM ITS PAGE"
                       : update_waits && download->gog
                           ? "UPDATE READY \xc2\xb7 THE GAME WAS RUNNING; FINISH UPDATE ON ITS PAGE PUTS IT IN PLACE"
-                      : update_waits ? "UPDATE READY \xc2\xb7 THE GAME WAS RUNNING; GO ON UPDATING ON ITS PAGE FINISHES IT"
-                      : result.canceled ? "UPDATE STOPPED \xc2\xb7 GO ON UPDATING ON ITS PAGE KEEPS WHAT IT GOT"
+                      : update_waits ? "UPDATE READY \xc2\xb7 THE GAME WAS RUNNING; RESUME UPDATE ON ITS PAGE FINISHES IT"
+                      : result.canceled ? "UPDATE PAUSED \xc2\xb7 RESUME UPDATE ON ITS PAGE KEEPS WHAT IT GOT"
                                         : "NOT UPDATED \xc2\xb7 " + Upper(result.failure) + " \xc2\xb7 THE GAME STAYS AS IT WAS";
   else if (steam_client)
     finished.detail = result.ok ? "INSTALLED AND VERIFIED \xc2\xb7 GAMES IN ONLINE MODE CAN START"
@@ -499,9 +499,7 @@ bp::Cover CoverFor(Shell& shell, const Game& game) {
   if (info.installed && info.external) cover.drive = info.letter;
   if (DownloadingApp(game.app)) cover.progress = download->Permille();
   cover.favorite = shell.favorites.count(game.app) != 0;
-  cover.non_steam = game.non_steam;
-  cover.epic = game.epic;
-  cover.gog = game.gog;
+  cover.store = kStoreRows[StoreOf(game)].filter;  // every game says its store, Steam's too
   return cover;
 }
 
@@ -2755,9 +2753,7 @@ void HomeTileAction(Shell& shell, const Game& game, const orbisdesk::InstalledRe
   HomeTileAdd(shell, game, entry, [&] { if (launcher) RefreshLaunchPlan(game.app); });
 }
 
-// ---- the game page ----
-enum Action { kPlay, kResumeGame, kInstall, kQueueInstall, kRemoveQueuedInstall, kVerify, kMove, kLanguage, kCloudSaves,
-              kUninstall, kCheckDrives, kResumeMove, kPauseDownload, kResumeDownload, kExecutable, kHomeTile };
+// ---- the game page (its view and buttons: steam_store_page.inc.cpp, SteamStore below) ----
 
 // Steam's entries' exes, and the one the user chose (LaunchOverride)
 bool ExeRunning(const orbisdesk::InstalledRecord& record, const std::string& root) {
@@ -3109,6 +3105,7 @@ int ApplyPendingLaunchMode(const Game& game, bool with_default) {
 }
 
 #include "steam_nonsteam_ui.inc.cpp"
+#include "steam_store_page.inc.cpp"  // a store's game page and install flows, shared by the stores below
 #include "../epic/epic_ui.inc.cpp"  // native/epic: the Epic Games Store (by path: the S4 build has no -I native/epic)
 #include "../gog/gog_ui.inc.cpp"    // native/gog: GOG (by path, as Epic's)
 
@@ -3160,268 +3157,242 @@ void StartNextQueuedInstall(Shell& shell) {
   if (!DownloadRunning()) queued_install_auto_start = !queued_installs.empty();
 }
 
-// the page's view and the action behind each button
-bp::GameView GameViewFor(Shell& shell, const Game& game, std::vector<Action>* actions, orbisdesk::InstalledRecord* out_record) {
-  bp::GameView view;
-  view.frame = FrameFor(shell, bp::kLibrary);
-  view.cover = CoverFor(shell, game);
-  if (game.family_shared) view.status_chip = "FAMILY SHARED";
-  const auto& info = Info(shell, game);
-  const std::string root = GameRoot(game.app);
-  orbisdesk::InstalledRecord record;
-  const bool readable = info.installed && !info.offline && orbisdesk::ReadInstallRecord(root, &record);
-  if (out_record) *out_record = record;
-  const bool other_download = DownloadRunning() && !DownloadingApp(game.app);
-  actions->clear();
-  auto add = [&](const std::string& label, Action action, bool disabled = false) {
-    view.buttons.push_back(label);
-    view.disabled.push_back(disabled);
-    actions->push_back(action);
-  };
-  const std::string where = info.drive_name.empty() ? "THIS CONSOLE" : Upper(info.drive_name);
-  if (orbisdesk::PendingGameMove(game.app)) {
-    view.state = bp::kMovePending;
-    view.status = "A MOVE WAS INTERRUPTED \xc2\xb7 CROSS RESUMES IT";
-    add("RESUME MOVE", kResumeMove);
-    view.note = "The original files stay where they were until the copy is checked.";
-  } else if (DownloadingApp(game.app)) {
-    view.state = bp::kDownloading;
-    download->Sample();
-    const int permille = download->Permille();
-    view.progress = permille;
-    view.status = download->cancel.load() ? "PAUSING..."
-                  : download->progress.phase.load() == 0 ? "DOWNLOADING \xc2\xb7 PREPARING..."
-                  : "DOWNLOADING \xc2\xb7 " + Percent(permille) +
-                        (download->fetching ? " \xc2\xb7 " + Size(static_cast<std::uint64_t>(download->rate)) + "/S" : "");
-    add("PAUSE DOWNLOAD", kPauseDownload, download->cancel.load());
-    view.facts = {{"INSTALL SIZE", Size(download->plan.install_bytes)},
-                  {"INSTALL TO", orbisdesk::StorageWindowsPath(download->root, "")},
-                  {"LANGUAGE", LanguageName(download->plan.language.empty() ? "english" : download->plan.language)}};
-    view.note = "The download goes on while you use the rest of Steam or the desktop. Pausing keeps what was downloaded.";
-  } else if (info.installed && info.offline) {
-    view.state = bp::kOffline;
-    view.cover.offline = true;
-    view.status = "RECONNECT " + where + " TO PLAY, MOVE OR UPDATE THIS GAME";
-    add("CHECK DRIVES AGAIN", kCheckDrives);
-    view.note = "The game's files stay on the drive. Its shortcuts point to " + info.letter +
-                ", so they work again once the drive is back.";
-    view.note_warn = true;
-  } else if (info.installed) {
-    const bool running = (shell.running_app == game.app) || (readable && ExeRunning(record, root));
-    const bool stub = readable && HasSteamStub(record);
-    const auto cold = readable ? ReadColdClient(root) : ColdClientState{};
-    // Valve Steam (Online) runs Valve's own client, so SteamStub finds a Steam client there: Play takes the entry as
-    // full emulation does (Play's kModeOnline branch), the SteamStub block and note are for the other modes
-    const bool online = readable && CurrentLaunchMode(root) == kModeOnline;
-    const auto entry =
-        orbisdesk::ChooseLaunchEntry(record.launches, record.checks, root, record.language, cold.on || online);
-    if (running) {
-      view.state = bp::kRunning;
-      view.status = "RUNNING \xc2\xb7 STARTED FROM STEAM";
-      add(shell.running_app == game.app ? "RESUME GAME" : "RUNNING", kResumeGame, shell.running_app != game.app);
-      add("VERIFY & UPDATE", kVerify, true);
-      add("MOVE", kMove, true);
-      view.note = "Close the game before verifying, moving or uninstalling it (OPTIONS). The overlay menu's Steam entry brings "
-                  "this page back over a running game.";
-    } else {
-      view.state = bp::kInstalled;
-      view.status = "INSTALLED ON " + where;
-      view.cross_hint = InOrbisDesk();  // #217: CROSS TO <the selected button>
-      if (InOrbisDesk()) add("PLAY", kPlay, !entry.ok);
-      add("VERIFY & UPDATE", kVerify, other_download);
-      add("MOVE", kMove);
-      add("LANGUAGE", kLanguage, other_download);
-      if (readable && InOrbisDesk()) add("EXECUTABLE", kExecutable);
-      if (InOrbisDesk() && HomeTilesAvailable()) {
-        const bool tile = HomeTileMade(game.app);
-        add(tile ? "REMOVE PS4 TILE" : "ADD TO PS4 HOME", kHomeTile, !tile && !entry.ok);
-      }
-      if (game.info.cloud.declared) add("CLOUD SAVES", kCloudSaves, other_download);
-      if (cold.on) {
-        view.status_chip = "COLDCLIENT \xc2\xb7 EXPERIMENTAL";
-        view.note = "Play starts the game through gbe_fork's ColdClient loader with its own Steam client. "
-                    "Experimental: it may not start, and other launchers this game needs are not provided.";
-      } else if (online && entry.ok) {
-        view.note = "Play signs in to Valve's Steam client, then opens " + Basename(entry.image) +
-                    ". Its shortcuts and PS4 tile sign in first the same way.";
-      } else if (entry.chosen_missing) {
-        view.note = "The program chosen with EXECUTABLE is not in the game's folder any more, so Play starts Steam's entry. "
-                    "EXECUTABLE chooses another one.";
-        view.note_warn = true;
-      } else if (stub && !(entry.ok && entry.chosen)) {
-        view.note = "SteamStub DRM: this mode can't start it. Triangle chooses Valve Steam (Online), the recommended "
-                    "mode: Play then signs in to Valve's Steam client with your account first.";
-        view.note_warn = true;
-      } else if (entry.ok) {
-        view.note = "Play opens " + Basename(entry.image) + (entry.chosen ? " (chosen with EXECUTABLE)" : "") +
-                    " through the desktop, the same as its Desktop shortcut. The game takes the screen; Big Picture "
-                    "comes back when it closes.";
-      } else {
-        view.note = "No Windows executable of this game can be started: " + entry.skipped + ".";
-        view.note_warn = true;
-      }
-    }
-    view.chip = info.drive_name.empty() ? "" : Upper(info.drive_name);
-    view.facts.push_back({"SIZE", Size(readable ? record.bytes : info.bytes)});
-    view.facts.push_back({"LOCATION", orbisdesk::StorageWindowsPath(root, "")});
-    if (readable && (!record.executable.empty() || entry.chosen)) {
-      // the arch of Steam's entry, or of the exe the user chose (read from it when Steam has no entry for it)
-      std::string arch = entry.ok && entry.index < record.checks.size() ? record.checks[entry.index].arch : record.arch;
-      if (entry.ok && entry.chosen && entry.index >= record.checks.size())
-        arch = orbisdesk::ReadExeInfo(root + "/" + orbisdesk::ReadLaunchOverride(root).program).arch;
-      view.facts.push_back({"STARTS", Basename(entry.ok ? entry.image : record.executable) + " \xc2\xb7 " + ArchName(arch) +
-                                          (entry.ok && entry.chosen ? " \xc2\xb7 your choice" : "") +
-                                          (cold.on && entry.ok ? " \xc2\xb7 through the ColdClient loader" : "")});
-    }
-    view.facts.push_back({"LANGUAGE", LanguageName(record.language.empty() ? "english" : record.language)});
-    if (readable) {
-      const int mode = CurrentLaunchMode(root), recommended = RecommendedLaunchMode(record);
-      std::string value = kModeLabels[mode];
-      if (mode != recommended && UserChoseLaunchMode(root))
-        value += std::string("  \xc2\xb7  YOUR CHOICE \xc2\xb7 RECOMMENDED: ") + Upper(kModeLabels[recommended]);
-      else if (mode == recommended)
-        value += "  \xc2\xb7  RECOMMENDED";
-      view.facts.push_back({"LAUNCH MODE", value + "  \xc2\xb7  TRIANGLE CHANGES IT"});
-      if (cold.last_seconds >= 0)
-        view.facts.push_back({"LAST RUN", "Closed after " + std::to_string(cold.last_seconds) + " s"});
-    }
-  } else {
-    view.state = info.paused ? bp::kPaused : bp::kNotInstalled;
-    view.cross_hint = true;  // #217: CROSS TO <the selected button>
-    if (IsInstallQueued(game.app)) {
-      view.status = "QUEUED \xc2\xb7 STARTS AFTER THE ACTIVE DOWNLOAD";
-      add("REMOVE FROM QUEUE", kRemoveQueuedInstall);
-    } else {
-      view.status = info.paused ? "PAUSED" : "NOT INSTALLED  \xc2\xb7  NEEDS " + Size(game.windows_bytes);
-      add(info.paused ? "RESUME DOWNLOAD" : "INSTALL", info.paused ? kResumeDownload : kInstall, other_download);
-      add("ADD TO QUEUE", kQueueInstall);
-    }
-    add("LANGUAGE", kLanguage, other_download);
-    const std::string id = DefaultStorageId();
-    std::string to = "Asks every time  \xc2\xb7  SETTINGS CHANGES IT";
-    if (!id.empty()) {
-      to = id == "internal" ? "Z: Internal" : "The default USB drive";
-      for (const auto& drive : shell.drives)
-        if (drive.id == id) to = DriveShort(drive);
-    }
-    view.facts = {{"INSTALL SIZE", Size(game.windows_bytes)}, {"INSTALL TO", to}, {"LANGUAGE", LanguageName(SteamLanguage())},
-                  {"WINDOWS", "Windows depots found for this account"}};
-    view.note = other_download ? download->name + " is downloading. Add games to the queue; Steam installs them in order."
-                               : "Installing makes a shortcut on the desktop and in Start, and Play here starts it.";
+// ---- Steam's game page: the shared one (steam_store_page.inc.cpp), with what is Steam's own ----
+// Its install asks the depots' questions (InstallGame); MOVE, LANGUAGE, VERIFY & UPDATE, CLOUD SAVES and the launch mode
+// (Triangle) are its own buttons and keys; a move stopped halfway comes before anything else.
+class SteamStore final : public StorePage {
+ public:
+  const char* Label() const override { return "STEAM"; }
+  const char* Name() const override { return "Steam"; }
+  const char* Title() const override { return "Steam"; }
+  const char* GamesFolder() const override { return "Steam Games"; }
+  const char* Trace() const override { return "PWSTEAM"; }
+  const StoreFolder* Folder() const override { return nullptr; }
+  bool Started() const override { return true; }
+  bool SignedIn() const override { return true; }
+  std::string RootOn(const orbisdesk::GameStorage&, const Game& game) const override { return GameRoot(game.app); }
+  bool HasRecord(const std::string& root) const override {
+    orbisdesk::InstalledRecord record;
+    return orbisdesk::ReadInstallRecord(root, &record);
   }
-  // the hints follow the state
-  if (view.state == bp::kInstalled) {
-    view.hints = {{bp::kCross, "", InOrbisDesk() ? "PLAY" : "VERIFY"}, {bp::kNoButton, bp::kLeftRight, "ACTIONS"},
-                  {bp::kNoButton, "R1", "MOVE"}, {bp::kSquare, "", "LANGUAGE"}};
-    if (readable) view.hints.push_back({bp::kTriangle, "", "LAUNCH MODE"});
-    view.hints.push_back({bp::kNoButton, "OPTIONS", "UNINSTALL"});
-    view.hints.push_back({bp::kCircle, "", "BACK"});
-  } else {
-    view.hints = {{bp::kCross, "", view.buttons.empty() ? "" : view.buttons[0]}};
-    if (view.buttons.size() > 1) view.hints.push_back({bp::kNoButton, bp::kLeftRight, "ACTIONS"});
-    if (view.state == bp::kNotInstalled || view.state == bp::kPaused) view.hints.push_back({bp::kSquare, "", "LANGUAGE"});
-    view.hints.push_back({bp::kCircle, "", "BACK"});
+  std::uint64_t RecordBytes(const std::string& root) const override {
+    orbisdesk::InstalledRecord record;
+    return orbisdesk::ReadInstallRecord(root, &record) ? record.bytes : 0;
   }
-  return view;
-}
+  StoreOffer Offer(Shell& shell, const Game& game, bool again) override;
+  bool Asking(const Game&) override { return false; }
+  StoreRecord Record(Shell& shell, const Game& game, const std::string& root, const StoreOffer& offer) override;
+  void StartInstall(Shell& shell, const Game& game, const orbisdesk::GameStorage&, const std::string&) override {
+    Install(shell, game);
+  }
+  void StartUpdate(Shell& shell, const Game& game, const orbisdesk::GameStorage&, const std::string&) override {
+    Install(shell, game);
+  }
+  bool DiscardUpdate(const std::string&, std::string* failure) override {
+    *failure = "Steam updates go in place as they download";
+    return false;
+  }
+  bool Play(Shell& shell, const Game& game) override { return PlayGame(shell, game); }
+  void Executable(Shell& shell, const Game& game, const std::string& root) override {
+    orbisdesk::InstalledRecord record;
+    if (orbisdesk::ReadInstallRecord(root, &record)) SteamExecutableScreen(shell, game, record);
+  }
 
-void GameScreen(Shell& shell, const Game& game) {
-  if (game.non_steam) {
-    NonSteamScreen(shell, game);
-    return;
+  std::string Chip(const Game& game) const override { return game.family_shared ? "STEAM \xc2\xb7 FAMILY SHARED" : "STEAM"; }
+  std::string InstalledRoot(Shell&, const Game& game) override { return GameRoot(game.app); }
+  bool Interrupted(const Game& game, std::string* status, std::string* button, std::string* text) override {
+    if (!orbisdesk::PendingGameMove(game.app)) return false;
+    *status = "A MOVE WAS INTERRUPTED \xc2\xb7 CROSS RESUMES IT";
+    *button = "RESUME MOVE";
+    *text = "The original files stay where they were until the copy is checked.";
+    return true;
   }
-  if (game.epic) {
-    EpicGameScreen(shell, game);
-    return;
+  bool Running(Shell& shell, const Game& game, const std::string& root) override {
+    if (shell.running_app == game.app) return true;
+    orbisdesk::InstalledRecord record;
+    return orbisdesk::ReadInstallRecord(root, &record) && ExeRunning(record, root);
   }
-  if (game.gog) {
-    GogGameScreen(shell, game);
-    return;
+  void Buttons(Shell&, const Game& game, int state, const StoreAdd& add) override {
+    const bool other_download = DownloadRunning() && !DownloadingApp(game.app);
+    if (state == bp::kRunning) {
+      add("VERIFY & UPDATE", true);
+      add("MOVE", true);
+    } else if (state == bp::kInstalled) {
+      add("VERIFY & UPDATE", other_download);
+      add("MOVE", false);
+      add("LANGUAGE", other_download);
+      if (game.info.cloud.declared) add("CLOUD SAVES", other_download);
+    } else if (state == bp::kNotInstalled || state == bp::kPaused) {
+      add("LANGUAGE", other_download);
+    }
   }
-  int focus = 0;
-  trace_note("PWSTEAM bigpicture game_page open");
-  for (;;) {
-    if (CollectDownload(shell.installs, true)) RefreshGame(shell, game);
+  void Act(Shell& shell, const Game& game, const std::string& action, const bp::GameView&) override {
+    if (action == "VERIFY & UPDATE") {
+      Install(shell, game);
+    } else if (action == "LANGUAGE") {
+      InstallGame(shell.context, shell.session, shell.library, game, shell.installs, "", true);
+    } else if (action == "CLOUD SAVES") {
+      SyncCloudGame(shell, game, false, true);
+    } else if (action == "MOVE") {
+      if (MoveGame(game)) {
+        RefreshGame(shell, game);
+        PlayGame(shell, game);
+      }
+    } else if (action == "RESUME MOVE") {
+      MoveGame(game);
+    }
+  }
+  unsigned Keys() const override { return STEAM_UI_SQUARE | STEAM_UI_R1 | STEAM_UI_TRIANGLE; }
+  void KeyHints(Shell&, const Game& game, int state, std::vector<bp::Hint>* hints) override {
+    if (state == bp::kInstalled) {
+      hints->push_back({bp::kNoButton, "R1", "MOVE"});
+      hints->push_back({bp::kSquare, "", "LANGUAGE"});
+      orbisdesk::InstalledRecord record;
+      if (orbisdesk::ReadInstallRecord(GameRoot(game.app), &record)) hints->push_back({bp::kTriangle, "", "LAUNCH MODE"});
+    } else if (state == bp::kNotInstalled || state == bp::kPaused) {
+      hints->push_back({bp::kSquare, "", "LANGUAGE"});
+    }
+  }
+  void Key(Shell& shell, const Game& game, unsigned button, const bp::GameView& view) override {
+    if (button == STEAM_UI_SQUARE) {
+      if (view.state == bp::kInstalled || view.state == bp::kNotInstalled || view.state == bp::kPaused)
+        Act(shell, game, "LANGUAGE", view);
+    } else if (button == STEAM_UI_R1) {
+      if (view.state == bp::kInstalled) Act(shell, game, "MOVE", view);
+    } else if (button == STEAM_UI_TRIANGLE) {  // the launch mode
+      orbisdesk::InstalledRecord record;
+      if (view.state == bp::kInstalled && orbisdesk::ReadInstallRecord(GameRoot(game.app), &record) &&
+          record.app == game.app)
+        LaunchModeMenu(game, view, record);
+    }
+  }
+  bool ChoosesLanguage() const override { return true; }
+  void Tick(Shell& shell, const Game& game) override {
+    CollectDownload(shell.installs, true);
     // 05.87: a mode the overlay's STEAM tab chose for this closed game goes in now, so the page and the overlay agree
     // (not while one of its programs runs: its Steam files may be in use; the overlay applies it when it closes)
     if (!shell.running_app && orbisdesk::PathExists(LaunchModesPath(game.app, ".next"))) {
-      const std::string pending_root = GameRoot(game.app);
-      orbisdesk::InstalledRecord pending_record;
-      if (!pending_root.empty() && orbisdesk::ReadInstallRecord(pending_root, &pending_record) &&
-          !ExeRunning(pending_record, pending_root))
+      const std::string root = GameRoot(game.app);
+      orbisdesk::InstalledRecord record;
+      if (!root.empty() && orbisdesk::ReadInstallRecord(root, &record) && !ExeRunning(record, root))
         note("PWSTEAM launch_mode overlay page app=%u applied=%d", game.app, ApplyPendingLaunchMode(game, false));
     }
     StartNextQueuedInstall(shell);
-    std::vector<Action> actions;
-    orbisdesk::InstalledRecord record;
-    bp::GameView view = GameViewFor(shell, game, &actions, &record);
-    if (focus >= static_cast<int>(actions.size())) focus = 0;
-    view.focus = focus;
-    picker_backdrop = view;
-    has_picker_backdrop = true;
-    Present([&](bp::Painter& p) { bp::DrawGame(p, view); });
-    const unsigned button =
-        steam_ui_wait_for(STEAM_UI_CROSS | STEAM_UI_CIRCLE | STEAM_UI_TRIANGLE | STEAM_UI_SQUARE | STEAM_UI_OPTIONS |
-                              STEAM_UI_R1 | STEAM_UI_LEFT | STEAM_UI_RIGHT,
-                          DownloadingApp(game.app) ? 500 : 1000);
-    if (!button) continue;
-    if (button == STEAM_UI_CIRCLE) break;
-    if (button == STEAM_UI_LEFT || button == STEAM_UI_RIGHT) {
-      const int n = static_cast<int>(actions.size());
-      if (n) focus = (focus + (button == STEAM_UI_RIGHT ? 1 : n - 1)) % n;
-      continue;
-    }
-    Action action;
-    if (button == STEAM_UI_CROSS) {
-      if (actions.empty() || view.disabled[static_cast<std::size_t>(focus)]) continue;
-      action = actions[static_cast<std::size_t>(focus)];
-    } else if (button == STEAM_UI_SQUARE) {
-      if (view.state != bp::kInstalled && view.state != bp::kNotInstalled && view.state != bp::kPaused) continue;
-      action = kLanguage;
-    } else if (button == STEAM_UI_R1) {
-      if (view.state != bp::kInstalled) continue;
-      action = kMove;
-    } else if (button == STEAM_UI_OPTIONS) {
-      if (view.state != bp::kInstalled) continue;
-      action = kUninstall;
-    } else {  // triangle: the launch mode
-      if (view.state != bp::kInstalled || record.app != game.app) continue;
-      LaunchModeMenu(game, view, record);
-      continue;
-    }
-    switch (action) {
-      case kPlay: PlayGame(shell, game); break;
-      case kResumeGame: WaitForGame(shell); break;
-      case kInstall:
-      case kResumeDownload:
-      case kVerify:
-        InstallGame(shell.context, shell.session, shell.library, game, shell.installs, "", false);
-        break;
-      case kLanguage: InstallGame(shell.context, shell.session, shell.library, game, shell.installs, "", true); break;
-      case kQueueInstall: InstallGame(shell.context, shell.session, shell.library, game, shell.installs, "", false, true); break;
-      case kRemoveQueuedInstall: RemoveQueuedInstall(game.app); break;
-      case kCloudSaves: SyncCloudGame(shell, game, false, true); break;
-      case kMove:
-        if (MoveGame(game)) {
-          RefreshGame(shell, game);
-          PlayGame(shell, game);
-        }
-        break;
-      case kResumeMove: MoveGame(game); break;
-      case kUninstall:
-        if (UninstallGame(game, record)) focus = 0;
-        break;
-      case kCheckDrives: break;
-      case kExecutable: SteamExecutableScreen(shell, game, record); break;
-      case kHomeTile: HomeTileAction(shell, game, record); break;
-      case kPauseDownload:
-        if (download) download->cancel = true;
-        break;
-    }
-    RefreshGame(shell, game);
-    shell.drives_loaded = false;
   }
-  has_picker_backdrop = false;
+  void Install(Shell& shell, const Game& game) override {
+    InstallGame(shell.context, shell.session, shell.library, game, shell.installs, "", false);
+  }
+  void Queue(Shell& shell, const Game& game) override {
+    InstallGame(shell.context, shell.session, shell.library, game, shell.installs, "", false, true);
+  }
+  void Resume(Shell& shell, const Game& game) override { Install(shell, game); }
+  void Update(Shell& shell, const Game& game) override { Install(shell, game); }
+  // the shared uninstall page; once the folder is gone, Valve's client forgets the game, its shortcuts and drive go
+  void Uninstall(Shell& shell, const Game& game, const std::string& root) override {
+    orbisdesk::InstalledRecord record;
+    orbisdesk::ReadInstallRecord(root, &record);
+    StoreUninstallPage(*this, game, root, record.bytes, [&] {
+      bool valve_removed = true;
+      if (orbisdesk::PathExists(std::string(kValveClientFolder) + "/steamapps"))
+        valve_removed = orbisdesk::UnregisterValveSteamGame(record, root, kValveClientFolder);
+      const auto links = orbisdesk::RemoveGameShortcuts(game.app, game.name);
+      orbisdesk::ForgetGameStorage(game.app);
+      note("PWSTEAM uninstall shortcuts_prefix=%d desktop=%s start=%s shortcut_errno=%d valve_library_removed=%d",
+           links.prefix, links.desktop.c_str(), links.start.c_str(), links.error, valve_removed);
+      return StoreShortcutLines(links, "Steam") +
+             (valve_removed ? "" : WARN_LINE "THE STEAM CLIENT'S INSTALLED-GAME ENTRY COULD NOT BE REMOVED.\n");
+    });
+    RefreshGame(shell, game);
+  }
+  void Tile(Shell& shell, const Game& game, const std::string& root) override {
+    orbisdesk::InstalledRecord record;
+    if (orbisdesk::ReadInstallRecord(root, &record)) HomeTileAction(shell, game, record);
+  }
+  // a paused Steam download keeps its chunks' state beside the files: deleting it waits for the shared delete flow
+  bool CanDeleteDownload() const override { return false; }
+};
+SteamStore steam_store;
+
+StoreOffer SteamStore::Offer(Shell&, const Game& game, bool) {
+  StoreOffer offer;
+  offer.answered = offer.ok = true;
+  if (DownloadingApp(game.app) && download && download->plan.install_bytes) {  // the plan chosen for this install
+    offer.sized = true;
+    offer.download_bytes = download->plan.download_bytes;
+    offer.install_bytes = download->plan.install_bytes;
+    offer.facts = {{"LANGUAGE", LanguageName(download->plan.language.empty() ? "english" : download->plan.language)}};
+    return offer;
+  }
+  offer.install_bytes = game.windows_bytes;  // the Windows depots' size; what downloads is known once install plans it
+  offer.unsized_download = "Counted when the install starts";
+  offer.unsized_install = "Counted when the install starts";
+  offer.facts = {{"WINDOWS", "Windows depots found for this account"}};
+  return offer;
+}
+
+StoreRecord SteamStore::Record(Shell&, const Game& game, const std::string& root, const StoreOffer&) {
+  StoreRecord out;
+  orbisdesk::InstalledRecord record;
+  out.readable = orbisdesk::ReadInstallRecord(root, &record);
+  if (!out.readable) return out;
+  out.bytes = record.bytes;
+  const bool stub = HasSteamStub(record);
+  const auto cold = ReadColdClient(root);
+  // Valve Steam (Online) runs Valve's own client, so SteamStub finds a Steam client there: Play takes the entry as
+  // full emulation does (Play's kModeOnline branch), the SteamStub note is for the other modes
+  const bool online = CurrentLaunchMode(root) == kModeOnline;
+  const auto entry = orbisdesk::ChooseLaunchEntry(record.launches, record.checks, root, record.language, cold.on || online);
+  out.startable = entry.ok;
+  if (cold.on) {
+    out.chip = "COLDCLIENT \xc2\xb7 EXPERIMENTAL";
+    out.note = "Play starts the game through gbe_fork's ColdClient loader with its own Steam client. "
+               "Experimental: it may not start, and other launchers this game needs are not provided.";
+  } else if (online && entry.ok) {
+    out.note = "Play signs in to Valve's Steam client, then opens " + Basename(entry.image) +
+               ". Its shortcuts and PS4 tile sign in first the same way.";
+  } else if (entry.chosen_missing) {
+    out.note = "The program chosen with EXECUTABLE is not in the game's folder any more, so Play starts Steam's entry. "
+               "EXECUTABLE chooses another one.";
+    out.note_warn = true;
+  } else if (stub && !(entry.ok && entry.chosen)) {
+    out.note = "SteamStub DRM: this mode can't start it. Triangle chooses Valve Steam (Online), the recommended "
+               "mode: Play then signs in to Valve's Steam client with your account first.";
+    out.note_warn = true;
+  } else if (entry.ok) {
+    out.note = "Play opens " + Basename(entry.image) + (entry.chosen ? " (chosen with EXECUTABLE)" : "") +
+               " through the desktop, the same as its Desktop shortcut. The game takes the screen; Big Picture "
+               "comes back when it closes.";
+  } else {
+    out.note = "No Windows executable of this game can be started: " + entry.skipped + ".";
+    out.note_warn = true;
+  }
+  if (!record.executable.empty() || entry.chosen) {
+    // the arch of Steam's entry, or of the exe the user chose (read from it when Steam has no entry for it)
+    std::string arch = entry.ok && entry.index < record.checks.size() ? record.checks[entry.index].arch : record.arch;
+    if (entry.ok && entry.chosen && entry.index >= record.checks.size())
+      arch = orbisdesk::ReadExeInfo(root + "/" + orbisdesk::ReadLaunchOverride(root).program).arch;
+    out.facts.push_back({"STARTS", Basename(entry.ok ? entry.image : record.executable) + " \xc2\xb7 " + ArchName(arch) +
+                                       (entry.ok && entry.chosen ? " \xc2\xb7 your choice" : "") +
+                                       (cold.on && entry.ok ? " \xc2\xb7 through the ColdClient loader" : "")});
+  }
+  out.facts.push_back({"LANGUAGE", LanguageName(record.language.empty() ? "english" : record.language)});
+  const int mode = CurrentLaunchMode(root), recommended = RecommendedLaunchMode(record);
+  std::string value = kModeLabels[mode];
+  if (mode != recommended && UserChoseLaunchMode(root))
+    value += std::string("  \xc2\xb7  YOUR CHOICE \xc2\xb7 RECOMMENDED: ") + Upper(kModeLabels[recommended]);
+  else if (mode == recommended)
+    value += "  \xc2\xb7  RECOMMENDED";
+  out.facts.push_back({"LAUNCH MODE", value + "  \xc2\xb7  TRIANGLE CHANGES IT"});
+  if (cold.last_seconds >= 0) out.facts.push_back({"LAST RUN", "Closed after " + std::to_string(cold.last_seconds) + " s"});
+  (void)game;
+  return out;
+}
+
+void GameScreen(Shell& shell, const Game& game) {
+  if (game.non_steam) NonSteamScreen(shell, game);
+  else if (game.epic) EpicGameScreen(shell, game);
+  else if (game.gog) GogGameScreen(shell, game);
+  else StoreGameScreen(shell, steam_store, game);
 }
 
 // ---- the power menu and leaving ----

@@ -167,7 +167,8 @@ Pedido el 2026-11-08. La sesión de builds había borrado `steam-games/19680` (A
   - `PWSTEAM uninstall page app=N`, después `canceled` o `confirmed bytes=`
   - `PWSTEAM uninstall remove start record=1`
   - `PWSTEAM uninstall remove ok= files= folders= failures= errno=`
-  - `PWSTEAM uninstall done ok= ms= shortcuts_prefix= desktop=removed|absent|not_ours|unreadable|failed|kept start=… shortcut_errno=`
+  - `PWSTEAM uninstall done ok= ms= files= failures=` (`PWEPIC`, `PWGOG` the same: one uninstall page for every store)
+  - una vez borrada la carpeta: `PWSTEAM uninstall shortcuts_prefix= desktop=removed|absent|not_ours|unreadable|failed start=… shortcut_errno= valve_library_removed=`
 - **Prueba en la PC** (WSL, contra los objetos del S4 host; pasan todos los chequeos):
   - se borra un árbol con carpetas anidadas y un enlace a una carpeta fuera del juego, y la carpeta de afuera queda intacta;
   - una carpeta que no se puede vaciar (modo 555) falla con errno 13 y conserva el registro, y un segundo intento, después de arreglar el modo, borra todo;

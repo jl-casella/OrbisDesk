@@ -167,7 +167,8 @@ Requested on 2026-11-08. The build session had deleted `steam-games/19680` (Alic
   - `PWSTEAM uninstall page app=N`, then `canceled` or `confirmed bytes=`
   - `PWSTEAM uninstall remove start record=1`
   - `PWSTEAM uninstall remove ok= files= folders= failures= errno=`
-  - `PWSTEAM uninstall done ok= ms= shortcuts_prefix= desktop=removed|absent|not_ours|unreadable|failed|kept start=… shortcut_errno=`
+  - `PWSTEAM uninstall done ok= ms= files= failures=` (`PWEPIC`, `PWGOG` the same: one uninstall page for every store)
+  - once the folder is gone: `PWSTEAM uninstall shortcuts_prefix= desktop=removed|absent|not_ours|unreadable|failed start=… shortcut_errno= valve_library_removed=`
 - **PC test** (WSL, against the S4 host objects; all checks pass):
   - a tree with nested folders and a link to a folder outside the game is removed, and the outside folder is intact;
   - a folder that can't be emptied (mode 555) fails with errno 13 and keeps the record, and a second try after fixing the mode removes everything;

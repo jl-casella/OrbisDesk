@@ -48,6 +48,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <condition_variable>
 #include <functional>
 #include <thread>
 #include <vector>
@@ -73,6 +74,7 @@
 #include "steam_emu.h"
 #include "steam_shortcut.h"
 #include "steam_known_games.h"
+#include "steam_fit.h"
 #include "steam_storage.h"
 #include "steam_nonsteam.h"
 #include "steam_bp.h"
@@ -1131,21 +1133,20 @@ void InstallGame(Context& context, const playden::StoredSession& session, const 
         return;
       }
     } else {
-      bool make_default = false;
-      if (!DefaultInstallStorage(&storage) &&
-          !ChooseStorage("ADD TO QUEUE\n" + game.name, "", &storage, game.windows_bytes, true, &make_default))
-        return;
-      if (make_default) SaveDefaultStorageId(storage.id);
+      if (!StoreChooseDrive("PWSTEAM", nullptr, "ADD TO QUEUE", game, game.windows_bytes, &storage)) return;
       root = orbisdesk::StorageGameRoot(storage, game.app);
     }
-    const auto space = orbisdesk::MeasureFreeSpace(root);
-    steam_ui_show(("ADD TO DOWNLOAD QUEUE\n" + game.name + "\nINSTALL SIZE: " + Size(game.windows_bytes) +
-                   "\nFREE ON SELECTED STORAGE: " + (space.ok ? Size(space.bytes) : std::string("COULD NOT BE MEASURED")) +
-                   "\nFOLDER: " + root + "\nITS DEPOTS ARE CHOSEN WHEN ITS TURN COMES, AFTER " + download->name + "." +
-                   (space.ok ? PAGE_FOOTER "X: ADD TO QUEUE     O: BACK" : PAGE_FOOTER "X: QUEUE ANYWAY     O: BACK"))
-                      .c_str(),
-                  nullptr);
-    if (steam_ui_wait(STEAM_UI_CROSS | STEAM_UI_CIRCLE) != STEAM_UI_CROSS) return;
+    StoreSummary summary;
+    summary.queue = true;
+    summary.root = root;
+    summary.download = "COUNTED WHEN ITS TURN COMES";
+    summary.install = Size(game.windows_bytes);
+    summary.install_bytes = game.windows_bytes;
+    summary.lines = {"ITS DEPOTS ARE CHOSEN WHEN ITS TURN COMES, AFTER " + Upper(download->name) + "."};
+    steam_ui_show(("ADD TO QUEUE\n" + game.name + "\nCHECKING THE GAME'S REQUIREMENTS...").c_str(), nullptr);
+    summary.wont_run = FitLines(GameFitWait(context.ca, game, 6000));
+    orbisdesk::FreeSpace space;
+    if (!StoreConfirmInstall("PWSTEAM", game, summary, &space)) return;
     // an empty language: the installed, paused or Steam language when it starts (InstallGame's own order).
     if (!QueueInstall(game.app, {storage.id, language, !space.ok})) {
       StorageMessage("DOWNLOAD QUEUE\nTHIS GAME IS ALREADY DOWNLOADING OR QUEUED, OR THE QUEUE IS FULL.");
@@ -1217,12 +1218,9 @@ void InstallGame(Context& context, const playden::StoredSession& session, const 
   } else if(has_folder){
     if(!orbisdesk::GameLocationAvailable(game.app)||!orbisdesk::StorageForGame(root,&storage)){StorageMessage("STORAGE UNAVAILABLE\nRECONNECT THE DRIVE THAT HOLDS THIS GAME.");return;}
   }else{
-    // Big Picture: the default drive when one is set and present, else the picker
-    const bool preset = DefaultInstallStorage(&storage);
-    trace_note("PWSTEAM storage install default_used=%d", preset);
-    bool make_default=false;
-    if(!preset&&!ChooseStorage("INSTALL\n"+game.name,"",&storage,game.windows_bytes,true,&make_default))return;
-    if(make_default)SaveDefaultStorageId(storage.id);root=orbisdesk::StorageGameRoot(storage,game.app);
+    // Big Picture: the default drive when one is set and present, else the picker (as every store's)
+    if (!StoreChooseDrive("PWSTEAM", nullptr, "INSTALL", game, game.windows_bytes, &storage)) return;
+    root = orbisdesk::StorageGameRoot(storage, game.app);
   }
   orbisdesk::InstalledRecord record;
   const bool recorded = orbisdesk::ReadInstallRecord(root, &record);
@@ -1300,9 +1298,7 @@ void InstallGame(Context& context, const playden::StoredSession& session, const 
     }
   }
   if (queue_add && !has_folder) {
-    bool make_default = false;
-    if (!ChooseStorage("ADD TO QUEUE\n" + game.name, "", &storage, plan.install_bytes, true, &make_default)) return;
-    if (make_default) SaveDefaultStorageId(storage.id);
+    if (!StoreChooseDrive("PWSTEAM", nullptr, "ADD TO QUEUE", game, plan.install_bytes, &storage)) return;
     root = orbisdesk::StorageGameRoot(storage, game.app);
   }
   if(!orbisdesk::GameStorageAvailable(storage)) {
@@ -1310,43 +1306,46 @@ void InstallGame(Context& context, const playden::StoredSession& session, const 
     return;
   }
   const bool again = orbisdesk::Installed(root);
-  const auto space = orbisdesk::MeasureFreeSpace(root);
-  note("PWSTEAM plan space ok=%d free=%llu", space.ok, static_cast<unsigned long long>(space.bytes));
+  // appinfo may leave a depot's download size out (0): unknown, not nothing to download
+  StoreSummary summary;
+  summary.queue = queue_add;
+  summary.root = root;
+  summary.download = plan.download_bytes ? "UP TO " + Size(plan.download_bytes) : std::string("NOT GIVEN BY STEAM");
+  summary.install = Size(plan.install_bytes);
+  summary.install_bytes = plan.install_bytes;
+  if (plan.languages.size() > 1 || !installed_language.empty() || asked != plan.language) {
+    std::string line = "LANGUAGE: " + LanguageName(plan.language);
+    if (!installed_language.empty() && installed_language != plan.language)
+      line += " (INSTALLED NOW: " + LanguageName(installed_language) + ")";
+    else if (asked != plan.language)
+      line += " (" + LanguageName(asked) + " IS NOT OFFERED FOR THIS GAME)";
+    if (installed_language.empty() && plan.languages.size() > 1) line += " - SQUARE ON THE INSTALLED GAME CHANGES IT";
+    summary.lines.push_back(line);
+  }
+  if (again && installed_language != plan.language)
+    summary.lines.push_back("ALREADY INSTALLED: X DOWNLOADS THE FILES OF THE NEW LANGUAGE AND VERIFIES THE REST. "
+                            "FILES ONLY THE OLD LANGUAGE USED STAY IN THE FOLDER.");
+  else if (again)
+    summary.lines.push_back("ALREADY INSTALLED: X VERIFIES IT AND DOWNLOADS ONLY WHAT IS MISSING OR CHANGED.");
+  else if (has_folder)
+    summary.lines.push_back("THE PAUSED DOWNLOAD GOES ON THERE, DOWNLOADING ONLY WHAT IS MISSING.");
+  orbisdesk::FreeSpace space;
+  if (!queued) {
+    steam_ui_show(((queue_add ? "ADD TO QUEUE\n" : "INSTALL\n") + game.name + "\nCHECKING THE GAME'S REQUIREMENTS...").c_str(),
+                  nullptr);
+    summary.wont_run = FitLines(GameFitWait(context.ca, game, 6000));
+  }
+  if (queued) {  // a queued run asks nothing: its page was shown when it was queued
+    space = orbisdesk::MeasureFreeSpace(root);
+  } else if (!StoreConfirmInstall("PWSTEAM", game, summary, &space)) {
+    return;
+  }
   // each attempt of the measurement on a line of its own (a getfsstat list can be long)
   for (std::size_t from = 0; from < space.detail.size();) {
     const auto bar = space.detail.find(" | ", from);
     const auto part = space.detail.substr(from, bar == std::string::npos ? std::string::npos : bar - from);
     for (std::size_t at = 0; at < part.size(); at += 900) note("PWSTEAM plan space %s", part.substr(at, 900).c_str());
     from = bar == std::string::npos ? space.detail.size() : bar + 3;
-  }
-  // appinfo may leave a depot's download size out (0): unknown, not nothing to download
-  std::string page = (queue_add ? "ADD TO DOWNLOAD QUEUE\n" : "INSTALL\n") + game.name +
-                     "\nINSTALLED SIZE: " + Size(plan.install_bytes) + "\nDOWNLOAD: " +
-                     (plan.download_bytes ? "UP TO " + Size(plan.download_bytes) : std::string("NOT GIVEN BY STEAM")) +
-                     "\nFREE ON SELECTED STORAGE: " +
-                     (space.ok ? Size(space.bytes) : std::string("COULD NOT BE MEASURED")) + "\nFOLDER: " + root + "\n";
-  if (!space.ok)
-    page += WARN_LINE "CHECK THE FREE SPACE IN SETTINGS - STORAGE. IF THE CONSOLE FILLS UP THE INSTALL STOPS "
-            "WITH A MESSAGE AND WHAT WAS DOWNLOADED STAYS.\n";
-  if (plan.languages.size() > 1 || !installed_language.empty() || asked != plan.language) {
-    page += "LANGUAGE: " + LanguageName(plan.language);
-    if (!installed_language.empty() && installed_language != plan.language)
-      page += " (INSTALLED NOW: " + LanguageName(installed_language) + ")";
-    else if (asked != plan.language)
-      page += " (" + LanguageName(asked) + " IS NOT OFFERED FOR THIS GAME)";
-    if (installed_language.empty() && plan.languages.size() > 1) page += " - SQUARE ON THE INSTALLED GAME CHANGES IT";
-    page += "\n";
-  }
-  if (again && installed_language != plan.language)
-    page += "ALREADY INSTALLED: X DOWNLOADS THE FILES OF THE NEW LANGUAGE AND VERIFIES THE REST. "
-            "FILES ONLY THE OLD LANGUAGE USED STAY IN THE FOLDER.\n";
-  else if (again) page += "ALREADY INSTALLED: X VERIFIES IT AND DOWNLOADS ONLY WHAT IS MISSING OR CHANGED.\n";
-  if (queue_add) page += space.ok ? PAGE_FOOTER "X: ADD TO QUEUE     O: BACK"
-                                  : PAGE_FOOTER "X: QUEUE ANYWAY     O: BACK";
-  else if (!queued) page += space.ok ? PAGE_FOOTER "X: INSTALL     O: BACK" : PAGE_FOOTER "X: INSTALL ANYWAY     O: BACK";
-  if (!queued) {
-    steam_ui_show(page.c_str(), nullptr);
-    if (steam_ui_wait(STEAM_UI_CROSS | STEAM_UI_CIRCLE) != STEAM_UI_CROSS) return;
   }
   // without a measurement, X is the user's word that the space is there
   const bool unmeasured_ok = queued ? queued->unmeasured_ok : !space.ok;
@@ -1447,7 +1446,7 @@ void InstallGame(Context& context, const playden::StoredSession& session, const 
     std::this_thread::sleep_for(std::chrono::milliseconds(500));
   }
   runner.join();
-  page = FinishInstall(game, plan, root, storage, result, emulator);
+  std::string page = FinishInstall(game, plan, root, storage, result, emulator);
   if (result.ok) ++installs->ok;
   else if (result.canceled) ++installs->paused;
   else ++installs->failed;
@@ -1460,68 +1459,6 @@ void InstallGame(Context& context, const playden::StoredSession& session, const 
 std::string uninstall_name;
 void UninstallProgress(std::uint64_t files) {
   steam_ui_show(("UNINSTALLING\n" + uninstall_name + "\nFILES DELETED: " + std::to_string(files) + "\n").c_str(), nullptr);
-}
-
-// OPTIONS on an installed game's page: after the user confirms, its folder (with the install record)
-// and the shortcuts S5 made go. True when the game is gone; a failure stays on screen with what is left.
-bool UninstallGame(const Game& game, const orbisdesk::InstalledRecord& record) {
-  const std::string root = GameRoot(game.app);
-  note("PWSTEAM uninstall page app=%u", game.app);
-  steam_ui_show(("UNINSTALL\n" + game.name + "\nSIZE: " + Size(record.bytes) + "\nFOLDER: " + root +
-                 "\n" WARN_LINE "THIS DELETES THE WHOLE FOLDER AND THE SHORTCUTS OF THE GAME ON THE DESKTOP AND IN START. "
-                 "IT CANNOT BE UNDONE: TO PLAY IT AGAIN IT HAS TO BE DOWNLOADED AGAIN.\n"
-                 "SAVES THE GAME KEEPS IN ITS OWN FOLDER ARE DELETED TOO. SAVES IN THE DOCUMENTS OR APPDATA OF THE "
-                 "ORBISDESK USER STAY."
-                 PAGE_FOOTER "X: UNINSTALL     O: KEEP IT")
-                    .c_str(),
-                nullptr);
-  if (steam_ui_wait(STEAM_UI_CROSS | STEAM_UI_CIRCLE) != STEAM_UI_CROSS) {
-    note("PWSTEAM uninstall canceled");
-    return false;
-  }
-  note("PWSTEAM uninstall confirmed bytes=%llu", static_cast<unsigned long long>(record.bytes));
-  uninstall_name = game.name;
-  UninstallProgress(0);
-  const auto start = std::chrono::steady_clock::now();
-  const auto removed = orbisdesk::RemoveGameFolder(root, note, UninstallProgress);
-  const auto ms =
-      std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
-  // the shortcuts only once the game is gone: a removal that stopped leaves the game installed and its
-  // shortcuts in place, and OPTIONS can try again
-  orbisdesk::ShortcutRemoval links;
-  bool valve_library_removed=true;
-  if (removed.ok) {
-    if(orbisdesk::PathExists(std::string(kValveClientFolder)+"/steamapps"))
-      valve_library_removed=orbisdesk::UnregisterValveSteamGame(record,root,kValveClientFolder);
-    links = orbisdesk::RemoveGameShortcuts(game.app, game.name);
-    orbisdesk::ForgetGameStorage(game.app);
-  }
-  note("PWSTEAM uninstall done ok=%d ms=%lld shortcuts_prefix=%d desktop=%s start=%s shortcut_errno=%d", removed.ok,
-       static_cast<long long>(ms), links.prefix, removed.ok ? links.desktop.c_str() : "kept",
-       removed.ok ? links.start.c_str() : "kept", links.error);
-  if(removed.ok)note("PWSTEAM uninstall valve_library_removed=%d",valve_library_removed);
-  std::string page;
-  if (removed.ok) {
-    page = "UNINSTALLED\n" + game.name + "\nDELETED: " + std::to_string(removed.files) + " FILES IN " +
-           std::to_string(removed.folders + 1) + " FOLDERS.\n";
-    if(!valve_library_removed)page+="\n" WARN_LINE "THE STEAM CLIENT'S INSTALLED-GAME ENTRY COULD NOT BE REMOVED.\n";
-    const auto said = [](const std::string& where, const std::string& state) {
-      if (state == "removed") return where + ": SHORTCUT DELETED.\n";
-      if (state == "absent") return where + ": NO SHORTCUT.\n";
-      if (state == "not_ours") return where + ": A SHORTCUT WITH THIS NAME POINTS ELSEWHERE AND WAS KEPT.\n";
-      return std::string(WARN_LINE) + where + ": THE SHORTCUT COULD NOT BE DELETED.\n";
-    };
-    if (links.prefix) page += said("DESKTOP", links.desktop) + said("START - PROGRAMS - STEAM", links.start);
-  } else {
-    page = "NOT UNINSTALLED\n" + game.name + "\n" WARN_LINE + std::to_string(removed.failures) +
-           (removed.failures == 1 ? " ITEM" : " ITEMS") + " COULD NOT BE DELETED. FIRST: " +
-           (removed.first_failure.empty() ? std::string(".") : removed.first_failure) + " - ERROR " +
-           std::to_string(removed.first_errno) + ".\n" + "DELETED BEFORE IT STOPPED: " + std::to_string(removed.files) +
-           " FILES. THE GAME STAYS IN THE LIST AS INSTALLED AND ITS SHORTCUTS STAY: OPTIONS ON ITS PAGE TRIES AGAIN.\n";
-  }
-  steam_ui_show((page + PAGE_FOOTER "O: BACK TO THE LIBRARY").c_str(), nullptr);
-  steam_ui_wait(STEAM_UI_CIRCLE);
-  return removed.ok;
 }
 
 #include "steam_bigpicture.inc.cpp"

@@ -75,6 +75,26 @@ inline constexpr KnownArguments kKnownArguments[] = {
     {362890, "-oldgameui"},
 };
 
+// Whether a game runs on a PS4, seen on the console, deciding the install page's "probably won't run" either way
+// (steam_fit.h JudgeFit): `runs` true keeps the warning off whatever its requirements say, false puts it on with `why`.
+struct KnownFit {
+  std::uint32_t app;
+  bool runs;
+  const char* why;  // runs false: the page's reason, a phrase to follow "it" ("crashes at its first loading screen")
+};
+inline constexpr KnownFit kKnownFits[] = {
+    // DELTARUNE: its store page says DirectX 12, and it runs (GameMaker's Direct3D 11; 07.95, 2026-12-28)
+    {1671210, true, nullptr},
+    // Skyrim SE: its store page asks 8 GB of memory, and it runs in Online mode (run-0248)
+    {489830, true, nullptr},
+};
+
+inline const KnownFit* KnownFitFor(std::uint32_t app) {
+  for (const auto& known : kKnownFits)
+    if (known.app == app) return &known;
+  return nullptr;
+}
+
 inline const char* KnownArgumentsFor(std::uint32_t app) {
   for (const auto& known : kKnownArguments)
     if (known.app == app) return known.arguments;

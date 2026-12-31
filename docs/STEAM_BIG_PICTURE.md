@@ -32,7 +32,7 @@ The tab bar holds Home, Library, Downloads, Storage, Accounts and Settings, the 
 | --- | --- | --- |
 | Home | Continue playing (by last Play), then the installed games | Directions move, X opens, square marks a favorite |
 | Library | Views (All Games; Installed; one per store: Steam, Epic Games, GOG, Local; Favorites; one per drive holding games) and a 6×2 cover grid. It opens on All Games. A store filter (ALL, STEAM, EPIC, GOG, LOCAL, shown beside SORT) narrows All Games, Installed, Favorites and the drives. The Epic Games and GOG views show while signed in to that store or while its games are listed ([Epic Games](STEAM_EPIC_GAMES.md), [GOG](STEAM_GOG.md)) | Left from the first column reaches the views; triangle changes the sort (name, size, last played), and on the Epic Games or GOG view reads that store's list again; square on the views column cycles the store filter |
-| Game page | Cover, state, a button row and the install's facts | Left/right choose a button; the old shortcuts stay: square language, triangle Steam API emulator, R1 move, OPTIONS uninstall |
+| Game page | Cover, the store's chip, state, a button row and the install's facts. One page for every store (`native/steam/steam_store_page.inc.cpp`): Steam, Epic Games and GOG show the same states (not installed, queued, downloading, paused, installed, running, drive offline) with the same buttons and words (PAUSE DOWNLOAD, RESUME DOWNLOAD, ADD TO QUEUE, EXECUTABLE, the PS4 tile); a store adds only its own (Steam: VERIFY & UPDATE, MOVE, LANGUAGE, CLOUD SAVES, the launch mode) | Left/right choose a button; Steam's shortcuts stay: square language, triangle launch mode, R1 move; OPTIONS uninstalls, not while the game runs |
 | Install location | The drives with free space and space after the install | X installs there, square makes it the default |
 | Move | Destination, confirmation, the five stages with progress, the result | Circle stops a move; the original stays |
 | Downloads | The download in progress, queued games, paused installs, what ended this session | Square pauses or removes, Cross starts a queued game when nothing downloads |
@@ -202,6 +202,17 @@ Since 2026-11-25 a Windows game already on the console (installed by its own ins
 - **Not built.** Creating Desktop and Start shortcuts for a game that has none (the review's option) is left for later.
 
 The log has counts and outcomes only: `PWSTEAM nonsteam found shortcuts=… folders=… looked=… ms=…` (looked: folders the search read), `nonsteam added count=… store_covers=… wikipedia=… local=… saved=…`, `nonsteam cover_search named=… terms=… tried=… suggest=… search=… items=… results=… not_games=… other_names=… apps=…` (HTTP statuses and counts), `nonsteam wiki_search named=… typed=… terms=… tried=… requests=… status=… articles=… images=… image_status=… covers=…`, `nonsteam local_covers files=… decoded=…`, `nonsteam cover provider=local|steam|wikipedia|none found=…`, `nonsteam cover_lookup local=… store=… wikipedia=…`, `nonsteam edited program_changed=… cover=…`, `nonsteam cover kind=… provider=local|file|steam|wikipedia`, `nonsteam removed=1`. Since 2026-11-29 the search, cover and Wikipedia lines are written without traces too (the 05.02 console run had none of them).
+
+## Will it run on a PS4
+
+Since 2026-12-30 a game's page and the summary before its install say when it **probably won't run on a PS4**, with why; INSTALL still works (the summary's button reads INSTALL ANYWAY). Read from:
+- **Steam games:** the store's minimum requirements (`store.steampowered.com/api/appdetails`) and the Steam Deck report (`ajaxgetdeckappcompatibilityreport`), whose UnsupportedAntiCheat result means kernel anti-cheat.
+- **GOG games:** the Windows minimum in GOG's catalog (`api.gog.com/v2/games/<id>`).
+- **Epic games:** Epic gives no requirements, so the Steam page of the same name is read (as covers find it), when there is one.
+
+A game warns when it uses kernel anti-cheat, asks more than 8 GB of memory, names only graphics cards above a PS4 Pro's (about an RX 470; a GTX 960 or R9 280 passes, a GTX 970, 1060 or RX 570 doesn't), asks DirectX 12 beside such a named card (GTX 950 class or newer), or asks AVX2. The lines were set against games that run on the console: Skyrim SE asks 8 GB, Deep Rock Galactic 6 GB, and DELTARUNE says DirectX 12. There is no 64-bit check. A game seen on the console decides either way (`steam_known_games.h` `kKnownFits`, with the run that showed it).
+
+The answers are asked once a session, in the background as the page opens (the summary waits up to 6 s for one on its way); no answer, no warning. Code: `native/steam/steam_fit.cpp` (reading and judging, `tests/test_steam_fit_host.py`), `steam_storage_ui.inc.cpp` (the background asks, the summary's lines). Log: `PWSTEAM fit app=… judged=… warn=… reasons=…`.
 
 ## Saved choices
 
