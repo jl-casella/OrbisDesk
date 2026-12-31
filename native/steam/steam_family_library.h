@@ -46,24 +46,25 @@ inline std::vector<std::uint32_t> FamilyGameApps(const std::set<std::uint32_t>& 
 
 // Issue 653: GetOwnedGames leaves out a free game the account added but never played (include_played_free_games
 // lists only played ones) and every demo. Both are in the account's own licenses: the apps of each licensed
-// package that the owned and family lists (`listed`) don't cover, as Playden's EntitledLibraryBackend picks them.
-// Package 0 is Steam's basic free package, left out on purpose. A package with a listed app is a bought game (and
-// its DLC) already shown. A package borrowed from a family member is the family list's business. What is left still
-// holds DLC, tools and soundtracks: the library keeps only the ones PICS calls a game or a demo (LicensedAppShown).
+// package that the owned and family lists (`listed`) don't cover, much as Playden's EntitledLibraryBackend picks them.
+// A package with a listed app is a bought game (and its DLC) already shown. A package borrowed from a family member is
+// the family list's business. Package 0 is Steam's basic free package, which every account holds: Valve's free games
+// (Dota 2, Team Fortress 2) are in it and get no license of their own when added to a library, so its apps are taken
+// whatever else it holds (Playden leaves it out). What is left still holds DLC, tools, servers and SDKs: the library
+// keeps only the ones PICS calls a game or a demo (LicensedAppShown) with Windows depots.
 inline std::vector<std::uint32_t> LicensedOnlyApps(
     const std::map<std::uint32_t, std::vector<std::uint32_t>>& package_apps,
     const std::set<std::uint32_t>& shared_licenses, const std::vector<std::uint32_t>& listed) {
   const std::set<std::uint32_t> shown(listed.begin(), listed.end());
   std::set<std::uint32_t> apps;
   for (const auto& entry : package_apps) {
-    if (entry.first == 0) continue;
     const auto& members = entry.second;
     const auto any = [&](const std::set<std::uint32_t>& in) {
       return std::any_of(members.begin(), members.end(), [&](std::uint32_t app) { return in.count(app) != 0; });
     };
-    if (any(shared_licenses) || any(shown)) continue;
+    if (entry.first != 0 && (any(shared_licenses) || any(shown))) continue;
     for (const auto app : members)
-      if (app) apps.insert(app);
+      if (app && !shown.count(app)) apps.insert(app);
   }
   return {apps.begin(), apps.end()};
 }

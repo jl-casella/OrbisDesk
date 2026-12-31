@@ -122,14 +122,14 @@ int main(int argc, char** argv) {
 
   // issue 653: free games never played and demos come from the account's own licensed packages
   const std::map<std::uint32_t, std::vector<std::uint32_t>> packages = {
-      {0, {700}},              // Steam's basic free package: left out
+      {0, {700, 10, 701}},     // Steam's basic free package: its apps, a listed one aside (10)
       {1, {10, 11}},           // a bought game and its DLC: already listed
       {2, {570}},              // a free game added but never played
       {3, {600, 601}},         // a demo package (demo app and a tool)
       {4, {500, 800}},         // borrowed from the family: the family list's business
       {5, {570}}};             // the same app twice
   const auto licensed = orbisdesk::LicensedOnlyApps(packages, {500, 800}, {10, 500});
-  CHECK((licensed == std::vector<std::uint32_t>{570, 600, 601}));
+  CHECK((licensed == std::vector<std::uint32_t>{570, 600, 601, 700, 701}));
   CHECK(orbisdesk::LicensedOnlyApps({}, {}, {10}).empty());
   CHECK(orbisdesk::LicensedAppShown("game") && orbisdesk::LicensedAppShown("Demo") &&
         orbisdesk::LicensedAppShown("GAME"));
