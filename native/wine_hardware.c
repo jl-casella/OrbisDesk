@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <stddef.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
@@ -67,6 +68,27 @@ const char *pw_hw_app_version(void) {return HW_VERSION;}
 #endif
 int pw_hw_dev_build(void);
 int pw_hw_dev_build(void) {return HW_DEV_BUILD;}
+/* MangoHud's HUD is for testing builds: a release (main channel) package leaves its layer out of every program unless
+ * /data/orbisdesk/mangohud.txt says "on", and a dev package loads it unless the file says "off" (docs/MANGOJUICE.md).
+ * Without the layer, the overlay's STATS shows OrbisDesk's own readout. Read once per start of the title. */
+static int mangohud_wanted(void)
+{
+    int on=HW_DEV_BUILD;
+    FILE *file=fopen("/data/orbisdesk/mangohud.txt","r");
+    if(file) {
+        char word[16]={0};
+        if(fgets(word,sizeof(word),file)) {
+            char *at=word;
+            while(*at==' ' || *at=='\t') at++;
+            size_t n=0;
+            while(at[n] && at[n]!=' ' && at[n]!='\t' && at[n]!='\r' && at[n]!='\n') n++;
+            if(n==2 && !strncasecmp(at,"on",2)) on=1;
+            else if(n==3 && !strncasecmp(at,"off",3)) on=0;
+        }
+        fclose(file);
+    }
+    return on;
+}
 const char *pw_hw_app_release(void);
 const char *pw_hw_app_release(void) {return HW_RELEASE;}
 /* the console's firmware for SHARE SETTINGS (native/hw_overlay.c, native/hw_share.h pw_share_firmware): the BCD
@@ -1947,9 +1969,14 @@ int main(void)
     args[argc++]=(dxvk_worker_trace||cs_experiments.trace)?dxvk_info:pw_trace_on()?dxvk_warn:dxvk_error;
     if(dxvk_worker_trace)args[argc++]=dxvk_workers;
     /* W086: the MangoHud Vulkan layer (implicit, registered in the prefix) is on for every
-     * Vulkan and OpenGL (Zink) program */
-    static char mangohud[]="--env=MANGOHUD=1";
-    args[argc++]=mangohud;
+     * Vulkan and OpenGL (Zink) program.
+     * Not in a release package unless asked for (mangohud_wanted): DISABLE_MANGOHUD=1 is the layer manifest's
+     * disable_environment, and kernelbase's answer for a guest not on the exclusion list is this environment's, so it
+     * reaches every program of the run, guests and programs started alone alike. */
+    static char mangohud[]="--env=MANGOHUD=1",mangohud_off[]="--env=DISABLE_MANGOHUD=1";
+    const int hud_on=mangohud_wanted();
+    args[argc++]=hud_on?mangohud:mangohud_off;
+    note(HW_BUILD " PWHUD mangohud=%s build=%s\n",hud_on?"on":"off",HW_DEV_BUILD?"dev":"release");
     /* Hardware 2026-11-16: MangoJuice saved the HUD options and MangoHud ignored every one of them, drawing
      * its own defaults (fps, frametime, frame_timing, cpu_stats, gpu_stats). MangoHud looks for
      * $XDG_CONFIG_HOME, or $HOME/.config, plus /MangoHud/MangoHud.conf (src/config.cpp
@@ -1962,7 +1989,7 @@ int main(void)
      * before this variable): an escape hatch, and not a path anything here writes. */
     static char mangohud_conf[]="--env=MANGOHUD_CONFIGFILE=C:\\users\\orbis\\AppData\\Roaming\\MangoHud\\MangoHud.conf";
     args[argc++]=mangohud_conf;
-    {   /* 06.01: a program on MangoHud's exclusion list (tools/build-guest-hw.py ps4_guest_no_hud) started on its own
+    if(hud_on) {   /* 06.01: a program on MangoHud's exclusion list (tools/build-guest-hw.py ps4_guest_no_hud) started on its own
          * gets DISABLE_MANGOHUD=1 here, which the layer's manifest honours. The kernelbase answer for such a program
          * did not reach its Vulkan loader: MDK (MDKD3D.EXE, translator mode, alone) loaded the i386 layer and faulted at
          * libMangoHud.dll+0x9352 again (06.00 run-0233, no "PWGUEST mangohud excluded" line; 05.07 run-0230 the same). */
