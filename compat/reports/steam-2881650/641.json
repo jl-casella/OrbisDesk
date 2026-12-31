@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "game": "Content Warning",
+  "exe": "content warning.exe",
+  "steam_app_id": 2881650,
+  "source": "steam",
+  "bits": "64",
+  "status": "works",
+  "orbisdesk": {
+    "version": "04.79",
+    "release": "BETA-3"
+  },
+  "console": {
+    "model": "ps4-pro",
+    "firmware": "9.00"
+  },
+  "execution_mode": "auto",
+  "steam": {
+    "launch_mode": "online"
+  },
+  "overlay": {
+    "fps_limit": "off",
+    "renderer": "default",
+    "controller": "xone",
+    "cursor": "game",
+    "key_mapping": "none",
+    "frame_gen": false,
+    "stretch": false,
+    "swap_sticks": false,
+    "swap_buttons": false,
+    "right_stick_mouse": false
+  },
+  "comment": "The game is slow. works 19 - 25 fps. Online works and is playable",
+  "date": "2026-12-30",
+  "source_issue": 641,
+  "exported": true
+}
