@@ -932,7 +932,8 @@ static int poll_controller(unsigned reads,uint32_t *previous,int *moved)
     }
     /* W248: a profile's right stick as mouse look, in game mode too (VC reads the pad through DirectInput and
      * turns its camera with the mouse): relative motion, quadratic past the dead zone up to rstick_speed pixels
-     * a second at full tilt; an enabled overlay profile can choose another rate. The overlay remap controls this path. */
+     * a second at full tilt; scaled by the overlay's MOUSE SPEED (#644); the remainder carries to the next read. The
+     * overlay's RIGHT STICK AS MOUSE turns it on too. */
     if(rs_mouse && !mouse_off) {
         extern int pw_hw_overlay_mouse_speed(void);
         int speed=rstick_speed*pw_hw_overlay_mouse_speed()/100;

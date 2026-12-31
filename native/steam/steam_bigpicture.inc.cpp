@@ -2301,6 +2301,8 @@ bool ServeOnlineRequest(Shell& shell) {
   if (!orbisdesk::ReadInstallRecord(root, &record))
     return fail(game->name + "\nTHE GAME'S INSTALL RECORD COULD NOT BE READ. VERIFY IT WITH VERIFY AND UPDATE.");
   orbisdesk::WriteKnownSettings(root, request.app, note);  // as Play does, for a tile, shortcut or steam://run
+  orbisdesk::ApplyLauncherFirst(root, request.app, note);
+  orbisdesk::WriteKnownGameFiles(root, request.app, note);  // #630
   // a Cloud game in another mode (launch plan "state=client"): started as its Play starts it, Cloud check and sync
   // included, with a steam://run's arguments; the reply comes from WaitForGame's end
   const bool cloud_start = CurrentLaunchMode(root) != kModeOnline && CloudRouted(request.app);
@@ -2448,6 +2450,9 @@ bool PlayGame(Shell& shell, const Game& game, const std::string& extra_arguments
   }
   // a known game's settings file, when the game would otherwise write its own defaults (steam_known_games.h)
   orbisdesk::WriteKnownSettings(root, game.app, note);
+  // a game whose launcher runs first (Fallout): its game once the launcher wrote its settings file
+  orbisdesk::ApplyLauncherFirst(root, game.app, note);
+  orbisdesk::WriteKnownGameFiles(root, game.app, note);  // #630
   {  // issue 278: the community controller layout, named after the executable Direct mode starts
     const auto program = orbisdesk::ChooseLaunchEntry(record.launches, record.checks, root, record.language, false);
     if (program.ok) FetchSteamLayout(shell, game.app, program.image);

@@ -1,0 +1,35 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: orbis-win <orbis-win@invalid>
+Subject: [PATCH] quartz: honor a file extension's registered source filter
+
+get_media_type() fills the registered Source Filter CLSID from
+Media Type\Extensions\.<ext> but returns FALSE from that fast path because
+it did not identify a stream media type. AddSourceFilter currently treats that
+FALSE as a reason to discard the CLSID and always use AsyncReader. Keep the
+existing AsyncReader fallback, but use any Source Filter CLSID that was
+returned. This lets WMV/ASF extension registrations select their source filter
+without changing stream-type detection used by the AsyncReader.
+---
+diff --git a/dlls/quartz/filtergraph.c b/dlls/quartz/filtergraph.c
+--- a/dlls/quartz/filtergraph.c
++++ b/dlls/quartz/filtergraph.c
+@@ -1527,7 +1527,7 @@
+     IFileSourceFilter *filesource;
+     IBaseFilter *filter;
+     HRESULT hr;
+-    GUID clsid;
++    GUID clsid = CLSID_AsyncReader, source_clsid = GUID_NULL;
+ 
+     TRACE("graph %p, filename %s, filter_name %s, ret_filter %p.\n",
+             graph, debugstr_w(filename), debugstr_w(filter_name), ret_filter);
+@@ -1535,8 +1535,8 @@
+     if (!*filename)
+         return VFW_E_NOT_FOUND;
+ 
+-    if (!get_media_type(filename, NULL, NULL, &clsid))
+-        clsid = CLSID_AsyncReader;
++    get_media_type(filename, NULL, NULL, &source_clsid);
++    if (!IsEqualGUID(&source_clsid, &GUID_NULL)) clsid = source_clsid;
+     TRACE("Using source filter %s.\n", debugstr_guid(&clsid));
+ 
+     if (FAILED(hr = CoCreateInstance(&clsid, NULL, CLSCTX_INPROC_SERVER,

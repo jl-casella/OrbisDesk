@@ -30,7 +30,7 @@ Todos los pedidos GET y SET tienen ahora un límite de tres segundos, incluso un
 
 CONTROLES suma dos interruptores independientes, apagados por defecto y guardados para el EXE elegido: **INTERCAMBIAR STICKS** (`swapsticks.<exe>=on`) intercambia los dos ejes de los sticks izquierdo/derecho y L3/R3; **INVERTIR A/B Y X/Y** (`swapbuttons.<exe>=on`) intercambia Cruz/Círculo y Cuadrado/Triángulo. Intercambiar sticks pasa una función de mouse del stick izquierdo al stick físico derecho y viceversa, sin reescribir el perfil de teclas.
 
-**STICK DERECHO COMO MOUSE** (05.22) sigue siendo una opción de encendido/apagado por EXE (`rstickmouse.<exe>=on`). Al activarla, el stick derecho mueve el mouse con movimiento relativo, también en modo juego, y el juego deja de leer ese stick: XInput, DirectInput y el reporte DualSense lo ven centrado, y R3 sigue siendo un botón. Con INTERCAMBIAR STICKS, primero se aplica el intercambio.
+**MOUSE STICK DERECHO** (05.22) sigue siendo una opción de encendido/apagado por EXE (`rstickmouse.<exe>=on`). Al activarla, el stick derecho mueve el mouse con movimiento relativo, también en modo juego, y el juego deja de leer ese stick: XInput, DirectInput y el reporte DualSense lo ven centrado, y R3 sigue siendo un botón. Con INTERCAMBIAR STICKS, primero se aplica el intercambio.
 
 **VELOCIDAD DEL MOUSE** es un ajuste global para el touchpad y para el stick derecho cuando está activado como mouse. Va del 25% al 500%; 100% conserva la velocidad anterior. Se guarda como `mouse_speed=<porcentaje>` en `C:\orbis\overlay.ini` y se aplica al instante, también en el escritorio. El touchpad sigue moviendo el mouse independientemente del ajuste por EXE del stick derecho.
 
@@ -69,7 +69,7 @@ Los colores son los del cliente de Steam: página `#1b2838`, franja `#171a21`, r
 | CONTROLES | CONTROL: genérico, Xbox 360, Xbox One, DualSense | deslizador | por programa, `pad.<exe>=` |
 | | INTERCAMBIAR STICKS | interruptor | por programa, `swapsticks.<exe>=on` |
 | | INVERTIR A/B Y X/Y | interruptor | por programa, `swapbuttons.<exe>=on` |
-| | STICK DERECHO COMO MOUSE (05.22) | interruptor | por programa, `rstickmouse.<exe>=on` |
+| | MOUSE STICK DERECHO (05.22) | interruptor | por programa, `rstickmouse.<exe>=on` |
 | | VELOCIDAD DEL MOUSE | 25%, 50%, 75%, 100% (predeterminado), 125%, 150%, 200%, 300%, 500% | global, `mouse_speed=<porcentaje>` |
 | | CURSOR: juego, siempre, oculto | deslizador | por programa, `cursor.<exe>=` |
 | | MAPEO DE TECLAS (04.36) | acción: una pantalla con los botones del mando y sus teclas | por programa, `C:\orbis\padmaps\<exe>.ini` |
@@ -297,7 +297,7 @@ CONTROLES → MAPEO DE TECLAS le da a cada botón y dirección de stick una tecl
 **Qué edita.** El perfil de teclas del mando para ese programa, `C:\orbis\padmaps\<exe>.ini`, que `native/hw_pad.c` ya lee al arrancar el programa (W181, W213). La pantalla escribe líneas `fuente = tecla` y deja igual todas las demás: los comentarios, `stick = mouse`, `rstick = mouse` y los valores `rstick_speed` / `rstick_deadzone`.
 
 - **Al guardar.** OPTIONS escribe el archivo de forma atómica. Si el EXE elegido es dueño de la entrada actual del runtime, el hilo del mando lo recarga en su próxima lectura (`pw_hw_pad_profile_reload`); los otros perfiles aplican en su próximo inicio.
-- **Un archivo sin ninguna línea de tecla se borra.** El mando funciona entonces como sin perfil.
+- **Un archivo sin ninguna línea de tecla se queda.** El mando funciona entonces como sin perfil, y un mapa guardado con el juego (`<stem>.padmap.ini`, más abajo) no se vuelve a copiar.
 - **Un archivo nuevo** empieza con un comentario que nombra el programa y esta pantalla.
 
 **Lanzadores compartidos (issue 386).** Muchos juegos corren con un mismo EXE: todo juego DOS de GOG es `DOSBOX\DOSBox.exe`. Para esos lanzadores, el mapa se guarda por instalación, como `C:\orbis\padmaps\<exe>@<instalación>.ini`. Los lanzadores compartidos son `DOSBox.exe`, `dosbox-x.exe` y `scummvm.exe` (incluidos en `native/hw_install_key.h`), y cualquier EXE iniciado desde una segunda carpeta de juego: el mando anota en `C:\orbis\launchers.txt` la primera carpeta desde la que corre un EXE (`<exe> <hash de la carpeta>`), y una segunda añade `<exe> shared`. `C:\windows\` y la carpeta Temp de un usuario (instaladores) no cuentan, y la letra de una unidad USB (D: a K:, los puertos de la consola) no forma parte de la carpeta: el mismo disco en otro puerto conserva sus ajustes. El nombre de la instalación:
@@ -312,9 +312,10 @@ CONTROLES → MAPEO DE TECLAS le da a cada botón y dirección de stick una tecl
 - KEY MAPPING abre el mapa de la instalación, o el del lanzador si no tiene, y OPTIONS guarda el propio de la instalación. Un mapa de instalación guardado sin líneas de teclas se queda como archivo, para que el del lanzador no se aplique a esa instalación.
 - El título nombra la instalación: el nombre del juego de GOG (`goggame-<id>.info`) o, si no, la carpeta del juego, p. ej. `PROGRAMA: DOSBox.exe (Duke Nukem 3D)`.
 - El `<stem>.padmap.ini` propio de un juego se copia con el nombre de la instalación, salvo para la primera carpeta en la que se vio un EXE cuando existe `<exe>.ini`: ese mapa es el suyo.
+- El `<stem>.overlay.ini` propio de un juego (#630, [juegos conocidos](STEAM_BIG_PICTURE-es.md)) le da al programa sus primeros ajustes de la superposición, que se guardan en `overlay.ini` al arrancar mientras no tiene ninguno. Una instalación los toma sobre una copia de los del lanzador, salvo la primera carpeta en la que se vio un EXE cuando el lanzador tiene ajustes: esos son los suyos. Registro: `PWOVERLAY defaults program=… file=… lines=… used=… saved=…`.
 - Los archivos de diseños de Steam (`C:\orbis\steam-layouts\`) siguen la misma regla: el `.app` y el `.vdf` de la instalación, o si no los del lanzador.
 - Cualquier otro programa conserva el nombre de su EXE.
-- **Los ajustes propios de la superposición también son por instalación.** LÍMITE DE FPS, la generación de fotogramas, el cursor, el estirado, el escalado, CONTROL, los intercambios de sticks y botones y STICK DERECHO COMO MOUSE se guardan como `<ajuste>.<exe>@<instalación>` en `C:\orbis\overlay.ini`. Una instalación sin ellos usa los del lanzador (`<ajuste>.<exe>`). El primero que se guarda para una instalación copia los del lanzador y luego cambia ese. VELOCIDAD DEL MOUSE es global.
+- **Los ajustes propios de la superposición también son por instalación.** LÍMITE DE FPS, la generación de fotogramas, el cursor, el estirado, el escalado, CONTROL, los intercambios de sticks y botones y MOUSE STICK DERECHO se guardan como `<ajuste>.<exe>@<instalación>` en `C:\orbis\overlay.ini`. Una instalación sin ellos usa los del lanzador (`<ajuste>.<exe>`). El primero que se guarda para una instalación copia los del lanzador y luego cambia ese. VELOCIDAD DEL MOUSE es global.
 - **Lo que Wine lee por el nombre del EXE sigue siendo del lanzador:** DXVK, RESOLUCIÓN, el perfil de CPU, el renderizador, EXECUTION MODE y DLL OVERRIDES. Para una instalación, esas filas editan los valores del lanzador.
 - EXE PROFILE muestra una instalación como su EXE, con la instalación en la línea de abajo (p. ej. `DOSBox.exe` y luego `EN EJECUCIÓN  32-bit  Duke Nukem 3D`). El panel la muestra igual.
 
@@ -389,7 +390,7 @@ Pruebas de host: `tests/test_layout_link_host.py`, `tests/test_steam_layouts_hos
 
 L3+R3 cierra todo desde cualquiera de los dos lugares, y se descartan los cambios sin guardar.
 
-**PREDETERMINADO** carga el perfil que OrbisDesk trae para el programa, desde `C:\orbis\padmaps-default\<exe>.ini`. Si no hay ninguno, no carga ninguna tecla. Queda pendiente hasta OPTIONS.
+**PREDETERMINADO** carga el perfil que OrbisDesk trae para el programa, desde `C:\orbis\padmaps-default\<exe>.ini`. Si no hay ninguno, carga el mapa guardado con el juego (`<stem>.padmap.ini` junto a su EXE), mientras se conozca la carpeta del programa; si tampoco, ninguna tecla. Queda pendiente hasta OPTIONS.
 
 **Las actualizaciones conservan los perfiles del usuario.**
 
