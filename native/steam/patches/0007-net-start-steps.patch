@@ -89,11 +89,3 @@ orbisdesk_steam_net_step is native/steam/steam_client.cpp's. Applied after 0006.
    static std::once_flag once;
    static bool ready = false;
    std::call_once(once, [] { ready = InitializeNativeNetworkOnce(); });
-@@ -128,6 +142,7 @@
- #if defined(PLAYDEN_PLATFORM_PS5) && PLAYDEN_PLATFORM_PS5
-   static std::once_flag once;
-   static bool ready = false;
-+  orbisdesk_steam_net_step("preflight", 0);
-   std::call_once(once, [] { ready = NativeNonblockingPreflight(); });
-   return ready;
- #else
