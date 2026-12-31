@@ -5917,6 +5917,25 @@ revise('kernelbase','process','''                if (mod_dir_len == system_len +
                     }
                 }
 ''','A KnownDLL in the program\'s folder is no clash (W269).')
+# Devil May Cry HD Collection (09.11 run-1226): dmcLauncher.exe's steam_api64.dll loaded Steam's overlay from
+# C:\\Program Files\\Steam, and the dmc1.exe it started brings its own GameOverlayRenderer64.dll: a clash, so a game
+# only opened without its launcher. The overlay draws nothing here, and Wine's loader binds a later load by name to the
+# loaded one (find_basename_module): either copy does.
+revise('kernelbase','process','''                if (mod_dir_len == system_len + 1 && !wcsnicmp( path, system, system_len )) continue;
+                {
+                    /* W269: Wine's KnownDLLs''','''                if (mod_dir_len == system_len + 1 && !wcsnicmp( path, system, system_len )) continue;
+                if (!wcsicmp( base, L"GameOverlayRenderer64.dll" ) || !wcsicmp( base, L"GameOverlayRenderer.dll" ))
+                {
+                    /* Steam's overlay: one is enough, whichever came first */
+                    memcpy( candidate, dir, dir_len * sizeof(WCHAR) );
+                    memcpy( candidate + dir_len, base, (base_len + 1) * sizeof(WCHAR) );
+                    if (GetFileAttributesW( candidate ) != INVALID_FILE_ATTRIBUTES)
+                        ERR( "PWGUEST clash_overlay name=%s app=%s (Steam overlay: the loaded copy)\\n",
+                             debugstr_w(base), debugstr_w(app_name) );
+                    continue;
+                }
+                {
+                    /* W269: Wine's KnownDLLs''','Steam\'s overlay in the program\'s folder is no clash (Devil May Cry launcher).')
 # W269 (W267: Max Payne 2 ended after C++ exceptions its own handlers caught): the type and message of a guest's first
 # C++ exceptions, with the throwing frames. Read only.
 revise('kernelbase','process','''static LONG CALLBACK ps4_guest_fault_trace( EXCEPTION_POINTERS *ptrs )
