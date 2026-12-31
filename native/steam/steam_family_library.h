@@ -5,7 +5,9 @@
 
 #include <cstdint>
 #include <algorithm>
+#include <map>
 #include <set>
+#include <string>
 #include <vector>
 
 namespace orbisdesk {
@@ -40,6 +42,37 @@ inline std::vector<std::uint32_t> FamilyGameApps(const std::set<std::uint32_t>& 
   std::sort(apps.begin(), apps.end());
   apps.erase(std::unique(apps.begin(), apps.end()), apps.end());
   return apps;
+}
+
+// Issue 653: GetOwnedGames leaves out a free game the account added but never played (include_played_free_games
+// lists only played ones) and every demo. Both are in the account's own licenses: the apps of each licensed
+// package that the owned and family lists (`listed`) don't cover, as Playden's EntitledLibraryBackend picks them.
+// Package 0 is Steam's basic free package, left out on purpose. A package with a listed app is a bought game (and
+// its DLC) already shown. A package borrowed from a family member is the family list's business. What is left still
+// holds DLC, tools and soundtracks: the library keeps only the ones PICS calls a game or a demo (LicensedAppShown).
+inline std::vector<std::uint32_t> LicensedOnlyApps(
+    const std::map<std::uint32_t, std::vector<std::uint32_t>>& package_apps,
+    const std::set<std::uint32_t>& shared_licenses, const std::vector<std::uint32_t>& listed) {
+  const std::set<std::uint32_t> shown(listed.begin(), listed.end());
+  std::set<std::uint32_t> apps;
+  for (const auto& entry : package_apps) {
+    if (entry.first == 0) continue;
+    const auto& members = entry.second;
+    const auto any = [&](const std::set<std::uint32_t>& in) {
+      return std::any_of(members.begin(), members.end(), [&](std::uint32_t app) { return in.count(app) != 0; });
+    };
+    if (any(shared_licenses) || any(shown)) continue;
+    for (const auto app : members)
+      if (app) apps.insert(app);
+  }
+  return {apps.begin(), apps.end()};
+}
+
+// PICS's common/type for an app LicensedOnlyApps found: only games and demos go in the library.
+inline bool LicensedAppShown(const std::string& type) {
+  std::string t = type;
+  for (auto& c : t) c = static_cast<char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c);
+  return t == "game" || t == "demo";
 }
 
 }  // namespace orbisdesk
