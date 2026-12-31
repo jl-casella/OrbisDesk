@@ -33,7 +33,7 @@ import hashlib,json,os,pathlib,shutil,subprocess
 ROOT=pathlib.Path(__file__).resolve().parents[1];SDK=ROOT/'.deps/sdk/OpenOrbis/PS4Toolchain'
 # Keep the checkout and $HOME out of __FILE__ strings and debug info.
 PREFIX_MAP=['-ffile-prefix-map=%s=.'%ROOT,'-ffile-prefix-map=%s=vk-h0'%(pathlib.Path.home()/'vk-h0')]
-PLAYDEN=ROOT/'upstream/playden-ps5';REVISION='fb74dbfd6bb96fc19a96afc1f48a4e40a885216b'
+PLAYDEN=ROOT/'upstream/playden-ps5';REVISION='36ef88179bab5dbbb1bcc4119c7a85baba291e32'
 # Playden PS4's Valve-client host and installer: the commit is dependencies.lock.json's, the one restore-dependencies.py
 # checks out (one place to update it)
 PLAYDEN_PS4_LOCK='playden-ps4-steam-host'

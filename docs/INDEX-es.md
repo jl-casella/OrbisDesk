@@ -247,6 +247,7 @@ Regenerar ambos idiomas: `python3 tools/build-doc-index.py`.
 - [PARALLEL_EXPERIMENTS-es.md](PARALLEL_EXPERIMENTS-es.md) — Experimentos optativos de paralelismo en Wine y D3D9
 - [PERFORMANCE_BENCHMARK-es.md](PERFORMANCE_BENCHMARK-es.md) — Benchmark controlado de rendimiento Vulkan
 - [PERFORMANCE_EXPERIMENTS-es.md](PERFORMANCE_EXPERIMENTS-es.md) — Controles de rendimiento
+- [PLAYDEN-RUNTIME-UPDATE-AUDIT-2026-12-31-es.md](PLAYDEN-RUNTIME-UPDATE-AUDIT-2026-12-31-es.md) — Auditoría de actualización de Playden y su runtime — 2026-12-31
 - [POP_SEPARATE_PROCESS-es.md](POP_SEPARATE_PROCESS-es.md) — Procesos de Windows separados (fases B–D de PoP)
 - [PROCESS_FAMILY_PROBES-es.md](PROCESS_FAMILY_PROBES-es.md) — Sondas de familias de procesos para launchers de base fija
 - [PS4_PRO_NEO-es.md](PS4_PRO_NEO-es.md) — Modo PS4 Pro (Neo)
