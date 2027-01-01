@@ -177,3 +177,7 @@ En la 04.25, la fila de RAM de MangoHud marcaba "859.8 GiB" en la consola. `src/
 El icono de vkSpin era un triángulo sin fondo. Su esquina azul se perdía en el menú oscuro y en el resaltado, y su centro blanco en el menú claro. Un fallo de `tools/make-icons.py` lo empeoraba: `raster()` tomaba la transparencia de un píxel del color más frecuente entre sus submuestras. Con un degradado cada submuestra tiene un color distinto, así que el triángulo salía con alrededor de 1/16 de opacidad.
 
 Ahora la transparencia es la cobertura, y el color es la media de las submuestras. vkSpin es ahora el mismo triángulo sobre un recuadro redondeado de amarillo a magenta, con borde oscuro y contorno blanco, y destaca en los tres fondos. Los demás iconos se ven igual o algo más limpios, con menos halos en los bordes, pero sus bytes cambian.
+
+### Exclusiones de MangoHud por juego
+
+Crea `/data/orbisdesk/mangohud-exclude.txt` en la consola para desactivar MangoHud en juegos concretos. Escribe un nombre de ejecutable por línea, por ejemplo `game.exe`. Las mayúsculas y minúsculas no importan; se ignoran las líneas vacías y las que empiezan por `#`. Reinicia el juego después de editar el archivo. Las exclusiones integradas siguen activas. Usa nombres ASCII; el archivo está limitado a 8 KiB. El indicador Estadísticas de OrbisDesk sigue disponible para los juegos excluidos.
