@@ -663,9 +663,23 @@ void DrawDownloads(Painter& p, const DownloadsView& view) {
     sd_round(c, 1748, y, 6, viewport_height, 3, Alpha(kDim, 60));
     sd_round(c, 1748, thumb_y, 6, thumb_height, 3, kAccent);
   }
-  p.HintBar({{kNoButton, kUpDown, "CHOOSE"}, {kCross, "", "OPEN / START NEXT"},
-             {kSquare, "", view.active ? "PAUSE / REMOVE" : "REMOVE"}, {kNoButton, "L1 / R1", "SECTIONS"},
-             {kNoButton, "OPTIONS", "POWER"}});
+  // Square does what the selected row says (the Downloads key handler): it removes a queued game; otherwise it
+  // pauses the running download, or with none running resumes a paused game. A finished row has nothing.
+  const int queued_begin = view.active ? 1 : 0;
+  const int paused_begin = queued_begin + static_cast<int>(view.queued.size());
+  const int finished_begin = paused_begin + static_cast<int>(view.paused.size());
+  const int s = view.selected;
+  const char* square = s >= queued_begin && s < paused_begin ? "REMOVE"
+                       : view.active                         ? "PAUSE"
+                       : s >= paused_begin && s < finished_begin ? "RESUME"
+                                                                 : nullptr;
+  std::vector<Hint> hints{{kNoButton, kUpDown, "CHOOSE"}, {kCross, "", "OPEN / START NEXT"}};
+  if (square) hints.push_back({kSquare, "", square});
+  if (s >= paused_begin && s < finished_begin && view.paused[static_cast<std::size_t>(s - paused_begin)].discard)
+    hints.push_back({kTriangle, "", "DISCARD"});
+  hints.push_back({kNoButton, "L1 / R1", "SECTIONS"});
+  hints.push_back({kNoButton, "OPTIONS", "POWER"});
+  p.HintBar(hints);
 }
 
 void DrawStorage(Painter& p, const StorageView& view) {

@@ -29,6 +29,15 @@ static void expect(const std::string& summary, const std::string& name, const ch
   }
 }
 
+// a hint bar label as a whole line of the frame's summary: `shown` there, `hidden` not (tile text says more)
+static void hint_check(const std::string& name, const std::string& summary, const char* shown, const char* hidden) {
+  const auto line = [&](const char* what) {
+    return summary.find("\n" + std::string(what) + "\n") != std::string::npos;
+  };
+  if (!line(shown)) { std::cerr << "FAIL " << name << ": no hint \"" << shown << "\"\n" << summary << "\n"; ++failures; }
+  if (line(hidden)) { std::cerr << "FAIL " << name << ": hint \"" << hidden << "\" shown\n"; ++failures; }
+}
+
 template <typename F>
 static std::string shot(const std::string& name, F draw, std::vector<const char*> wanted = {}) {
   pixels.assign(static_cast<std::size_t>(width) * height, 0);
@@ -274,6 +283,19 @@ int main(int argc, char** argv) {
     d.paused = {{cover(208200, "DOOM 3"), "DOOM 3", "1.2 GB OF 4.4 GB \xc2\xb7 Z: INTERNAL", "CROSS RESUMES WHERE IT STOPPED"}};
     d.finished = {{cover(220, "Half-Life 2"), "Half-Life 2", "INSTALLED ON E: USB 1 \xc2\xb7 SHORTCUTS ON THE DESKTOP AND IN START", ""}};
     shot("06-downloads", [&](Painter& p) { DrawDownloads(p, d); }, {"DOWNLOADING", "PAUSED", "FINISHED THIS SESSION", "4.1 MB/S"});
+    // the Square hint follows the selected row: nothing running, a paused game resumes; a queued one is removed
+    d.active = false;
+    d.subtitle = "NONE ACTIVE \xc2\xb7 1 PAUSED \xc2\xb7 1 QUEUED";
+    d.queued = {{cover(400, "Portal"), "Portal", "QUEUED \xc2\xb7 INSTALLS IN ORDER", "SQUARE REMOVES IT"}};
+    d.paused[0].right = "SQUARE RESUMES IT";
+    d.paused[0].discard = true;
+    d.selected = 1;
+    const auto paused = shot("06b-downloads-paused", [&](Painter& p) { DrawDownloads(p, d); }, {"SQUARE RESUMES IT", "DISCARD"});
+    d.selected = 0;
+    const auto queued = shot("06c-downloads-queued", [&](Painter& p) { DrawDownloads(p, d); }, {"SQUARE REMOVES IT"});
+    hint_check("06b-downloads-paused", paused, "RESUME", "REMOVE");
+    hint_check("06c-downloads-queued", queued, "REMOVE", "RESUME");
+    if (queued.find("DISCARD") != std::string::npos) { std::cerr << "FAIL 06c-downloads-queued: DISCARD shown\n"; ++failures; }
   }
   {
     StorageView s;

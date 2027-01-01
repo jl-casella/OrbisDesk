@@ -35,7 +35,7 @@ La barra de pestañas tiene Home, Library, Downloads, Storage, Accounts y Settin
 | Página del juego | Portada, estado, una fila de botones y los datos de la instalación | Izquierda/derecha eligen un botón; siguen los atajos de antes: cuadrado idioma, triángulo emulador de Steam API, R1 mover, OPTIONS desinstalar |
 | Lugar de instalación | Las unidades con su espacio libre y el que queda tras instalar | X instala ahí, cuadrado la hace predeterminada |
 | Mover | Destino, confirmación, las cinco etapas con su progreso, el resultado | Círculo detiene el traslado; el original se queda |
-| Downloads | La descarga en curso, juegos en cola, instalaciones en pausa y lo que terminó en esta sesión | Cuadrado pausa o elimina, cruz arranca un juego en cola si no hay nada descargando |
+| Downloads | La descarga en curso, juegos en cola, instalaciones en pausa y lo que terminó en esta sesión | Cuadrado quita un juego de la cola, pausa la descarga en curso o, si no hay ninguna, reanuda una en pausa (la barra de ayuda dice qué hace en la fila elegida); triángulo descarta una descarga en pausa después de preguntar; cruz arranca un juego en cola si no hay nada descargando |
 | Storage | El uso de cada unidad (juegos de Steam, juegos de Epic, juegos de GOG, juegos locales, otros archivos, libre) y sus juegos | Cuadrado hace predeterminada la unidad, triángulo vuelve a medir |
 | Accounts | Steam, Epic Games, GOG y Rockstar Games: la cuenta, sus juegos y si tiene la sesión iniciada, hay que volver a iniciarla o no la tiene | Cruz abre la cuenta: iniciar sesión, o actualizar y cerrar sesión. Cerrar la sesión de Steam deja Big Picture abierto |
 | Settings | Modo de arranque, lugar de instalación, idioma de Steam, salir o reiniciar | Izquierda/derecha cambian un valor |

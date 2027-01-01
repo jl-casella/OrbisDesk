@@ -3340,9 +3340,38 @@ bp::GameView GameViewFor(Shell& shell, const Game& game, std::vector<Action>* ac
     view.hints = {{bp::kCross, "", view.buttons.empty() ? "" : view.buttons[0]}};
     if (view.buttons.size() > 1) view.hints.push_back({bp::kNoButton, bp::kLeftRight, "ACTIONS"});
     if (view.state == bp::kNotInstalled || view.state == bp::kPaused) view.hints.push_back({bp::kSquare, "", "LANGUAGE"});
+    if (view.state == bp::kPaused && IsSteamGame(game) && !DownloadingApp(game.app))
+      view.hints.push_back({bp::kNoButton, "OPTIONS", "DISCARD"});
     view.hints.push_back({bp::kCircle, "", "BACK"});
   }
   return view;
+}
+
+// A paused Steam download that is never resumed (Dreamfall Chapters when Steam refuses its keys, #626) stayed in
+// Downloads with no way out: Square resumes it. TRIANGLE there, or OPTIONS on its page, deletes what was downloaded
+// after the user confirms. Nothing was installed, so there is no install record and no shortcut to remove.
+bool DiscardDownload(Shell& shell, const Game& game) {
+  if (!IsSteamGame(game) || !Info(shell, game).paused || DownloadingApp(game.app)) return false;
+  const std::string root = GameRoot(game.app);
+  if (!Confirm("DISCARD DOWNLOAD", game.name,
+               "Delete what was downloaded so far (" + root + ")? Installing it again starts from the beginning.",
+               "DISCARD", "KEEP IT", true, 1))
+    return false;
+  if (IsInstallQueued(game.app)) RemoveQueuedInstall(game.app);
+  uninstall_name = game.name;
+  UninstallProgress(0);
+  const auto removed = orbisdesk::RemoveGameFolder(root, note, UninstallProgress);
+  if (removed.ok) orbisdesk::ForgetGameStorage(game.app);
+  note("PWSTEAM discard_download app=%u ok=%d files=%llu failures=%llu errno=%d", game.app, removed.ok,
+       static_cast<unsigned long long>(removed.files), static_cast<unsigned long long>(removed.failures),
+       removed.first_errno);
+  if (!removed.ok)
+    StorageMessage("DISCARD DOWNLOAD\n" + game.name + "\n" WARN_LINE + std::to_string(removed.failures) +
+                   (removed.failures == 1 ? " ITEM" : " ITEMS") + " COULD NOT BE DELETED. FIRST: " +
+                   (removed.first_failure.empty() ? std::string(".") : removed.first_failure) + " - ERROR " +
+                   std::to_string(removed.first_errno) + ".");
+  RefreshGame(shell, game);
+  return removed.ok;
 }
 
 void GameScreen(Shell& shell, const Game& game) {
@@ -3402,6 +3431,10 @@ void GameScreen(Shell& shell, const Game& game) {
       if (view.state != bp::kInstalled) continue;
       action = kMove;
     } else if (button == STEAM_UI_OPTIONS) {
+      if (view.state == bp::kPaused) {  // a paused download: discard it, after asking
+        if (DiscardDownload(shell, game)) return;
+        continue;
+      }
       if (view.state != bp::kInstalled) continue;
       action = kUninstall;
     } else {  // triangle: the launch mode
@@ -3871,7 +3904,8 @@ void DrawTab(Shell& shell) {
         const auto& info = Info(shell, game);
         if (!info.paused || DownloadingApp(game.app)) continue;
         // Square resumes the selected paused game; while a download runs, Square pauses that one instead
-        view.paused.push_back({CoverFor(shell, game), game.name, "PAUSED", download ? "" : "SQUARE RESUMES IT"});
+        view.paused.push_back({CoverFor(shell, game), game.name, "PAUSED", download ? "" : "SQUARE RESUMES IT",
+                               IsSteamGame(game)});
         ++paused;
       }
       for (const auto& f : finished_downloads) view.finished.push_back({bp::Cover{}, f.name, f.detail, ""});
@@ -4179,6 +4213,7 @@ ShellExit TabButton(Shell& shell, unsigned button) {
       const int game_queue_end = static_cast<int>(rows.size());
       for (const auto& game : shell.library.games)
         if (Info(shell, game).paused && !DownloadingApp(game.app)) rows.push_back(&game);
+      const int paused_end = static_cast<int>(rows.size());
       for (const auto& f : finished_downloads) {
         const Game* found = nullptr;
         for (const auto& game : shell.library.games)
@@ -4215,6 +4250,8 @@ ShellExit TabButton(Shell& shell, unsigned button) {
           InstallGame(shell.context, shell.session, shell.library, *rows[static_cast<std::size_t>(s)], shell.installs, "", false);
           RefreshGame(shell, *rows[static_cast<std::size_t>(s)]);
         }
+      } else if (button == STEAM_UI_TRIANGLE && s >= game_queue_end && s < paused_end && rows[static_cast<std::size_t>(s)]) {
+        DiscardDownload(shell, *rows[static_cast<std::size_t>(s)]);  // Steam's paused games only; it asks first
       } else if (button == STEAM_UI_CIRCLE) return Back(shell);
       return kStay;
     }

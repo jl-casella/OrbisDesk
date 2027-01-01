@@ -191,6 +191,7 @@ void DrawMove(Painter& p, const MoveView& view);
 struct DownloadRow {
   Cover cover;
   std::string name, detail, right;
+  bool discard = false;  // a paused Steam download: TRIANGLE deletes it
 };
 struct DownloadsView {
   Frame frame;
