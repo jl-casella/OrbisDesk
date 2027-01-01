@@ -35,7 +35,7 @@ The tab bar holds Home, Library, Downloads, Storage, Accounts and Settings, the 
 | Game page | Cover, state, a button row and the install's facts | Left/right choose a button; the old shortcuts stay: square language, triangle Steam API emulator, R1 move, OPTIONS uninstall |
 | Install location | The drives with free space and space after the install | X installs there, square makes it the default |
 | Move | Destination, confirmation, the five stages with progress, the result | Circle stops a move; the original stays |
-| Downloads | The download in progress, queued games, paused installs, what ended this session | Square pauses or removes, Cross starts a queued game when nothing downloads |
+| Downloads | The download in progress, queued games, paused installs, what ended this session | Square removes a queued game, pauses the running download, or with none running resumes a paused one (the hint bar names what it does for the selected row); Triangle discards a paused download after asking; Cross starts a queued game when nothing downloads |
 | Storage | Each drive's use (Steam games, Epic games, GOG games, local games, other files, free) and its games | Square makes the drive the default, triangle measures again |
 | Accounts | Steam, Epic Games, GOG and Rockstar Games: the account, its games and whether it is signed in, has to sign in again or is not signed in | Cross opens the account: sign in, or refresh and sign out. Signing out of Steam keeps Big Picture open |
 | Settings | Startup mode, install location, Steam language, exit or restart | Left/right change a value |
