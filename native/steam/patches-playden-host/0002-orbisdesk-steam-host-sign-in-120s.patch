@@ -1,21 +1,16 @@
 --- a/tools/steam-host/win/host.c
 +++ b/tools/steam-host/win/host.c
-@@ -622,14 +622,15 @@
-   kConnectWaitMs = 15000,   /* after that, for the client to take the game's connection (WaitGameConnection) */
-   kConnectDeadlineMs = 40000, /* from the host's start: no new test after this, so a slow Steam call still ends well
+@@ -623,3 +623,3 @@
+-  kConnectDeadlineMs = 40000, /* from the host's start: no new test after this, so a slow Steam call still ends well
++  kConnectDeadlineMs = 130000, /* from the host's start: Steam sign-in can take 120 s, then 10 s to take the connection
                                 * inside the title's 60 s */
 -  kOwnedDeadlineMs = 50000, /* from the host's start: the title waits 60 s from starting the second process */
 +  kOwnedDeadlineMs = 130000, /* from the host's start: the sign-in's 120 s and 10 s more; Big Picture waits 150 s */
- };
- 
- /* Both sign-in attempts end within the title's wait, from the host's start: the client's saved sign-in gets the first
+@@ -629,1 +629,2 @@
 - * 20 s, the token what is left of 45 s. A sign-in that ended after the game started would connect it half-way. */
 + * 20 s, the token what is left of 120 s. A sign-in that ended after the game started would connect it half-way.
 + * OrbisDesk: Steam's HTTPS directory request may fail around 35 s before its UDP fallback signs in (~42 s), past 45 s. */
- enum {
-   kCachedSignInDeadlineMs = 20000,
+@@ -632,2 +633,2 @@
 -  kSignInDeadlineMs = 45000,
 +  kSignInDeadlineMs = 120000,
  };
- 
- static int64_t WaitOwned(uint32_t app_id, uint64_t deadline) {

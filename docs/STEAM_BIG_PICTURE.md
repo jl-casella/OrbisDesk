@@ -2,7 +2,7 @@
 
 [English](STEAM_BIG_PICTURE.md) | [Español](STEAM_BIG_PICTURE-es.md)
 
-**Status, 2027-01-01 (OrbisDesk 08.44): installed and launched on the PS4.** The Steam Accounts page showed Steam signed in with 121 games, and Library › Steam displayed the populated library. The user subsequently reported that GTA plays and signs in to Social Club. This validates package startup, the Playden host's sign-in/library path, and a GTA launch on console. Game downloads, other game compatibility, mode switching and cover refresh were not part of this smoke test.
+**Status, 2027-01-01 (OrbisDesk 08.44): installed and launched on the PS4.** The Steam Accounts page showed Steam signed in with 121 games, and Library › Steam displayed the populated library. The user reported that GTA plays and signs in to Social Club, and that many games launched without regressions. This validates package startup and the Playden host's sign-in/library path; the user reports no game regressions across those launches. Game downloads, mode switching and cover refresh were not part of this smoke test.
 
 Big Picture is a controller UI for OrbisDesk's own [Steam client](STEAM_HOSTED.md), in the style of a console launcher. It replaces the client's pages of capital letters with tabs, cover art and Tahoma text. It is a UI only: a game starts exactly as its Desktop shortcut starts it (same executable, arguments and working folder), with no per-game Wine prefix and no PS4 home-screen icon.
 

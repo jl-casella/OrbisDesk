@@ -46,12 +46,17 @@
          return CmError::kProtocol;
        }
        if (!unchanged(decision)) return refuse_changed(decision);
-@@ -1252,6 +1256,14 @@
+@@ -1252,6 +1256,19 @@
              damaged_copies.emplace_back(list == &remote_deletes,
                                          detail + " (copy kept in backup/" +
                                              backup_root.substr(backup_root.find_last_of('/') + 1) + "/cloud-damaged)");
 +            const bool confirmed = std::find(plan.replace_damaged.begin(), plan.replace_damaged.end(),
 +                                             decision.remote_name) != plan.replace_damaged.end();
++            if (list == &remote_deletes) {
++              failure = "A damaged Cloud save could not be safely deleted.";
++              detail += " (copy kept in backup/cloud-damaged; delete stopped)";
++              return CmError::kProtocol;
++            }
 +            if (list == &uploads && !confirmed) {
 +              outcome.damaged_cloud.push_back(decision.remote_name);
 +              failure = "A downloaded Cloud save was damaged.";
