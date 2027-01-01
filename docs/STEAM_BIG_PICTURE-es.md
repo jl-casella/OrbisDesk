@@ -2,7 +2,7 @@
 
 [English](STEAM_BIG_PICTURE.md) | [Español](STEAM_BIG_PICTURE-es.md)
 
-**Estado, 2026-11-24: implementado en el árbol de trabajo, sin compilar en un paquete y sin probar en una consola.** Las pantallas se dibujaron en el PC con datos inventados y se compararon con los bocetos aprobados; las pruebas de host de abajo pasan. Nada del inicio de sesión, las descargas, Jugar, el cambio de modo o las portadas se observó todavía en hardware.
+**Estado, 2027-01-01 (OrbisDesk 08.44): instalado e iniciado en la PS4.** La pantalla Cuentas de Steam mostró la sesión iniciada con 121 juegos, y Biblioteca › Steam mostró la biblioteca completa. Después, el usuario informó que GTA funciona y accede a Social Club. Esto valida el inicio del paquete, el inicio de sesión y la biblioteca del host Playden, y el arranque de GTA en la consola. Las descargas, la compatibilidad con otros juegos, el cambio de modo y la actualización de portadas no formaron parte de esta prueba.
 
 Big Picture es una interfaz para mando del [cliente de Steam](STEAM_HOSTED-es.md) propio de OrbisDesk, al estilo de un lanzador de consola. Reemplaza las páginas en mayúsculas del cliente por pestañas, portadas y texto en Tahoma. Es solo interfaz: un juego arranca exactamente como lo arranca su acceso directo del Escritorio (mismo ejecutable, argumentos y carpeta de trabajo), sin un prefijo de Wine por juego y sin icono en la pantalla de inicio de la PS4.
 
