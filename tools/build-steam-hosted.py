@@ -198,7 +198,7 @@ for name in ('steam_session','steam_install','steam_storage','steam_shortcut','s
     compile(cxx,ROOT/'native/steam'/(name+'.cpp'),strict=True,
             extra=STAT_FIX+(('-Wframe-larger-than=32768',) if name=='steam_storage' else ()))
 for source in (PLAYDEN/'src/runtime/artifact_hash.cpp',PLAYDEN/'src/update/zip_extract.cpp',
-               PLAYDEN/'src/runtime/steam_client_install.cpp'):
+               PLAYDEN/'src/runtime/steam_client_install.cpp',PLAYDEN/'src/steam/backend/zip_file.cpp'):
     # their stat, lstat and fstat read the PS4 kernel's struct stat (native/steam/orbis/orbis_stat_fix.h)
     compile(cxx,source,strict=True,extra=('-include',ROOT/'native/steam/orbis/orbis_stat_fix.h'))
 ps4_source=work/'playden-support-source'
