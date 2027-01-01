@@ -2,7 +2,7 @@
 
 [English](STEAM_BIG_PICTURE.md) | [Español](STEAM_BIG_PICTURE-es.md)
 
-**Status, 2026-11-24: implemented in the working tree, not built into a package and not tested on a console.** The screens were drawn on the PC from made-up data and compared with the approved mockups; the host tests below pass. Nothing about sign-in, downloads, Play, mode switching or covers has been observed on hardware yet.
+**Status, 2026-12-31 (OrbisDesk 08.44): installed and launched on the PS4.** The Steam Accounts page showed Steam signed in with 121 games, and Library › Steam displayed the populated library. This validates package startup and the Playden host's sign-in/library path on console. Game downloads, game launch, mode switching and cover refresh were not part of this smoke test.
 
 Big Picture is a controller UI for OrbisDesk's own [Steam client](STEAM_HOSTED.md), in the style of a console launcher. It replaces the client's pages of capital letters with tabs, cover art and Tahoma text. It is a UI only: a game starts exactly as its Desktop shortcut starts it (same executable, arguments and working folder), with no per-game Wine prefix and no PS4 home-screen icon.
 
