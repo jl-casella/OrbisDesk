@@ -350,7 +350,7 @@ shutil.copyfile(unpack/'gbe_fork-release-2026_09_27/LICENSE',steam/'gbe-LICENSE-
 steam_host_src=PLAYDEN/'tools/steam-host'
 # The OrbisDesk adaptation (handoff paths under Z:\orbisdesk\steam, the stop handshake) is
 # native/steam/patches-playden-host, applied without fuzz like the source adaptations above.
-host_tree=work/'playden-ps4';host_work=host_tree/'tools/steam-host'
+host_tree=work/'playden-host';host_work=host_tree/'tools/steam-host'
 shutil.copytree(steam_host_src,host_work)
 for patch in sorted((ROOT/'native/steam/patches-playden-host').glob('*.patch')):run(['patch','--fuzz=0','-p1','-i',patch],cwd=host_tree)
 host_text=(host_work/'win/host.c').read_text()
