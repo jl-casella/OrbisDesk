@@ -1227,7 +1227,7 @@ void InstallGame(Context& context, const playden::StoredSession& session, const 
     if (current.demo_of_app_id) wanted.push_back(current.demo_of_app_id);
     auto infos = FetchInfos(context, session, wanted, nullptr);
     for (auto& [app, info] : infos) {
-      if (app == current.demo_of_app_id) steam::KeepDepotsDemoBorrows(current, &info);
+      if (app == current.demo_of_app_id) steam::KeepBorrowedDepots(current, &info);
       dlc_apps.push_back(std::move(info));
     }
   }

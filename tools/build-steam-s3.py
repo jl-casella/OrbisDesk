@@ -12,7 +12,7 @@ and its sealed session file (native/steam/steam_session.cpp).
 This builder never uploads and never signs in: the sign-in is the user's, on the console."""
 import argparse,hashlib,json,os,pathlib,shutil,subprocess
 ROOT=pathlib.Path(__file__).resolve().parents[1];SDK=ROOT/'.deps/sdk/OpenOrbis/PS4Toolchain'
-PLAYDEN=ROOT/'upstream/playden-ps5';REVISION='fb74dbfd6bb96fc19a96afc1f48a4e40a885216b'
+PLAYDEN=ROOT/'upstream/playden-ps5';REVISION='36ef88179bab5dbbb1bcc4119c7a85baba291e32'
 STB=(ROOT/'.deps/steam/downloads/stb/stb_image.h','594c2fe35d49488b4382dbfaec8f98366defca819d916ac95becf3e75f4200b3')
 # steam_ui.c draws its pages with Big Picture's renderer (docs/STEAM_BIG_PICTURE.md)
 STBTT=(ROOT/'.deps/sdk/OpenOrbis/PS4Toolchain/include/stb/stb_truetype.h','97233cfddd15dc96ea28d73b10599887584c38e3166b4cd3ef62934cb79b20e6')

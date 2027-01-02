@@ -8,8 +8,8 @@
 //   steam-host.alive     while the host stays between games: "alive <signed in: 0|1> <app> <tick>", rewritten every
 //                        second with a new tick (patch 0004)
 //   steam-host.next      OrbisDesk asks a staying host to take the next game: "app=<id>"; it answers in steam-host.ready
-//   (native/steam/patches-playden-ps4/0003)
-// No Playden code here: the host tests build the Big Picture client with this file and without Playden PS4.
+//   (native/steam/patches-playden-host/0003)
+// No Playden code here: the host tests build the Big Picture client with this file and without the pinned Playden Steam host source.
 #pragma once
 
 #include <cstdint>

@@ -105,7 +105,7 @@ Key code: tools/build-guest-hw.py, build-wine-delete-server.py, build-telemetry-
 
 ## New separate track: native customer of Steam
 
-- ORBS00001, independent of Wine/ORBW00002. Backend of Playden set at fb74dbfd6bb96fc19a96afc1f48a4e40a885216b, with Mbed TLS/curl/zstd/LZMA. See docs/STEAM_S1.md, STEAM_S2.md and native/steam/.
+- ORBS00001, independent of Wine/ORBW00002. Backend of Playden set at 36ef88179bab5dbbb1bcc4119c7a85baba291e32, with Mbed TLS/curl/zstd/LZMA. See docs/STEAM_S1.md, STEAM_S2.md and native/steam/.
 - S1 checks entropy, CA, HTTPS and certificate rejections. Host passed; first PS4 failed to read CA; 01.01 change to reading to EOF. No evidence of full acceptance of that version was found here.
 - S2 host yes complete anonymous login, manifest and download of depot 1004/app 1007: 8 files, 69 chunks, 67863136 bytes, all verified by SHA1. It is not login of an account or the client Steam Windows running within Wine.
 - S2 PS4 01.03 fails in HttpClient of Playden; Curl alone does get TLS 1.3/HTTP200. The failure was traced to deactivated curl options that Playden needs. 01.04 is already packed with the corrected configuration and diagnostic options; their physical acceptance is not included in the revised documents. Do not announce full download in PS4 until the verified final result.

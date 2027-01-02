@@ -1,0 +1,14 @@
+--- a/src/steam/backend/cloud_sync.h
++++ b/src/steam/backend/cloud_sync.h
+@@ -72,7 +72,10 @@
+ // What one choice does to a game's saves: every transfer of the plan, the conflicts settled that way.
+ struct ChoiceOutcome {
+   std::size_t downloads = 0, uploads = 0, local_deletes = 0, remote_deletes = 0;
+-  bool operator==(const ChoiceOutcome&) const = default;
++  bool operator==(const ChoiceOutcome& other) const {
++    return downloads == other.downloads && uploads == other.uploads && local_deletes == other.local_deletes &&
++           remote_deletes == other.remote_deletes;
++  }
+ };
+ 
+ enum class PlanStatus {

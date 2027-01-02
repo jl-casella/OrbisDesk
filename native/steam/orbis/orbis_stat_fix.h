@@ -3,9 +3,9 @@
  * st_size is at 72: platform/ps4/pw_wine_platform.c PwOrbisStat), while the SDK declares 32-bit mode_t and nlink_t,
  * and its stat, lstat and fstat hand the caller's buffer to the kernel as it is. Every field after st_mode is then
  * read from the wrong place: on a PS4 Pro (OrbisDesk 05.41) a regular file read as mode 0300666 (0100666 and the link
- * count) and st_size was wrong, so Playden PS4's HashArtifactFile refused the packaged steam-host.exe ("OrbisDesk's
+ * count) and st_size was wrong, so Playden's HashArtifactFile refused the packaged steam-host.exe ("OrbisDesk's
  * Steam host is missing or unreadable"). OrbisDesk's own code avoids stat() (steam_install.cpp FileSize,
- * steam_nonsteam.cpp KindOf); Playden PS4's sources call it throughout (platform/managed_directory.cpp, the
+ * steam_nonsteam.cpp KindOf); Playden's sources call it throughout (platform/managed_directory.cpp, the
  * runtime's hash and Valve client installer, update/). tools/build-steam-hosted.py force-includes this header into
  * those files only: their stat, lstat and fstat calls get a kernel-sized buffer and the result in the SDK's layout.
  * `struct stat` itself is untouched (the macros take arguments). */

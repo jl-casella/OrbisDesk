@@ -17,15 +17,15 @@
    file = CreateFileW(L"Z:\\orbisdesk\\steam\\steam-host.ready.tmp", GENERIC_WRITE, 0, 0, CREATE_ALWAYS, 0, 0);
    if (file == INVALID_HANDLE) {
      LogValue("ready: cannot write the file, error=", GetLastError());
-@@ -893,6 +894,69 @@
+@@ -893,6 +894,80 @@
    CloseHandle(file);
  }
  
 +/* OrbisDesk: the host stays between games (docs/STEAM_ONLINE.md). While it stays it writes steam-host.alive every
 + * second, "alive <signed in: 0|1> <app>", which Big Picture reads with the file's age to reuse a live, signed-in host
 + * for the next game instead of signing in again. No account data in it. */
-+#define kAlivePath L"Z:\\orbisdesk\\steam\\steam-host.alive"
-+#define kNextPath L"Z:\\orbisdesk\\steam\\steam-host.next"
++#define kHostAlivePath L"Z:\\orbisdesk\\steam\\steam-host.alive"
++#define kHostNextPath L"Z:\\orbisdesk\\steam\\steam-host.next"
 +static void Alive(void) {
 +  Line line = {{0}, 0};
 +  DWORD count = 0;
@@ -35,25 +35,26 @@
 +  Put(&line, " ");
 +  PutNumber(&line, g_session.app_id);
 +  Put(&line, "\n");
-+  file = CreateFileW(kAlivePath L".tmp", GENERIC_WRITE, 0, 0, CREATE_ALWAYS, 0, 0);
++  file = CreateFileW(kHostAlivePath L".tmp", GENERIC_WRITE, 0, 0, CREATE_ALWAYS, 0, 0);
 +  if (file == INVALID_HANDLE) return;
 +  WriteFile(file, line.text, (DWORD)line.n, &count, 0);
 +  CloseHandle(file);
-+  MoveFileExW(kAlivePath L".tmp", kAlivePath, MOVEFILE_REPLACE_EXISTING);
++  MoveFileExW(kHostAlivePath L".tmp", kHostAlivePath, MOVEFILE_REPLACE_EXISTING);
 +}
 +
 +/* OrbisDesk: steam-host.next, "app=<id>": the next game Big Picture starts through this host, once the last one has
 + * ended. Its App ID goes to the environment, the registry and the ownership wait, then steam-host.ready again: "ok",
 + * or "failed ..." when the account is not signed in any more (Big Picture then stops this host and starts another). */
++static void ResetPerGameState(void);
 +static void TakeNextGame(void) {
 +  char text[64];
 +  DWORD read = 0;
 +  uint32_t app = 0;
-+  HANDLE file = CreateFileW(kNextPath, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, 0, OPEN_EXISTING, 0, 0);
++  HANDLE file = CreateFileW(kHostNextPath, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, 0, OPEN_EXISTING, 0, 0);
 +  if (file == INVALID_HANDLE) return;
 +  if (!ReadFile(file, text, sizeof text - 1, &read, 0)) read = 0;
 +  CloseHandle(file);
-+  DeleteFileW(kNextPath);
++  DeleteFileW(kHostNextPath);
 +  text[read] = 0;
 +  g_ready_written = 0;
 +  if (read < 5 || text[0] != 'a' || text[1] != 'p' || text[2] != 'p' || text[3] != '=') {
@@ -71,6 +72,15 @@
 +  SetEnvironment();
 +  WriteRegistry();
 +  LogValue("next: game app=", app);
++  {
++    void* utils = g_engine ? CALL1(g_engine, kEngineGetUtils, (intptr_t)g_pipe) : 0;
++    if (utils) CALL2(utils, kUtilsSetAppIDForCurrentPipe, (uintptr_t)app, (uintptr_t)0);
++    if (g_user_stats) CALL0(g_user_stats, kRequestCurrentStats);
++    ResetPerGameState();
++    g_join_due = 0;
++    memset(&g_question, 0, sizeof g_question);
++    memset(&g_lobby_check, 0, sizeof g_lobby_check);
++  }
 +  if (!(int)(intptr_t)CALL0(g_user, kUserLoggedOn)) {
 +    Log("next: the account is not signed in any more");
 +    Ready("failed Steam is not signed in any more");
@@ -81,6 +91,7 @@
 +    if (waited >= 0) LogValue("ownership: the client knows the app is owned after ms=", (uint64_t)waited);
 +    else Log("ownership: the client did not report the app as owned within 10 s; the game starts now");
 +  }
++  WaitGameConnection(GetTickCount64() + kConnectWaitMs);
 +  Ready("ok");
 +}
 +
@@ -91,8 +102,8 @@
  
    g_log = CreateFileW(L"Z:\\orbisdesk\\steam\\steam-host.log", GENERIC_WRITE, FILE_SHARE_READ, 0, CREATE_ALWAYS, 0, 0);
    DeleteFileW(L"Z:\\orbisdesk\\steam\\steam-host.ready");
-+  DeleteFileW(kAlivePath);
-+  DeleteFileW(kNextPath);
++  DeleteFileW(kHostAlivePath);
++  DeleteFileW(kHostNextPath);
    n = GetModuleFileNameW(0, g_dir, 512);
    for (DWORD i = 0; i < n; ++i)
      if (g_dir[i] == '\\' || g_dir[i] == '/') cut = i;
@@ -108,11 +119,11 @@
 +    uint64_t next_answer = 0, next_alive = 0;
      for (;;) {
        if (StopRequested()) {
-+        DeleteFileW(kAlivePath);
++        DeleteFileW(kHostAlivePath);
          CALL0(g_user, kUserLogOff);
          Pump();
          Stopped();
-@@ -1040,12 +1108,17 @@
+@@ -1542,6 +1542,10 @@
        }
        const uint64_t now = GetTickCount64();
        Pump();
@@ -123,10 +134,21 @@
        if (g_join_due && now >= g_join_due) {
          g_join_due = 0;
          JoinLobby(g_launch.connect_lobby, 0, "Playden's Join");
-       }
-       if (now >= next_answer) {
+@@ -1551,6 +1555,7 @@
+         uint64_t inviter = 0, lobby = 0;
          CheckAnswer(now);
+         if (ShcLobbyCheckExpired(&g_lobby_check, now, &inviter, &lobby)) LobbyChecked(0, inviter, lobby);
 +        TakeNextGame();
          next_answer = now + 500;
        }
        SleepEx(50, 1);
+@@ -1468,1 +1468,9 @@
+ }
++
++/* A host serves multiple game App IDs; names and queued notifications must be scoped to the current game. */
++static void ResetPerGameState(void) {
++  memset(&g_achievements_shown, 0, sizeof g_achievements_shown);
++  memset(g_achievement_queue, 0, sizeof g_achievement_queue);
++  g_achievement_first = g_achievement_count = g_achievement_tries = 0;
++  g_achievement_due = 0;
++}

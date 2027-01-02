@@ -1,0 +1,68 @@
+--- a/src/steam/backend/cloud_sync.h
++++ b/src/steam/backend/cloud_sync.h
+@@ -101,6 +101,8 @@
+   std::uint64_t local_bytes = 0, remote_bytes = 0, local_latest = 0, remote_latest = 0;
+   // This console would replace Cloud saves before it ever uploaded any for this game: asked first.
+   bool first_overwrite = false;
++  // OrbisDesk: damaged Cloud files this console may replace after the player confirms.
++  std::vector<std::string> replace_damaged;
+   // For a conflict: how many files have each reason, and what each choice would do.
+   std::size_t changed_both = 0, deleted_here = 0, deleted_in_cloud = 0;
+   ChoiceOutcome use_local, use_cloud;
+@@ -124,6 +126,8 @@
+   std::string message;  // short, user-facing
+   std::string detail;   // for the log only: the file and what failed
+   bool canceled = false;  // failed because the caller canceled a request, not because of Steam or this device
++  // OrbisDesk: a damaged Cloud copy was kept and can be replaced by a local copy after confirmation.
++  std::vector<std::string> damaged_cloud;
+   std::size_t downloaded = 0, uploaded = 0, removed_local = 0, removed_remote = 0;
+   // Both sides once the transfers are done (when ok).
+   std::size_t local_files = 0, remote_files = 0;
+--- a/src/steam/backend/cloud_sync.cpp
++++ b/src/steam/backend/cloud_sync.cpp
+@@ -940,7 +940,9 @@
+   for (const auto& decision : plan.decisions) {
+     if (decision.action == Action::kConflict && resolution == Resolution::kAutomatic)
+       return fail("Choose which saves to keep first.");
+-    const auto action = ResolvedAction(decision, resolution);
++    const bool replace_damaged = std::find(plan.replace_damaged.begin(), plan.replace_damaged.end(), decision.remote_name) !=
++                                 plan.replace_damaged.end();
++    const auto action = replace_damaged ? Action::kUpload : ResolvedAction(decision, resolution);
+     switch (action) {
+       case Action::kDownload: downloads.push_back(decision); break;
+       case Action::kUpload: uploads.push_back(decision); break;
+@@ -1196,9 +1198,11 @@
+       if (!fetch(decision, target, &fetched, &damaged, true)) {
+         // Kept so it can be compared with the save it should have been (#50): one copy per file, outside the
+         // backups, so failed downloads never push real backups out.
+-        if (!damaged.path.empty())
+-          detail += KeepFile(&damaged, location.state_root + "/cloud-damaged/" + side(decision), tick)
+-                        ? " (copy kept in cloud-damaged)" : " (no copy kept)";
++        if (!damaged.path.empty()) {
++          const bool kept_damaged = KeepFile(&damaged, location.state_root + "/cloud-damaged/" + side(decision), tick);
++          detail += kept_damaged ? " (copy kept in cloud-damaged)" : " (no copy kept)";
++          if (kept_damaged && decision.local_fact.present) outcome.damaged_cloud.push_back(decision.remote_name);
++        }
+         return CmError::kProtocol;
+       }
+       if (!unchanged(decision)) return refuse_changed(decision);
+@@ -1252,6 +1256,19 @@
+             damaged_copies.emplace_back(list == &remote_deletes,
+                                         detail + " (copy kept in backup/" +
+                                             backup_root.substr(backup_root.find_last_of('/') + 1) + "/cloud-damaged)");
++            const bool confirmed = std::find(plan.replace_damaged.begin(), plan.replace_damaged.end(),
++                                             decision.remote_name) != plan.replace_damaged.end();
++            if (list == &remote_deletes) {
++              failure = "A damaged Cloud save could not be safely deleted.";
++              detail += " (copy kept in backup/cloud-damaged; delete stopped)";
++              return CmError::kProtocol;
++            }
++            if (list == &uploads && !confirmed) {
++              outcome.damaged_cloud.push_back(decision.remote_name);
++              failure = "A downloaded Cloud save was damaged.";
++              detail += " (copy kept in backup/cloud-damaged)";
++              return CmError::kProtocol;
++            }
+             failure.clear();
+             detail.clear();
+             continue;

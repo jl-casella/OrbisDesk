@@ -1084,7 +1084,7 @@ bool StartSteamHost(Shell& shell, const Game& game) {
     return false;
   }
   // the bar fills with the time the host may take to sign in: WaitForReady's 150 s, longer than the host's own 120 s
-  // sign-in (native/steam/patches-playden-ps4/0002) and its 10 s ownership wait. 100% at 150 s
+  // sign-in (native/steam/patches-playden-host/0002) and its 10 s ownership wait. 100% at 150 s
   constexpr int kHostReadyMs = 150'000;
   const auto splash_start = std::chrono::steady_clock::now();
   int splash_percent = -1;

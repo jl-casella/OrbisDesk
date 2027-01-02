@@ -11,6 +11,7 @@ def patched_playden(work):
     shutil.copytree(r/'upstream/playden-ps5/src',work/'playden/src')
     for patch in sorted((r/'native/steam/patches').glob('*.patch')):
         subprocess.run(['patch','--fuzz=0','-s','-p1','-i',str(patch)],cwd=work/'playden',check=True)
+    shutil.rmtree(work/'playden/src/epic',ignore_errors=True)
     shutil.copytree(r/'native/epic/playden/epic',work/'playden/src/epic')
     shutil.copyfile(r/'native/epic/playden/platform/secret.h',work/'playden/src/platform/secret.h')
     # an update put in place (stage 4): Playden's stores/epic_update, with OrbisDesk's record
@@ -27,8 +28,8 @@ with tempfile.TemporaryDirectory(prefix='orbisdesk-epic-') as temp:
              *[str(p) for p in sorted((playden/'epic').glob('*.cpp'))],
              str(playden/'steam/backend/json.cpp'),str(playden/'installs/install_record.cpp'),str(playden/'stores/epic_update.cpp'),str(playden/'library/store.cpp'),
              str(playden/'steam/backend/http_client.cpp')]
-    miniz=r/'upstream/playden-ps4/third_party/miniz'
-    if not (miniz/'miniz.h').is_file():raise SystemExit('upstream/playden-ps4 (third_party/miniz) is missing: tools/restore-dependencies.py')
+    miniz=r/'upstream/playden-ps5/third_party/miniz'
+    if not (miniz/'miniz.h').is_file():raise SystemExit('upstream/playden-ps5 (third_party/miniz) is missing: tools/restore-dependencies.py')
     sanitize=['-g','-O1','-fsanitize=address,undefined','-fno-sanitize=vptr','-fno-omit-frame-pointer']
     subprocess.run(['clang',*sanitize,'-w','-c',str(miniz/'miniz.c'),'-o',str(work/'miniz.o')],check=True)
     # Playden's files as Playden builds them (its warnings are its own); OrbisDesk's strictly

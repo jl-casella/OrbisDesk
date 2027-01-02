@@ -44,7 +44,7 @@ The machine-readable catalogue is `dependencies.lock.json`. Paths beginning with
 | reactos-games | `.deps/reactos-games` | `5f6ef754f90eef792e4ef90561bcff2cac4d3afb` |
 | mangohud | `.deps/vk/mangohud-win/repo` | `52592550824ae11d5c68a6826f07db5f60220d23` |
 | mangojuice | `.deps/vk/mangojuice-win` | `e2ec0755f83975be5f0b593ee59cee62e793ed4a` |
-| playden-ps5 | `upstream/playden-ps5` | `fb74dbfd6bb96fc19a96afc1f48a4e40a885216b` |
+| playden-ps5 | `upstream/playden-ps5` | `36ef88179bab5dbbb1bcc4119c7a85baba291e32` |
 | Vulkan-Headers | `~/vk-h0/src/Vulkan-Headers` | `2fa203425eb4af9dfc6b03f97ef72b0b5bcb8350` |
 | Vulkan-Loader | `~/vk-h0/src/Vulkan-Loader` | `052ac24611eced7b0ca62cc5cca2eeeb2051fa28` |
 | Vulkan-Tools | `~/vk-h0/src/Vulkan-Tools` | `48b5d246b2d0b1a41ee7ea1b69525ae7bb38a2ae` |

@@ -1,0 +1,20 @@
+--- a/src/steam/backend/cloud_sync.cpp
++++ b/src/steam/backend/cloud_sync.cpp
+@@ -882,7 +882,7 @@
+                                 : "Saves here and in Steam Cloud both changed. Choose which to keep.";
+   } else if (plan.uploads > 0 && plan.requires_account_confirmation) {
+     plan.status = PlanStatus::kNeedsAccount;
+-    plan.message = "Confirm this Steam account before Playden changes its Cloud saves.";
++    plan.message = "Confirm this Steam account before OrbisDesk changes its Cloud saves.";
+   } else if (plan.downloads > 0 || plan.uploads > 0) {
+     plan.status = PlanStatus::kReady;
+     plan.message = plan.downloads > 0 && plan.uploads > 0
+@@ -988,7 +988,7 @@
+   if (progress) progress(0, total);
+   const bool remote_changes = !uploads.empty() || !remote_deletes.empty();
+   if (remote_changes && plan.requires_account_confirmation && !confirm_account)
+-    return fail("Confirm this Steam account before Playden changes its Cloud saves.");
++    return fail("Confirm this Steam account before OrbisDesk changes its Cloud saves.");
+ 
+   const auto backup_root = location.state_root + "/" + kBackupFolder + "/" +
+                            std::to_string(hooks_.now ? hooks_.now() : std::chrono::duration_cast<std::chrono::seconds>(
