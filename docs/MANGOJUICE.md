@@ -127,7 +127,7 @@ MangoHud's HUD is a testing tool. A package built for the release (main) update 
 - `on`: load MangoHud in a release package too;
 - `off`: leave it out in a dev package too.
 
-Anything else, or no file, keeps the build's default. The file is read each time OrbisDesk starts. The run log says which applied: `PWHUD mangohud=on build=dev` or `PWHUD mangohud=off build=release`. MangoHud's exclusion list (below) still applies when MangoHud is on.
+Anything else, or no file, keeps the build's default. The file is read each time OrbisDesk starts. The run log says which applied: `PWHUD mangohud=on build=dev` or `PWHUD mangohud=off build=release`. MangoHud's exclusion list (below) still applies when MangoHud is on. The same choice sets the [FPS LIMIT](FPS_LIMIT.md#default) of a program with none saved: 60 with MangoHud off, 30 with it on.
 
 ### Programs that never show MangoHud (04.26)
 

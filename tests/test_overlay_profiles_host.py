@@ -266,7 +266,26 @@ static void previews(void){
  }
  free(pixels);
 }
-int main(int argc,char **argv){unlink(CONFIG_FILE);unlink(TYPE_FILE);tests();folder_defaults();mouse_speed_checks();if(argc>1)previews();return 0;}
+/* FPS LIMIT with no choice saved: 60 with MangoHud off, 30 with it on and with FRAME GEN on */
+static int test_hud_on=1;
+int pw_hw_mangohud_on(void){return test_hud_on;}
+static void fps_default_checks(void){
+ const char *game="C:\\Games\\rel.exe";
+ unlink(HW_INSTALL_SHARED_FILE);test_hud_on=0;
+ fresh("lang=en\n");pw_hw_overlay_program(game,1);assert(fps_limit==60);pw_hw_overlay_program(game,0);assert(!fps_limit);
+ fresh("lang=en\nframegen.rel.exe=on\n");pw_hw_overlay_program(game,1);assert(framegen_on && fps_limit==30);pw_hw_overlay_program(game,0);
+ fresh("lang=en\nframegen.rel.exe=on\nfpslimit.rel.exe=60\n");pw_hw_overlay_program(game,1);assert(fps_limit==60);pw_hw_overlay_program(game,0);
+ fresh("lang=en\nfpslimit.rel.exe=30\n");pw_hw_overlay_program(game,1);assert(fps_limit==30);pw_hw_overlay_program(game,0);
+ /* a choice of 30 is saved as a line; FRAME GEN on a program without a choice brings it to 30 and off back to 60 */
+ fresh("lang=en\n");strcpy(programs[0],"rel.exe");program_count=1;cursor_apply("test");assert(fps_limit==60);
+ assert(profile_select("rel.exe"));reply_get();framegen_toggle();assert(framegen_on && fps_limit==30);
+ framegen_toggle();assert(!framegen_on && fps_limit==60);
+ fps_choice=1;fps_choose();assert(fps_limit==30);expect_file(CONFIG_FILE,"fpslimit.rel.exe=30");
+ program_count=0;cursor_apply("exit");
+ test_hud_on=1;fresh("lang=en\n");pw_hw_overlay_program(game,1);assert(fps_limit==30);pw_hw_overlay_program(game,0);
+ puts("PASS: FPS LIMIT default 60 with MangoHud off, 30 with it on and with FRAME GEN on, a chosen 30 saved");
+}
+int main(int argc,char **argv){unlink(CONFIG_FILE);unlink(TYPE_FILE);tests();folder_defaults();mouse_speed_checks();fps_default_checks();if(argc>1)previews();return 0;}
 '''.replace('OVERLAY_SOURCE',str(source))
 def run(d):
     inc=d/'include/orbis';inc.mkdir(parents=True,exist_ok=True)

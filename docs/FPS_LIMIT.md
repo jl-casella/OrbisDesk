@@ -2,26 +2,38 @@
 
 [English](FPS_LIMIT.md) | [Español](FPS_LIMIT-es.md)
 
-The overlay's **FPS LIMIT** entry (L3+R3, below GRAPHICS) caps how often the program in front presents frames: **30** (the default since 04.18), **60**, **Auto** or **Off**. It paces the game's real presents onto vblank boundaries so they reach the screen at an even rate. It does not drop frames, make up frames, or change the game's simulation speed: a game that waits on its present simply runs at the cap.
+The overlay's **FPS LIMIT** entry (L3+R3, below GRAPHICS) caps how often the program in front presents frames: **30**, **60**, **Auto** or **Off**. With no choice saved, a program runs at 60 while MangoHud is off (a release package) and at 30 while MangoHud is on (a dev package); see [Default](#default). It paces the game's real presents onto vblank boundaries so they reach the screen at an even rate. It does not drop frames, make up frames, or change the game's simulation speed: a game that waits on its present simply runs at the cap.
 
 **State:**
 - **04.16, on a PS4 Pro** (W303 physical runs 0208 and 0209, 20261117T182036Z): vkcube and Prince of Persia held 30, with `presents=150 held=150 late=0-2` per 5 s and `period_us≈16683`. The per-program choice was saved and applied at start (`fpslimit=30 program=POP.exe why=start`).
 - **04.18:** 30 is the default for every program with no choice saved. This has not run on a PS4 yet.
+- **Since the release MangoHud change (#663):** the default follows MangoHud: 60 with it off, 30 with it on. Not yet run on a PS4.
 - No smoothness or performance gain is claimed beyond what those logs show.
 
 ## Choosing it
 
 1. Open the program, then open the overlay with L3+R3.
 2. Move to **FPS LIMIT**. The panel shows the program the choice is for: the last program opened that is still open, as for CURSOR and STRETCH.
-3. Use Left and Right to choose, then X to save. The choice applies at once and is saved in `C:\orbis\overlay.ini` as `fpslimit.<exe>=60`, `auto` or `off`. 30, the default, writes no line.
+3. Use Left and Right to choose, then X to save. The choice applies at once and is saved in `C:\orbis\overlay.ini` as `fpslimit.<exe>=30`, `60`, `auto` or `off`.
 
-A program with no line runs at 30 from its start (`PWOVERLAY fpslimit=30 program=<exe> why=start`). Lines written by 04.16 keep their value. A program that was Off in 04.16 had no line, so it now starts at 30: choose Off again to keep it unlimited. With no program open (the desktop in front) nothing is limited. With no program open, X shows "FPS LIMIT: NO PROGRAM OPEN" and saves nothing. The entry's value on the right is the limit in force for that program.
+A program with no line runs at the default from its start (`PWOVERLAY fpslimit=60 program=<exe> why=start`). Lines written before keep their value. Before this change, choosing 30 wrote no line, so such a program now follows the default: choose 30 again to keep it at 30. With no program open (the desktop in front) nothing is limited. With no program open, X shows "FPS LIMIT: NO PROGRAM OPEN" and saves nothing. The entry's value on the right is the limit in force for that program.
+
+## Default
+
+A program with no choice saved follows the run's MangoHud choice ([MANGOJUICE.md](MANGOJUICE.md)): a release package leaves MangoHud off, a dev package loads it, and `/data/orbisdesk/mangohud.txt` (`on` or `off`) overrides either.
+
+| MangoHud | Default |
+| --- | --- |
+| Off (release package, or `off` in `mangohud.txt`) | 60 |
+| On (dev package, or `on` in `mangohud.txt`) | 30 |
+
+A program with FRAME GEN on and no FPS LIMIT saved stays at 30, the only limit frame generation works at. Turning FRAME GEN on for such a program brings it to 30 at once, and turning it off returns it to the default. A limit saved for the program always wins.
 
 ## What each option does
 
 | Option | Effect |
 | --- | --- |
-| 30 (default) | A present waits for the second vblank after the previous release, so frames go out on every other vblank. |
+| 30 | A present waits for the second vblank after the previous release, so frames go out on every other vblank. |
 | 60 | A present waits for the vblank after the one the previous present was released on. This only matters for games that would present faster than 60. |
 | Off | No hold. With the limit off for the program in front, a present costs one function call. |
 | Auto | Starts at 60. Over windows of about one second it measures how fast the game could go without the hold: frames divided by the game's own time on them, from one release to the next present. Two windows in a row below 52 FPS switch to 30. While at 30, three windows in a row at or above 57 FPS switch back to 60. |

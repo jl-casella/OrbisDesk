@@ -760,7 +760,7 @@ int main(int argc,char **argv){
   assert(!strcmp(edit_program,ka) && !strcmp(render_program,"LongSharedLauncher-Win64-Shipping.exe"));
   map_open();assert(!strcmp(map_program,ka) && !strcmp(map_key_name,ka));
   pw_hw_overlay_program_identity(b,1,ended,sizeof(ended));assert(!strcmp(ended,kb) && fps_limit==30 && !stretch_on);
-  assert(profile_value_of(ka,IT_FPS)==60 && profile_value_of(kb,IT_FPS)==FPS_DEFAULT);
+  assert(profile_value_of(ka,IT_FPS)==60 && profile_value_of(kb,IT_FPS)==fps_default(0));
   const char *config=slurp(CONFIG_FILE);char line[192];snprintf(line,sizeof(line),"fpslimit.%s=60",ka);
   assert(strstr(config,line));
   struct pw_profiles saved={0};assert(pw_profiles_note(&saved,ka,32,0) && !strcmp(saved.rows[0].name,ka));

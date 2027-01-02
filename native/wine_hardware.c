@@ -112,6 +112,15 @@ _Static_assert(offsetof(struct rusage,ru_nvcsw)==128 && offsetof(struct rusage,r
 #ifndef PW_MANGOHUD_LAYER_ENABLED
 #define PW_MANGOHUD_LAYER_ENABLED 1
 #endif
+/* The run's MangoHud choice (mangohud_wanted), read once. The overlay's FPS LIMIT for a program with no choice saved
+ * follows it: 30 with MangoHud on, 60 with it off (native/hw_overlay.c fps_default). */
+int pw_hw_mangohud_on(void);
+int pw_hw_mangohud_on(void)
+{
+    static int on=-1;
+    if(on<0) on=PW_MANGOHUD_LAYER_ENABLED && mangohud_wanted();
+    return on;
+}
 
 extern int pw_wine_boot_main(int,char **);
 extern void pw_vk_probe(void);
@@ -1974,7 +1983,7 @@ int main(void)
      * disable_environment, and kernelbase's answer for a guest not on the exclusion list is this environment's, so it
      * reaches every program of the run, guests and programs started alone alike. */
     static char mangohud[]="--env=MANGOHUD=1",mangohud_off[]="--env=DISABLE_MANGOHUD=1";
-    const int hud_on=mangohud_wanted();
+    const int hud_on=pw_hw_mangohud_on();
     args[argc++]=hud_on?mangohud:mangohud_off;
     note(HW_BUILD " PWHUD mangohud=%s build=%s\n",hud_on?"on":"off",HW_DEV_BUILD?"dev":"release");
     /* Hardware 2026-11-16: MangoJuice saved the HUD options and MangoHud ignored every one of them, drawing

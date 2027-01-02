@@ -22,8 +22,9 @@
  *   GRAFICOS      W287: per 32-bit program, from its next start: D3D8/9 through DXVK or Wine's wined3d, and
  *                 wined3d's renderer Vulkan or OpenGL; kernelbase's closer keeps them in the registry
  *                 (HKCU\Software\Wine\AppDefaults\<exe>, tools/build-guest-hw.py)
- *   LIMITE FPS    per program: off, 30, 60 or auto, saved in C:\orbis\overlay.ini ("fpslimit.<exe>=off", "60",
- *                 "auto"; 30 without a line, the default since 04.18); the sink holds that program's Vulkan presents
+ *   LIMITE FPS    per program: off, 30, 60 or auto, saved in C:\orbis\overlay.ini ("fpslimit.<exe>=off", "30",
+ *                 "60", "auto"; without a line, 60 with MangoHud off and 30 with it on, or 30 with
+ *                 GENERAR CUADROS on: fps_default); the sink holds that program's Vulkan presents
  *                 to the cap (platform/ps4/pw_wine_sink_ps4.c, pw_fps_limit.h, docs/FPS_LIMIT.md)
  *   GENERAR CUADROS  per program, on or off ("framegen.<exe>=on"; off without a line): at a cap of 30 the sink
  *                 shows a frame generated between each two of the game's (docs/FRAME_GENERATION.md, stage 5);
@@ -326,8 +327,8 @@ static const char *const strings[LANGS][STRINGS]={
         [S_T_RENDER_SAVED]="RENDERIZADO: AL PRÓXIMO ARRANQUE",[S_T_RENDER_FAILED]="RENDERIZADO: NO SE GUARDÓ",
         [S_T_RENDER_NO_ANSWER]="RENDERIZADO: SIN RESPUESTA",[S_T_RENDER_NO_PROGRAM]="RENDERIZADO: NINGÚN PROGRAMA",
         [S_ENTRY_FPS]="LÍMITE FPS",[S_FPS_AUTO]="AUTO",[S_T_FPS_NO_PROGRAM]="LÍMITE FPS: NINGÚN PROGRAMA ABIERTO",
-        [S_HELP_FPS]="LOS CUADROS VULKAN DEL PROGRAMA SALEN PAREJOS A 30 O 60. AUTO: 60, O 30 SI BAJA DE 52. 30 HASTA QUE "
-                     "SE ELIJA. CON EL LÍMITE DE MANGOHUD TAMBIÉN, GANA EL MÁS BAJO.",
+        [S_HELP_FPS]="LOS CUADROS VULKAN DEL PROGRAMA SALEN PAREJOS A 30 O 60. AUTO: 60, O 30 SI BAJA DE 52. "
+                     "CON EL LÍMITE DE MANGOHUD TAMBIÉN, GANA EL MÁS BAJO.",
         [S_ENTRY_FRAMEGEN]="GENERAR CUADROS",[S_T_FRAMEGEN_NO_PROGRAM]="GENERAR CUADROS: NINGÚN PROGRAMA",
         [S_PAD_GENERIC]="GENÉRICO",[S_T_PAD_NO_PROGRAM]="CONTROL: NINGÚN PROGRAMA ABIERTO",
         [S_HELP_FRAMEGEN]="CON LÍMITE FPS EN 30 MUESTRA 60: UN CUADRO INTERPOLADO ENTRE CADA DOS DEL JUEGO. SUMA UN CUADRO "
@@ -544,7 +545,7 @@ static const char *const strings[LANGS][STRINGS]={
         [S_T_RENDER_SAVED]="RENDERER: AT THE NEXT START",[S_T_RENDER_FAILED]="RENDERER: NOT SAVED",
         [S_T_RENDER_NO_ANSWER]="RENDERER: NO ANSWER",[S_T_RENDER_NO_PROGRAM]="RENDERER: NO PROGRAM OPEN",
         [S_ENTRY_FPS]="FPS LIMIT",[S_FPS_AUTO]="AUTO",[S_T_FPS_NO_PROGRAM]="FPS LIMIT: NO PROGRAM OPEN",
-        [S_HELP_FPS]="THE PROGRAM'S VULKAN FRAMES GO AT AN EVEN 30 OR 60. AUTO: 60, OR 30 BELOW 52. 30 UNTIL CHOSEN. "
+        [S_HELP_FPS]="THE PROGRAM'S VULKAN FRAMES GO AT AN EVEN 30 OR 60. AUTO: 60, OR 30 BELOW 52. "
                      "WITH MANGOHUD'S LIMIT TOO, THE LOWER WINS.",
         [S_ENTRY_FRAMEGEN]="FRAME GEN",[S_T_FRAMEGEN_NO_PROGRAM]="FRAME GEN: NO PROGRAM OPEN",
         [S_PAD_GENERIC]="GENERIC",[S_T_PAD_NO_PROGRAM]="CONTROLLER: NO PROGRAM OPEN",
@@ -663,7 +664,7 @@ static const char *const strings[LANGS][STRINGS]={
         [S_T_RENDER_NO_ANSWER]="RENDERIZAÇÃO: SEM RESPOSTA",[S_T_RENDER_NO_PROGRAM]="RENDERIZAÇÃO: SEM PROGRAMA",
         [S_ENTRY_FPS]="LIMITE FPS",[S_FPS_AUTO]="AUTO",
         [S_HELP_FPS]="OS QUADROS VULKAN DO PROGRAMA SAEM REGULARES EM 30 OU 60. AUTO: 60, OU 30 SE CAIR ABAIXO DE "
-                     "52. 30 ATÉ ESCOLHER. COM O LIMITE DO MANGOHUD TAMBÉM, VALE O MENOR.",
+                     "52. COM O LIMITE DO MANGOHUD TAMBÉM, VALE O MENOR.",
         [S_T_FPS_NO_PROGRAM]="LIMITE FPS: NENHUM PROGRAMA ABERTO",[S_ENTRY_FRAMEGEN]="GERAR QUADROS",
         [S_HELP_FRAMEGEN]="COM LIMITE FPS EM 30 MOSTRA 60: UM QUADRO INTERPOLADO ENTRE CADA DOIS DO JOGO. ADICIONA "
                           "UM QUADRO DE ATRASO. SE A GPU NÃO DER CONTA, SÓ OS REAIS. EXPERIMENTAL.",
@@ -878,8 +879,8 @@ static const char *const strings[LANGS][STRINGS]={
         [S_T_RENDER_SAVED]="RENDU: AU PROCHAIN LANCEMENT",[S_T_RENDER_FAILED]="RENDU: NON ENREGISTRÉ",
         [S_T_RENDER_NO_ANSWER]="RENDU: PAS DE RÉPONSE",[S_T_RENDER_NO_PROGRAM]="RENDU: AUCUN PROGRAMME",
         [S_ENTRY_FPS]="LIMITE FPS",[S_FPS_AUTO]="AUTO",
-        [S_HELP_FPS]="LES IMAGES VULKAN DU PROGRAMME SORTENT RÉGULIÈREMENT À 30 OU 60. AUTO: 60, OU 30 SOUS 52. 30 "
-                     "PAR DÉFAUT. AVEC LA LIMITE DE MANGOHUD AUSSI, LA PLUS BASSE GAGNE.",
+        [S_HELP_FPS]="LES IMAGES VULKAN DU PROGRAMME SORTENT RÉGULIÈREMENT À 30 OU 60. AUTO: 60, OU 30 SOUS 52. "
+                     "AVEC LA LIMITE DE MANGOHUD AUSSI, LA PLUS BASSE GAGNE.",
         [S_T_FPS_NO_PROGRAM]="LIMITE FPS: AUCUN PROGRAMME OUVERT",[S_ENTRY_FRAMEGEN]="INTERPOLATION",
         [S_HELP_FRAMEGEN]="AVEC LA LIMITE FPS À 30, AFFICHE 60: UNE IMAGE INTERPOLÉE ENTRE DEUX IMAGES DU JEU. "
                           "AJOUTE UNE IMAGE DE LATENCE. SI LE GPU NE SUIT PAS, VRAIES IMAGES SEULES. EXPÉRIMENTAL.",
@@ -1098,7 +1099,7 @@ static const char *const strings[LANGS][STRINGS]={
         [S_T_RENDER_NO_ANSWER]="RENDERER: KEINE ANTWORT",[S_T_RENDER_NO_PROGRAM]="RENDERER: KEIN PROGRAMM",
         [S_ENTRY_FPS]="FPS-LIMIT",[S_FPS_AUTO]="AUTO",
         [S_HELP_FPS]="DIE VULKAN-BILDER DES PROGRAMMS LAUFEN GLEICHMÄSSIG MIT 30 ODER 60. AUTO: 60, ODER 30 UNTER "
-                     "52. OHNE AUSWAHL: 30. MIT DEM LIMIT VON MANGOHUD GILT DAS NIEDRIGERE.",
+                     "52. MIT DEM LIMIT VON MANGOHUD GILT DAS NIEDRIGERE.",
         [S_T_FPS_NO_PROGRAM]="FPS-LIMIT: KEIN PROGRAMM OFFEN",[S_ENTRY_FRAMEGEN]="ZWISCHENBILDER",
         [S_HELP_FRAMEGEN]="BEI FPS-LIMIT 30 ZEIGT ES 60: EIN INTERPOLIERTES BILD ZWISCHEN JE ZWEI SPIELBILDERN. "
                           "KOSTET EIN BILD VERZÖGERUNG. SCHAFFT DIE GPU ES NICHT, NUR ECHTE BILDER. EXPERIMENTELL.",
@@ -1315,8 +1316,8 @@ static const char *const strings[LANGS][STRINGS]={
         [S_T_RENDER_SAVED]="RENDERING: AL PROSSIMO AVVIO",[S_T_RENDER_FAILED]="RENDERING: NON SALVATO",
         [S_T_RENDER_NO_ANSWER]="RENDERING: SENZA RISPOSTA",[S_T_RENDER_NO_PROGRAM]="RENDERING: NESSUN PROGRAMMA",
         [S_ENTRY_FPS]="LIMITE FPS",[S_FPS_AUTO]="AUTO",
-        [S_HELP_FPS]="I FOTOGRAMMI VULKAN DEL PROGRAMMA ESCONO REGOLARI A 30 O 60. AUTO: 60, O 30 SOTTO 52. 30 "
-                     "FINCHÉ NON SI SCEGLIE. CON ANCHE IL LIMITE MANGOHUD, VINCE IL PIÙ BASSO.",
+        [S_HELP_FPS]="I FOTOGRAMMI VULKAN DEL PROGRAMMA ESCONO REGOLARI A 30 O 60. AUTO: 60, O 30 SOTTO 52. "
+                     "CON ANCHE IL LIMITE MANGOHUD, VINCE IL PIÙ BASSO.",
         [S_T_FPS_NO_PROGRAM]="LIMITE FPS: NESSUN PROGRAMMA APERTO",[S_ENTRY_FRAMEGEN]="GEN. FOTOGRAMMI",
         [S_HELP_FRAMEGEN]="CON LIMITE FPS A 30 MOSTRA 60: UN FOTOGRAMMA INTERPOLATO OGNI DUE DEL GIOCO. AGGIUNGE "
                           "UN FOTOGRAMMA DI RITARDO. SE LA GPU NON CE LA FA, SOLO QUELLI REALI. SPERIMENTALE.",
@@ -1620,7 +1621,7 @@ static const char *const strings[LANGS][STRINGS]={
         [S_T_RENDER_SAVED]="RENDERER: SONRAKİ AÇILIŞTA",[S_T_RENDER_FAILED]="RENDERER: KAYDEDİLEMEDİ",
         [S_T_RENDER_NO_ANSWER]="RENDERER: YANIT YOK",[S_T_RENDER_NO_PROGRAM]="RENDERER: AÇIK PROGRAM YOK",
         [S_ENTRY_FPS]="FPS SINIRI",[S_FPS_AUTO]="OTO",[S_T_FPS_NO_PROGRAM]="FPS SINIRI: AÇIK PROGRAM YOK",
-        [S_HELP_FPS]="PROGRAMIN VULKAN KARELERİ DÜZENLİ 30 VEYA 60 FPS OLUR. OTO: 60, 52 ALTINDA 30. SEÇİLENE KADAR 30. "
+        [S_HELP_FPS]="PROGRAMIN VULKAN KARELERİ DÜZENLİ 30 VEYA 60 FPS OLUR. OTO: 60, 52 ALTINDA 30. "
                      "MANGOHUD SINIRI DA AÇIKSA DÜŞÜK OLAN GEÇERLİDİR.",
         [S_ENTRY_FRAMEGEN]="KARE ÜRETİMİ",[S_T_FRAMEGEN_NO_PROGRAM]="KARE ÜRETİMİ: AÇIK PROGRAM YOK",
         [S_PAD_GENERIC]="GENEL",[S_T_PAD_NO_PROGRAM]="KONTROLCÜ: AÇIK PROGRAM YOK",
@@ -1880,9 +1881,9 @@ static volatile int live_mouse_speed=100;
 enum {DXVK_VERSIONS=4};
 static const char *const dxvk_versions[DXVK_VERSIONS]={"2.7.1","3.1.1","2.7.1-async","3.1.1-async"};
 static char cursor_program[HW_INSTALL_KEY_MAX]; /* the program cursor_mode is for, "" for none */
-/* LIMITE FPS for the last program opened: 0 off, 30, 60, -1 auto (pw_fps_limit.h's values). 04.18: 30 for a program
- * with no choice saved; with no program open (the desktop), off */
-enum {FPS_CHOICES=4,FPS_DEFAULT=30};
+/* LIMITE FPS for the last program opened: 0 off, 30, 60, -1 auto (pw_fps_limit.h's values). With no choice saved
+ * (FPS_UNSET) a program runs at fps_default(); with no program open (the desktop), off */
+enum {FPS_CHOICES=4,FPS_UNSET=-2};
 static const int fps_values[FPS_CHOICES]={0,30,60,-1};
 static const char *const fps_words[FPS_CHOICES]={"off","30","60","auto"};
 static volatile int fps_limit;       /* read by the sink without the lock */
@@ -1892,6 +1893,20 @@ static volatile int framegen_on;     /* read by the sink without the lock */
 /* changes whenever the last program opened does: the sink starts frame generation's decisions over */
 static volatile unsigned program_serial;
 static uint64_t hud_conf_next_us;    /* when GENERAR CUADROS looks at MangoHud.conf again */
+/* A program with no choice saved follows the run's MangoHud choice (native/wine_hardware.c pw_hw_mangohud_on: off in a
+ * release package, on in a dev package, /data/orbisdesk/mangohud.txt over either): 30 with MangoHud on (04.18's
+ * default), 60 with it off. A program with GENERAR CUADROS on stays at 30, the only limit it generates at
+ * (docs/FPS_LIMIT.md). A host test built without pw_hw_mangohud_on keeps 30. */
+extern int pw_hw_mangohud_on(void) __attribute__((weak));
+static int fps_default(int framegen)
+{
+    return framegen || !pw_hw_mangohud_on || pw_hw_mangohud_on()?30:60;
+}
+/* a saved entry's limit in force: its choice, else the default */
+static int fps_of(int fps,int framegen)
+{
+    return fps==FPS_UNSET?fps_default(framegen):fps;
+}
 static int fps_index(int value)
 {
     for(int i=0;i<FPS_CHOICES;i++) if(fps_values[i]==value) return i;
@@ -1958,7 +1973,7 @@ static int cursor_slot(const char *name,int add)
     snprintf(cursor_saved[cursor_saved_count].name,sizeof(cursor_saved[0].name),"%s",name);
     cursor_saved[cursor_saved_count].mode=CURSOR_GAME;
     cursor_saved[cursor_saved_count].stretch=0;cursor_saved[cursor_saved_count].scaler=SCALER_NEAREST;cursor_saved[cursor_saved_count].resolution=RESOLUTION_CURRENT;
-    cursor_saved[cursor_saved_count].fps=FPS_DEFAULT;cursor_saved[cursor_saved_count].fg=0;
+    cursor_saved[cursor_saved_count].fps=FPS_UNSET;cursor_saved[cursor_saved_count].fg=0;
     cursor_saved[cursor_saved_count].pad=-1;
     cursor_saved[cursor_saved_count].swapsticks=cursor_saved[cursor_saved_count].swapbuttons=0;
     cursor_saved[cursor_saved_count].rsmouse=0;
@@ -2172,8 +2187,8 @@ static int write_config(int new_lang)
         if(ok && cursor_saved[i].swapsticks) ok=fprintf(file,"swapsticks.%s=on\n",cursor_saved[i].name)>0;
         if(ok && cursor_saved[i].swapbuttons) ok=fprintf(file,"swapbuttons.%s=on\n",cursor_saved[i].name)>0;
         if(ok && cursor_saved[i].rsmouse) ok=fprintf(file,"rstickmouse.%s=on\n",cursor_saved[i].name)>0;
-        /* 04.18: 30 is the default and writes no line; off does */
-        if(ok && cursor_saved[i].fps!=FPS_DEFAULT)
+        /* only a choice writes a line: with none, the program follows fps_default() */
+        if(ok && cursor_saved[i].fps!=FPS_UNSET)
             ok=fprintf(file,"fpslimit.%s=%s\n",cursor_saved[i].name,fps_words[fps_index(cursor_saved[i].fps)])>0;
         if(ok && cursor_saved[i].fg) ok=fprintf(file,"framegen.%s=on\n",cursor_saved[i].name)>0;
         if(ok && cursor_saved[i].pad>=0)  /* 04.26 */
@@ -2303,9 +2318,9 @@ static int cursor_apply(const char *why)
     int slot=name[0]?profile_slot(name):-1,mode=slot>=0?cursor_saved[slot].mode:CURSOR_GAME;
     int stretch=slot>=0 && cursor_saved[slot].stretch;  /* W266 */
     int scaler=slot>=0?cursor_saved[slot].scaler:SCALER_NEAREST;  /* ESCALADO */
-    /* 04.18: a program with no choice saved runs at 30; the desktop (no program) is not limited */
-    int fps=slot>=0?cursor_saved[slot].fps:name[0]?FPS_DEFAULT:0;
     int fg=slot>=0 && cursor_saved[slot].fg;  /* stage 5 */
+    /* a program with no choice saved runs at fps_default(); the desktop (no program) is not limited */
+    int fps=slot>=0?fps_of(cursor_saved[slot].fps,fg):name[0]?fps_default(0):0;
     unsigned remap=slot>=0?((cursor_saved[slot].swapsticks?PW_PAD_SWAP_STICKS:0)|
                             (cursor_saved[slot].swapbuttons?PW_PAD_SWAP_BUTTONS:0)|
                             (cursor_saved[slot].rsmouse?PW_PAD_RSTICK_MOUSE:0)):0;
@@ -2354,9 +2369,9 @@ static int profile_value_of(const char *name,int field)
     char exe[64];
     hw_install_exe(name,exe,sizeof(exe));
     int slot=profile_exe_field(field)?cursor_slot(exe,0):profile_slot(name);
-    if(slot<0) return field==IT_FPS?FPS_DEFAULT:field==IT_CONTROL?profile_default_pad:field==IT_RESOLUTION?RESOLUTION_CURRENT:0;
+    if(slot<0) return field==IT_FPS?fps_default(0):field==IT_CONTROL?profile_default_pad:field==IT_RESOLUTION?RESOLUTION_CURRENT:0;
     switch(field) {
-    case IT_FPS:return cursor_saved[slot].fps;
+    case IT_FPS:return fps_of(cursor_saved[slot].fps,cursor_saved[slot].fg);
     case IT_FRAMEGEN:return cursor_saved[slot].fg;
     case IT_CURSOR:return cursor_saved[slot].mode;
     case IT_STRETCH:return cursor_saved[slot].stretch;

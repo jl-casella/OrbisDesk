@@ -2,26 +2,38 @@
 
 [English](FPS_LIMIT.md) | [Español](FPS_LIMIT-es.md)
 
-La entrada **LÍMITE FPS** del overlay (L3+R3, debajo de GRÁFICOS) limita cada cuánto presenta cuadros el programa al frente: **30** (el valor por defecto desde 04.18), **60**, **Auto** o **No**. Acompasa los presents reales del juego a los límites de vblank para que lleguen a la pantalla a ritmo parejo. No descarta cuadros, no inventa cuadros y no cambia la velocidad de simulación del juego: un juego que espera a su present simplemente corre al límite.
+La entrada **LÍMITE FPS** del overlay (L3+R3, debajo de GRÁFICOS) limita cada cuánto presenta cuadros el programa al frente: **30**, **60**, **Auto** o **No**. Sin una elección guardada, un programa corre a 60 mientras MangoHud está apagado (un paquete de lanzamiento) y a 30 mientras MangoHud está encendido (un paquete dev); ver [Valor por defecto](#valor-por-defecto). Acompasa los presents reales del juego a los límites de vblank para que lleguen a la pantalla a ritmo parejo. No descarta cuadros, no inventa cuadros y no cambia la velocidad de simulación del juego: un juego que espera a su present simplemente corre al límite.
 
 **Estado:**
 - **04.16, en una PS4 Pro** (corridas físicas 0208 y 0209 de W303, 20261117T182036Z): vkcube y Prince of Persia se mantuvieron en 30, con `presents=150 held=150 late=0-2` cada 5 s y `period_us≈16683`. La elección por programa se guardó y se aplicó al arrancar (`fpslimit=30 program=POP.exe why=start`).
 - **04.18:** 30 es el valor por defecto de todo programa sin una elección guardada. Esto todavía no corrió en una PS4.
+- **Desde el cambio de MangoHud en lanzamiento (#663):** el valor por defecto sigue a MangoHud: 60 con MangoHud apagado, 30 con MangoHud encendido. Todavía no corrió en una PS4.
 - No se afirma ninguna mejora de fluidez ni de rendimiento más allá de lo que muestran esos registros.
 
 ## Cómo se elige
 
 1. Abre el programa y luego el overlay con L3+R3.
 2. Baja hasta **LÍMITE FPS**. El panel muestra el programa al que se aplica la elección: el último programa abierto que sigue abierto, igual que en CURSOR y ESTIRAR.
-3. Elige con izquierda y derecha, y guarda con X. La elección vale en el momento y se guarda en `C:\orbis\overlay.ini` como `fpslimit.<exe>=60`, `auto` u `off`. Con 30, el valor por defecto, no se escribe ninguna línea.
+3. Elige con izquierda y derecha, y guarda con X. La elección vale en el momento y se guarda en `C:\orbis\overlay.ini` como `fpslimit.<exe>=30`, `60`, `auto` u `off`.
 
-Un programa sin línea corre a 30 desde su arranque (`PWOVERLAY fpslimit=30 program=<exe> why=start`). Las líneas que escribió 04.16 conservan su valor. Un programa que en 04.16 estaba en No no tenía línea, así que ahora arranca en 30: hay que volver a elegir No para que quede sin límite. Sin ningún programa abierto (el escritorio al frente) no se limita nada. Sin ningún programa abierto, X muestra "LÍMITE FPS: NINGÚN PROGRAMA ABIERTO" y no guarda nada. El valor a la derecha de la entrada es el límite vigente para ese programa.
+Un programa sin línea corre al valor por defecto desde su arranque (`PWOVERLAY fpslimit=60 program=<exe> why=start`). Las líneas escritas antes conservan su valor. Antes de este cambio, elegir 30 no escribía línea, así que ese programa ahora sigue el valor por defecto: hay que volver a elegir 30 para que quede en 30. Sin ningún programa abierto (el escritorio al frente) no se limita nada. Sin ningún programa abierto, X muestra "LÍMITE FPS: NINGÚN PROGRAMA ABIERTO" y no guarda nada. El valor a la derecha de la entrada es el límite vigente para ese programa.
+
+## Valor por defecto
+
+Un programa sin elección guardada sigue la elección de MangoHud de la ejecución ([MANGOJUICE-es.md](MANGOJUICE-es.md)): un paquete de lanzamiento deja MangoHud apagado, un paquete dev lo carga, y `/data/orbisdesk/mangohud.txt` (`on` u `off`) se impone a ambos.
+
+| MangoHud | Valor por defecto |
+| --- | --- |
+| Apagado (paquete de lanzamiento, u `off` en `mangohud.txt`) | 60 |
+| Encendido (paquete dev, u `on` en `mangohud.txt`) | 30 |
+
+Un programa con GENERAR CUADROS encendido y sin LÍMITE FPS guardado se queda en 30, el único límite con el que funciona la generación de cuadros. Encender GENERAR CUADROS en ese programa lo pasa a 30 en el momento, y apagarlo lo devuelve al valor por defecto. Un límite guardado para el programa siempre manda.
 
 ## Qué hace cada opción
 
 | Opción | Efecto |
 | --- | --- |
-| 30 (por defecto) | Un present espera al segundo vblank después de la liberación anterior, así que los cuadros salen un vblank sí y otro no. |
+| 30 | Un present espera al segundo vblank después de la liberación anterior, así que los cuadros salen un vblank sí y otro no. |
 | 60 | Un present espera al vblank siguiente a aquel en que se liberó el anterior. Solo importa en juegos que presentarían más rápido que 60. |
 | No | No se retiene nada. Con el límite apagado para el programa al frente, un present cuesta una llamada a función. |
 | Auto | Empieza en 60. En ventanas de alrededor de un segundo mide qué tan rápido podría ir el juego sin la retención: cuadros divididos por el tiempo propio del juego en ellos, desde una liberación hasta el present siguiente. Dos ventanas seguidas por debajo de 52 FPS pasan a 30. Estando en 30, tres ventanas seguidas en 57 FPS o más vuelven a 60. |

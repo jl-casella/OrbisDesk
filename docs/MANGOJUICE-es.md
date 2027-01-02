@@ -127,7 +127,7 @@ El HUD de MangoHud es una herramienta de pruebas. Un paquete compilado para el c
 - `on`: cargar MangoHud también en un paquete de lanzamiento;
 - `off`: dejarlo fuera también en un paquete dev.
 
-Cualquier otra cosa, o ningún archivo, mantiene lo que trae la compilación. El archivo se lee cada vez que arranca OrbisDesk. El registro de la ejecución dice cuál se aplicó: `PWHUD mangohud=on build=dev` o `PWHUD mangohud=off build=release`. La lista de exclusión de MangoHud (abajo) se sigue aplicando cuando MangoHud está encendido.
+Cualquier otra cosa, o ningún archivo, mantiene lo que trae la compilación. El archivo se lee cada vez que arranca OrbisDesk. El registro de la ejecución dice cuál se aplicó: `PWHUD mangohud=on build=dev` o `PWHUD mangohud=off build=release`. La lista de exclusión de MangoHud (abajo) se sigue aplicando cuando MangoHud está encendido. La misma elección fija el [LÍMITE FPS](FPS_LIMIT-es.md#valor-por-defecto) de un programa que no tiene uno guardado: 60 con MangoHud apagado, 30 con MangoHud encendido.
 
 ### Programas que nunca muestran MangoHud (04.26)
 
