@@ -12,8 +12,14 @@
     "sha256": "f1aadc552d49d8eb019ed728e9a6cce347ace485325f9cc31e207d5c39f940cb"
   },
   "elfldr": {
-    "commit": "a4817404f5cb2d5c177b05cd5e4548b74e6c2725",
-    "url": "https://codeload.github.com/ps4-payload-dev/elfldr/tar.gz/a4817404f5cb2d5c177b05cd5e4548b74e6c2725",
-    "sha256": "9d351ad25c57bc63f15d0a3ecbd9b7e5c45317d08e593d61d56a71dbb003c81c"
+    "commit": "e5b01fc954bdaf0a555c34fc7d2032ce1d79b2b0",
+    "url": "https://codeload.github.com/ps4-payload-dev/elfldr/tar.gz/e5b01fc954bdaf0a555c34fc7d2032ce1d79b2b0",
+    "sha256": "428c4581df5db98b95a6b644e10d3763680f664c6d12ba299da14a2cbd87bc07"
+  },
+  "sdk_crt": {
+    "commit": "ec404898c2829712d9b774cbf5ee6ad5c388a949",
+    "url": "https://codeload.github.com/ps4-payload-dev/sdk/tar.gz/ec404898c2829712d9b774cbf5ee6ad5c388a949",
+    "sha256": "a50228d605c1bccc4cb257f9ef3a731c793fd6b72c1c9137b8a8069e20290fb0",
+    "why": "v0.9's crt1.o has no kernel offsets for firmware 13.52 or 14.0x (added upstream after v0.9, no release yet). build-process-loader rebuilds crt1.o from this commit's crt/ over the v0.9 SDK; only crt/kernel.c and crt/patch.c differ from v0.9's source."
   }
 }

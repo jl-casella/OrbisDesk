@@ -377,6 +377,7 @@ if hashlib.sha256(loader_raw).hexdigest()!=loader_manifest['artifacts']['elfldr.
     raise SystemExit('out/process-loader/elfldr.elf differs from its manifest')
 (app/'elfldr.elf').write_bytes(loader_raw)
 shutil.copyfile(loader_dir/'upstream-source.tar.gz',app/'elfldr-source.tar.gz')
+shutil.copyfile(loader_dir/'sdk-crt-source.tar.gz',app/'sdk-crt-source.tar.gz')  # the crt1.o both are linked with
 # Stage the same sealed prefix without DOS links: PS4 applications cannot use symbolic
 # links, so pw_wine_fs serves c: and z: from a fixed mount table.
 data=work/'runtime';data.mkdir(exist_ok=True)
